@@ -118,8 +118,8 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
     private val repo = app.repository
 
     private val _selectedBandIndex = MutableStateFlow(0)
-    private val _dolbyStatus = MutableStateFlow(DolbyConflictDetector.inspect(application))
-    private val _permissions = MutableStateFlow(inspectPermissions(application))
+    private val _dolbyStatus = MutableStateFlow(runCatching { DolbyConflictDetector.inspect(application) }.getOrDefault(DolbyConflictStatus()))
+    private val _permissions = MutableStateFlow(runCatching { inspectPermissions(application) }.getOrDefault(EnvironmentPermissions()))
     private val _pairedBtDevices = MutableStateFlow<List<PairedBluetoothDeviceItem>>(emptyList())
     private val _installedApps = MutableStateFlow<List<InstalledAppItem>>(emptyList())
     private val _pendingUnsafeVolumeBoostDb = MutableStateFlow<Float?>(null)
@@ -1437,17 +1437,19 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
     fun loadCommunityPresets(forceRefresh: Boolean = false) {
         viewModelScope.launch {
             _communityLoading.value = true
-            val result = app.communityRepository.loadPresets(forceRefreshNetwork = forceRefresh)
-            _communityPresets.value = result.presets
-            _communityIsOnline.value = result.isFromLiveNetwork
-            _communityLoading.value = false
-            if (forceRefresh) {
-                _bannerMessage.value = if (result.isFromLiveNetwork) {
-                    "Community Presets refreshed from live hub"
-                } else {
-                    "Loaded ${result.presets.size} presets from offline cache"
+            runCatching {
+                val result = app.communityRepository.loadPresets(forceRefreshNetwork = forceRefresh)
+                _communityPresets.value = result.presets
+                _communityIsOnline.value = result.isFromLiveNetwork
+                if (forceRefresh) {
+                    _bannerMessage.value = if (result.isFromLiveNetwork) {
+                        "Community Presets refreshed from live hub"
+                    } else {
+                        "Loaded ${result.presets.size} presets from offline cache"
+                    }
                 }
             }
+            _communityLoading.value = false
         }
     }
 

@@ -2,8 +2,10 @@ package com.equiliser.dsp.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.equiliser.dsp.audio.BluetoothPresetController
 import com.equiliser.dsp.audio.memoryKey
@@ -16,6 +18,7 @@ import com.equiliser.dsp.model.DeviceAudioMemory
 import com.equiliser.dsp.model.DspConstants
 import com.equiliser.dsp.model.EdgeColorTheme
 import com.equiliser.dsp.model.EdgeTriggerMode
+import com.equiliser.dsp.model.EqBandConfig
 import com.equiliser.dsp.model.EqPreset
 import com.equiliser.dsp.model.EqStageMode
 import com.equiliser.dsp.model.EquiliserBackupPayload
@@ -30,22 +33,27 @@ import com.equiliser.dsp.preset.PresetShareHelper
 import com.equiliser.dsp.security.EncryptedPreferenceVault
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import java.util.UUID
 
 private val Context.equiliserDataStore: DataStore<Preferences> by androidx.datastore.preferences.preferencesDataStore(
-    name = "equiliser_dsp_prefs"
+    name = "equiliser_dsp_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
 )
 
 class EquiliserRepository(private val appContext: Context) {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }
+    )
     private val gson: Gson = GsonBuilder().serializeNulls().create()
     private val prettyGson: Gson = GsonBuilder().setPrettyPrinting().create()
 
@@ -111,15 +119,16 @@ class EquiliserRepository(private val appContext: Context) {
     }
 
     val configFlow: StateFlow<PersistedDspConfig> = appContext.equiliserDataStore.data
+        .catch { emit(emptyPreferences()) }
         .map { prefs ->
-            val v5Decrypted = EncryptedPreferenceVault.decrypt(prefs[Keys.ENCRYPTED_CONFIG_V5])
-            val v4Decrypted = EncryptedPreferenceVault.decrypt(prefs[Keys.ENCRYPTED_CONFIG_V4])
-            val v3Raw = prefs[Keys.CONFIG_V3_JSON]
-            val raw = v5Decrypted ?: v4Decrypted ?: v3Raw ?: prefs[Keys.CONFIG_JSON] ?: prefs[Keys.LEGACY_CONFIG_JSON]
-            if (raw.isNullOrBlank()) {
-                defaultInitialConfig()
-            } else {
-                runCatching {
+            runCatching {
+                val v5Decrypted = EncryptedPreferenceVault.decrypt(prefs[Keys.ENCRYPTED_CONFIG_V5])
+                val v4Decrypted = EncryptedPreferenceVault.decrypt(prefs[Keys.ENCRYPTED_CONFIG_V4])
+                val v3Raw = prefs[Keys.CONFIG_V3_JSON]
+                val raw = v5Decrypted ?: v4Decrypted ?: v3Raw ?: prefs[Keys.CONFIG_JSON] ?: prefs[Keys.LEGACY_CONFIG_JSON]
+                if (raw.isNullOrBlank()) {
+                    defaultInitialConfig()
+                } else {
                     val parsed = sanitizeConfig(gson.fromJson(raw, PersistedDspConfig::class.java))
                     when {
                         v5Decrypted != null -> parsed
@@ -130,41 +139,60 @@ class EquiliserRepository(private val appContext: Context) {
                             autoPreviewOnPresetTap = false
                         )
                     }
-                }.getOrElse { defaultInitialConfig() }
-            }
+                }
+            }.getOrElse { defaultInitialConfig() }
         }
+        .catch { emit(defaultInitialConfig()) }
         .stateIn(
             scope = scope,
             started = SharingStarted.Eagerly,
             initialValue = defaultInitialConfig()
         )
 
-    @Suppress("SENSELESS_COMPARISON")
+    private fun Float.finiteOr(fallback: Float): Float = if (isFinite()) this else fallback
+
+    @Suppress("SENSELESS_COMPARISON", "UNCHECKED_CAST")
     private fun sanitizeConfig(cfg: PersistedDspConfig?): PersistedDspConfig {
         if (cfg == null) return defaultInitialConfig()
-        val cleanBands = if (cfg.bands != null && cfg.bands.size == 10) {
-            cfg.bands.mapIndexed { idx, b ->
-                b.copy(index = idx).clamped()
+        val rawBands = (cfg.bands as List<EqBandConfig?>?)
+        val cleanBands = if (rawBands != null && rawBands.size == 10 && rawBands.none { it == null }) {
+            rawBands.mapIndexed { idx, b ->
+                val band = b!!
+                band.copy(
+                    index = idx,
+                    frequencyHz = band.frequencyHz.finiteOr(DspConstants.ISO_FREQUENCIES[idx]),
+                    gainDb = band.gainDb.finiteOr(0f),
+                    qFactor = band.qFactor.finiteOr(DspConstants.DEFAULT_Q_FACTOR)
+                ).clamped()
             }
         } else {
             PersistedDspConfig.defaultFlatBands()
         }
-        val rawMap = cfg.devicePresetMap ?: emptyMap()
-        val migratedMap = rawMap.mapValues { (_, v) -> BuiltInPresets.resolveCanonicalId(v) }
+        val rawMap = (cfg.devicePresetMap as Map<String?, String?>?).orEmpty()
+        val migratedMap = LinkedHashMap<String, String>()
+        for ((k, v) in rawMap) {
+            if (!k.isNullOrBlank() && !v.isNullOrBlank()) {
+                migratedMap[k] = BuiltInPresets.resolveCanonicalId(v)
+            }
+        }
         val mergedDeviceMap = mapOf(
             OutputDeviceProfile.SPEAKER.key to OutputDeviceProfile.SPEAKER.defaultPresetId,
             OutputDeviceProfile.WIRED_HEADPHONES.key to OutputDeviceProfile.WIRED_HEADPHONES.defaultPresetId,
             OutputDeviceProfile.BLUETOOTH.key to OutputDeviceProfile.BLUETOOTH.defaultPresetId
         ) + migratedMap
 
-        val cleanDeviceMemory = (cfg.deviceProfileMemory ?: emptyMap()).mapValues { (_, mem) ->
-            mem.copy(
-                presetId = BuiltInPresets.resolveCanonicalId(mem.presetId),
+        val rawMemory = (cfg.deviceProfileMemory as Map<String?, DeviceAudioMemory?>?).orEmpty()
+        val cleanDeviceMemory = LinkedHashMap<String, DeviceAudioMemory>()
+        for ((k, mem) in rawMemory) {
+            if (k.isNullOrBlank() || mem == null) continue
+            val pid = (mem.presetId as String?)?.takeIf { it.isNotBlank() } ?: "harman_over_ear_2018"
+            cleanDeviceMemory[k] = mem.copy(
+                presetId = BuiltInPresets.resolveCanonicalId(pid),
                 autoEqProfileId = AutoEqDatabase.profileForId(mem.autoEqProfileId)?.id,
-                binauralRoomSizePercent = mem.binauralRoomSizePercent.coerceIn(0f, 100f),
-                binauralSurroundIntensityPercent = mem.binauralSurroundIntensityPercent.coerceIn(0f, 100f),
-                subBassPunchPercent = mem.subBassPunchPercent.coerceIn(0f, 100f),
-                fidelityEnhancerPercent = mem.fidelityEnhancerPercent.coerceIn(0f, 100f)
+                binauralRoomSizePercent = mem.binauralRoomSizePercent.finiteOr(40f).coerceIn(0f, 100f),
+                binauralSurroundIntensityPercent = mem.binauralSurroundIntensityPercent.finiteOr(60f).coerceIn(0f, 100f),
+                subBassPunchPercent = mem.subBassPunchPercent.finiteOr(0f).coerceIn(0f, 100f),
+                fidelityEnhancerPercent = mem.fidelityEnhancerPercent.finiteOr(0f).coerceIn(0f, 100f)
             )
         }
 
@@ -172,14 +200,21 @@ class EquiliserRepository(private val appContext: Context) {
             if (cfg.activePresetId.isNullOrBlank()) "harman_over_ear_2018" else cfg.activePresetId
         )
 
-        val cleanSens = if (cfg.visualizerSensitivity <= 0.05f) 1.15f else cfg.visualizerSensitivity.coerceIn(0.4f, 2.5f)
-        val cleanSmooth = if (cfg.visualizerSmoothing <= 0.05f) 0.55f else cfg.visualizerSmoothing.coerceIn(0.15f, 0.85f)
-        val cleanThick = if (cfg.edgeThicknessDp <= 0.2f) 2.6f else cfg.edgeThicknessDp.coerceIn(1.0f, 8.0f)
-        val cleanCorner = cfg.edgeCornerRadiusDp.coerceIn(0.0f, 48.0f)
-        val cleanBlur = if (cfg.edgeGlowBlurDp < 0f) 12.0f else cfg.edgeGlowBlurDp.coerceIn(0.0f, 28.0f)
-        val cleanOpacity = if (cfg.edgeOpacity <= 0.05f) 0.85f else cfg.edgeOpacity.coerceIn(0.15f, 1.0f)
-        val cleanPulseSens = if (cfg.edgePulseSensitivity <= 0.05f) 1.15f else cfg.edgePulseSensitivity.coerceIn(0.4f, 2.5f)
-        val cleanSpeed = if (cfg.edgeSpeed <= 0.05f) 1.0f else cfg.edgeSpeed.coerceIn(0.3f, 2.5f)
+        val rawSens = cfg.visualizerSensitivity.finiteOr(1.15f)
+        val cleanSens = if (rawSens <= 0.05f) 1.15f else rawSens.coerceIn(0.4f, 2.5f)
+        val rawSmooth = cfg.visualizerSmoothing.finiteOr(0.55f)
+        val cleanSmooth = if (rawSmooth <= 0.05f) 0.55f else rawSmooth.coerceIn(0.15f, 0.85f)
+        val rawThick = cfg.edgeThicknessDp.finiteOr(2.6f)
+        val cleanThick = if (rawThick <= 0.2f) 2.6f else rawThick.coerceIn(1.0f, 8.0f)
+        val cleanCorner = cfg.edgeCornerRadiusDp.finiteOr(0f).coerceIn(0.0f, 48.0f)
+        val rawBlur = cfg.edgeGlowBlurDp.finiteOr(12.0f)
+        val cleanBlur = if (rawBlur < 0f) 12.0f else rawBlur.coerceIn(0.0f, 28.0f)
+        val rawOpacity = cfg.edgeOpacity.finiteOr(0.85f)
+        val cleanOpacity = if (rawOpacity <= 0.05f) 0.85f else rawOpacity.coerceIn(0.15f, 1.0f)
+        val rawPulse = cfg.edgePulseSensitivity.finiteOr(1.15f)
+        val cleanPulseSens = if (rawPulse <= 0.05f) 1.15f else rawPulse.coerceIn(0.4f, 2.5f)
+        val rawSpeed = cfg.edgeSpeed.finiteOr(1.0f)
+        val cleanSpeed = if (rawSpeed <= 0.05f) 1.0f else rawSpeed.coerceIn(0.3f, 2.5f)
         val cleanCustomColor = if (cfg.edgeCustomColorArgb == 0L) 0xFF00E5FFL else cfg.edgeCustomColorArgb
         val cleanCustomStop2 = if (cfg.edgeCustomStop2Argb == 0L) 0xFFFF2E93L else cfg.edgeCustomStop2Argb
         val cleanCustomStop3 = if (cfg.edgeCustomStop3Argb == 0L) 0xFF00E676L else cfg.edgeCustomStop3Argb
@@ -188,14 +223,19 @@ class EquiliserRepository(private val appContext: Context) {
         val cleanBgPrimary = if (cfg.customBackgroundPrimaryArgb == 0L) 0xFF0A101DL else cfg.customBackgroundPrimaryArgb
         val cleanBgSecondary = if (cfg.customBackgroundSecondaryArgb == 0L) 0xFF1A0B2EL else cfg.customBackgroundSecondaryArgb
         val cleanThemeAccent = if (cfg.customThemeAccentArgb == 0L) 0xFF00E5FFL else cfg.customThemeAccentArgb
-        val cleanOrbitSpeed = if (cfg.orbit3dSpeedHz <= 0.01f) 0.14f else cfg.orbit3dSpeedHz.coerceIn(0.05f, 0.50f)
-        val cleanOrbitDepth = if (cfg.orbit3dDepthPercent <= 1f) 80f else cfg.orbit3dDepthPercent.coerceIn(15f, 100f)
-        val cleanBalance = cfg.stereoBalance.coerceIn(-100f, 100f)
-        val cleanRoom = if (cfg.binauralRoomSizePercent < 0f) 40f else cfg.binauralRoomSizePercent.coerceIn(0f, 100f)
-        val cleanSurround = if (cfg.binauralSurroundIntensityPercent < 0f) 60f else cfg.binauralSurroundIntensityPercent.coerceIn(0f, 100f)
-        val cleanPunch = cfg.subBassPunchPercent.coerceIn(0f, 100f)
-        val cleanFidelity = cfg.fidelityEnhancerPercent.coerceIn(0f, 100f)
-        val cleanKaraokeStrength = if (cfg.karaokeStrengthPercent < 10f) 85f else cfg.karaokeStrengthPercent.coerceIn(10f, 100f)
+        val rawOrbitSpeed = cfg.orbit3dSpeedHz.finiteOr(0.14f)
+        val cleanOrbitSpeed = if (rawOrbitSpeed <= 0.01f) 0.14f else rawOrbitSpeed.coerceIn(0.05f, 0.50f)
+        val rawOrbitDepth = cfg.orbit3dDepthPercent.finiteOr(80f)
+        val cleanOrbitDepth = if (rawOrbitDepth <= 1f) 80f else rawOrbitDepth.coerceIn(15f, 100f)
+        val cleanBalance = cfg.stereoBalance.finiteOr(0f).coerceIn(-100f, 100f)
+        val rawRoom = cfg.binauralRoomSizePercent.finiteOr(40f)
+        val cleanRoom = if (rawRoom < 0f) 40f else rawRoom.coerceIn(0f, 100f)
+        val rawSurround = cfg.binauralSurroundIntensityPercent.finiteOr(60f)
+        val cleanSurround = if (rawSurround < 0f) 60f else rawSurround.coerceIn(0f, 100f)
+        val cleanPunch = cfg.subBassPunchPercent.finiteOr(0f).coerceIn(0f, 100f)
+        val cleanFidelity = cfg.fidelityEnhancerPercent.finiteOr(0f).coerceIn(0f, 100f)
+        val rawKaraoke = cfg.karaokeStrengthPercent.finiteOr(85f)
+        val cleanKaraokeStrength = if (rawKaraoke < 10f) 85f else rawKaraoke.coerceIn(10f, 100f)
         val cleanAutoEq = AutoEqDatabase.profileForId(cfg.autoEqProfileId)?.id
 
         val isUpgradeToV6 = cfg.schemaVersion < 6
@@ -207,41 +247,79 @@ class EquiliserRepository(private val appContext: Context) {
         } else {
             cfg.smartIdleTimeoutMinutes.coerceIn(0, 120)
         }
-        val cleanVolumeBoost = cfg.volumeBoostDb.coerceIn(0f, DspConstants.MAX_VOLUME_BOOST_DB)
-        val cleanBtBindings = (cfg.bluetoothBindings ?: emptyList())
-            .filter { it.address.isNotBlank() || it.deviceName.isNotBlank() }
-            .map { binding ->
+        val cleanVolumeBoost = cfg.volumeBoostDb.finiteOr(0f).coerceIn(0f, DspConstants.MAX_VOLUME_BOOST_DB)
+        val cleanBtBindings = (cfg.bluetoothBindings as List<BluetoothDeviceBinding?>?).orEmpty()
+            .filterNotNull()
+            .mapNotNull { binding ->
+                val addr = (binding.address as String?).orEmpty()
+                val name = (binding.deviceName as String?).orEmpty()
+                if (addr.isBlank() && name.isBlank()) return@mapNotNull null
                 binding.copy(
-                    presetId = binding.presetId?.let { BuiltInPresets.resolveCanonicalId(it) },
+                    address = addr,
+                    deviceName = name,
+                    presetId = binding.presetId?.takeIf { it.isNotBlank() }?.let { BuiltInPresets.resolveCanonicalId(it) },
                     autoEqProfileId = AutoEqDatabase.profileForId(binding.autoEqProfileId)?.id
                 )
             }
-        val cleanPerAppProfiles = (cfg.perAppProfiles ?: emptyList())
-            .filter { it.packageName.isNotBlank() }
-            .map { profile ->
+        val cleanPerAppProfiles = (cfg.perAppProfiles as List<AppEqProfile?>?).orEmpty()
+            .filterNotNull()
+            .mapNotNull { profile ->
+                val pkg = (profile.packageName as String?)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val appName = (profile.appName as String?)?.takeIf { it.isNotBlank() } ?: pkg
+                val pid = (profile.presetId as String?)?.takeIf { it.isNotBlank() } ?: "harman_over_ear_2018"
                 profile.copy(
-                    presetId = BuiltInPresets.resolveCanonicalId(profile.presetId)
+                    packageName = pkg,
+                    appName = appName,
+                    presetId = BuiltInPresets.resolveCanonicalId(pid)
                 )
             }
 
-        val cleanCustomPresets = (cfg.customPresets ?: emptyList()).map { cp ->
-            cp.copy(
-                isBuiltIn = false,
-                category = "Custom",
-                bands = if (cp.bands != null && cp.bands.size == 10) {
-                    cp.bands.mapIndexed { idx, b -> b.copy(index = idx).clamped() }
+        val cleanCustomPresets = (cfg.customPresets as List<EqPreset?>?).orEmpty()
+            .filterNotNull()
+            .mapNotNull { cp ->
+                val cpId = (cp.id as String?)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val cpBands = (cp.bands as List<EqBandConfig?>?)
+                val safeBands = if (cpBands != null && cpBands.size == 10 && cpBands.none { it == null }) {
+                    cpBands.mapIndexed { idx, b ->
+                        val band = b!!
+                        band.copy(
+                            index = idx,
+                            frequencyHz = band.frequencyHz.finiteOr(DspConstants.ISO_FREQUENCIES[idx]),
+                            gainDb = band.gainDb.finiteOr(0f),
+                            qFactor = band.qFactor.finiteOr(DspConstants.DEFAULT_Q_FACTOR)
+                        ).clamped()
+                    }
                 } else {
                     PersistedDspConfig.defaultFlatBands()
-                },
-                stageMode = cp.stageMode ?: EqStageMode.DUAL_PRE_POST
-            )
-        }
+                }
+                cp.copy(
+                    id = cpId,
+                    name = (cp.name as String?)?.takeIf { it.isNotBlank() } ?: "Custom Preset",
+                    subtitle = (cp.subtitle as String?) ?: "",
+                    isBuiltIn = false,
+                    category = "Custom",
+                    bands = safeBands,
+                    preampDb = cp.preampDb.finiteOr(0f).coerceIn(DspConstants.MIN_PREAMP_DB, DspConstants.MAX_PREAMP_DB),
+                    bassBoostPercent = cp.bassBoostPercent.finiteOr(0f).coerceIn(0f, 100f),
+                    virtualizerPercent = cp.virtualizerPercent.finiteOr(0f).coerceIn(0f, 100f),
+                    orbit3dSpeedHz = cp.orbit3dSpeedHz.finiteOr(0.14f).coerceIn(0.05f, 0.50f),
+                    orbit3dDepthPercent = cp.orbit3dDepthPercent.finiteOr(80f).coerceIn(15f, 100f),
+                    stereoBalance = cp.stereoBalance.finiteOr(0f).coerceIn(-100f, 100f),
+                    binauralRoomSizePercent = cp.binauralRoomSizePercent.finiteOr(40f).coerceIn(0f, 100f),
+                    binauralSurroundIntensityPercent = cp.binauralSurroundIntensityPercent.finiteOr(60f).coerceIn(0f, 100f),
+                    subBassPunchPercent = cp.subBassPunchPercent.finiteOr(0f).coerceIn(0f, 100f),
+                    fidelityEnhancerPercent = cp.fidelityEnhancerPercent.finiteOr(0f).coerceIn(0f, 100f),
+                    stageMode = cp.stageMode ?: EqStageMode.DUAL_PRE_POST
+                )
+            }
         val validPresetIds = (BuiltInPresets.ALL.map { it.id } + cleanCustomPresets.map { it.id }).toSet()
-        val rawFavorites = cfg.favoritePresetIds
+        val rawFavorites = (cfg.favoritePresetIds as List<String?>?)
         val cleanFavorites = if (rawFavorites == null) {
             DspConstants.DEFAULT_FAVORITE_PRESET_IDS.filter { it in validPresetIds }
         } else {
             rawFavorites
+                .filterNotNull()
+                .filter { it.isNotBlank() }
                 .map { BuiltInPresets.resolveCanonicalId(it) }
                 .distinct()
                 .filter { it in validPresetIds }
@@ -251,6 +329,9 @@ class EquiliserRepository(private val appContext: Context) {
             schemaVersion = 6,
             activePresetId = canonicalActiveId,
             bands = cleanBands,
+            preampDb = cfg.preampDb.finiteOr(0f).coerceIn(DspConstants.MIN_PREAMP_DB, DspConstants.MAX_PREAMP_DB),
+            bassBoostPercent = cfg.bassBoostPercent.finiteOr(0f).coerceIn(0f, 100f),
+            virtualizerPercent = cfg.virtualizerPercent.finiteOr(0f).coerceIn(0f, 100f),
             orbit3dSpeedHz = cleanOrbitSpeed,
             orbit3dDepthPercent = cleanOrbitDepth,
             stereoBalance = cleanBalance,

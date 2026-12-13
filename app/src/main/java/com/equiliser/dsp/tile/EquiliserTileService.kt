@@ -11,6 +11,7 @@ import com.equiliser.dsp.R
 import com.equiliser.dsp.model.PersistedDspConfig
 import com.equiliser.dsp.model.QuickTileTapMode
 import com.equiliser.dsp.preset.BuiltInPresets
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,7 +37,9 @@ class EquiliserTileService : TileService() {
         }
     }
 
-    private val tileScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val tileScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, _ -> }
+    )
     private var collectJob: Job? = null
 
     override fun onStartListening() {

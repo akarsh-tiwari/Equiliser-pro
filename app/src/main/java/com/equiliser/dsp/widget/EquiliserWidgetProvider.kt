@@ -12,6 +12,7 @@ import com.equiliser.dsp.EquiliserApp
 import com.equiliser.dsp.MainActivity
 import com.equiliser.dsp.R
 import com.equiliser.dsp.preset.BuiltInPresets
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,7 +25,9 @@ class EquiliserWidgetProvider : AppWidgetProvider() {
         const val ACTION_WIDGET_SELECT_PRESET = "com.equiliser.dsp.widget.ACTION_SELECT_PRESET"
         const val EXTRA_PRESET_ID = "extra_widget_preset_id"
 
-        private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        private val widgetScope = CoroutineScope(
+            SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, _ -> }
+        )
 
         private val PRESET_BUTTON_IDS = intArrayOf(
             R.id.widget_preset_1,

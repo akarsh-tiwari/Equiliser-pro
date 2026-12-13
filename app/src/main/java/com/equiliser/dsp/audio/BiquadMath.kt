@@ -203,7 +203,8 @@ object BiquadMath {
             for (filter in filters) {
                 sumDb += filter.magnitudeDbAt(f)
             }
-            sumDb.toFloat().coerceIn(-24f, 24f)
+            val safeDb = if (sumDb.isFinite()) sumDb.toFloat().coerceIn(-24f, 24f) else 0f
+            safeDb
         }
     }
 
@@ -364,7 +365,8 @@ object BiquadMath {
         fidelityEnhancerPercent: Float = 0f,
         nightModeEnabled: Boolean = false
     ): Float {
-        val clampedManual = manualPreampDb.coerceIn(DspConstants.MIN_PREAMP_DB, DspConstants.MAX_PREAMP_DB)
+        val finiteManual = if (manualPreampDb.isFinite()) manualPreampDb else 0f
+        val clampedManual = finiteManual.coerceIn(DspConstants.MIN_PREAMP_DB, DspConstants.MAX_PREAMP_DB)
         val autoEqPreamp = AutoEqDatabase.profileForId(autoEqProfileId)?.preampDb ?: 0f
         if (!autoPreamp) {
             return (clampedManual + autoEqPreamp).coerceIn(-24f, 15f)

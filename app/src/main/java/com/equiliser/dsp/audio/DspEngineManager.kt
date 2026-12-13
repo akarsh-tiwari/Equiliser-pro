@@ -36,6 +36,7 @@ import com.equiliser.dsp.model.OutputDeviceProfile
 import com.equiliser.dsp.model.PersistedDspConfig
 import com.equiliser.dsp.preset.BuiltInPresets
 import com.equiliser.dsp.security.RuntimeIntegrityGuard
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -159,7 +160,9 @@ class DspEngineManager(context: Context) {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val dspDispatcher = Dispatchers.Default.limitedParallelism(1)
-    private val dspScope = CoroutineScope(SupervisorJob() + dspDispatcher)
+    private val dspScope = CoroutineScope(
+        SupervisorJob() + dspDispatcher + CoroutineExceptionHandler { _, _ -> }
+    )
 
     private val preGrid = BiquadMath.dynamicsCutoffFrequencies(DspConstants.PRE_EQ_BAND_COUNT)
     private val preCenters: FloatArray = preGrid.first
@@ -348,6 +351,10 @@ class DspEngineManager(context: Context) {
     }
 
     private fun updatePlaybackState(configs: List<AudioPlaybackConfiguration>?) {
+        runCatching { updatePlaybackStateInternal(configs) }
+    }
+
+    private fun updatePlaybackStateInternal(configs: List<AudioPlaybackConfiguration>?) {
         val activeConfigs = configs ?: runCatching { audioManager.activePlaybackConfigurations }.getOrNull()
         val musicActive = runCatching { audioManager.isMusicActive }.getOrDefault(false) ||
             (activeConfigs?.any {
@@ -1332,7 +1339,7 @@ class DspEngineManager(context: Context) {
 
         val targets = ArrayList<ComputedBundleTarget>(activeBundles.size)
         for (bundle in activeBundles.values) {
-            targets.add(computeBundleTarget(bundle, config))
+            runCatching { computeBundleTarget(bundle, config) }.getOrNull()?.let { targets.add(it) }
         }
         if (targets.isEmpty()) return
 

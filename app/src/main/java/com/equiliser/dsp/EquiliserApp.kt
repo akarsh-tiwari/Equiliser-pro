@@ -21,6 +21,7 @@ import com.equiliser.dsp.security.RuntimeIntegrityGuard
 import com.equiliser.dsp.service.EquiliserDspService
 import com.equiliser.dsp.tile.EquiliserTileService
 import com.equiliser.dsp.widget.EquiliserWidgetProvider
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,7 +31,9 @@ import kotlin.system.exitProcess
 
 class EquiliserApp : Application() {
 
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val appScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, _ -> }
+    )
 
     lateinit var repository: EquiliserRepository
         private set
@@ -108,8 +111,8 @@ class EquiliserApp : Application() {
 
         appScope.launch {
             repository.configFlow.collect { cfg ->
-                EquiliserWidgetProvider.refreshAllWidgets(this@EquiliserApp)
-                EquiliserTileService.requestTileSync(this@EquiliserApp)
+                runCatching { EquiliserWidgetProvider.refreshAllWidgets(this@EquiliserApp) }
+                runCatching { EquiliserTileService.requestTileSync(this@EquiliserApp) }
                 if (!cfg.autoGenrePresetMode) {
                     autoPresetClassifier.reset()
                 }
@@ -120,6 +123,8 @@ class EquiliserApp : Application() {
                     uiSoundController.stopPreview(dspEngine)
                     dspEngine.bypassAndReleaseAllImmediate()
                     visualizerEngine.onConfigChanged(cfg)
+                    EquiliserDspService.clearAllNotifications(this@EquiliserApp)
+                    runCatching { stopService(Intent(this@EquiliserApp, EquiliserDspService::class.java)) }
                     return@collect
                 }
                 if (cfg.permanentBackgroundMode && !isSessionActive) {

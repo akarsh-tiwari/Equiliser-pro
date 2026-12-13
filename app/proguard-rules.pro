@@ -2,12 +2,16 @@
 -optimizationpasses 5
 -repackageclasses 'o'
 -allowaccessmodification
--overloadaggressively
 -obfuscationdictionary proguard-dictionary.txt
 -classobfuscationdictionary proguard-dictionary.txt
 -packageobfuscationdictionary proguard-dictionary.txt
 -renamesourcefileattribute SourceFile
 -keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
+-keepclassmembers class * {
+    @com.google.gson.annotations.SerializedName <fields>;
+}
+-keep,allowobfuscation class * extends com.google.gson.reflect.TypeToken
+-keep class com.google.gson.reflect.TypeToken { *; }
 
 # Strip verbose, debug, info, and warning log statements from release bytecode
 -assumenosideeffects class android.util.Log {

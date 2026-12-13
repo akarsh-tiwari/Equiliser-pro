@@ -29,7 +29,7 @@ data class CommunityPresetItem(
     @SerializedName("preampDb") val preampDb: Float = 0f,
     @SerializedName("bassBoostPercent") val bassBoostPercent: Float = 0f,
     @SerializedName("virtualizerPercent") val virtualizerPercent: Float = 0f,
-    val isUpvotedByUser: Boolean = false
+    @SerializedName("isUpvotedByUser") val isUpvotedByUser: Boolean = false
 )
 
 data class CommunityPresetsFeed(
@@ -88,7 +88,7 @@ class CommunityPresetRepository(private val appContext: Context) {
                 null
             }
 
-            val chosen = liveFeed ?: cachedFeed ?: bundledFeed ?: CommunityPresetsFeed()
+            val chosen = sanitizeFeed(liveFeed ?: cachedFeed ?: bundledFeed ?: CommunityPresetsFeed())
             CommunityLoadResult(
                 presets = decorateWithLocalEngagement(chosen.presets),
                 isFromLiveNetwork = liveFeed != null,
@@ -213,6 +213,42 @@ class CommunityPresetRepository(private val appContext: Context) {
             val raw = appContext.assets.open(ASSET_FALLBACK_NAME).bufferedReader().use { it.readText() }
             gson.fromJson(raw, CommunityPresetsFeed::class.java) ?: CommunityPresetsFeed()
         }.getOrElse { CommunityPresetsFeed() }
+    }
+
+    private fun sanitizeFeed(feed: CommunityPresetsFeed?): CommunityPresetsFeed {
+        if (feed == null) return CommunityPresetsFeed()
+        val rawPresets: List<CommunityPresetItem?> = feed.presets ?: emptyList()
+        val cleanPresets = rawPresets.mapNotNull { item ->
+            if (item == null) return@mapNotNull null
+            val safeId = (item.id as String?)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val safeName = (item.name as String?)?.trim()?.ifEmpty { "Community Preset" } ?: "Community Preset"
+            val safeAuthor = (item.author as String?)?.trim()?.ifEmpty { "@EquiliserUser" } ?: "@EquiliserUser"
+            val safeDesc = (item.description as String?)?.trim().orEmpty()
+            val safeTags = (item.tags as List<*>?)?.mapNotNull { it as? String } ?: emptyList()
+            val safeBands = (item.bands as List<*>?)?.map { raw ->
+                val f = (raw as? Number)?.toFloat() ?: 0f
+                if (f.isFinite()) f.coerceIn(-12f, 12f) else 0f
+            } ?: emptyList()
+            CommunityPresetItem(
+                id = safeId,
+                name = safeName,
+                author = safeAuthor,
+                description = safeDesc,
+                tags = safeTags,
+                upvotes = item.upvotes.coerceAtLeast(0),
+                downloads = item.downloads.coerceAtLeast(0),
+                bands = safeBands,
+                preampDb = if (item.preampDb.isFinite()) item.preampDb.coerceIn(-15f, 15f) else 0f,
+                bassBoostPercent = if (item.bassBoostPercent.isFinite()) item.bassBoostPercent.coerceIn(0f, 100f) else 0f,
+                virtualizerPercent = if (item.virtualizerPercent.isFinite()) item.virtualizerPercent.coerceIn(0f, 100f) else 0f,
+                isUpvotedByUser = item.isUpvotedByUser
+            )
+        }
+        return CommunityPresetsFeed(
+            schemaVersion = feed.schemaVersion,
+            updatedAt = (feed.updatedAt as String?).orEmpty(),
+            presets = cleanPresets
+        )
     }
 
     private fun decorateWithLocalEngagement(items: List<CommunityPresetItem>): List<CommunityPresetItem> {

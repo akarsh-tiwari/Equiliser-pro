@@ -257,10 +257,16 @@ data class EqBandConfig(
     @SerializedName("qFactor") val qFactor: Float = DspConstants.DEFAULT_Q_FACTOR,
     @SerializedName("enabled") val enabled: Boolean = true
 ) {
-    fun clamped(): EqBandConfig = copy(
-        gainDb = ((gainDb.coerceIn(DspConstants.MIN_BAND_GAIN_DB, DspConstants.MAX_BAND_GAIN_DB) * 10f).roundToInt()) / 10f,
-        qFactor = ((qFactor.coerceIn(DspConstants.MIN_Q_FACTOR, DspConstants.MAX_Q_FACTOR) * 100f).roundToInt()) / 100f
-    )
+    fun clamped(): EqBandConfig {
+        val safeFreq = if (frequencyHz.isFinite()) frequencyHz.coerceIn(20f, 20000f) else 1000f
+        val safeGain = if (gainDb.isFinite()) gainDb.coerceIn(DspConstants.MIN_BAND_GAIN_DB, DspConstants.MAX_BAND_GAIN_DB) else 0.0f
+        val safeQ = if (qFactor.isFinite()) qFactor.coerceIn(DspConstants.MIN_Q_FACTOR, DspConstants.MAX_Q_FACTOR) else DspConstants.DEFAULT_Q_FACTOR
+        return copy(
+            frequencyHz = safeFreq,
+            gainDb = ((safeGain * 10f).roundToInt()) / 10f,
+            qFactor = ((safeQ * 100f).roundToInt()) / 100f
+        )
+    }
 }
 
 data class AutoEqHeadphoneProfile(

@@ -33,6 +33,7 @@ import com.equiliser.dsp.model.PersistedDspConfig
 import com.equiliser.dsp.overlay.EdgeLightingOverlayController
 import com.equiliser.dsp.preset.BuiltInPresets
 import com.equiliser.dsp.receiver.AudioSessionReceiver
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -67,6 +68,7 @@ class EquiliserDspService : Service() {
         const val EXTRA_SESSION_ID = "extra_session_id"
         const val EXTRA_PACKAGE_NAME = "extra_package_name"
         const val EXTRA_FROM_BACKGROUND_START = "extra_from_background_start"
+        const val EXTRA_STARTED_AS_FOREGROUND = "extra_started_as_foreground"
 
         fun ensureRunning(
             context: Context,
@@ -74,19 +76,31 @@ class EquiliserDspService : Service() {
             fromBackgroundReceiver: Boolean = false
         ) {
             val appCtx = context.applicationContext
+            val canStartBgFgs = !fromBackgroundReceiver ||
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                runCatching {
+                    val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    pm?.isIgnoringBatteryOptimizations(appCtx.packageName) == true
+                }.getOrDefault(false)
+
             val intent = Intent(appCtx, EquiliserDspService::class.java).apply {
                 action = ACTION_START_OR_SYNC
                 putExtra(EXTRA_FROM_BACKGROUND_START, fromBackgroundReceiver)
             }
-            if (permanentBackground) {
-                runCatching {
-                    ContextCompat.startForegroundService(appCtx, intent)
-                }.onFailure {
-                    runCatching { appCtx.startService(intent) }
+            if (permanentBackground && canStartBgFgs) {
+                val fgIntent = Intent(intent).putExtra(EXTRA_STARTED_AS_FOREGROUND, true)
+                val fgOk = runCatching {
+                    ContextCompat.startForegroundService(appCtx, fgIntent)
+                    true
+                }.getOrDefault(false)
+                if (!fgOk) {
+                    runCatching {
+                        appCtx.startService(intent.putExtra(EXTRA_STARTED_AS_FOREGROUND, false))
+                    }
                 }
-            } else {
+            } else if (!fromBackgroundReceiver || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
                 runCatching {
-                    appCtx.startService(intent)
+                    appCtx.startService(intent.putExtra(EXTRA_STARTED_AS_FOREGROUND, false))
                 }
             }
         }
@@ -105,7 +119,9 @@ class EquiliserDspService : Service() {
         }
     }
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val serviceScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, _ -> }
+    )
     private val mainHandler = Handler(Looper.getMainLooper())
     private var configSyncJob: Job? = null
     private var overlayJob: Job? = null
@@ -257,6 +273,7 @@ class EquiliserDspService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val app = application as EquiliserApp
         val cfg = app.repository.configFlow.value
+        val startedAsFg = intent?.getBooleanExtra(EXTRA_STARTED_AS_FOREGROUND, false) == true
 
         if (cfg.dspEnabled && cfg.permanentBackgroundMode) {
             ensurePersistentChannel()
@@ -266,6 +283,10 @@ class EquiliserDspService : Service() {
         }
 
         if (!cfg.dspEnabled || (!app.isSessionActive && !cfg.permanentBackgroundMode)) {
+            if (startedAsFg && !isForegroundPromoted) {
+                ensurePersistentChannel()
+                promoteForeground(buildFallbackNotification())
+            }
             if (::edgeOverlayController.isInitialized) {
                 edgeOverlayController.detach()
             }
@@ -309,7 +330,10 @@ class EquiliserDspService : Service() {
             ensurePersistentChannel()
             promoteForeground(buildPersistentNotification(cfg, app.dspEngine.isIdleAutoSuspendedFlow.value))
             app.dspEngine.verifyAndReattachActiveSessions()
-            scheduleRestartGuardAlarm()
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || pm?.isIgnoringBatteryOptimizations(packageName) == true) {
+                scheduleRestartGuardAlarm()
+            }
         }
         super.onTaskRemoved(rootIntent)
     }
@@ -389,52 +413,58 @@ class EquiliserDspService : Service() {
 
     private fun registerDynamicAudioReceiver() {
         if (receiverRegistered) return
-        val filter = IntentFilter().apply {
-            addAction(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
-            addAction(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION)
+        runCatching {
+            val filter = IntentFilter().apply {
+                addAction(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
+                addAction(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION)
+            }
+            ContextCompat.registerReceiver(
+                this,
+                dynamicSessionReceiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED
+            )
+            receiverRegistered = true
         }
-        ContextCompat.registerReceiver(
-            this,
-            dynamicSessionReceiver,
-            filter,
-            ContextCompat.RECEIVER_EXPORTED
-        )
-        receiverRegistered = true
     }
 
     private fun registerBluetoothReceiver() {
         if (bluetoothReceiverRegistered) return
-        val filter = IntentFilter().apply {
-            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
-            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
-            addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
+        runCatching {
+            val filter = IntentFilter().apply {
+                addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+                addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+                addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
+            }
+            ContextCompat.registerReceiver(
+                this,
+                bluetoothReceiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED
+            )
+            bluetoothReceiverRegistered = true
         }
-        ContextCompat.registerReceiver(
-            this,
-            bluetoothReceiver,
-            filter,
-            ContextCompat.RECEIVER_EXPORTED
-        )
-        bluetoothReceiverRegistered = true
     }
 
     private fun registerScreenStateReceiver() {
         if (screenReceiverRegistered) return
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_SCREEN_OFF)
-            addAction(Intent.ACTION_SCREEN_ON)
+        runCatching {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }
+            ContextCompat.registerReceiver(
+                this,
+                screenStateReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            screenReceiverRegistered = true
         }
-        ContextCompat.registerReceiver(
-            this,
-            screenStateReceiver,
-            filter,
-            ContextCompat.RECEIVER_NOT_EXPORTED
-        )
-        screenReceiverRegistered = true
     }
 
     private fun promoteForeground(notification: Notification) {
-        runCatching {
+        val primaryOk = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ServiceCompat.startForeground(
                     this,
@@ -445,8 +475,55 @@ class EquiliserDspService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+            true
+        }.getOrDefault(false)
+
+        if (primaryOk) {
+            isForegroundPromoted = true
+            return
+        }
+
+        val fallbackOk = runCatching {
+            val safeNotif = buildFallbackNotification()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceCompat.startForeground(
+                    this,
+                    NOTIFICATION_ID,
+                    safeNotif,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, safeNotif)
+            }
+            true
+        }.getOrDefault(false)
+        if (fallbackOk) {
             isForegroundPromoted = true
         }
+    }
+
+    private fun buildFallbackNotification(): Notification {
+        val openAppPending = PendingIntent.getActivity(
+            this,
+            100,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID_PERSISTENT_SILENT)
+            .setSmallIcon(R.drawable.ic_equalizer_notif)
+            .setContentTitle("Equiliser Pro DSP")
+            .setContentText("Audio DSP Service")
+            .setShowWhen(false)
+            .setContentIntent(openAppPending)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .build()
     }
 
     private fun demoteForegroundAndClearNotifications() {

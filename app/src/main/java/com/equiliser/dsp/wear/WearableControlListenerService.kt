@@ -5,6 +5,7 @@ import com.equiliser.dsp.preset.BuiltInPresets
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,7 +25,9 @@ class WearableControlListenerService : WearableListenerService() {
         const val PATH_EQ_STATUS = "/eq/status"
     }
 
-    private val wearScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val wearScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, _ -> }
+    )
 
     override fun onMessageReceived(messageEvent: MessageEvent) {
         val app = applicationContext as? EquiliserApp ?: return

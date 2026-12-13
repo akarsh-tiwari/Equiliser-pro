@@ -77,27 +77,31 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
         splashScreen.setOnExitAnimationListener { splashProvider ->
-            val iconView = splashProvider.iconView
-            val fadeOut = ObjectAnimator.ofFloat(splashProvider.view, View.ALPHA, 1f, 0f).apply {
-                duration = 220L
-                interpolator = DecelerateInterpolator()
-            }
-            val scaleX = ObjectAnimator.ofFloat(iconView, View.SCALE_X, 1f, 1.08f).apply {
-                duration = 220L
-                interpolator = DecelerateInterpolator()
-            }
-            val scaleY = ObjectAnimator.ofFloat(iconView, View.SCALE_Y, 1f, 1.08f).apply {
-                duration = 220L
-                interpolator = DecelerateInterpolator()
-            }
-            fadeOut.addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    splashProvider.remove()
+            runCatching {
+                val iconView = splashProvider.iconView
+                val fadeOut = ObjectAnimator.ofFloat(splashProvider.view, View.ALPHA, 1f, 0f).apply {
+                    duration = 220L
+                    interpolator = DecelerateInterpolator()
                 }
-            })
-            fadeOut.start()
-            scaleX.start()
-            scaleY.start()
+                val scaleX = ObjectAnimator.ofFloat(iconView, View.SCALE_X, 1f, 1.08f).apply {
+                    duration = 220L
+                    interpolator = DecelerateInterpolator()
+                }
+                val scaleY = ObjectAnimator.ofFloat(iconView, View.SCALE_Y, 1f, 1.08f).apply {
+                    duration = 220L
+                    interpolator = DecelerateInterpolator()
+                }
+                fadeOut.addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        runCatching { splashProvider.remove() }
+                    }
+                })
+                fadeOut.start()
+                scaleX.start()
+                scaleY.start()
+            }.onFailure {
+                runCatching { splashProvider.remove() }
+            }
         }
 
         enableEdgeToEdge(
@@ -117,14 +121,18 @@ class MainActivity : AppCompatActivity() {
             app.engagementPrefs.recordAppLaunch()
         }
 
-        app.ensureSessionActive()
         val initialCfg = app.repository.configFlow.value
-        if (!initialCfg.permanentBackgroundMode) {
+        if (initialCfg.dspEnabled) {
+            app.ensureSessionActive()
+            if (!initialCfg.permanentBackgroundMode) {
+                EquiliserDspService.clearAllNotifications(this)
+            }
+            EquiliserDspService.ensureRunning(this, initialCfg.permanentBackgroundMode)
+        } else {
             EquiliserDspService.clearAllNotifications(this)
         }
-        EquiliserDspService.ensureRunning(this, initialCfg.permanentBackgroundMode)
 
-        handleIncomingIntent(intent)
+        runCatching { handleIncomingIntent(intent) }
 
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -230,9 +238,13 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         val app = application as EquiliserApp
-        app.ensureSessionActive()
         val cfg = app.repository.configFlow.value
-        EquiliserDspService.ensureRunning(this, cfg.permanentBackgroundMode)
+        if (cfg.dspEnabled) {
+            app.ensureSessionActive()
+            EquiliserDspService.ensureRunning(this, cfg.permanentBackgroundMode)
+        } else {
+            EquiliserDspService.clearAllNotifications(this)
+        }
         viewModel.setUiForegroundVisible(true)
     }
 
