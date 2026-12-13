@@ -1,0 +1,26 @@
+Equiliser Pro — Version 3 (Safari Web Extension & Studio Enable Guide)
+========================================================================
+
+1. Enable Safari Developer Features:
+   Open Safari -> Settings -> Advanced -> check "Show features for web developers".
+
+2. Allow Unsigned Extensions:
+   Open Safari -> Settings -> Developer -> check "Allow unsigned extensions".
+   (To load the unpacked extension folder, use Safari's Develop / Xcode Safari Web Extension wrapper or point it to the `extension/` folder.)
+
+3. Enable Equiliser Pro & Grant Website Access:
+   Open Safari -> Settings -> Extensions -> enable "Equiliser Pro" -> click "Always Allow on Every Website".
+
+What's New in Equiliser Pro — Version 3:
+   • Persistent 10-band Parametric Web Audio DSP + -0.1 dBFS Safe Limiter with 150ms smooth ramping & idle pause bypass
+   • Smart Auto Mode + Automatic Call Clarity on Google Meet, Zoom Web & Microsoft Teams Web
+   • 50 AutoEq Headphone Profiles with instant search & category chips + Per-Website (Per-Domain) EQ rules
+   • Direct Bass Boost & Preamp Gain quick sliders, 8 Signature Genres (Bollywood, Rock, Pop, Classical, Hip-Hop, EDM, Gaming, Podcast) & Custom Preset save/edit/delete
+   • Sleep Timer (15/30/60/custom min with 15s fade-out), Mid-Side Karaoke Vocal Remover, Safe Volume Booster (100%–200%), Community Presets & .eqpro Export/Import + Full JSON Backup/Restore
+   • Smooth 60fps SVG/Canvas animated EQ curve transitions & instant Hindi / English UI toggle
+
+Standalone Studio:
+   Open `studio/index.html` directly in Safari for local audio/video file playback with full 64-bit WebAudio DSP.
+
+100% Local Privacy:
+   Zero microphone access, zero disk recording, and zero network requests. All DSP runs locally in browser RAM.

@@ -1,0 +1,90 @@
+{
+  "name": "equiliser-windows",
+  "version": "1.0.1",
+  "buildVersion": "4",
+  "description": "Equiliser Pro for Windows 10 & 11 (Version 3) \u2014 System-wide WASAPI 64-Bit DSP, 10-Band Parametric EQ, 50 AutoEq Profiles, Per-App EQ, Auto Call Clarity, Karaoke & System Tray",
+  "main": "src/main/main.mjs",
+  "type": "module",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "build:native": "node-gyp rebuild",
+    "build:prod": "npm run build:native && node scripts/build-prod.mjs",
+    "prepack": "npm run build:prod",
+    "pack": "electron-builder --dir",
+    "predist:win": "npm run build:prod",
+    "dist:win": "electron-builder --win portable nsis msi"
+  },
+  "dependencies": {
+    "node-addon-api": "^8.3.0"
+  },
+  "devDependencies": {
+    "@electron/asar": "^3.2.18",
+    "electron": "^34.3.0",
+    "electron-builder": "^25.1.8",
+    "esbuild": "^0.25.0",
+    "javascript-obfuscator": "^4.1.1",
+    "node-gyp": "^11.1.0"
+  },
+  "build": {
+    "appId": "com.equiliser.dsp.windows",
+    "productName": "Equiliser",
+    "copyright": "Copyright \u00a9 2026 Equiliser Pro",
+    "asar": true,
+    "directories": {
+      "app": "dist-app",
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "build/Release/*.node",
+      "package.json",
+      "!**/*.map",
+      "!**/*.pdb"
+    ],
+    "asarUnpack": [
+      "build/Release/*.node",
+      "assets/**/*"
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "msi",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "Equiliser.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Equiliser Pro",
+      "artifactName": "Equiliser-Setup-v1.0.1.exe"
+    },
+    "msi": {
+      "artifactName": "Equiliser-v1.0.1.msi"
+    }
+  }
+}

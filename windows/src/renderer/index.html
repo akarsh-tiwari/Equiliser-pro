@@ -1,0 +1,631 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none';" />
+  <title>Equiliser Pro v1.0.1 (Windows)</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body data-theme="AMOLED_PITCH_BLACK">
+  <div class="app-shell">
+    <header class="titlebar">
+      <div class="titlebar-left">
+        <img src="../../assets/icon.png" alt="Equiliser Pro" />
+        <span class="brand-title">Equiliser Pro v1.0.1</span>
+        <span class="badge accent-2" id="versionBadge">Version 1.0.1</span>
+        <span class="badge dsp-active" id="dspActiveBadge">• DSP ACTIVE</span>
+        <span class="badge volume-guard">Volume Guard [SAFE]</span>
+        <span class="badge" id="wasapiBadge">WASAPI 64-BIT LIVE</span>
+        <div class="status-pills">
+          <span class="muted" id="statusText">Ready</span>
+          <span class="badge warn" id="callStatusPill" style="display:none;">Call Clarity Active</span>
+          <span class="badge" id="perAppStatusPill" style="display:none;">Per-App EQ</span>
+          <span class="badge accent-2" id="sleepStatusPill" style="display:none;">Sleep 15:00</span>
+        </div>
+      </div>
+      <div class="titlebar-actions">
+        <div class="lang-pill-group" role="group" aria-label="Language Switcher">
+          <button class="lang-pill-btn active" data-lang-btn="en">EN</button>
+          <button class="lang-pill-btn" data-lang-btn="hi">हिंदी</button>
+        </div>
+        <button class="btn sm" id="whatsNewBtn" data-i18n="btn_whats_new">★ Version 3</button>
+        <button class="btn sm" id="quickGuideBtn" data-i18n="btn_quick_guide">? Tour</button>
+        <button class="btn sm" id="previewBtn" data-i18n="btn_preview_start">▶ Preview 2.5s</button>
+        <button class="btn primary" id="masterToggleBtn">DSP: ON</button>
+        <button class="win-btn" id="minBtn" title="Minimize">─</button>
+        <button class="win-btn" id="maxBtn" title="Maximize">□</button>
+        <button class="win-btn close" id="closeBtn" title="Close to System Tray">✕</button>
+      </div>
+    </header>
+
+    <nav class="workspace-tabs" aria-label="Workspace Sections">
+      <button class="ws-tab-btn active" data-ws-tab="ALL" data-i18n="tab_all">Full Studio</button>
+      <button class="ws-tab-btn" data-ws-tab="EQ_QUICK" data-i18n="tab_eq">EQ &amp; Quick</button>
+      <button class="ws-tab-btn" data-ws-tab="HEADPHONES_BT" data-i18n="tab_headphones">50 AutoEQ &amp; BT</button>
+      <button class="ws-tab-btn" data-ws-tab="APPS_CALLS" data-i18n="tab_apps">Per-App &amp; Calls</button>
+      <button class="ws-tab-btn" data-ws-tab="TOOLS_HUB" data-i18n="tab_tools">Karaoke, Boost &amp; Hub</button>
+      <button class="ws-tab-btn" data-ws-tab="SETTINGS_ABOUT" data-i18n="tab_settings">Settings &amp; About</button>
+    </nav>
+
+    <div class="main-layout">
+      <aside class="sidebar">
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title" data-i18n="sidebar_output_title">Windows Audio Output</span>
+            <span class="badge" id="endpointTypeBadge">SPEAKER</span>
+          </div>
+          <select id="deviceSelect" style="width:100%; margin-bottom:8px;"></select>
+          <div class="muted" id="apoStatusText">WASAPI 64-Bit Engine • 450ms Smooth Ramping</div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title" data-i18n="sidebar_presets_title">Presets (23 + Custom)</span>
+            <button class="btn sm primary" id="newCustomPresetBtn" data-i18n="btn_new_preset">+ Custom</button>
+          </div>
+          <label class="switch-row" style="margin-bottom:6px; padding:6px 8px; border-radius:8px; background:var(--bg-elevated); border:1px solid var(--border-color);">
+            <div>
+              <div style="font-weight:700; font-size:11.5px;" data-i18n="smart_auto_mode">Smart Auto Mode (3.0s stability)</div>
+              <div class="muted" style="font-size:10px;" data-i18n="smart_auto_hint">Adapts EQ to active song, VoIP calls &amp; endpoints</div>
+            </div>
+            <input type="checkbox" id="autoGenreToggle" />
+          </label>
+          <div class="muted" id="autoGenreStatus" style="margin-bottom:6px; display:none;"></div>
+          <input type="text" class="text-input" id="presetSearchInput" data-i18n-placeholder="search_presets_placeholder" placeholder="Search Bollywood, Rock, Pop, EDM, Gaming…" style="width:100%; margin-bottom:8px;" />
+          <div class="preset-list" id="presetList"></div>
+          <div class="row-wrap" style="margin-top:10px;">
+            <button class="btn sm" id="importEqProBtn" data-i18n="btn_import_eqpro">Import .eqpro / AutoEQ</button>
+            <button class="btn sm" id="exportEqProBtn" data-i18n="btn_export_eqpro">Export .eqpro</button>
+            <button class="btn sm" id="copyShareLinkBtn" data-i18n="btn_copy_link">Copy Share Link</button>
+            <button class="btn sm" id="exportGraphicBtn" data-i18n="btn_export_apo">Export APO</button>
+            <button class="btn sm" id="exportBackupBtn" data-i18n="btn_backup_json">Backup JSON</button>
+            <button class="btn sm" id="importBackupBtn" data-i18n="btn_restore_json">Restore JSON</button>
+          </div>
+          <input type="file" id="anyImportFileInput" accept=".eqpro,.txt,.json" hidden />
+          <input type="file" id="backupFileInput" accept=".json" hidden />
+        </div>
+      </aside>
+
+      <main class="content">
+        <div class="rating-banner" id="ratingBanner" style="display:none;">
+          <div>
+            <div style="font-size:12.5px; font-weight:800;" data-i18n="rate_title">Enjoying Equiliser Pro — Version 3?</div>
+            <div class="muted" data-i18n="rate_body">You've tuned your Windows audio across 5+ listening sessions! Your rating or feedback helps us craft even better driverless WASAPI audio tools.</div>
+          </div>
+          <div class="row-wrap">
+            <button class="btn sm primary" id="rateNowBtn" data-i18n="rate_now">Rate 5★ / Feedback</button>
+            <button class="btn sm" id="rateLaterBtn" data-i18n="rate_later">Remind Later</button>
+            <button class="btn sm" id="rateNeverBtn" data-i18n="rate_never">No Thanks</button>
+          </div>
+        </div>
+
+        <!-- Home Dashboard Quick Controls: Bass Boost, Preamp Gain, Signature Genres & Sleep Timer -->
+        <section class="card ws-section" data-ws-group="EQ_QUICK">
+          <div class="card-header">
+            <span class="card-title" data-i18n="dashboard_quick_title">Quick Bass Boost, Preamp Gain &amp; Sleep Timer</span>
+            <span class="badge accent-2" id="headroomBadge" data-i18n="headroom_safe">-0.5 dBFS SAFE</span>
+          </div>
+
+          <div class="output-presets-wrap">
+            <span class="output-presets-label">OUTPUT PRESETS</span>
+            <div class="output-preset-row">
+              <button class="output-preset-btn" data-output-preset="speaker_home_theater">Home Theater</button>
+              <button class="output-preset-btn" data-output-preset="speaker_party">Party Speaker</button>
+              <button class="output-preset-btn" data-output-preset="speaker_small_clarity">Small Speaker Clarity</button>
+              <button class="output-preset-btn" data-output-action="autoeq">AutoEq Headphones</button>
+              <button class="output-preset-btn" data-output-action="bluetooth">Bluetooth Device</button>
+            </div>
+          </div>
+
+          <div class="master-controls">
+            <div class="rotary-knob-card">
+              <span class="knob-label">BASS BOOST</span>
+              <div class="rotary-dial" id="bassKnob" role="slider" tabindex="0" aria-label="Bass Boost" aria-valuemin="0" aria-valuemax="100">
+                <span class="knob-readout" id="bassKnobValue">0%</span>
+              </div>
+              <span class="knob-range">0–100%</span>
+            </div>
+            <div class="rotary-knob-card">
+              <span class="knob-label">PREAMP</span>
+              <div class="rotary-dial" id="preampKnob" role="slider" tabindex="0" aria-label="Preamp" aria-valuemin="-15" aria-valuemax="15">
+                <span class="knob-readout" id="preampKnobValue">0.0 dB</span>
+              </div>
+              <span class="knob-range">−15–+15 dB</span>
+            </div>
+            <div class="rotary-knob-card">
+              <span class="knob-label">SPATIAL DEPTH</span>
+              <div class="rotary-dial" id="spatialKnob" role="slider" tabindex="0" aria-label="Spatial Depth" aria-valuemin="0" aria-valuemax="100">
+                <span class="knob-readout" id="spatialKnobValue">0%</span>
+              </div>
+              <span class="knob-range">0–100%</span>
+            </div>
+          </div>
+
+          <div class="quick-dashboard-grid">
+            <div class="quick-tile">
+              <div class="slider-row" style="margin-bottom:0;">
+                <label>
+                  <strong data-i18n="bass_boost_title">Bass Boost (&lt; 90 Hz Shelf)</strong>
+                  <span class="badge" id="quickBassVal">0%</span>
+                </label>
+                <input type="range" id="quickBassSlider" min="0" max="100" step="1" />
+              </div>
+              <div class="muted" id="quickBassDbText">+0.0 dB @ 85 Hz Low-Shelf</div>
+            </div>
+
+            <div class="quick-tile">
+              <div class="slider-row" style="margin-bottom:0;">
+                <label>
+                  <strong data-i18n="preamp_gain_title">Preamp Gain</strong>
+                  <span class="badge" id="quickPreampVal">0.0 dB</span>
+                </label>
+                <input type="range" id="quickPreampSlider" min="-15" max="15" step="0.5" />
+              </div>
+              <label class="switch-row" style="padding:0;">
+                <span class="muted" data-i18n="auto_preamp_label">Auto-Preamp Headroom</span>
+                <input type="checkbox" id="autoPreampToggle" />
+              </label>
+            </div>
+
+            <div class="quick-tile">
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+                <strong style="font-size:11.5px;" data-i18n="sleep_timer_title">Sleep Timer (15s Fade-Out)</strong>
+                <span class="badge" id="sleepCountdownLabel" data-i18n="sleep_off">Off</span>
+              </div>
+              <div class="row-wrap">
+                <button class="btn sm sleep-preset-btn" data-sleep-min="15">15m</button>
+                <button class="btn sm sleep-preset-btn" data-sleep-min="30">30m</button>
+                <button class="btn sm sleep-preset-btn" data-sleep-min="60">60m</button>
+                <input type="number" class="text-input" id="sleepCustomMinInput" min="1" max="360" placeholder="Min" data-i18n-placeholder="sleep_custom_placeholder" style="width:58px; padding:4px 6px;" />
+                <button class="btn sm primary" id="sleepStartCustomBtn" data-i18n="btn_start">Start</button>
+                <button class="btn sm" id="sleepExtendBtn" style="display:none;" data-i18n="btn_extend_5m">+5m</button>
+                <button class="btn sm danger" id="sleepCancelBtn" style="display:none;" data-i18n="btn_cancel">Cancel</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="genre-pills-bar">
+            <span class="muted" style="font-weight:700;" data-i18n="quick_genres_label">Signature Genres:</span>
+            <div class="row-wrap" id="signatureGenrePills"></div>
+          </div>
+        </section>
+
+        <!-- Real-Time 60fps FFT Spectrum Visualizer -->
+        <section class="card ws-section" data-ws-group="EQ_QUICK">
+          <div class="card-header">
+            <span class="card-title" data-i18n="visualizer_title">Real-Time 60fps FFT Spectrum Visualizer</span>
+            <div class="row-wrap">
+              <select id="vizStyleSelect"></select>
+              <select id="vizPaletteSelect"></select>
+              <label class="switch-row" style="gap:6px;">
+                <span data-i18n="enabled_label">Enabled</span>
+                <input type="checkbox" id="vizEnabledToggle" />
+              </label>
+            </div>
+          </div>
+          <canvas id="vizCanvas" class="viz-canvas"></canvas>
+        </section>
+
+        <!-- 10-Band Parametric EQ with Smooth Animated Spline Curve -->
+        <section class="card ws-section" data-ws-group="EQ_QUICK">
+          <div class="card-header">
+            <span class="card-title" data-i18n="eq_10band_title">10-Band Parametric Equalizer (450ms Smooth Ramping)</span>
+            <div class="row-wrap">
+              <select id="stageModeSelect">
+                <option value="DUAL_PRE_POST">Pre + Post Hybrid</option>
+                <option value="POST_EQ_ONLY">Post-EQ Linear</option>
+                <option value="PRE_EQ_ONLY">Pre-EQ Dynamic</option>
+              </select>
+              <button class="btn sm" id="flatResetBtn" data-i18n="btn_flatten">Flatten</button>
+            </div>
+          </div>
+          <canvas id="curveCanvas" class="curve-canvas"></canvas>
+          <div class="eq-grid" id="eqGrid"></div>
+        </section>
+
+        <!-- 50 AutoEQ Headphone Profiles + Bluetooth / USB Endpoint Auto-Preset -->
+        <section class="card ws-section" data-ws-group="HEADPHONES_BT">
+          <div class="card-header">
+            <span class="card-title" data-i18n="autoeq_card_title">50 AutoEQ Headphone Profiles &amp; Endpoint Auto-Preset</span>
+            <div class="row-wrap">
+              <span class="badge" id="activeAutoEqBadge">Uncalibrated</span>
+              <button class="btn sm" id="clearAutoEqBtn" data-i18n="btn_clear">Clear</button>
+            </div>
+          </div>
+
+          <div class="row-wrap" style="margin-bottom:8px;">
+            <input type="text" class="text-input" id="autoEqSearchInput" data-i18n-placeholder="autoeq_search_placeholder" placeholder="Search Sony XM5, AirPods Pro 2, Buds2 Pro, HD 560S, HyperX, boAt…" style="flex:1; min-width:220px;" />
+            <select id="autoEqProfileSelect" style="min-width:230px;"></select>
+          </div>
+
+          <div class="row-wrap" id="autoEqCategoryTabs" style="margin-bottom:6px;"></div>
+          <div class="autoeq-grid" id="autoEqCardsGrid"></div>
+
+          <hr style="border:none; border-top:1px solid var(--border-color); margin:12px 0;" />
+
+          <div class="row-wrap" style="justify-content:space-between; margin-bottom:8px;">
+            <label class="switch-row" style="gap:8px;">
+              <span data-i18n="bt_auto_switch_label">Auto-Apply Linked Preset on Bluetooth / USB Endpoint Connect</span>
+              <input type="checkbox" id="btAutoPresetToggle" />
+            </label>
+            <button class="btn sm primary" id="bindCurrentEndpointBtn" data-i18n="btn_bind_endpoint">Link Current Preset &amp; AutoEQ to Selected Output</button>
+          </div>
+          <div class="muted" style="font-weight:700; margin-bottom:6px;" data-i18n="linked_endpoints_title">Linked Bluetooth / USB Output Endpoints</div>
+          <div class="list-stack" id="linkedEndpointsList"></div>
+        </section>
+
+        <!-- Per-App WASAPI Mixer, Executable EQ Bindings & Auto Call Clarity -->
+        <section class="card ws-section" data-ws-group="APPS_CALLS">
+          <div class="card-header">
+            <span class="card-title" data-i18n="per_app_card_title">Per-App WASAPI Mixer, Executable EQ &amp; Auto Call Clarity</span>
+            <button class="btn sm" id="refreshAppsBtn" data-i18n="btn_refresh">Refresh</button>
+          </div>
+
+          <div class="list-row" style="margin-bottom:10px;">
+            <div>
+              <strong data-i18n="call_clarity_label">Auto Call Clarity (Zoom, Teams, Discord, Meet)</strong>
+              <div class="muted" data-i18n="call_clarity_hint">Automatically activates Call Clarity on VoIP calls and restores music preset when call ends</div>
+            </div>
+            <select id="callClarityModeSelect">
+              <option value="OFF" data-i18n="call_mode_off">Off (Music EQ)</option>
+              <option value="AUTO_VOIP" data-i18n="call_mode_auto">Auto VoIP Detection</option>
+              <option value="ALWAYS_ON" data-i18n="call_mode_always">Always On (Speech Boost)</option>
+            </select>
+          </div>
+
+          <div class="muted" style="font-weight:700; margin-bottom:6px;" data-i18n="live_sessions_title">Active WASAPI Audio Sessions</div>
+          <div class="list-stack" id="appSessionsList" style="margin-bottom:12px;"></div>
+
+          <div class="muted" style="font-weight:700; margin-bottom:6px;" data-i18n="quick_app_bindings_title">Executable EQ Profile Bindings (Spotify, Chrome, Edge, VLC, VALORANT, Zoom, Discord)</div>
+          <div class="list-stack" id="knownAppBindingsList" style="margin-bottom:8px;"></div>
+          <div class="row-wrap">
+            <input type="text" class="text-input" id="customExeInput" data-i18n-placeholder="custom_exe_placeholder" placeholder="Custom executable (e.g. cs2.exe)" style="width:200px;" />
+            <select id="customExePresetSelect" style="min-width:200px;"></select>
+            <button class="btn sm primary" id="bindCustomExeBtn" data-i18n="btn_bind_exe">Bind .exe</button>
+          </div>
+        </section>
+
+        <!-- Karaoke, Safe Volume Booster & Spatial Studio -->
+        <div class="two-col ws-section" data-ws-group="TOOLS_HUB">
+          <section class="card">
+            <div class="card-header">
+              <span class="card-title" data-i18n="karaoke_boost_title">Karaoke Vocal Remover &amp; Safe Volume Booster</span>
+            </div>
+
+            <label class="switch-row" style="padding:6px 8px; border-radius:8px; background:var(--bg-elevated); border:1px solid var(--border-color); margin-bottom:8px;">
+              <span data-i18n="karaoke_toggle_label">Karaoke / Vocal Remover (Mid-Channel 300 Hz – 3.5 kHz Cut)</span>
+              <input type="checkbox" id="karaokeToggle" />
+            </label>
+            <div class="slider-row">
+              <label><span data-i18n="karaoke_depth_label">Vocal Reduction Depth</span><span id="karaokeDepthVal">75%</span></label>
+              <input type="range" id="karaokeDepthSlider" min="0" max="100" step="1" />
+            </div>
+
+            <hr style="border:none; border-top:1px solid var(--border-color); margin:10px 0;" />
+
+            <div class="slider-row">
+              <label>
+                <span data-i18n="volume_booster_label">Volume Booster (100% – 200%)</span>
+                <span class="badge warn" id="volumeBoostVal">100%</span>
+              </label>
+              <input type="range" id="volumeBoostSlider" min="100" max="200" step="1" />
+            </div>
+            <div class="badge accent-2" id="volumeBoostSafeNote" style="display:inline-block; margin-bottom:10px;" data-i18n="volume_booster_safe_badge">Volume Guard True-Peak Limiter Locked (-0.5 dBFS)</div>
+
+            <hr style="border:none; border-top:1px solid var(--border-color); margin:10px 0;" />
+            <div class="card-header" style="margin-bottom:6px;">
+              <span class="card-title" data-i18n="spatial_studio_title">Spatial, Harmonic &amp; Dynamics Studio</span>
+            </div>
+            <div class="slider-row">
+              <label><span data-i18n="preamp_gain_title">Preamp Gain</span><span id="preampVal">0.0 dB</span></label>
+              <input type="range" id="preampSlider" min="-15" max="15" step="0.5" />
+            </div>
+            <div class="slider-row">
+              <label><span data-i18n="bass_boost_title">Bass Boost (&lt; 90 Hz Shelf)</span><span id="bassBoostVal">0%</span></label>
+              <input type="range" id="bassBoostSlider" min="0" max="100" step="1" />
+            </div>
+            <div class="slider-row">
+              <label><span data-i18n="sub_punch_label">Psychoacoustic Sub-Bass Punch</span><span id="subPunchVal">0%</span></label>
+              <input type="range" id="subPunchSlider" min="0" max="100" step="1" />
+            </div>
+            <div class="slider-row">
+              <label><span data-i18n="fidelity_label">Fidelity Exciter (&gt;4 kHz Air)</span><span id="fidelityVal">0%</span></label>
+              <input type="range" id="fidelitySlider" min="0" max="100" step="1" />
+            </div>
+            <div class="slider-row">
+              <label><span data-i18n="virtualizer_label">Virtualizer / Soundstage Width</span><span id="virtualizerVal">0%</span></label>
+              <input type="range" id="virtualizerSlider" min="0" max="100" step="1" />
+            </div>
+            <label class="switch-row">
+              <span data-i18n="binaural_label">3D Binaural Virtual Surround</span>
+              <input type="checkbox" id="binaural3dToggle" />
+            </label>
+            <div class="slider-row" id="binauralControlsWrap" style="display:none; flex-direction:column;">
+              <label><span data-i18n="surround_intensity_label">Surround Intensity</span><span id="binauralIntVal">60%</span></label>
+              <input type="range" id="binauralIntSlider" min="0" max="100" step="1" />
+              <label><span data-i18n="room_size_label">Room Size</span><span id="binauralRoomVal">40%</span></label>
+              <input type="range" id="binauralRoomSlider" min="0" max="100" step="1" />
+            </div>
+            <label class="switch-row">
+              <span data-i18n="orbit_label">8D / 3D Ear-to-Ear Orbit Audio</span>
+              <input type="checkbox" id="orbit3dToggle" />
+            </label>
+            <div class="slider-row" id="orbitControlsWrap" style="display:none; flex-direction:column;">
+              <label><span data-i18n="orbit_speed_label">3D Orbit Speed</span><span id="orbitSpeedVal">0.14 Hz</span></label>
+              <input type="range" id="orbitSpeedSlider" min="0.05" max="0.50" step="0.01" />
+              <label><span data-i18n="orbit_depth_label">3D Orbit Depth</span><span id="orbitDepthVal">80%</span></label>
+              <input type="range" id="orbitDepthSlider" min="15" max="100" step="1" />
+            </div>
+            <div class="slider-row">
+              <label><span data-i18n="balance_label">L / R Ear Balance</span><span id="balanceVal">Center</span></label>
+              <input type="range" id="balanceSlider" min="-100" max="100" step="1" />
+            </div>
+            <label class="switch-row">
+              <span data-i18n="night_mode_label">Night Mode Dialogue Compressor</span>
+              <input type="checkbox" id="nightModeToggle" />
+            </label>
+            <label class="switch-row">
+              <span data-i18n="limiter_label">-0.5 dBFS Volume Guard True-Peak Limiter</span>
+              <input type="checkbox" id="limiterToggle" />
+            </label>
+          </section>
+
+          <!-- Community Presets Hub & .eqpro Share Code -->
+          <section class="card">
+            <div class="card-header">
+              <span class="card-title" data-i18n="community_hub_title">Community Presets Hub &amp; .eqpro Share</span>
+              <div class="row-wrap">
+                <button class="btn sm" id="communityRefreshBtn" data-i18n="btn_refresh_feed">Refresh Feed</button>
+                <button class="btn sm primary" id="communitySubmitBtn" data-i18n="btn_submit_preset">Copy Submission JSON</button>
+              </div>
+            </div>
+
+            <div class="row-wrap" style="margin-bottom:8px;">
+              <input type="text" class="text-input" id="shareCodeInput" data-i18n-placeholder="share_code_placeholder" placeholder="Paste eqpro:// link, EQPRO1: code, or AutoEQ GraphicEQ text…" style="flex:1;" />
+              <button class="btn sm primary" id="importShareCodeBtn" data-i18n="btn_import_code">Import Code</button>
+            </div>
+
+            <input type="text" class="text-input" id="communitySearchInput" data-i18n-placeholder="community_search_placeholder" placeholder="Filter community presets by name, author or tag…" style="width:100%;" />
+            <div class="community-grid" id="communityGrid"></div>
+          </section>
+        </div>
+
+        <!-- Settings, Language, Themes, Edge Glow, Tray & About Version 3 -->
+        <div class="two-col ws-section" data-ws-group="SETTINGS_ABOUT">
+          <section class="card">
+            <div class="card-header">
+              <span class="card-title" data-i18n="settings_tray_title">System Tray, Language, Startup &amp; Power</span>
+            </div>
+
+            <div class="list-row" style="margin-bottom:8px;">
+              <strong data-i18n="language_setting_label">App Language / ऐप की भाषा</strong>
+              <select id="languageSelect">
+                <option value="en">English (EN)</option>
+                <option value="hi">हिंदी (Hindi)</option>
+              </select>
+            </div>
+
+            <label class="switch-row">
+              <span data-i18n="startup_label">Start with Windows (Minimized to Tray)</span>
+              <input type="checkbox" id="startupToggle" />
+            </label>
+            <label class="switch-row">
+              <span data-i18n="tray_minimize_label">Minimize to Windows System Tray on Close</span>
+              <input type="checkbox" id="trayToggle" />
+            </label>
+            <label class="switch-row">
+              <span data-i18n="idle_suspend_label">Auto-Suspend DSP after 15 Minutes of Silence</span>
+              <input type="checkbox" id="idleSuspendToggle" />
+            </label>
+            <label class="switch-row">
+              <span data-i18n="idle_pause_viz_label">Pause Visualizer on Silence / Tray</span>
+              <input type="checkbox" id="idlePauseToggle" />
+            </label>
+            <label class="switch-row">
+              <span data-i18n="hotkeys_label">Global Hotkeys (Ctrl+Alt+E / 3 / N / P)</span>
+              <input type="checkbox" id="hotkeysToggle" />
+            </label>
+            <label class="switch-row">
+              <span data-i18n="apo_sync_label">Equalizer APO Live Config Sync (Optional)</span>
+              <input type="checkbox" id="apoToggle" />
+            </label>
+            <label class="switch-row">
+              <span data-i18n="ui_sounds_label">UI Button Pop Sounds</span>
+              <input type="checkbox" id="popSoundToggle" />
+            </label>
+
+            <hr style="border:none; border-top:1px solid var(--border-color); margin:10px 0;" />
+
+            <div class="card-header" style="margin-bottom:6px;">
+              <span class="card-title" data-i18n="about_card_title">About Equiliser Pro — Version 3</span>
+              <span class="badge accent-2">Version 3</span>
+            </div>
+            <p class="muted" style="margin-bottom:6px;" data-i18n="about_subtitle">Equiliser Pro for Windows 10 &amp; 11 • Version 3 • Native WASAPI 64-Bit C++ DSP</p>
+            <p class="muted" style="margin-bottom:10px;" data-i18n="about_privacy_note">100% Local On-Device RAM DSP • Zero Microphone Access • Zero Virtual Audio Drivers • Zero Telemetry</p>
+            <div class="row-wrap">
+              <button class="btn sm primary" id="aboutWhatsNewBtn" data-i18n="btn_open_whats_new">What's New in Version 3</button>
+              <button class="btn sm" id="aboutOnboardingBtn" data-i18n="btn_open_onboarding">3-Step Setup Tour</button>
+              <button class="btn sm" id="aboutRateBtn" data-i18n="btn_rate_app">Rate &amp; Feedback ★</button>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-header">
+              <span class="card-title" data-i18n="themes_edge_title">Themes &amp; Multi-Monitor Edge Glow</span>
+            </div>
+            <div class="slider-row">
+              <label><span data-i18n="bg_theme_label">Background Theme</span></label>
+              <select id="themeSelect"></select>
+            </div>
+            <div class="row-wrap" id="customThemePickers" style="margin-bottom:8px; display:none;">
+              <label class="muted">Start <input type="color" id="customBgStart" /></label>
+              <label class="muted">End <input type="color" id="customBgEnd" /></label>
+              <label class="muted">Accent <input type="color" id="customAccent" /></label>
+            </div>
+            <label class="switch-row">
+              <span data-i18n="edge_lighting_label">Reactive Screen-Edge Lighting</span>
+              <input type="checkbox" id="edgeEnabledToggle" />
+            </label>
+            <label class="switch-row">
+              <span data-i18n="edge_multimon_label">Multi-Monitor Edge Sync</span>
+              <input type="checkbox" id="edgeMultiMonToggle" />
+            </label>
+            <div class="row-wrap" style="margin:6px 0;">
+              <select id="edgeTriggerSelect"></select>
+              <select id="edgeColorSelect"></select>
+            </div>
+            <div class="slider-row">
+              <label><span data-i18n="edge_thickness_label">Edge Thickness</span><span id="edgeThickVal">4 px</span></label>
+              <input type="range" id="edgeThickSlider" min="1" max="10" step="1" />
+            </div>
+            <div class="slider-row">
+              <label><span data-i18n="edge_sens_label">Beat Sensitivity</span><span id="edgeSensVal">1.25x</span></label>
+              <input type="range" id="edgeSensSlider" min="0.5" max="2.5" step="0.05" />
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- 1. 3-Screen First-Run Interactive Onboarding Modal -->
+  <div class="modal-backdrop" id="onboardingModal" style="display:none;" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div class="ob-progress">
+          <span class="ob-dot active" data-ob-dot="0"></span>
+          <span class="ob-dot" data-ob-dot="1"></span>
+          <span class="ob-dot" data-ob-dot="2"></span>
+        </div>
+        <div class="row-wrap">
+          <div class="lang-pill-group">
+            <button class="lang-pill-btn active" data-lang-btn="en">EN</button>
+            <button class="lang-pill-btn" data-lang-btn="hi">हिंदी</button>
+          </div>
+          <button class="btn sm" id="obSkipBtn" data-i18n="ob_skip">Skip</button>
+        </div>
+      </div>
+
+      <div id="obScreen0" class="ob-screen">
+        <div class="badge" style="display:inline-block; margin-bottom:6px;" data-i18n="ob_s1_badge">STEP 1 OF 3 • NATIVE WASAPI 64-BIT C++ ENGINE</div>
+        <h2 style="font-size:18px; font-weight:800; margin-bottom:6px;" data-i18n="ob_s1_title">Studio-Grade Audio Across Every Windows App</h2>
+        <p class="muted" style="line-height:1.5; margin-bottom:8px;" data-i18n="ob_s1_desc">Driverless Windows 10/11 WASAPI 64-Bit DSP with 450ms smooth EQ ramping, 50 AutoEq headphone profiles, Per-App EQ, Auto Call Clarity, Karaoke &amp; instant English/Hindi UI.</p>
+        <div class="ob-feature-grid">
+          <div class="guide-step"><span class="guide-step-num">1</span><div><strong>450ms Zero-Click Crossfade</strong><p class="muted">Dual-cascade 64-bit biquad transitions across 26 built-in &amp; custom presets.</p></div></div>
+          <div class="guide-step"><span class="guide-step-num">2</span><div><strong>50 AutoEq + BT Auto-Preset</strong><p class="muted">Sony XM5, AirPods Pro 2, Buds2 Pro, HD 560S, HyperX Cloud II, boAt &amp; OnePlus.</p></div></div>
+          <div class="guide-step"><span class="guide-step-num">3</span><div><strong>Per-App EQ &amp; Call Clarity</strong><p class="muted">Bind presets to Spotify/Chrome/VALORANT &amp; auto-boost speech on Zoom/Teams/Discord.</p></div></div>
+          <div class="guide-step"><span class="guide-step-num">4</span><div><strong>Karaoke, Sleep &amp; .eqpro</strong><p class="muted">Mid-channel Vocal Remover, 15s fade Sleep Timer, Safe Booster &amp; Community Hub.</p></div></div>
+        </div>
+      </div>
+
+      <div id="obScreen1" class="ob-screen" style="display:none;">
+        <div class="badge accent-2" style="display:inline-block; margin-bottom:6px;" data-i18n="ob_s2_badge">STEP 2 OF 3 • LIVE ANIMATED EQ &amp; SOUND TEST</div>
+        <h2 style="font-size:18px; font-weight:800; margin-bottom:6px;" data-i18n="ob_s2_title">Audition Presets &amp; Smooth Spline Curve Live</h2>
+        <p class="muted" style="margin-bottom:10px;" data-i18n="ob_s2_desc">Tap any preset below to watch the hardware-accelerated EQ spline morph smoothly and play a 2.5s studio harmonic preview.</p>
+        <div class="row-wrap" style="margin-bottom:10px;">
+          <button class="chip-btn ob-audition-btn" data-ob-preset="studio_flat">Flat 0.0 dB</button>
+          <button class="chip-btn ob-audition-btn" data-ob-preset="sub_bass_cannon_808">808 Sub-Bass</button>
+          <button class="chip-btn ob-audition-btn" data-ob-preset="bollywood_hindi_vocals">Bollywood</button>
+          <button class="chip-btn ob-audition-btn" data-ob-preset="rock_metal_clarity">Rock</button>
+          <button class="chip-btn ob-audition-btn" data-ob-preset="competitive_gaming_fps">Gaming (Footsteps)</button>
+        </div>
+        <canvas id="obCurveCanvas" class="curve-canvas"></canvas>
+        <div class="row-wrap" style="justify-content:space-between;">
+          <button class="btn primary" id="obPreviewBtn" data-i18n="btn_preview_start">▶ Preview 2.5s</button>
+          <span class="muted">Equiliser Pro • Version 3</span>
+        </div>
+      </div>
+
+      <div id="obScreen2" class="ob-screen" style="display:none;">
+        <div class="badge" style="display:inline-block; margin-bottom:6px;" data-i18n="ob_s3_badge">STEP 3 OF 3 • SYSTEM TRAY &amp; SMART AUTOMATION</div>
+        <h2 style="font-size:18px; font-weight:800; margin-bottom:6px;" data-i18n="ob_s3_title">Background Tray Persistence &amp; Smart Auto Mode</h2>
+        <p class="muted" style="line-height:1.5; margin-bottom:10px;" data-i18n="ob_s3_desc">Equiliser Pro runs uninterrupted in the Windows System Tray when closed, auto-suspends DSP after 15 minutes of silence, and never touches your microphone.</p>
+        <div class="list-stack" style="max-height:none;">
+          <label class="list-row"><span data-i18n="tray_minimize_label">Minimize to Windows System Tray on Close</span><input type="checkbox" id="obTrayToggle" /></label>
+          <label class="list-row"><span data-i18n="idle_suspend_label">Auto-Suspend DSP after 15 Minutes of Silence</span><input type="checkbox" id="obIdleSuspendToggle" /></label>
+          <label class="list-row"><span data-i18n="bt_auto_switch_label">Auto-Apply Linked Preset on Bluetooth / USB Endpoint Connect</span><input type="checkbox" id="obBtAutoToggle" /></label>
+          <label class="list-row"><span data-i18n="startup_label">Start with Windows (Minimized to Tray)</span><input type="checkbox" id="obStartupToggle" /></label>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button class="btn" id="obBackBtn" style="visibility:hidden;" data-i18n="ob_back">Back</button>
+        <button class="btn primary" id="obNextBtn" data-i18n="ob_next">Next →</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. "What's New in Equiliser Pro — Version 3" Dialog -->
+  <div class="modal-backdrop" id="whatsNewModal" style="display:none;" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <span class="badge accent-2" style="display:inline-block; margin-bottom:5px;" data-i18n="wn_badge">VERSION 3 • MAJOR WINDOWS UPGRADE</span>
+          <h2 style="font-size:18px; font-weight:800; margin-bottom:3px;" data-i18n="wn_title">What's New in Equiliser Pro — Version 3</h2>
+          <p class="muted" data-i18n="wn_subtitle">System Tray persistence, 450ms smooth WASAPI ramping, 3.0-second Smart Auto stability, 50 AutoEq headphone profiles, Per-App EQ, Auto Call Clarity, Karaoke &amp; full Hindi/English UI.</p>
+        </div>
+        <button class="win-btn" id="whatsNewCloseBtn">✕</button>
+      </div>
+
+      <div class="guide-tab-panel">
+        <div class="guide-step"><span class="guide-step-num">1</span><div><strong data-i18n="wn_1_title">System Tray Persistence &amp; 15-Min Silence Auto-Suspend</strong><p class="muted" data-i18n="wn_1_desc"></p></div></div>
+        <div class="guide-step"><span class="guide-step-num">2</span><div><strong data-i18n="wn_2_title">Smart Auto Mode with 3.0-Second Stability Debounce</strong><p class="muted" data-i18n="wn_2_desc"></p></div></div>
+        <div class="guide-step"><span class="guide-step-num">3</span><div><strong data-i18n="wn_3_title">50 AutoEq Headphone Profiles + Bluetooth Auto-Preset</strong><p class="muted" data-i18n="wn_3_desc"></p></div></div>
+        <div class="guide-step"><span class="guide-step-num">4</span><div><strong data-i18n="wn_4_title">Per-App EQ Bindings &amp; Auto Call Clarity</strong><p class="muted" data-i18n="wn_4_desc"></p></div></div>
+        <div class="guide-step"><span class="guide-step-num">5</span><div><strong data-i18n="wn_5_title">Dashboard Quick Sliders, Sleep Timer, Karaoke, Safe Booster &amp; .eqpro</strong><p class="muted" data-i18n="wn_5_desc"></p></div></div>
+        <div class="guide-step"><span class="guide-step-num">6</span><div><strong data-i18n="wn_6_title">60fps Spline Animations &amp; Instant Hindi / English Switcher</strong><p class="muted" data-i18n="wn_6_desc"></p></div></div>
+      </div>
+
+      <div class="modal-footer">
+        <span class="muted">Equiliser Pro • Version 3</span>
+        <button class="btn primary" id="whatsNewDoneBtn" data-i18n="wn_cta">Explore Equiliser Pro — Version 3</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. Volume Booster Hardware & Hearing Safety Warning Modal -->
+  <div class="modal-backdrop" id="volumeWarningModal" style="display:none;" role="dialog" aria-modal="true">
+    <div class="modal-card" style="width:min(500px, 100%);">
+      <div class="modal-header">
+        <div>
+          <span class="badge warn" style="display:inline-block; margin-bottom:5px;">VOLUME GUARD (-0.5 dBFS TRUE-PEAK)</span>
+          <h2 style="font-size:16px; font-weight:800;" data-i18n="volume_warning_title">Volume Booster Hardware &amp; Hearing Safety Warning</h2>
+        </div>
+        <button class="win-btn" id="volWarnCancelIconBtn">✕</button>
+      </div>
+      <p class="muted" style="font-size:12.5px; line-height:1.55;" data-i18n="volume_warning_body"></p>
+      <div class="modal-footer">
+        <button class="btn" id="volWarnCancelBtn" data-i18n="btn_cancel">Cancel</button>
+        <button class="btn primary" id="volWarnAcceptBtn" data-i18n="volume_warning_accept">I Understand — Enable Safe Boost</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. Custom Preset Create / Edit Modal -->
+  <div class="modal-backdrop" id="customPresetModal" style="display:none;" role="dialog" aria-modal="true">
+    <div class="modal-card" style="width:min(460px, 100%);">
+      <div class="modal-header">
+        <h2 id="customPresetModalTitle" style="font-size:16px; font-weight:800;" data-i18n="custom_modal_create_title">Create Custom Preset</h2>
+        <button class="win-btn" id="customModalCloseBtn">✕</button>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <label class="muted" data-i18n="preset_name_label">Preset Name</label>
+        <input type="text" class="text-input" id="customPresetNameInput" maxlength="64" placeholder="My Studio Curve" />
+        <label class="muted" data-i18n="preset_subtitle_label">Subtitle / Notes</label>
+        <input type="text" class="text-input" id="customPresetSubInput" maxlength="120" placeholder="10-Band WASAPI 64-Bit Custom Profile" />
+      </div>
+      <div class="modal-footer">
+        <button class="btn danger" id="customModalDeleteBtn" style="display:none;" data-i18n="btn_delete">Delete</button>
+        <div class="row-wrap" style="margin-left:auto;">
+          <button class="btn" id="customModalCancelBtn" data-i18n="btn_cancel">Cancel</button>
+          <button class="btn primary" id="customModalSaveBtn" data-i18n="btn_save">Save Preset</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-banner" id="toastBanner" style="display:none;"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

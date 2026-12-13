@@ -1,0 +1,187 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Equiliser Pro</string>
+    <string name="app_title_upper">इक्वलाइज़र प्रो</string>
+    <string name="notif_channel_name">ऑडियो DSP नियंत्रण</string>
+    <string name="notif_channel_desc">सक्रिय प्रीसेट, आउटपुट डिवाइस और त्वरित DSP नियंत्रण दिखाता है</string>
+    <string name="notif_stealth_channel_name">साइलेंट DSP इंजन</string>
+    <string name="notif_stealth_channel_desc">64-बिट DSP को सक्रिय रखने वाला शांत बैकग्राउंड एंकर</string>
+    <string name="notif_persistent_channel_name">निरंतर DSP ऑडियो इंजन</string>
+    <string name="notif_persistent_channel_desc">ऐप बंद होने पर भी सिस्टम-व्यापी EQ चालू रखने वाला शांत मीडिया एंकर</string>
+    <string name="widget_description">होम स्क्रीन से Equiliser Pro DSP चालू/बंद करें और अपने 4 पसंदीदा प्रीसेट तुरंत बदलें</string>
+    <string name="qs_tile_label">इक्वलाइज़र प्रो</string>
+
+    <!-- Header & Status -->
+    <string name="status_call_clarity_on">कॉल क्लैरिटी चालू</string>
+    <string name="status_bypassed">बंद (बायपास)</string>
+    <string name="status_silent_bg">साइलेंट बैकग्राउंड</string>
+    <string name="status_dsp_on">DSP सक्रिय</string>
+    <string name="status_karaoke_on">कराओके</string>
+    <string name="btn_quick_guide">\? गाइड</string>
+    <string name="cd_toggle_dsp">DSP इंजन चालू या बंद करें</string>
+    <string name="cd_privacy_security">गोपनीयता और सुरक्षा स्थिति</string>
+    <string name="cd_mute_sounds">टैप ध्वनि बंद करें</string>
+    <string name="cd_enable_sounds">टैप ध्वनि चालू करें</string>
+
+    <!-- Presets & Output -->
+    <string name="label_pro_presets">प्रो ऑडियोफ़ाइल प्रीसेट (%1$d)</string>
+    <string name="label_per_app_auto">प्रति-ऐप ऑटो • %1$s</string>
+    <string name="label_bt_auto_active">ब्लूटूथ ऑटो-प्रीसेट सक्रिय</string>
+    <string name="label_custom_profile">कस्टम प्रोफ़ाइल</string>
+    <string name="label_edited_suffix">%1$s • संपादित</string>
+    <string name="btn_autoeq">AutoEQ</string>
+    <string name="btn_save">सेव</string>
+    <string name="btn_presets">प्रीसेट</string>
+    <string name="btn_community">कम्युनिटी</string>
+    <string name="chip_smart_auto">स्मार्ट ऑटो-अडैप्टिव</string>
+    <string name="btn_preview_sound">साउंड प्रीव्यू (2.5s)</string>
+    <string name="btn_stop_preview">प्रीव्यू रोकें</string>
+    <string name="label_auto_preview">ऑटो-प्रीव्यू</string>
+    <string name="title_auto_genre">गाने के अनुसार स्वतः प्रीसेट चुनें</string>
+    <string name="subtitle_auto_genre">बेस, वोकल्स और ट्रेबल संतुलित करने के लिए रियल-टाइम स्पेक्ट्रम का विश्लेषण करता है</string>
+    <string name="title_auto_device">आउटपुट के अनुसार प्रोफ़ाइल बदलें (%1$s)</string>
+
+    <!-- Quick Sliders & Sleep Timer -->
+    <string name="header_quick_controls">त्वरित बेस और प्रीएम्प</string>
+    <string name="label_sleep_timer">स्लीप टाइमर</string>
+    <string name="label_sleep_active">स्लीप %1$s</string>
+    <string name="title_bass_boost">बेस बूस्ट (Bass Boost)</string>
+    <string name="subtitle_bass_boost">गहरा &lt;90 Hz सब-बेस पंच और हार्डवेयर बेस शेल्फ़</string>
+    <string name="title_preamp_gain">प्रीएम्प गेन (Preamp)</string>
+    <string name="label_auto_on">ऑटो चालू</string>
+    <string name="label_auto_off">ऑटो बंद</string>
+    <string name="title_sleep_sheet">स्लीप टाइमर और स्मूद फ़ेड-आउट</string>
+    <string name="subtitle_sleep_sheet">अंतिम %1$d सेकंड में आवाज़ धीरे-धीरे कम करके DSP को सुरक्षित रूप से बंद करता है।</string>
+    <string name="label_sleep_fading">15 सेकंड स्मूद फ़ेड-आउट जारी</string>
+    <string name="label_sleep_running">स्लीप काउंटडाउन चल रहा है</string>
+    <string name="btn_extend_5m">+5 मिनट</string>
+    <string name="btn_cancel_timer">टाइमर रद्द करें</string>
+    <string name="label_quick_durations">त्वरित समय विकल्प</string>
+    <string name="label_custom_minutes">कस्टम मिनट (1 – 720 मिनट)</string>
+    <string name="hint_minutes">मिनट</string>
+    <string name="btn_start_custom">कस्टम शुरू करें</string>
+    <string name="label_qs_tile_action">क्विक सेटिंग्स टाइल टैप एक्शन</string>
+
+    <!-- Frequency Graph & Equalizer -->
+    <string name="header_realtime_response">रियल-टाइम फ़्रीक्वेंसी कर्व</string>
+    <string name="header_10_band_eq">10-बैंड पैरामेट्रिक इक्वलाइज़र</string>
+    <string name="btn_reset_flat">फ़्लैट रीसेट</string>
+
+    <!-- Visualizer & Edge Glow -->
+    <string name="header_live_visualizer">लाइव मल्टी-मोड विज़ुअलाइज़र</string>
+    <string name="header_edge_lighting">रिएक्टिव स्क्रीन एज ग्लो</string>
+    <string name="btn_tune">ट्यून</string>
+    <string name="btn_hide_tune">छुपाएं</string>
+    <string name="btn_direct_fft">लाइव FFT</string>
+
+    <!-- Dynamics, Spatial, Karaoke & Settings -->
+    <string name="header_autoeq">AUTOEQ हेडफ़ोन कैलिब्रेशन</string>
+    <string name="btn_clear">हटाएं</string>
+    <string name="header_spatial_suite">3D बायनॉरल सराउंड, कराओके और हार्मोनिक सूट</string>
+    <string name="title_binaural_3d">3D बायनॉरल वर्चुअल सराउंड</string>
+    <string name="subtitle_binaural_3d">HRTF स्पेसियल साउंडस्टेज और रूम एकॉस्टिक्स विस्तार</string>
+    <string name="title_karaoke_mode">कराओके / वोकल रिमूवर मोड</string>
+    <string name="subtitle_karaoke_mode">स्टीरियो म्यूज़िक को बचाकर सेंटर वोकल्स (300 Hz – 3.5 kHz) को कम करता है</string>
+    <string name="label_karaoke_strength">वोकल रिमूवर गहराई</string>
+    <string name="title_night_mode">नाइट मोड (डायलॉग कम्प्रेशन)</string>
+    <string name="subtitle_night_mode">तेज़ शोर को संतुलित करता है और धीमी बातचीत को स्पष्ट बनाता है</string>
+    <string name="header_preamp_mbc">एंटी-क्लिपिंग प्रीएम्प, MBC और लिमिटर</string>
+    <string name="header_call_clarity">कॉल क्लैरिटी और वॉयस DSP</string>
+    <string name="header_background_battery">साइलेंट बैकग्राउंड और अल्ट्रा-लो बैटरी</string>
+    <string name="title_keep_eq_bg">रीसेंट्स से हटाने के बाद भी EQ चालू रखें</string>
+    <string name="title_ultra_low_battery">अल्ट्रा-लो बैटरी आइडल सस्पेंड (0.0%%)</string>
+    <string name="title_global_mix">ग्लोबल आउटपुट मिक्स (सेशन 0)</string>
+    <string name="title_idle_timeout">स्मार्ट DSP ऑटो-ऑफ़ आइडल टाइमर</string>
+
+    <!-- Language & About Card -->
+    <string name="header_language_about">भाषा, WEAR OS और ऐप जानकारी</string>
+    <string name="title_app_language">ऐप की भाषा / App Language</string>
+    <string name="subtitle_app_language">फ़ोन रीस्टार्ट किए बिना तुरंत हिंदी या English में बदलें</string>
+    <string name="lang_english">English</string>
+    <string name="lang_hindi">हिंदी (Hindi)</string>
+    <string name="label_version_format">v%1$s (बिल्ड %2$d)</string>
+    <string name="label_compat_badge">Android 9 – 17+ समर्थित • 16 KB पेज अलाइन्ड</string>
+    <string name="label_wear_bridge">Wear OS वॉच कंट्रोल ब्रिज सक्रिय (/eq/toggle, /eq/preset)</string>
+    <string name="btn_whats_new">नया क्या है (अपडेट 3)</string>
+    <string name="btn_rate_app">ऐप रेट करें</string>
+    <string name="btn_replay_onboarding">सेटअप गाइड</string>
+
+    <!-- Preset Manager & Community Hub -->
+    <string name="title_preset_manager">प्रीसेट, शैलियाँ, कम्युनिटी और AutoEQ</string>
+    <string name="subtitle_preset_manager">विजेट और क्विक टाइल के लिए ★ पिन करें • .eqpro शेयर करें या कम्युनिटी प्रीसेट चुनें</string>
+    <string name="btn_save_custom">कस्टम सेव</string>
+    <string name="hint_search_presets">बॉलीवुड, गेमिंग, पॉडकास्ट, Sony, AirPods, कम्युनिटी खोजें…</string>
+    <string name="tab_all">सभी</string>
+    <string name="tab_community">कम्युनिटी</string>
+    <string name="tab_autoeq">AutoEq हेडफ़ोन</string>
+    <string name="tab_genres">शैलियाँ</string>
+    <string name="tab_gaming_podcast">गेमिंग/पॉडकास्ट</string>
+    <string name="tab_custom">कस्टम</string>
+    <string name="tab_favorites">★ पसंदीदा</string>
+    <string name="community_header">कम्युनिटी प्रीसेट हब</string>
+    <string name="community_status_online">लाइव रिपॉज़िटरी सिंक</string>
+    <string name="community_status_offline">ऑफ़लाइन कैश तैयार</string>
+    <string name="btn_apply_and_save">लागू करें और सेव करें</string>
+    <string name="btn_submit_preset">मेरा प्रीसेट सबमिट करें</string>
+    <string name="btn_refresh">रीफ़्रेश</string>
+    <string name="label_upvotes">%1$d अपवोट</string>
+    <string name="label_downloads">%1$d सेव</string>
+
+    <!-- Onboarding 3-Screen Flow -->
+    <string name="onboarding_skip">छोड़ें</string>
+    <string name="onboarding_next">आगे</string>
+    <string name="onboarding_back">पीछे</string>
+    <string name="onboarding_finish">Equiliser Pro शुरू करें</string>
+    <string name="onboarding_step1_badge">चरण 1 / 3 • स्टूडियो DSP इंजन</string>
+    <string name="onboarding_step1_title">हर गाने और ऐप का साउंड बदलें</string>
+    <string name="onboarding_step1_desc">64-बैंड हार्डवेयर DynamicsProcessing, 50+ AutoEQ हेडफ़ोन प्रोफ़ाइल, कराओके वोकल रिमूवर और स्मूद 120 FPS एनीमेशन के साथ प्रो 10-बैंड EQ।</string>
+    <string name="onboarding_step2_badge">चरण 2 / 3 • लाइव साउंड टेस्ट</string>
+    <string name="onboarding_step2_title">अभी फ़र्क महसूस करें</string>
+    <string name="onboarding_step2_desc">नीचे किसी प्रीसेट पर टैप करें और तुरंत लाइव EQ बदलकर 2.5 सेकंड का स्टूडियो सैंपल सुनें।</string>
+    <string name="onboarding_test_flat">फ़्लैट रेफ़रेंस</string>
+    <string name="onboarding_test_bass">808 बेस बूस्ट</string>
+    <string name="onboarding_test_bollywood">बॉलीवुड वोकल्स</string>
+    <string name="onboarding_step3_badge">चरण 3 / 3 • त्वरित अनुमतियाँ</string>
+    <string name="onboarding_step3_title">विज़ुअल्स और ऑटोमेशन अनलॉक करें</string>
+    <string name="onboarding_step3_desc">सभी अनुमतियाँ वैकल्पिक हैं। लाइव FFT विज़ुअलाइज़र, साइलेंट बैकग्राउंड DSP और ब्लूटूथ ऑटो-प्रीसेट के लिए अपनी पसंद के अनुसार अनुमति दें।</string>
+    <string name="perm_fft_title">लाइव ऑडियो FFT विज़ुअलाइज़र</string>
+    <string name="perm_fft_desc">केवल फ़्रीक्वेंसी ऊर्जा पढ़ता है — कोई आवाज़ रिकॉर्डिंग नहीं।</string>
+    <string name="perm_notif_title">बैकग्राउंड DSP एंकर (Android 13+)</string>
+    <string name="perm_notif_desc">परमानेंट बैकग्राउंड मोड चालू होने पर EQ को सक्रिय रखता है।</string>
+    <string name="perm_bt_title">ब्लूटूथ डिवाइस ऑटो-प्रीसेट</string>
+    <string name="perm_bt_desc">ईयरबड्स या कार ऑडियो जुड़ने पर स्वतः सही EQ लागू करता है।</string>
+    <string name="btn_grant">अनुमति दें</string>
+    <string name="btn_granted">स्वीकृत ✓</string>
+
+    <!-- What's New (Update #3) -->
+    <string name="whats_new_badge">अपडेट #3 • रिलीज़ नोट्स</string>
+    <string name="whats_new_title">Equiliser Pro v3.0 में नया क्या है</string>
+    <string name="whats_new_subtitle">अब तक का सबसे बड़ा अपडेट — 20 नए फ़ीचर, स्मूद 120 FPS एनीमेशन, हिंदी UI और Android 9–17+ सपोर्ट।</string>
+    <string name="whats_new_cta">अपडेट 3 एक्सप्लोर करें</string>
+    <string name="wn_item1_title">मज़बूत बैकग्राउंड DSP और स्मार्ट आइडल</string>
+    <string name="wn_item1_desc">लगातार चलने वाला mediaPlayback DSP और 0.0% आइडल बैटरी खर्च के लिए स्मार्ट ऑटो-ऑफ़।</string>
+    <string name="wn_item2_title">उन्नत स्मार्ट ऑटो मोड और प्रति-ऐप EQ</string>
+    <string name="wn_item2_desc">8 संगीत शैलियों की रियल-टाइम पहचान + हर ऐप और ब्लूटूथ डिवाइस के लिए ऑटो EQ स्विचिंग।</string>
+    <string name="wn_item3_title">50+ AutoEq हेडफ़ोन प्रोफ़ाइल</string>
+    <string name="wn_item3_desc">Sony, Apple, Samsung, OnePlus, boAt, Sennheiser और IEMs के लिए Harman कैलिब्रेशन लाइब्रेरी।</string>
+    <string name="wn_item4_title">कराओके / वोकल रिमूवर मोड</string>
+    <string name="wn_item4_desc">स्टीरियो म्यूज़िक को बरकरार रखते हुए 300 Hz–3.5 kHz सेंटर वोकल्स को कम करता है।</string>
+    <string name="wn_item5_title">कम्युनिटी प्रीसेट हब और Wear OS ब्रिज</string>
+    <string name="wn_item5_desc">कम्युनिटी प्रीसेट खोजें, अपवोट और सेव करें तथा अपनी Wear OS वॉच से EQ नियंत्रित करें।</string>
+    <string name="wn_item6_title">होम विजेट, क्विक टाइल और स्लीप टाइमर</string>
+    <string name="wn_item6_desc">4-प्रीसेट होम विजेट, क्विक सेटिंग्स टाइल, एनीमेटेड स्लीप टाइमर रिंग और 15 सेकंड फ़ेड-आउट।</string>
+    <string name="wn_item7_title">60/120 FPS एनीमेटेड UI और पूर्ण हिंदी भाषा</string>
+    <string name="wn_item7_desc">स्प्रिंग माइक्रो-इंटरैक्शन, स्मूद EQ कर्व, तुरंत English/हिंदी स्विच और Android 9–17+ सपोर्ट।</string>
+
+    <!-- Delayed Rating Prompt -->
+    <string name="rating_title">क्या आपको Equiliser Pro पसंद आ रहा है?</string>
+    <string name="rating_message">आप कई दिनों से Equiliser Pro से अपना साउंड ट्यून कर रहे हैं। आपकी एक 5-स्टार रेटिंग हमें और बेहतर बनाने में मदद करेगी!</string>
+    <string name="rating_btn_rate">अभी रेट करें ★</string>
+    <string name="rating_btn_later">बाद में याद दिलाएं</string>
+    <string name="rating_btn_no">नहीं, धन्यवाद</string>
+
+    <!-- Generic Actions -->
+    <string name="btn_close">बंद करें</string>
+    <string name="btn_got_it">समझ गया</string>
+    <string name="btn_cancel">रद्द करें</string>
+</resources>

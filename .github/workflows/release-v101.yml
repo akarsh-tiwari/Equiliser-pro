@@ -1,0 +1,125 @@
+name: Equiliser Pro v1.0.1 Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v1.0.1"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  source-verification:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Verify cross-platform source and Node tests
+        run: python3 scripts/verify_v101_all.py
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run Android JUnit tests and assemble release APK
+        run: ./gradlew --no-daemon testDebugUnitTest assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: app/build/outputs/apk/release/Equiliser-Pro-v1.0.1-release.apk
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify macOS sources
+        run: python3 macos/scripts/verify_macos_sources.py
+      - name: Build Swift packages
+        run: |
+          swift build --package-path macos
+          swift build --package-path EquiliserMac
+      - name: Build macOS release disk image
+        run: bash macos/scripts/build_dmg.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: releases/Equiliser-Pro-v1.0.1-macOS.dmg
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2022
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: windows/package-lock.json
+      - name: Install Windows dependencies
+        run: npm ci
+      - name: Run Windows Node tests
+        run: npm test
+      - name: Build Windows installers
+        run: npm run dist:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: windows/dist/*
+          if-no-files-found: error
+
+  safari:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Run Safari Node tests
+        run: node --test
+        working-directory: safari
+      - name: Install Safari build dependencies
+        run: npm ci --prefix windows --ignore-scripts
+      - name: Build Safari extension and release archive
+        run: |
+          node safari/scripts/build_safari.mjs
+          mkdir -p "$RUNNER_TEMP/safari-release"
+          cp releases/Equiliser-Pro-v1.0.1-Safari-Extension.zip "$RUNNER_TEMP/safari-release/Equiliser-Pro-v1.0.1-Safari-Extension.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-safari
+          path: ${{ runner.temp }}/safari-release/Equiliser-Pro-v1.0.1-Safari-Extension.zip
+          if-no-files-found: error
+
+  publish-release:
+    if: github.ref == 'refs/tags/v1.0.1'
+    needs: [source-verification, android, macos, windows, safari]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-artifacts
+          merge-multiple: true
+      - name: Publish v1.0.1 GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.1
+          name: Equiliser Pro v1.0.1
+          body_path: releases/v1.0.1.md
+          files: release-artifacts/*

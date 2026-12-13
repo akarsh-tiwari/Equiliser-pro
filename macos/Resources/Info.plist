@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>en</string>
+        <string>hi</string>
+    </array>
+    <key>CFBundleExecutable</key>
+    <string>EquiliserMac</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.equiliser.dsp.mac</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Equiliser Pro</string>
+    <key>CFBundleDisplayName</key>
+    <string>Equiliser Pro</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0.1</string>
+    <key>CFBundleVersion</key>
+    <string>4</string>
+    <key>MARKETING_VERSION</key>
+    <string>1.0.1</string>
+    <key>CURRENT_PROJECT_VERSION</key>
+    <string>4</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.music</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSSupportsAutomaticTermination</key>
+    <false/>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Equiliser Pro captures system audio streams locally on Apple Silicon to apply 64-bit vDSP equalization and real-time spectrum visualization.</string>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Equiliser Pro Preset</string>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSHandlerRank</key>
+            <string>Owner</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>com.equiliser.pro.preset</string>
+            </array>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>eqpro</string>
+            </array>
+        </dict>
+    </array>
+    <key>UTExportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>com.equiliser.pro.preset</string>
+            <key>UTTypeDescription</key>
+            <string>Equiliser Pro Preset (.eqpro)</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.json</string>
+                <string>public.data</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>eqpro</string>
+                </array>
+            </dict>
+        </dict>
+    </array>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.equiliser.dsp.mac.deeplink</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>eqpro</string>
+            </array>
+        </dict>
+    </array>
+</dict>
+</plist>

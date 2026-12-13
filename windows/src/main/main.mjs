@@ -1,0 +1,1243 @@
+import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, powerMonitor, screen, shell, Tray } from "electron";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  APP_BACKGROUND_THEMES,
+  APP_BUILD_VERSION,
+  APP_VERSION_LABEL,
+  AUTOEQ_CATEGORIES,
+  AUTOEQ_HEADPHONE_PROFILES,
+  BUILT_IN_PRESETS,
+  EDGE_COLOR_THEMES,
+  EDGE_TRIGGER_MODES,
+  KNOWN_WINDOWS_APPS,
+  SIGNATURE_GENRE_SHORTCUTS,
+  SleepTimerController,
+  SmartAutoPresetTracker,
+  SmartSessionCoordinator,
+  VISUALIZER_PALETTES,
+  VISUALIZER_STYLES,
+  classifyEndpointType,
+  createBackupPayload,
+  createCustomPresetFromConfig,
+  createDefaultWindowsConfig,
+  deleteCustomPresetFromList,
+  encodePresetToEqProJson,
+  encodePresetToShareLink,
+  evaluateEngagementPrompts,
+  exportGraphicEqText,
+  getAutoEqProfile,
+  makeBands,
+  mergeBackupPayload,
+  normalizeEndpointKey,
+  normalizeExeKey,
+  parseAutoEqProfile,
+  parseIncomingPresetOrBackup,
+  recordEngagementLaunch,
+  resolvePresetId,
+  sanitizePresetObject,
+  sanitizeWindowsConfig,
+  updateCustomPresetInList
+} from "../shared/dsp-core.mjs";
+import { WasapiBridge } from "./wasapi-bridge.mjs";
+
+const moduleDir = typeof __dirname !== "undefined"
+  ? __dirname
+  : path.dirname(fileURLToPath(import.meta.url));
+const ASSETS_DIR = path.resolve(moduleDir, "../../assets");
+const RENDERER_DIR = path.resolve(moduleDir, "../renderer");
+const COMMUNITY_REMOTE_URL = "https://raw.githubusercontent.com/equiliser-audio/community-presets/main/presets.json";
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+}
+
+let mainWindow = null;
+let splashWindow = null;
+let tray = null;
+let edgeOverlays = new Map();
+let spectrumTimer = null;
+let sessionPollTimer = null;
+let sleepTickTimer = null;
+let isQuitting = false;
+let previewFrame = null;
+let previewExpiresAt = 0;
+let lastDefaultOutputId = null;
+
+const wasapi = new WasapiBridge();
+const autoPresetTracker = new SmartAutoPresetTracker();
+const sessionCoordinator = new SmartSessionCoordinator();
+const sleepTimer = new SleepTimerController();
+
+let config = createDefaultWindowsConfig();
+let currentSleepState = sleepTimer.getSnapshot();
+let automationStatus = {
+  callClarityActive: false,
+  activePerAppExe: null,
+  activeEndpointType: "SPEAKER",
+  activeEndpointName: "Windows Default Audio Output",
+  idleSuspended: false,
+  lastAutoReason: null
+};
+let communityStore = {
+  upvotedIds: [],
+  extraDownloads: {},
+  cachedFeed: null
+};
+
+function secureWebPreferences(withPreload = false) {
+  const prefs = {
+    devTools: false,
+    contextIsolation: true,
+    nodeIntegration: false,
+    nodeIntegrationInWorker: false,
+    sandbox: true,
+    webSecurity: true,
+    allowRunningInsecureContent: false
+  };
+  if (withPreload) {
+    prefs.preload = path.join(moduleDir, "preload.cjs");
+  }
+  return prefs;
+}
+
+app.on("web-contents-created", (_event, contents) => {
+  contents.on("will-navigate", (navEvent) => {
+    navEvent.preventDefault();
+  });
+  contents.setWindowOpenHandler(() => ({ action: "deny" }));
+  contents.on("before-input-event", (event, input) => {
+    const ctrlOrCmd = Boolean(input.control || input.meta);
+    if (input.key === "F12" || (ctrlOrCmd && input.shift && input.key.toLowerCase() === "i")) {
+      event.preventDefault();
+    }
+  });
+});
+
+function configFilePath() {
+  return path.join(app.getPath("userData"), "equiliser-config.json");
+}
+
+function communityFilePath() {
+  return path.join(app.getPath("userData"), "equiliser-community.json");
+}
+
+function readBundledCommunityFeed() {
+  try {
+    const p = path.join(ASSETS_DIR, "community_presets.json");
+    if (fs.existsSync(p)) {
+      const parsed = JSON.parse(fs.readFileSync(p, "utf8"));
+      if (parsed && Array.isArray(parsed.presets)) return parsed;
+    }
+  } catch {
+  }
+  return { schemaVersion: 1, updatedAt: "2026-12-08", presets: [] };
+}
+
+function loadCommunityFromDisk() {
+  try {
+    const p = communityFilePath();
+    if (fs.existsSync(p)) {
+      const parsed = JSON.parse(fs.readFileSync(p, "utf8"));
+      communityStore = {
+        upvotedIds: Array.isArray(parsed.upvotedIds) ? parsed.upvotedIds : [],
+        extraDownloads: parsed.extraDownloads && typeof parsed.extraDownloads === "object" ? parsed.extraDownloads : {},
+        cachedFeed: parsed.cachedFeed && Array.isArray(parsed.cachedFeed.presets) ? parsed.cachedFeed : null
+      };
+    }
+  } catch {
+  }
+}
+
+function saveCommunityToDisk() {
+  try {
+    fs.mkdirSync(app.getPath("userData"), { recursive: true });
+    fs.writeFileSync(communityFilePath(), JSON.stringify(communityStore, null, 2), "utf8");
+  } catch {
+  }
+}
+
+function getDecoratedCommunityFeed() {
+  const base = communityStore.cachedFeed && communityStore.cachedFeed.presets?.length
+    ? communityStore.cachedFeed
+    : readBundledCommunityFeed();
+  const upSet = new Set(communityStore.upvotedIds || []);
+  const dlMap = communityStore.extraDownloads || {};
+  return {
+    schemaVersion: base.schemaVersion || 1,
+    updatedAt: base.updatedAt || "2026-12-08",
+    presets: (base.presets || []).map((item) => {
+      const isUpvoted = upSet.has(item.id);
+      const extraDl = Number(dlMap[item.id] || 0);
+      return {
+        ...item,
+        upvotes: Math.max(0, (Number(item.upvotes) || 0) + (isUpvoted ? 1 : 0)),
+        downloads: Math.max(0, (Number(item.downloads) || 0) + extraDl),
+        isUpvotedByUser: isUpvoted
+      };
+    })
+  };
+}
+
+function loadConfigFromDisk() {
+  try {
+    const p = configFilePath();
+    if (fs.existsSync(p)) {
+      const parsed = JSON.parse(fs.readFileSync(p, "utf8"));
+      config = sanitizeWindowsConfig(parsed);
+    }
+  } catch {
+    config = createDefaultWindowsConfig();
+  }
+  config = sanitizeWindowsConfig({
+    ...config,
+    engagement: recordEngagementLaunch(config.engagement, Date.now())
+  });
+}
+
+function snapshotDeviceMemory(cfg) {
+  const devKey = cfg.selectedDeviceId || "default-windows-output";
+  const nextMemory = { ...(cfg.deviceProfileMemory || {}) };
+  nextMemory[devKey] = {
+    activePresetId: cfg.activePresetId,
+    bands: (cfg.bands || []).map((b) => ({ ...b })),
+    preampDb: cfg.preampDb,
+    autoPreamp: cfg.autoPreamp,
+    bassBoostPercent: cfg.bassBoostPercent,
+    virtualizerPercent: cfg.virtualizerPercent,
+    autoEqProfileId: cfg.autoEqProfileId,
+    binaural3dEnabled: cfg.binaural3dEnabled,
+    binauralRoomSizePercent: cfg.binauralRoomSizePercent,
+    binauralSurroundIntensityPercent: cfg.binauralSurroundIntensityPercent,
+    subBassPunchPercent: cfg.subBassPunchPercent,
+    fidelityEnhancerPercent: cfg.fidelityEnhancerPercent,
+    nightModeEnabled: cfg.nightModeEnabled,
+    karaokeEnabled: cfg.karaokeEnabled,
+    karaokeVocalCutPercent: cfg.karaokeVocalCutPercent,
+    orbit3dEnabled: cfg.orbit3dEnabled
+  };
+  return nextMemory;
+}
+
+function saveConfigToDisk() {
+  try {
+    config.deviceProfileMemory = snapshotDeviceMemory(config);
+    fs.mkdirSync(app.getPath("userData"), { recursive: true });
+    fs.writeFileSync(configFilePath(), JSON.stringify(config, null, 2), "utf8");
+  } catch {
+  }
+}
+
+function applyStartupSetting(enabled) {
+  if (process.platform === "win32" || process.platform === "darwin") {
+    try {
+      app.setLoginItemSettings({
+        openAtLogin: Boolean(enabled),
+        args: ["--minimized"]
+      });
+    } catch {
+    }
+  }
+}
+
+function allPresets() {
+  return [...BUILT_IN_PRESETS, ...(config.customPresets || [])];
+}
+
+function applyPresetToConfig(presetId, { keepAutoMode = false, extraOverrides = {} } = {}) {
+  const resolved = resolvePresetId(presetId);
+  const preset = allPresets().find((p) => p.id === resolved) || BUILT_IN_PRESETS[0];
+  if (!preset) return;
+  config = sanitizeWindowsConfig({
+    ...config,
+    activePresetId: preset.id,
+    autoGenrePresetMode: keepAutoMode ? config.autoGenrePresetMode : false,
+    bands: preset.bands,
+    preampDb: preset.preampDb ?? 0,
+    autoPreamp: preset.autoPreamp ?? true,
+    lowCutHz: preset.lowCutHz ?? 0,
+    bassBoostPercent: preset.bassBoostPercent ?? 0,
+    virtualizerPercent: preset.virtualizerPercent ?? 0,
+    limiterEnabled: preset.limiterEnabled ?? true,
+    stageMode: preset.stageMode ?? "DUAL_PRE_POST",
+    ...extraOverrides
+  });
+}
+
+function pushConfigToNative() {
+  const autoProfile = getAutoEqProfile(config.autoEqProfileId);
+  wasapi.updateDspConfig({
+    ...config,
+    sleepFadeMultiplier: currentSleepState.active ? currentSleepState.fadeMultiplier : 1.0,
+    autoEqGains: autoProfile ? autoProfile.bandGainsDb : new Array(10).fill(0),
+    autoEqQs: autoProfile && Array.isArray(autoProfile.bandQs) ? autoProfile.bandQs : new Array(10).fill(1.41)
+  });
+}
+
+function broadcastRuntimeStatus(extra = {}) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send("equiliser:runtime-status", {
+    sleepState: currentSleepState,
+    automationStatus,
+    engagementPrompts: evaluateEngagementPrompts(config.engagement, config.hasCompletedOnboarding, Date.now()),
+    ...extra
+  });
+}
+
+function broadcastConfig() {
+  saveConfigToDisk();
+  pushConfigToNative();
+  applyStartupSetting(config.launchAtStartup);
+  rebuildTrayMenu();
+  syncEdgeOverlays();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("equiliser:config-changed", config);
+  }
+  for (const win of edgeOverlays.values()) {
+    if (!win.isDestroyed()) {
+      win.webContents.send("equiliser:config-changed", config);
+    }
+  }
+  broadcastRuntimeStatus();
+}
+
+function getTrayIcon() {
+  const icoPath = path.join(ASSETS_DIR, "icon.ico");
+  const pngPath = path.join(ASSETS_DIR, "icon.png");
+  const target = fs.existsSync(icoPath) ? icoPath : pngPath;
+  const img = nativeImage.createFromPath(target);
+  return img.resize({ width: 16, height: 16 });
+}
+
+function rebuildTrayMenu() {
+  if (!tray) return;
+  const presets = allPresets();
+  const presetItems = presets.map((p) => ({
+    label: p.name,
+    type: "radio",
+    checked: p.id === config.activePresetId,
+    click: () => {
+      sessionCoordinator.noteUserManualPresetChange(p.id, config.autoEqProfileId);
+      applyPresetToConfig(p.id);
+      broadcastConfig();
+    }
+  }));
+
+  const statusSuffix = !config.dspEnabled
+    ? "Bypassed"
+    : automationStatus.idleSuspended
+      ? "15m Idle Suspended"
+      : automationStatus.callClarityActive
+        ? "Call Clarity Active"
+        : "WASAPI Active";
+
+  const contextMenu = Menu.buildFromTemplate([
+    {
+      label: `Equiliser Pro — ${APP_VERSION_LABEL} (${statusSuffix})`,
+      enabled: false
+    },
+    { type: "separator" },
+    {
+      label: config.dspEnabled ? "DSP Engine: ON" : "DSP Engine: OFF",
+      type: "checkbox",
+      checked: config.dspEnabled,
+      click: (item) => {
+        config = sanitizeWindowsConfig({ ...config, dspEnabled: item.checked });
+        broadcastConfig();
+      }
+    },
+    {
+      label: "Smart Auto Mode (3.0s stability)",
+      type: "checkbox",
+      checked: Boolean(config.autoGenrePresetMode),
+      click: (item) => {
+        autoPresetTracker.reset();
+        config = sanitizeWindowsConfig({ ...config, autoGenrePresetMode: item.checked });
+        broadcastConfig();
+      }
+    },
+    {
+      label: "Auto Call Clarity (VoIP)",
+      type: "checkbox",
+      checked: config.callClarityMode === "AUTO_VOIP",
+      click: (item) => {
+        config = sanitizeWindowsConfig({
+          ...config,
+          callClarityMode: item.checked ? "AUTO_VOIP" : "OFF"
+        });
+        broadcastConfig();
+      }
+    },
+    {
+      label: "Karaoke / Vocal Remover",
+      type: "checkbox",
+      checked: Boolean(config.karaokeEnabled),
+      click: (item) => {
+        config = sanitizeWindowsConfig({ ...config, karaokeEnabled: item.checked });
+        broadcastConfig();
+      }
+    },
+    {
+      label: "3D Binaural Surround",
+      type: "checkbox",
+      checked: Boolean(config.binaural3dEnabled),
+      click: (item) => {
+        config = sanitizeWindowsConfig({ ...config, binaural3dEnabled: item.checked });
+        broadcastConfig();
+      }
+    },
+    {
+      label: "Quick Preset Switch",
+      submenu: presetItems
+    },
+    {
+      label: currentSleepState.active
+        ? `Sleep Timer (${Math.ceil(currentSleepState.remainingMs / 60000)}m left)`
+        : "Sleep Timer",
+      submenu: [
+        {
+          label: "Off",
+          type: "radio",
+          checked: !currentSleepState.active,
+          click: () => handleSleepTimerAction("cancel", 0)
+        },
+        {
+          label: "15 Minutes (15s Fade-Out)",
+          click: () => handleSleepTimerAction("start", 15)
+        },
+        {
+          label: "30 Minutes (15s Fade-Out)",
+          click: () => handleSleepTimerAction("start", 30)
+        },
+        {
+          label: "60 Minutes (15s Fade-Out)",
+          click: () => handleSleepTimerAction("start", 60)
+        }
+      ]
+    },
+    { type: "separator" },
+    {
+      label: "Open Equiliser Pro",
+      click: () => showMainWindow()
+    },
+    {
+      label: `What's New in ${APP_VERSION_LABEL}`,
+      click: () => {
+        showMainWindow();
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send("equiliser:show-whats-new");
+        }
+      }
+    },
+    {
+      label: "Start with Windows",
+      type: "checkbox",
+      checked: config.launchAtStartup,
+      click: (item) => {
+        config = sanitizeWindowsConfig({ ...config, launchAtStartup: item.checked });
+        broadcastConfig();
+      }
+    },
+    { type: "separator" },
+    {
+      label: "Quit Equiliser Pro",
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      }
+    }
+  ]);
+
+  tray.setToolTip(`Equiliser Pro (${APP_VERSION_LABEL}) — ${statusSuffix}`);
+  tray.setContextMenu(contextMenu);
+}
+
+function createTray() {
+  tray = new Tray(getTrayIcon());
+  tray.on("click", () => showMainWindow());
+  tray.on("double-click", () => showMainWindow());
+  rebuildTrayMenu();
+}
+
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+  notifyPowerState();
+}
+
+function notifyPowerState() {
+  const visible = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized());
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("equiliser:power-state", {
+      windowVisible: visible,
+      animationsPaused: config.pauseWhenIdle && !visible
+    });
+  }
+}
+
+function createSplashWindow() {
+  splashWindow = new BrowserWindow({
+    width: 360,
+    height: 360,
+    frame: false,
+    transparent: false,
+    backgroundColor: "#000000",
+    resizable: false,
+    center: true,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    icon: path.join(ASSETS_DIR, "icon.ico"),
+    webPreferences: secureWebPreferences(false)
+  });
+  splashWindow.loadFile(path.join(RENDERER_DIR, "splash.html"));
+}
+
+function createMainWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1220,
+    height: 820,
+    minWidth: 1000,
+    minHeight: 700,
+    show: false,
+    frame: false,
+    titleBarStyle: "hidden",
+    backgroundColor: "#000000",
+    icon: path.join(ASSETS_DIR, "icon.ico"),
+    webPreferences: secureWebPreferences(true)
+  });
+
+  mainWindow.loadFile(path.join(RENDERER_DIR, "index.html"));
+
+  mainWindow.once("ready-to-show", () => {
+    const startMinimized = process.argv.includes("--minimized");
+    if (splashWindow && !splashWindow.isDestroyed()) {
+      splashWindow.close();
+      splashWindow = null;
+    }
+    if (!startMinimized) {
+      mainWindow.show();
+    }
+    notifyPowerState();
+  });
+
+  mainWindow.on("minimize", () => notifyPowerState());
+  mainWindow.on("restore", () => notifyPowerState());
+  mainWindow.on("show", () => notifyPowerState());
+  mainWindow.on("hide", () => notifyPowerState());
+
+  mainWindow.on("close", (event) => {
+    if (!isQuitting) {
+      event.preventDefault();
+      mainWindow.hide();
+      notifyPowerState();
+    }
+  });
+}
+
+function destroyAllEdgeOverlays() {
+  for (const win of edgeOverlays.values()) {
+    if (!win.isDestroyed()) {
+      win.destroy();
+    }
+  }
+  edgeOverlays.clear();
+}
+
+function syncEdgeOverlays() {
+  const shouldShow = Boolean(config.dspEnabled && config.edgeGlow?.enabled && !automationStatus.idleSuspended);
+  if (!shouldShow) {
+    destroyAllEdgeOverlays();
+    return;
+  }
+
+  const displays = config.edgeGlow.multiMonitor ? screen.getAllDisplays() : [screen.getPrimaryDisplay()];
+  const wantedIds = new Set(displays.map((d) => d.id));
+
+  for (const [id, win] of edgeOverlays.entries()) {
+    if (!wantedIds.has(id) || win.isDestroyed()) {
+      if (!win.isDestroyed()) win.destroy();
+      edgeOverlays.delete(id);
+    }
+  }
+
+  for (const disp of displays) {
+    const bounds = disp.bounds;
+    let win = edgeOverlays.get(disp.id);
+    if (!win || win.isDestroyed()) {
+      win = new BrowserWindow({
+        x: bounds.x,
+        y: bounds.y,
+        width: bounds.width,
+        height: bounds.height,
+        frame: false,
+        transparent: true,
+        backgroundColor: "#00000000",
+        alwaysOnTop: true,
+        skipTaskbar: true,
+        focusable: false,
+        resizable: false,
+        movable: false,
+        hasShadow: false,
+        show: false,
+        webPreferences: secureWebPreferences(true)
+      });
+      win.setAlwaysOnTop(true, "screen-saver");
+      win.setIgnoreMouseEvents(true, { forward: true });
+      win.loadFile(path.join(RENDERER_DIR, "edge-overlay.html"));
+      win.once("ready-to-show", () => {
+        if (!win.isDestroyed()) {
+          win.webContents.send("equiliser:config-changed", config);
+        }
+      });
+      edgeOverlays.set(disp.id, win);
+    } else {
+      win.setBounds(bounds);
+    }
+  }
+}
+
+function handleSleepTimerAction(action, minutes) {
+  const now = Date.now();
+  if (action === "start") {
+    currentSleepState = sleepTimer.start(minutes, now);
+    if (!config.dspEnabled) {
+      config = sanitizeWindowsConfig({ ...config, dspEnabled: true });
+    }
+  } else if (action === "extend") {
+    currentSleepState = sleepTimer.extendMinutes(minutes || 5, now);
+  } else {
+    currentSleepState = sleepTimer.cancel();
+  }
+  pushConfigToNative();
+  rebuildTrayMenu();
+  broadcastRuntimeStatus();
+  return currentSleepState;
+}
+
+function startSleepTimerLoop() {
+  if (sleepTickTimer) clearInterval(sleepTickTimer);
+  sleepTickTimer = setInterval(() => {
+    if (!currentSleepState.active) return;
+    const prevFade = currentSleepState.fadeMultiplier;
+    currentSleepState = sleepTimer.tick(Date.now());
+    if (currentSleepState.expired) {
+      currentSleepState = sleepTimer.cancel();
+      config = sanitizeWindowsConfig({ ...config, dspEnabled: false });
+      broadcastConfig();
+      return;
+    }
+    if (Math.abs(currentSleepState.fadeMultiplier - prevFade) > 0.005) {
+      pushConfigToNative();
+    }
+    broadcastRuntimeStatus();
+  }, 250);
+}
+
+function startEndpointAndSessionLoop() {
+  if (sessionPollTimer) clearInterval(sessionPollTimer);
+  const poll = () => {
+    const now = Date.now();
+    const devices = wasapi.listDevices();
+    const defaultDev = devices.find((d) => d.isDefault) || devices[0] || null;
+    const selectedExists = !config.selectedDeviceId ||
+      config.selectedDeviceId === "default-windows-output" ||
+      devices.some((d) => d.id === config.selectedDeviceId);
+    const defaultChanged = Boolean(
+      defaultDev && lastDefaultOutputId && defaultDev.id !== lastDefaultOutputId
+    );
+    const captureNeedsRestart = wasapi.isNativeAvailable() &&
+      (!wasapi.isCapturing() || defaultChanged || !selectedExists);
+    if (captureNeedsRestart) {
+      if (!selectedExists && config.autoDeviceSwitch !== false && defaultDev) {
+        config = sanitizeWindowsConfig({ ...config, selectedDeviceId: defaultDev.id });
+        broadcastConfig();
+      }
+      wasapi.stopCapture();
+      wasapi.startCapture(config.selectedDeviceId || "");
+    }
+    lastDefaultOutputId = defaultDev?.id || null;
+
+    const activeDev =
+      devices.find((d) => config.selectedDeviceId && d.id === config.selectedDeviceId) ||
+      defaultDev ||
+      null;
+
+    if (activeDev) {
+      automationStatus.activeEndpointType = classifyEndpointType(activeDev);
+      automationStatus.activeEndpointName = activeDev.name || "Windows Audio Output";
+      const epDecision = sessionCoordinator.evaluateEndpoint(activeDev, config);
+      if (epDecision) {
+        automationStatus.lastAutoReason = epDecision.reason;
+        applyPresetToConfig(epDecision.presetId, {
+          keepAutoMode: true,
+          extraOverrides: {
+            autoEqProfileId: epDecision.autoEqProfileId ?? null
+          }
+        });
+        broadcastConfig();
+      }
+    }
+
+    const sessions = wasapi.listAppSessions();
+    const sessDecision = sessionCoordinator.evaluateSessions(sessions, config, now);
+    automationStatus.callClarityActive = sessionCoordinator.callClarityActive;
+    automationStatus.activePerAppExe = sessionCoordinator.activePerAppExe;
+
+    if (sessDecision) {
+      automationStatus.lastAutoReason = sessDecision.reason;
+      const overrides = sessDecision.reason.startsWith("CALL_CLARITY")
+        ? { karaokeEnabled: false }
+        : {};
+      applyPresetToConfig(sessDecision.presetId, {
+        keepAutoMode: true,
+        extraOverrides: overrides
+      });
+      broadcastConfig();
+    } else {
+      broadcastRuntimeStatus({ devices, appSessions: sessions });
+    }
+  };
+
+  poll();
+  sessionPollTimer = setInterval(poll, 2200);
+}
+
+function startSpectrumLoop() {
+  if (spectrumTimer) clearInterval(spectrumTimer);
+  spectrumTimer = setInterval(() => {
+    const now = Date.now();
+    const usePreview = previewFrame && now < previewExpiresAt;
+    const frame = usePreview ? previewFrame : wasapi.getSpectrumFrame();
+    const active = Boolean(frame && frame.isPlaying);
+
+    const silenceRes = sessionCoordinator.evaluateSilence(active, config.idleAutoSuspendEnabled, now);
+    const nextSuspended = Boolean(frame?.idleSuspended || silenceRes.idleSuspended);
+    if (nextSuspended !== automationStatus.idleSuspended) {
+      automationStatus.idleSuspended = nextSuspended;
+      rebuildTrayMenu();
+      syncEdgeOverlays();
+      broadcastRuntimeStatus();
+    }
+
+    if (
+      config.dspEnabled &&
+      config.autoGenrePresetMode &&
+      active &&
+      !sessionCoordinator.callClarityActive &&
+      !sessionCoordinator.activePerAppExe
+    ) {
+      const nextPresetId = autoPresetTracker.evaluate(frame, config.activePresetId, now, config);
+      if (nextPresetId) {
+        automationStatus.lastAutoReason = "AUTO_GENRE";
+        applyPresetToConfig(nextPresetId, { keepAutoMode: true });
+        broadcastConfig();
+      }
+    }
+
+    const enrichedFrame = {
+      ...frame,
+      idleSuspended: automationStatus.idleSuspended
+    };
+
+    const mainVisible = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized());
+    if (mainVisible && (!config.pauseWhenIdle || active || usePreview)) {
+      mainWindow.webContents.send("equiliser:spectrum-frame", enrichedFrame);
+    } else if (mainVisible && config.pauseWhenIdle && !active) {
+      mainWindow.webContents.send("equiliser:spectrum-frame", { ...enrichedFrame, isPlaying: false });
+    }
+
+    const edgeActive = Boolean(
+      config.dspEnabled &&
+      config.edgeGlow?.enabled &&
+      !automationStatus.idleSuspended &&
+      (!config.pauseWhenIdle || active)
+    );
+    for (const win of edgeOverlays.values()) {
+      if (win.isDestroyed()) continue;
+      if (edgeActive) {
+        if (!win.isVisible()) win.showInactive();
+        win.webContents.send("equiliser:spectrum-frame", enrichedFrame);
+      } else if (win.isVisible()) {
+        win.hide();
+      }
+    }
+  }, 33);
+}
+
+function communityItemToPreset(item) {
+  return sanitizePresetObject({
+    id: `comm_${Math.random().toString(16).slice(2, 10)}`,
+    name: item.name || "Community Preset",
+    subtitle: `${item.author || "@Community"} • ${item.description || ""}`.trim(),
+    category: "Community",
+    isBuiltIn: false,
+    bands: makeBands(Array.isArray(item.bands) ? item.bands : []),
+    preampDb: Number(item.preampDb) || 0,
+    autoPreamp: true,
+    bassBoostPercent: Number(item.bassBoostPercent) || 0,
+    virtualizerPercent: Number(item.virtualizerPercent) || 0,
+    limiterEnabled: true,
+    stageMode: "DUAL_PRE_POST"
+  });
+}
+
+function registerIpcHandlers() {
+  ipcMain.handle("equiliser:get-state", () => ({
+    config,
+    versionLabel: APP_VERSION_LABEL,
+    buildVersion: APP_BUILD_VERSION,
+    themes: APP_BACKGROUND_THEMES,
+    autoEqProfiles: AUTOEQ_HEADPHONE_PROFILES,
+    autoEqCategories: AUTOEQ_CATEGORIES,
+    signatureGenres: SIGNATURE_GENRE_SHORTCUTS,
+    knownWindowsApps: KNOWN_WINDOWS_APPS,
+    visualizerStyles: VISUALIZER_STYLES,
+    visualizerPalettes: VISUALIZER_PALETTES,
+    edgeTriggerModes: EDGE_TRIGGER_MODES,
+    edgeColorThemes: EDGE_COLOR_THEMES,
+    devices: wasapi.listDevices(),
+    appSessions: wasapi.listAppSessions(),
+    communityFeed: getDecoratedCommunityFeed(),
+    sleepState: currentSleepState,
+    automationStatus,
+    engagementPrompts: evaluateEngagementPrompts(config.engagement, config.hasCompletedOnboarding, Date.now()),
+    nativeWasapi: wasapi.isNativeAvailable(),
+    platform: process.platform
+  }));
+
+  ipcMain.handle("equiliser:update-config", (_e, partial) => {
+    const deviceChanged = partial && typeof partial.selectedDeviceId === "string" && partial.selectedDeviceId !== config.selectedDeviceId;
+    const renderChanged = partial && typeof partial.renderDeviceId === "string" && partial.renderDeviceId !== config.renderDeviceId;
+    const hotkeysChanged = Boolean(partial && partial.globalHotkeys);
+
+    if (partial && partial.autoGenrePresetMode !== undefined) {
+      autoPresetTracker.reset();
+    }
+
+    if (deviceChanged && config.autoDeviceSwitch !== false) {
+      const savedMemory = snapshotDeviceMemory(config);
+      const nextDevId = partial.selectedDeviceId || "default-windows-output";
+      const restored = savedMemory[nextDevId];
+      if (restored) {
+        config = sanitizeWindowsConfig({
+          ...config,
+          ...restored,
+          ...partial,
+          deviceProfileMemory: savedMemory
+        });
+      } else {
+        config = sanitizeWindowsConfig({
+          ...config,
+          autoEqProfileId: null,
+          ...partial,
+          deviceProfileMemory: savedMemory
+        });
+      }
+    } else {
+      config = sanitizeWindowsConfig({ ...config, ...partial });
+    }
+
+    if (hotkeysChanged) {
+      registerGlobalHotkeys();
+    }
+    broadcastConfig();
+
+    if (deviceChanged || renderChanged) {
+      wasapi.stopCapture();
+      wasapi.startCapture(config.selectedDeviceId);
+    }
+    return config;
+  });
+
+  ipcMain.handle("equiliser:select-preset", (_e, presetId) => {
+    sessionCoordinator.noteUserManualPresetChange(presetId, config.autoEqProfileId);
+    applyPresetToConfig(presetId);
+    broadcastConfig();
+    return config;
+  });
+
+  ipcMain.handle("equiliser:create-custom-preset", (_e, { name, subtitle }) => {
+    const created = createCustomPresetFromConfig(config, name, subtitle);
+    const customPresets = [...(config.customPresets || []), created];
+    config = sanitizeWindowsConfig({
+      ...config,
+      customPresets,
+      activePresetId: created.id
+    });
+    broadcastConfig();
+    return { preset: created, config };
+  });
+
+  ipcMain.handle("equiliser:update-custom-preset", (_e, { presetId, updates }) => {
+    const customPresets = updateCustomPresetInList(config.customPresets, presetId, updates, config);
+    config = sanitizeWindowsConfig({ ...config, customPresets });
+    if (config.activePresetId === presetId && updates?.captureCurrentCurve !== true) {
+      applyPresetToConfig(presetId);
+    }
+    broadcastConfig();
+    return config;
+  });
+
+  ipcMain.handle("equiliser:delete-custom-preset", (_e, presetId) => {
+    const customPresets = deleteCustomPresetFromList(config.customPresets, presetId);
+    const nextActive = config.activePresetId === presetId ? "harman_over_ear_2018" : config.activePresetId;
+    config = sanitizeWindowsConfig({ ...config, customPresets });
+    if (nextActive !== config.activePresetId) {
+      applyPresetToConfig(nextActive);
+    }
+    broadcastConfig();
+    return config;
+  });
+
+  ipcMain.handle("equiliser:bind-endpoint-preset", (_e, { device, presetId, autoEqProfileId }) => {
+    const devKey = normalizeEndpointKey(device);
+    const nextBindings = {
+      ...(config.bluetoothBindings || {}),
+      [devKey]: {
+        deviceKey: devKey,
+        deviceName: device?.name || devKey,
+        endpointType: classifyEndpointType(device),
+        presetId: resolvePresetId(presetId || config.activePresetId),
+        autoEqProfileId: autoEqProfileId !== undefined ? autoEqProfileId : config.autoEqProfileId
+      }
+    };
+    config = sanitizeWindowsConfig({ ...config, bluetoothBindings: nextBindings });
+    broadcastConfig();
+    return config;
+  });
+
+  ipcMain.handle("equiliser:unbind-endpoint-preset", (_e, deviceKey) => {
+    const nextBindings = { ...(config.bluetoothBindings || {}) };
+    delete nextBindings[deviceKey];
+    config = sanitizeWindowsConfig({ ...config, bluetoothBindings: nextBindings });
+    broadcastConfig();
+    return config;
+  });
+
+  ipcMain.handle("equiliser:set-per-app-eq", (_e, { exeName, presetId }) => {
+    const exeKey = normalizeExeKey(exeName);
+    if (!exeKey) return config;
+    const nextProfiles = { ...(config.perAppEqProfiles || {}) };
+    if (!presetId) {
+      delete nextProfiles[exeKey];
+    } else {
+      nextProfiles[exeKey] = resolvePresetId(presetId);
+    }
+    config = sanitizeWindowsConfig({ ...config, perAppEqProfiles: nextProfiles });
+    broadcastConfig();
+    return config;
+  });
+
+  ipcMain.handle("equiliser:sleep-timer", (_e, { action, minutes }) =>
+    handleSleepTimerAction(action, minutes)
+  );
+
+  ipcMain.handle("equiliser:import-autoeq", (_e, { rawText, fileName }) => {
+    const preset = parseAutoEqProfile(rawText, fileName);
+    const customPresets = [...(config.customPresets || []), preset];
+    config = sanitizeWindowsConfig({ ...config, customPresets });
+    applyPresetToConfig(preset.id);
+    broadcastConfig();
+    return { preset, config };
+  });
+
+  ipcMain.handle("equiliser:import-any", (_e, { rawText, fileName }) => {
+    const parsed = parseIncomingPresetOrBackup(rawText, fileName || "Imported Preset");
+    if (parsed.kind === "backup") {
+      const merged = mergeBackupPayload(config, parsed.backup);
+      config = sanitizeWindowsConfig({ ...config, ...merged });
+      broadcastConfig();
+      return { kind: "backup", config };
+    }
+    const customPresets = [...(config.customPresets || []), parsed.preset];
+    config = sanitizeWindowsConfig({ ...config, customPresets });
+    applyPresetToConfig(parsed.preset.id);
+    broadcastConfig();
+    return { kind: "preset", preset: parsed.preset, config };
+  });
+
+  ipcMain.handle("equiliser:export-eqpro", () => {
+    const active = allPresets().find((p) => p.id === config.activePresetId) || {
+      id: "custom_export",
+      name: "Equiliser Studio Curve",
+      subtitle: `Exported from Equiliser Pro (${APP_VERSION_LABEL})`,
+      bands: config.bands,
+      preampDb: config.preampDb,
+      autoPreamp: config.autoPreamp,
+      bassBoostPercent: config.bassBoostPercent,
+      virtualizerPercent: config.virtualizerPercent
+    };
+    const snapshot = {
+      ...active,
+      bands: config.bands,
+      preampDb: config.preampDb,
+      autoPreamp: config.autoPreamp,
+      bassBoostPercent: config.bassBoostPercent,
+      virtualizerPercent: config.virtualizerPercent
+    };
+    const safeBase = String(snapshot.name || "Equiliser_Preset")
+      .replace(/[^A-Za-z0-9._ -]/g, "")
+      .trim()
+      .replace(/\s+/g, "_")
+      .slice(0, 48) || "Equiliser_Preset";
+    return {
+      fileName: `${safeBase}.eqpro`,
+      json: encodePresetToEqProJson(snapshot),
+      shareLink: encodePresetToShareLink(snapshot)
+    };
+  });
+
+  ipcMain.handle("equiliser:export-graphic-eq", () => {
+    const active = allPresets().find((p) => p.id === config.activePresetId) || { bands: config.bands };
+    return exportGraphicEqText({ ...active, bands: config.bands });
+  });
+
+  ipcMain.handle("equiliser:export-backup", () => JSON.stringify(createBackupPayload(config), null, 2));
+
+  ipcMain.handle("equiliser:import-backup", (_e, rawJson) => {
+    const merged = mergeBackupPayload(config, rawJson);
+    config = sanitizeWindowsConfig({ ...config, ...merged });
+    broadcastConfig();
+    return config;
+  });
+
+  ipcMain.handle("equiliser:community-action", async (_e, { action, payload }) => {
+    if (action === "refresh") {
+      try {
+        const res = await fetch(COMMUNITY_REMOTE_URL, {
+          headers: { Accept: "application/json" },
+          signal: AbortSignal.timeout(3500)
+        });
+        if (res.ok) {
+          const remoteFeed = await res.json();
+          if (remoteFeed && Array.isArray(remoteFeed.presets) && remoteFeed.presets.length > 0) {
+            communityStore.cachedFeed = remoteFeed;
+            saveCommunityToDisk();
+            return { feed: getDecoratedCommunityFeed(), fromNetwork: true };
+          }
+        }
+      } catch {
+      }
+      return { feed: getDecoratedCommunityFeed(), fromNetwork: false };
+    }
+
+    if (action === "upvote") {
+      const id = String(payload?.presetId || "");
+      const upSet = new Set(communityStore.upvotedIds || []);
+      if (upSet.has(id)) upSet.delete(id);
+      else if (id) upSet.add(id);
+      communityStore.upvotedIds = Array.from(upSet);
+      saveCommunityToDisk();
+      return { feed: getDecoratedCommunityFeed() };
+    }
+
+    if (action === "apply_live") {
+      const feed = getDecoratedCommunityFeed();
+      const found = feed.presets.find((p) => p.id === payload?.presetId);
+      if (found) {
+        const tempPreset = communityItemToPreset(found);
+        config = sanitizeWindowsConfig({
+          ...config,
+          autoGenrePresetMode: false,
+          bands: tempPreset.bands,
+          preampDb: tempPreset.preampDb,
+          bassBoostPercent: tempPreset.bassBoostPercent,
+          virtualizerPercent: tempPreset.virtualizerPercent
+        });
+        broadcastConfig();
+      }
+      return { feed, config };
+    }
+
+    if (action === "save_custom") {
+      const feed = getDecoratedCommunityFeed();
+      const found = feed.presets.find((p) => p.id === payload?.presetId);
+      if (found) {
+        communityStore.extraDownloads[found.id] = (Number(communityStore.extraDownloads[found.id]) || 0) + 1;
+        saveCommunityToDisk();
+        const saved = communityItemToPreset(found);
+        config = sanitizeWindowsConfig({
+          ...config,
+          customPresets: [...(config.customPresets || []), saved],
+          activePresetId: saved.id
+        });
+        applyPresetToConfig(saved.id);
+        broadcastConfig();
+      }
+      return { feed: getDecoratedCommunityFeed(), config };
+    }
+
+    if (action === "encode_submission") {
+      const submission = {
+        id: `comm_win_${Math.random().toString(16).slice(2, 10)}`,
+        name: String(payload?.name || "My Windows Studio Curve").trim() || "My Windows Studio Curve",
+        author: String(payload?.author || "@WindowsAudiophile").trim() || "@WindowsAudiophile",
+        description: `Submitted from Equiliser Pro for Windows — ${APP_VERSION_LABEL}`,
+        tags: ["Windows", "WASAPI", "10-Band"],
+        upvotes: 1,
+        downloads: 1,
+        bands: (config.bands || []).map((b) => b.gainDb),
+        preampDb: config.preampDb,
+        bassBoostPercent: config.bassBoostPercent,
+        virtualizerPercent: config.virtualizerPercent
+      };
+      return { json: JSON.stringify(submission, null, 2) };
+    }
+
+    return { feed: getDecoratedCommunityFeed() };
+  });
+
+  ipcMain.handle("equiliser:engagement-action", (_e, action) => {
+    const now = Date.now();
+    const eng = { ...(config.engagement || {}) };
+    if (action === "mark_whats_new_seen") {
+      eng.lastSeenBuildVersion = APP_BUILD_VERSION;
+    } else if (action === "snooze_rating") {
+      eng.ratingSnoozeUntilEpochMs = now + 5 * 24 * 60 * 60 * 1000;
+    } else if (action === "dismiss_rating") {
+      eng.ratingDismissed = true;
+    } else if (action === "rate_now") {
+      eng.ratingDismissed = true;
+      try {
+        shell.openExternal("https://github.com/equiliser-audio/equiliser-pro/issues/new?title=Equiliser+Pro+Windows+Version+3+Feedback");
+      } catch {
+      }
+    }
+    config = sanitizeWindowsConfig({ ...config, engagement: eng });
+    broadcastConfig();
+    return evaluateEngagementPrompts(config.engagement, config.hasCompletedOnboarding, now);
+  });
+
+  ipcMain.handle("equiliser:list-devices", () => wasapi.listDevices());
+
+  ipcMain.handle("equiliser:list-app-sessions", () => wasapi.listAppSessions());
+
+  ipcMain.handle("equiliser:set-app-session-volume", (_e, payload) => {
+    const pid = Number(payload?.pid) || 0;
+    const volume = Number(payload?.volume ?? 1.0);
+    const muted = Boolean(payload?.muted);
+    return wasapi.setAppSessionVolume(pid, volume, muted);
+  });
+
+  ipcMain.handle("equiliser:window-action", (_e, action) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return false;
+    if (action === "minimize") mainWindow.minimize();
+    else if (action === "maximize") {
+      if (mainWindow.isMaximized()) mainWindow.unmaximize();
+      else mainWindow.maximize();
+    } else if (action === "close") {
+      mainWindow.hide();
+      notifyPowerState();
+    }
+    return true;
+  });
+
+  ipcMain.on("equiliser:preview-spectrum", (_e, frame) => {
+    previewFrame = frame;
+    previewExpiresAt = Date.now() + 250;
+  });
+}
+
+app.on("second-instance", () => {
+  showMainWindow();
+});
+
+function registerGlobalHotkeys() {
+  try {
+    globalShortcut.unregisterAll();
+    if (!config.globalHotkeys?.enabled) return;
+    const hk = config.globalHotkeys;
+    if (hk.toggleBypass) {
+      globalShortcut.register(hk.toggleBypass, () => {
+        config = sanitizeWindowsConfig({ ...config, dspEnabled: !config.dspEnabled });
+        broadcastConfig();
+      });
+    }
+    if (hk.toggleSurround) {
+      globalShortcut.register(hk.toggleSurround, () => {
+        config = sanitizeWindowsConfig({ ...config, binaural3dEnabled: !config.binaural3dEnabled });
+        broadcastConfig();
+      });
+    }
+    if (hk.toggleNightMode) {
+      globalShortcut.register(hk.toggleNightMode, () => {
+        config = sanitizeWindowsConfig({ ...config, nightModeEnabled: !config.nightModeEnabled });
+        broadcastConfig();
+      });
+    }
+    if (hk.cyclePreset) {
+      globalShortcut.register(hk.cyclePreset, () => {
+        const list = allPresets();
+        if (list.length === 0) return;
+        const idx = list.findIndex((p) => p.id === config.activePresetId);
+        const next = list[(idx + 1) % list.length];
+        sessionCoordinator.noteUserManualPresetChange(next.id, config.autoEqProfileId);
+        applyPresetToConfig(next.id);
+        broadcastConfig();
+      });
+    }
+  } catch {
+  }
+}
+
+app.whenReady().then(() => {
+  loadConfigFromDisk();
+  loadCommunityFromDisk();
+  saveConfigToDisk();
+  registerIpcHandlers();
+  createSplashWindow();
+  createTray();
+  createMainWindow();
+
+  pushConfigToNative();
+  wasapi.startCapture(config.selectedDeviceId);
+  registerGlobalHotkeys();
+  syncEdgeOverlays();
+  startSpectrumLoop();
+  startEndpointAndSessionLoop();
+  startSleepTimerLoop();
+
+  screen.on("display-added", () => syncEdgeOverlays());
+  screen.on("display-removed", () => syncEdgeOverlays());
+  screen.on("display-metrics-changed", () => syncEdgeOverlays());
+
+  powerMonitor.on("suspend", () => {
+    wasapi.stopCapture();
+    destroyAllEdgeOverlays();
+  });
+  powerMonitor.on("resume", () => {
+    wasapi.startCapture(config.selectedDeviceId);
+    syncEdgeOverlays();
+  });
+});
+
+app.on("before-quit", () => {
+  isQuitting = true;
+  try {
+    globalShortcut.unregisterAll();
+  } catch {
+  }
+  for (const t of [spectrumTimer, sessionPollTimer, sleepTickTimer]) {
+    if (t) clearInterval(t);
+  }
+  spectrumTimer = null;
+  sessionPollTimer = null;
+  sleepTickTimer = null;
+  wasapi.stopCapture();
+  destroyAllEdgeOverlays();
+  if (tray) {
+    tray.destroy();
+    tray = null;
+  }
+});
+
+app.on("window-all-closed", () => {
+  if (!isQuitting && !tray && process.platform !== "darwin") app.quit();
+});

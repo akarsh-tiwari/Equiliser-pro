@@ -1,0 +1,48 @@
+name: Build Windows Installer
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-2022
+    defaults:
+      run:
+        working-directory: windows
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install latest node-gyp & dependencies
+        run: |
+          npm install -g node-gyp@latest
+          npm config set node_gyp "$(npm root -g)/node-gyp/bin/node-gyp.js"
+          npm install --no-audit --no-fund
+
+      - name: Build Windows Setup, Portable EXE & MSI
+        run: npm run dist:win
+
+      - name: Upload All Installers to GitHub Release v1.0.1
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.1
+          name: Equiliser Pro v1.0.1
+          files: |
+            windows/dist/Equiliser-Setup-v1.0.1.exe
+            windows/dist/Equiliser.exe
+            windows/dist/Equiliser-v1.0.1.msi
+            releases/Equiliser-Pro-v1.0.1-macOS.dmg
+            releases/Equiliser-Pro-v1.0.1-release.apk
+            releases/Equiliser-Pro-v1.0.1-Safari-Extension.zip

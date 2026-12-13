@@ -1,0 +1,57 @@
+const { contextBridge, ipcRenderer } = require("electron");
+
+contextBridge.exposeInMainWorld("equiliserApi", {
+  getInitialState: () => ipcRenderer.invoke("equiliser:get-state"),
+  updateConfig: (partialOrFull) => ipcRenderer.invoke("equiliser:update-config", partialOrFull),
+  selectPreset: (presetId) => ipcRenderer.invoke("equiliser:select-preset", presetId),
+  createCustomPreset: (name, subtitle) => ipcRenderer.invoke("equiliser:create-custom-preset", { name, subtitle }),
+  updateCustomPreset: (presetId, updates) => ipcRenderer.invoke("equiliser:update-custom-preset", { presetId, updates }),
+  deleteCustomPreset: (presetId) => ipcRenderer.invoke("equiliser:delete-custom-preset", presetId),
+  bindEndpointPreset: (device, presetId, autoEqProfileId) =>
+    ipcRenderer.invoke("equiliser:bind-endpoint-preset", { device, presetId, autoEqProfileId }),
+  unbindEndpointPreset: (deviceKey) => ipcRenderer.invoke("equiliser:unbind-endpoint-preset", deviceKey),
+  setPerAppEqProfile: (exeName, presetId) =>
+    ipcRenderer.invoke("equiliser:set-per-app-eq", { exeName, presetId }),
+  sleepTimerAction: (action, minutes) =>
+    ipcRenderer.invoke("equiliser:sleep-timer", { action, minutes }),
+  importPresetOrBackup: (rawText, fileName) =>
+    ipcRenderer.invoke("equiliser:import-any", { rawText, fileName }),
+  importAutoEq: (rawText, fileName) => ipcRenderer.invoke("equiliser:import-autoeq", { rawText, fileName }),
+  exportEqPro: () => ipcRenderer.invoke("equiliser:export-eqpro"),
+  exportGraphicEq: () => ipcRenderer.invoke("equiliser:export-graphic-eq"),
+  exportBackupJson: () => ipcRenderer.invoke("equiliser:export-backup"),
+  importBackupJson: (rawJson) => ipcRenderer.invoke("equiliser:import-backup", rawJson),
+  communityAction: (action, payload) => ipcRenderer.invoke("equiliser:community-action", { action, payload }),
+  engagementAction: (action) => ipcRenderer.invoke("equiliser:engagement-action", action),
+  listAudioDevices: () => ipcRenderer.invoke("equiliser:list-devices"),
+  listAppSessions: () => ipcRenderer.invoke("equiliser:list-app-sessions"),
+  setAppSessionVolume: (pid, volume, muted) =>
+    ipcRenderer.invoke("equiliser:set-app-session-volume", { pid, volume, muted }),
+  setWindowAction: (action) => ipcRenderer.invoke("equiliser:window-action", action),
+  reportPreviewAudio: (frame) => ipcRenderer.send("equiliser:preview-spectrum", frame),
+  onConfigChanged: (cb) => {
+    const handler = (_e, cfg) => cb(cfg);
+    ipcRenderer.on("equiliser:config-changed", handler);
+    return () => ipcRenderer.removeListener("equiliser:config-changed", handler);
+  },
+  onSpectrumFrame: (cb) => {
+    const handler = (_e, frame) => cb(frame);
+    ipcRenderer.on("equiliser:spectrum-frame", handler);
+    return () => ipcRenderer.removeListener("equiliser:spectrum-frame", handler);
+  },
+  onPowerState: (cb) => {
+    const handler = (_e, state) => cb(state);
+    ipcRenderer.on("equiliser:power-state", handler);
+    return () => ipcRenderer.removeListener("equiliser:power-state", handler);
+  },
+  onRuntimeStatus: (cb) => {
+    const handler = (_e, status) => cb(status);
+    ipcRenderer.on("equiliser:runtime-status", handler);
+    return () => ipcRenderer.removeListener("equiliser:runtime-status", handler);
+  },
+  onShowWhatsNew: (cb) => {
+    const handler = () => cb();
+    ipcRenderer.on("equiliser:show-whats-new", handler);
+    return () => ipcRenderer.removeListener("equiliser:show-whats-new", handler);
+  }
+});

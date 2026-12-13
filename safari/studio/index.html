@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Equiliser Pro Studio — Version 3 (Safari Edition)</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --cyan: #00e5ff;
+      --mint: #00e699;
+      --glass: rgba(18, 24, 34, 0.72);
+      --border: rgba(255, 255, 255, 0.11);
+      --text: #f3f7fc;
+      --muted: #8ea1b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif; }
+    body {
+      min-height: 100vh;
+      background:
+        radial-gradient(circle at 18% 12%, rgba(0, 229, 255, 0.14), transparent 42%),
+        radial-gradient(circle at 84% 18%, rgba(0, 230, 153, 0.12), transparent 46%),
+        #05070b;
+      color: var(--text);
+      padding: 22px;
+      -webkit-font-smoothing: antialiased;
+    }
+    #edgeGlowViewport {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 9999;
+      border-radius: 14px;
+      opacity: 0;
+      transition: opacity 120ms linear;
+    }
+    .studio-grid {
+      max-width: 1220px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 290px 1fr;
+      gap: 18px;
+    }
+    .glass-panel {
+      background: var(--glass);
+      backdrop-filter: blur(30px) saturate(180%);
+      -webkit-backdrop-filter: blur(30px) saturate(180%);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 16px;
+    }
+    .preset-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 540px;
+      overflow-y: auto;
+      margin-top: 10px;
+      padding-right: 4px;
+    }
+    .preset-item {
+      padding: 9px 11px;
+      border-radius: 12px;
+      border: 1px solid transparent;
+      background: rgba(255, 255, 255, 0.03);
+      cursor: pointer;
+      text-align: left;
+      color: var(--text);
+    }
+    .preset-item.active {
+      border-color: rgba(0, 230, 153, 0.55);
+      background: rgba(0, 229, 255, 0.11);
+    }
+    .preset-item h4 { font-size: 12.5px; font-weight: 700; }
+    .preset-item p { font-size: 10.5px; color: var(--muted); margin-top: 2px; line-height: 1.3; }
+    .main-stack { display: flex; flex-direction: column; gap: 14px; }
+    .header-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .badge {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 99px;
+      background: rgba(0, 230, 153, 0.16);
+      color: var(--mint);
+    }
+    .btn, .input-box {
+      background: rgba(255, 255, 255, 0.07);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 7px 12px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .btn { cursor: pointer; }
+    .btn.primary { border-color: var(--cyan); background: rgba(0, 229, 255, 0.16); color: var(--cyan); }
+    canvas { width: 100%; border-radius: 12px; background: rgba(0, 0, 0, 0.36); display: block; }
+    .faders-row { display: grid; grid-template-columns: repeat(10, 1fr); gap: 8px; margin-top: 10px; }
+    .strip {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 4px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.025);
+    }
+    .strip input[type="range"] {
+      -webkit-appearance: slider-vertical;
+      writing-mode: vertical-lr;
+      direction: rtl;
+      height: 132px;
+      width: 22px;
+      accent-color: var(--cyan);
+    }
+    .mono { font-family: ui-monospace, "SF Mono", monospace; font-size: 11px; color: var(--cyan); }
+    .bottom-deck { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .ctrl-line { display: flex; justify-content: space-between; align-items: center; font-size: 12px; margin: 6px 0; }
+    audio { width: 100%; margin-top: 8px; height: 36px; }
+    @media (max-width: 900px) {
+      .studio-grid { grid-template-columns: 1fr; }
+      .bottom-deck { grid-template-columns: 1fr; }
+    }
+    .guide-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 10000;
+      background: rgba(5, 8, 14, 0.82);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .guide-modal[hidden] { display: none; }
+    .guide-dialog {
+      width: 100%;
+      max-width: 680px;
+      max-height: 88vh;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      background: rgba(16, 22, 34, 0.96);
+      border: 1px solid rgba(0, 229, 255, 0.28);
+      border-radius: 20px;
+      padding: 20px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    }
+    .guide-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .guide-tab {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      color: var(--muted);
+      font-size: 12.5px;
+      font-weight: 700;
+      padding: 8px 12px;
+      cursor: pointer;
+    }
+    .guide-tab.active {
+      background: rgba(0, 229, 255, 0.16);
+      border-color: var(--cyan);
+      color: var(--cyan);
+    }
+    .guide-body {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+    .guide-body[hidden] { display: none; }
+    .guide-step {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 12px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .guide-step strong { font-size: 13px; color: var(--cyan); }
+    .guide-step span { font-size: 12px; line-height: 1.45; color: var(--text); }
+  </style>
+</head>
+<body>
+  <div id="edgeGlowViewport"></div>
+  <div class="studio-grid">
+    <aside class="glass-panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h3 style="font-size:14px;">Audiophile Presets</h3>
+        <span class="badge">21 Curves</span>
+      </div>
+      <label class="ctrl-line" style="margin-top:8px;">
+        <span>Auto Mode (By Song)</span>
+        <input id="autoModeChk" type="checkbox" />
+      </label>
+      <div id="presetList" class="preset-list"></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px;">
+        <label class="btn" style="text-align:center;">
+          Import AutoEQ
+          <input id="autoEqFile" type="file" accept=".txt,text/plain" hidden />
+        </label>
+        <button id="exportJson" class="btn">Export JSON</button>
+      </div>
+    </aside>
+
+    <main class="main-stack">
+      <section class="glass-panel header-bar">
+        <div>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <h1 style="font-size:20px;font-weight:800;">EQUILISER PRO STUDIO</h1>
+            <span id="dspBadge" class="badge">SAFARI WEBKIT DSP • VERSION 3</span>
+          </div>
+          <p id="presetSub" style="font-size:12px;color:var(--muted);margin-top:3px;"></p>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <select id="themeSelect" class="btn" aria-label="Background Theme"></select>
+          <input id="customBgColor" type="color" value="#0a101d" title="Custom Background" style="display:none;width:30px;height:30px;border-radius:8px;border:1px solid var(--border);background:transparent;" />
+          <input id="customAccentColor" type="color" value="#00e5ff" title="Custom Accent" style="display:none;width:30px;height:30px;border-radius:8px;border:1px solid var(--border);background:transparent;" />
+          <label class="btn primary">
+            Open Audio File
+            <input id="audioFileInput" type="file" accept="audio/*,video/*" hidden />
+          </label>
+          <button id="quickGuideBtn" class="btn" type="button" title="Open Equiliser Pro Quick Guide">? Quick Guide</button>
+          <button id="toggleDspBtn" class="btn primary">DSP ON</button>
+        </div>
+        <audio id="studioPlayer" controls crossorigin="anonymous"></audio>
+      </section>
+
+      <section class="glass-panel">
+        <div class="ctrl-line" style="margin-top:0;">
+          <span style="font-size:11px;font-weight:700;color:var(--muted);">COMPOSITE RESPONSE CURVE &amp; SPECTRUM</span>
+          <div style="display:flex;gap:10px;align-items:center;">
+            <span id="headroomLabel" class="mono"></span>
+            <select id="visStyleSelect" class="btn" style="padding:4px 8px;">
+              <option value="BEZIER_FLUID_WAVE">Fluid Silk Wave</option>
+              <option value="CLASSIC_BARS">Classic Spectrum Bars</option>
+              <option value="MIRROR_SYMMETRICAL">Mirror Symmetrical</option>
+              <option value="CIRCULAR_HALO">Circular Radial Halo</option>
+            </select>
+          </div>
+        </div>
+        <canvas id="studioCanvas" width="840" height="190"></canvas>
+
+        <div class="ctrl-line" style="margin-top:12px;">
+          <span style="font-size:11px;font-weight:700;color:var(--muted);">10-BAND PARAMETRIC CHANNEL STRIP</span>
+          <button id="flatBtn" class="btn" style="padding:4px 10px;">Reset 0.0 dB</button>
+        </div>
+        <div id="stripContainer" class="faders-row"></div>
+      </section>
+
+      <div class="bottom-deck">
+        <section class="glass-panel">
+          <h4 style="font-size:11px;color:var(--muted);margin-bottom:8px;">SPATIAL, HARMONIC &amp; LIMITER ENGINE</h4>
+          <div class="ctrl-line"><span>Sub-Bass Low-Shelf (&lt;90 Hz)</span><span id="bassText" class="mono">10%</span></div>
+          <input id="bassRange" type="range" min="0" max="100" value="10" style="width:100%;accent-color:var(--cyan);" />
+          <div class="ctrl-line"><span>Psychoacoustic Sub-Bass Punch</span><span id="subPunchText" class="mono">0%</span></div>
+          <input id="subPunchRange" type="range" min="0" max="100" value="0" style="width:100%;accent-color:var(--cyan);" />
+          <div class="ctrl-line"><span>Fidelity Exciter (&gt;4 kHz Air)</span><span id="fidelityText" class="mono">0%</span></div>
+          <input id="fidelityRange" type="range" min="0" max="100" value="0" style="width:100%;accent-color:var(--mint);" />
+          <div class="ctrl-line"><span>Mid/Side Soundstage</span><span id="spatialText" class="mono">22%</span></div>
+          <input id="spatialRange" type="range" min="0" max="100" value="22" style="width:100%;accent-color:var(--mint);" />
+          <label class="ctrl-line"><span>3D Binaural Virtual Surround</span><input id="binauralChk" type="checkbox" /></label>
+          <label class="ctrl-line"><span>8D Ear-to-Ear Orbit</span><input id="orbitChk" type="checkbox" /></label>
+          <label class="ctrl-line"><span>Night Mode Dialogue Compressor</span><input id="nightChk" type="checkbox" /></label>
+        </section>
+
+        <section class="glass-panel">
+          <h4 style="font-size:11px;color:var(--muted);margin-bottom:8px;">50 AUTOEQ HEADPHONE CALIBRATION &amp; HEADROOM</h4>
+          <div style="display:flex;gap:8px;margin-bottom:8px;">
+            <input id="studioAutoEqSearch" class="input-box" style="flex:1;" type="text" placeholder="Filter headphone model..." />
+            <select id="studioAutoEqSelect" class="btn" style="flex:1.4;"></select>
+          </div>
+          <label class="ctrl-line"><span>Auto-Preamp Headroom Guard</span><input id="autoPreChk" type="checkbox" checked /></label>
+          <label class="ctrl-line"><span>Lookahead Limiter (-0.1 dBFS)</span><input id="limChk" type="checkbox" checked /></label>
+          <label class="ctrl-line"><span>Reactive Viewport Edge Glow</span><input id="edgeChk" type="checkbox" checked /></label>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <div id="quickGuideModal" class="guide-modal" hidden role="dialog" aria-modal="true" aria-labelledby="studioGuideTitle">
+    <div class="guide-dialog">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;">
+        <div>
+          <h2 id="studioGuideTitle" style="font-size:17px;font-weight:800;">Equiliser Pro Quick Guide &amp; Privacy</h2>
+          <p style="font-size:12px;color:var(--mint);margin-top:2px;">64-bit WebAudio DSP • Zero Mic • Zero Disk Recording • Zero Network</p>
+        </div>
+        <button id="closeQuickGuideBtn" class="btn" type="button" aria-label="Close Quick Guide">✕</button>
+      </div>
+
+      <div class="guide-tabs">
+        <button id="guideTabTour" class="guide-tab active" type="button">Interactive Feature Tour</button>
+        <button id="guideTabSetup" class="guide-tab" type="button">Safari 3-Step Enable &amp; Privacy</button>
+      </div>
+
+      <div id="guidePanelTour" class="guide-body">
+        <div class="guide-step"><strong>1. Smart Auto Preset Mode (8-Genre Live Matching)</strong><span>Analyzes Pre-EQ audio (&lt;105 Hz 2-pole LP + octave spectrum) to dynamically select Sub-Bass 808, EDM, Rock, Podcast, Acoustic/Ghazal, Bollywood Vocals, Lo-Fi, or Dolby Cinema.</span></div>
+        <div class="guide-step"><strong>2. 3D Binaural Surround &amp; 8D Orbit</strong><span>Expands stereo staging with HRTF crossfeed ITD, early room reflections, and smooth 8D ear-to-ear spatial panning.</span></div>
+        <div class="guide-step"><strong>3. Sub-Bass Punch &amp; Fidelity Exciter</strong><span>Psychoacoustic &lt;65 Hz sub-bass harmonic generator adds deep chest impact without mud, while &gt;4.2 kHz exciter restores vocal &amp; cymbal air.</span></div>
+        <div class="guide-step"><strong>4. Night Mode &amp; -0.1 dBFS Limiter</strong><span>Soft-knee downward dialogue compressor keeps late-night whispers clear while clamping loud explosions safely at -0.1 dBFS.</span></div>
+        <div class="guide-step"><strong>5. 50 AutoEQ Headphone Profiles</strong><span>50 built-in headphone calibration curves applied in series before your EQ, plus .eqpro, GraphicEQ &amp; EqualizerAPO .txt import.</span></div>
+        <div class="guide-step"><strong>6. Per-Tab WebAudio DSP &amp; Pin Site</strong><span>Install the Safari Extension to process YouTube, Apple Music, Spotify Web, and Netflix per tab with domain-pinned EQ profiles.</span></div>
+        <div class="guide-step"><strong>7. Reactive Edge Glow</strong><span>Audio-reactive viewport edge lighting synced to live bass &amp; vocal energy, automatically throttled when hidden or silent.</span></div>
+      </div>
+
+      <div id="guidePanelSetup" class="guide-body" hidden>
+        <div class="guide-step"><strong>Step 1 — Enable Developer Features</strong><span>Open <b>Safari → Settings → Advanced</b> and check <b>"Show features for web developers"</b>.</span></div>
+        <div class="guide-step"><strong>Step 2 — Allow Unsigned Extensions</strong><span>Open <b>Safari → Settings → Developer</b> and check <b>"Allow unsigned extensions"</b>.</span></div>
+        <div class="guide-step"><strong>Step 3 — Enable Equiliser &amp; Grant Site Access</strong><span>Open <b>Safari → Settings → Extensions</b>, enable <b>Equiliser DSP</b>, and click <b>"Always Allow on Every Website"</b>.</span></div>
+        <div class="guide-step"><strong>100% Local Privacy Guarantee</strong><span>Equiliser NEVER accesses your microphone, NEVER records or saves audio files to disk, and makes ZERO network requests. All DSP runs locally in real-time browser RAM.</span></div>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;">
+        <button id="completeQuickGuideBtn" class="btn primary" type="button">Got It — Start Listening</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./studio.min.js"></script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="520" viewBox="0 0 1600 520">
+  <defs>
+    <linearGradient id="bgHero" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#02050A"/>
+      <stop offset="55%" stop-color="#060D16"/>
+      <stop offset="100%" stop-color="#0B0618"/>
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#00E5FF"/>
+      <stop offset="50%" stop-color="#00E676"/>
+      <stop offset="100%" stop-color="#FF2E93"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="520" rx="28" fill="url(#bgHero)"/>
+  <rect x="6" y="6" width="1588" height="508" rx="24" fill="none" stroke="url(#accentGrad)" stroke-width="3" opacity="0.72"/>
+  <path d="M 880 390 C 980 210, 1080 420, 1180 245 C 1275 80, 1380 350, 1520 190"
+        fill="none" stroke="url(#accentGrad)" stroke-width="7" stroke-linecap="round"/>
+  <text x="80" y="180" fill="#FFFFFF" font-family="DejaVu Sans, sans-serif" font-size="68" font-weight="700">EQUILISER PRO v1.0.0</text>
+  <text x="80" y="236" fill="#9BB3C9" font-family="DejaVu Sans, sans-serif" font-size="28">Audiophile Android API 35 DSP + Apple Silicon M4 Menu Bar Companion</text>
+  <text x="80" y="316" fill="#00E5FF" font-family="DejaVu Sans Mono, monospace" font-size="21">R8 Full Mode  |  AES-256-GCM Vault  |  VoIP Call Clarity DSP  |  SMAppService M4</text>
+</svg>

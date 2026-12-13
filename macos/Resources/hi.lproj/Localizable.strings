@@ -1,0 +1,24 @@
+/* Equiliser Pro macOS — Hindi Localization (v1.0.1) */
+"app.title" = "इक्वलाइज़र प्रो";
+"app.version" = "संस्करण 1.0.1 (v1.0.1)";
+"status.dsp_active" = "M-सीरीज़ vDSP सक्रिय";
+"status.bypassed" = "बंद (बायपास)";
+"status.idle_sleep" = "आइडल ऑटो-सस्पेंड (0.0% CPU)";
+"status.live_stream" = "लाइव स्ट्रीम";
+"status.call_clarity" = "कॉल क्लैरिटी चालू";
+"status.karaoke" = "कराओके चालू";
+"status.bt_auto" = "ब्लूटूथ ऑटो-प्रीसेट";
+"status.per_app" = "प्रति-ऐप EQ";
+"quick.header" = "त्वरित बेस, प्रीएम्प और स्लीप टाइमर";
+"quick.bass_boost" = "बेस बूस्ट (Bass Boost)";
+"quick.preamp_gain" = "प्रीएम्प गेन (Preamp)";
+"quick.sleep_timer" = "स्लीप टाइमर";
+"eq.header" = "10-बैंड पैरामेट्रिक इक्वलाइज़र (32 Hz – 16 kHz)";
+"autoeq.header" = "50 AUTOEQ हेडफ़ोन प्रोफ़ाइल और ब्लूटूथ ऑटो-प्रीसेट";
+"perapp.header" = "प्रति-ऐप EQ प्रोफ़ाइल, मिक्सर और ऑटो कॉल क्लैरिटी";
+"karaoke.title" = "कराओके / वोकल रिमूवर (300 Hz – 3.5 kHz)";
+"booster.title" = "सेफ़ लिमिटर के साथ वॉल्यूम बूस्टर";
+"community.header" = "कम्युनिटी प्रीसेट हब";
+"whatsnew.title" = "Equiliser Pro — v1.0.1 में नया क्या है";
+"onboarding.finish" = "Equiliser Pro शुरू करें";
+"rating.title" = "क्या आपको Equiliser Pro पसंद आ रहा है?";

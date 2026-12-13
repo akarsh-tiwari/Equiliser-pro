@@ -1,0 +1,24 @@
+/* Equiliser Pro macOS — English Localization (v1.0.1) */
+"app.title" = "Equiliser Pro";
+"app.version" = "v1.0.1";
+"status.dsp_active" = "M-SERIES vDSP ACTIVE";
+"status.bypassed" = "BYPASSED";
+"status.idle_sleep" = "IDLE AUTO-SUSPEND (0.0% CPU)";
+"status.live_stream" = "LIVE STREAM";
+"status.call_clarity" = "CALL CLARITY ON";
+"status.karaoke" = "KARAOKE ON";
+"status.bt_auto" = "BLUETOOTH AUTO-PRESET";
+"status.per_app" = "PER-APP EQ";
+"quick.header" = "QUICK BASS, PREAMP & SLEEP TIMER";
+"quick.bass_boost" = "Bass Boost";
+"quick.preamp_gain" = "Preamp Gain";
+"quick.sleep_timer" = "Sleep Timer";
+"eq.header" = "10-BAND PARAMETRIC EQUALIZER (32 Hz – 16 kHz)";
+"autoeq.header" = "50 AUTOEQ HEADPHONE PROFILES & BLUETOOTH AUTO-PRESET";
+"perapp.header" = "PER-APP EQ PROFILES, MIXER & AUTO CALL CLARITY";
+"karaoke.title" = "Karaoke / Vocal Remover (300 Hz – 3.5 kHz)";
+"booster.title" = "Volume Booster with Safe Limiter";
+"community.header" = "Community Presets Hub";
+"whatsnew.title" = "What's New in Equiliser Pro — v1.0.1";
+"onboarding.finish" = "Start Using Equiliser Pro";
+"rating.title" = "Enjoying Equiliser Pro?";

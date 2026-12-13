@@ -1,0 +1,49 @@
+# R8 Release Optimization & Randomized Dictionary Obfuscation Rules
+-optimizationpasses 5
+-repackageclasses 'o'
+-allowaccessmodification
+-overloadaggressively
+-obfuscationdictionary proguard-dictionary.txt
+-classobfuscationdictionary proguard-dictionary.txt
+-packageobfuscationdictionary proguard-dictionary.txt
+-renamesourcefileattribute SourceFile
+-keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
+
+# Strip verbose, debug, info, and warning log statements from release bytecode
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+    public static int w(...);
+}
+
+# Allow class and method obfuscation on Gson models while preserving @SerializedName bindings
+-keep,allowobfuscation class com.equiliser.dsp.model.**
+-keepclassmembers,allowobfuscation class com.equiliser.dsp.model.** {
+    @com.google.gson.annotations.SerializedName <fields>;
+    <init>(...);
+}
+
+-keep,allowobfuscation class com.equiliser.dsp.community.**
+-keepclassmembers,allowobfuscation class com.equiliser.dsp.community.** {
+    @com.google.gson.annotations.SerializedName <fields>;
+    <init>(...);
+}
+
+-keepclassmembers,allowobfuscation enum com.equiliser.dsp.model.** {
+    @com.google.gson.annotations.SerializedName <fields>;
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+
+# Preserve Android manifest entry points
+-keep class com.equiliser.dsp.EquiliserApp { public <init>(); }
+-keep class com.equiliser.dsp.MainActivity { public <init>(); }
+-keep class com.equiliser.dsp.service.EquiliserDspService { public <init>(); }
+-keep class com.equiliser.dsp.receiver.AudioSessionReceiver { public <init>(); }
+-keep class com.equiliser.dsp.tile.EquiliserTileService { public <init>(); }
+-keep class com.equiliser.dsp.widget.EquiliserWidgetProvider { public <init>(); }
+-keep class com.equiliser.dsp.wear.WearableControlListenerService { public <init>(); }
+-keep class androidx.appcompat.app.AppLocalesMetadataHolderService { public <init>(); }
+-keep class androidx.core.content.FileProvider { public <init>(); }
+-keep class com.equiliser.dsp.viewmodel.EquiliserViewModel { public <init>(android.app.Application); }

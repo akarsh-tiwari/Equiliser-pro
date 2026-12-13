@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Native Apple Silicon release builder and bundle installer for Equiliser Pro v1.0.1.
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+MACOS_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+REPO_ROOT="$(cd "${MACOS_DIR}/.." && pwd)"
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  echo "Error: install_m4_mac.sh requires macOS (Darwin) with Xcode Command Line Tools."
+  exit 1
+fi
+
+if ! command -v swift >/dev/null 2>&1; then
+  echo "Xcode Command Line Tools not found. Triggering 'xcode-select --install'..."
+  xcode-select --install
+  exit 1
+fi
+
+ARCH="$(uname -m)"
+echo "==> Building Equiliser Pro v1.0.1 for macOS (${ARCH} Release)..."
+cd "${MACOS_DIR}"
+
+if [[ "${ARCH}" == "arm64" ]]; then
+  swift build -c release --arch arm64 -Xswiftc -O -Xswiftc -whole-module-optimization -Xswiftc -gnone -Xlinker -dead_strip
+  BIN_PATH="${MACOS_DIR}/.build/arm64-apple-macosx/release/EquiliserMac"
+  if [[ ! -f "${BIN_PATH}" ]]; then
+    BIN_PATH="${MACOS_DIR}/.build/release/EquiliserMac"
+  fi
+else
+  swift build -c release -Xswiftc -O -Xswiftc -whole-module-optimization -Xswiftc -gnone -Xlinker -dead_strip
+  BIN_PATH="${MACOS_DIR}/.build/release/EquiliserMac"
+fi
+
+APP_NAME="Equiliser DSP.app"
+STAGE_DIR="${MACOS_DIR}/.build/bundle"
+APP_BUNDLE="${STAGE_DIR}/${APP_NAME}"
+
+rm -rf "${APP_BUNDLE}"
+mkdir -p "${APP_BUNDLE}/Contents/MacOS"
+mkdir -p "${APP_BUNDLE}/Contents/Resources"
+
+cp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/EquiliserMac"
+strip -S -x "${APP_BUNDLE}/Contents/MacOS/EquiliserMac"
+chmod 755 "${APP_BUNDLE}/Contents/MacOS/EquiliserMac"
+cp "${MACOS_DIR}/Resources/Info.plist" "${APP_BUNDLE}/Contents/Info.plist"
+
+# Bundle English (en) & Hindi (hi) localization resources, Community fallback JSON & Gatekeeper guide
+for LPROJ in en.lproj hi.lproj; do
+  if [[ -d "${MACOS_DIR}/Resources/${LPROJ}" ]]; then
+    cp -R "${MACOS_DIR}/Resources/${LPROJ}" "${APP_BUNDLE}/Contents/Resources/${LPROJ}"
+  fi
+done
+if [[ -f "${MACOS_DIR}/Resources/community_presets.json" ]]; then
+  cp "${MACOS_DIR}/Resources/community_presets.json" "${APP_BUNDLE}/Contents/Resources/community_presets.json"
+fi
+if [[ -f "${MACOS_DIR}/Resources/GATEKEEPER_INSTRUCTIONS.txt" ]]; then
+  cp "${MACOS_DIR}/Resources/GATEKEEPER_INSTRUCTIONS.txt" "${APP_BUNDLE}/Contents/Resources/GATEKEEPER_INSTRUCTIONS.txt"
+fi
+
+ICON_SRC="${REPO_ROOT}/docs/assets/app-icon.png"
+if [[ -f "${ICON_SRC}" ]] && command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
+  ICONSET_DIR="${STAGE_DIR}/AppIcon.iconset"
+  rm -rf "${ICONSET_DIR}"
+  mkdir -p "${ICONSET_DIR}"
+  sips -z 16 16     "${ICON_SRC}" --out "${ICONSET_DIR}/icon_16x16.png"      >/dev/null
+  sips -z 32 32     "${ICON_SRC}" --out "${ICONSET_DIR}/icon_16x16@2x.png"   >/dev/null
+  sips -z 32 32     "${ICON_SRC}" --out "${ICONSET_DIR}/icon_32x32.png"      >/dev/null
+  sips -z 64 64     "${ICON_SRC}" --out "${ICONSET_DIR}/icon_32x32@2x.png"   >/dev/null
+  sips -z 128 128   "${ICON_SRC}" --out "${ICONSET_DIR}/icon_128x128.png"    >/dev/null
+  sips -z 256 256   "${ICON_SRC}" --out "${ICONSET_DIR}/icon_128x128@2x.png" >/dev/null
+  sips -z 256 256   "${ICON_SRC}" --out "${ICONSET_DIR}/icon_256x256.png"    >/dev/null
+  sips -z 512 512   "${ICON_SRC}" --out "${ICONSET_DIR}/icon_256x256@2x.png" >/dev/null
+  sips -z 512 512   "${ICON_SRC}" --out "${ICONSET_DIR}/icon_512x512.png"    >/dev/null
+  sips -z 1024 1024 "${ICON_SRC}" --out "${ICONSET_DIR}/icon_512x512@2x.png" >/dev/null
+  iconutil -c icns "${ICONSET_DIR}" -o "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
+  rm -rf "${ICONSET_DIR}"
+fi
+
+codesign --force --deep --sign - "${APP_BUNDLE}"
+codesign --verify --deep --strict "${APP_BUNDLE}"
+
+if [[ "${EQUILISER_SKIP_INSTALL:-0}" == "1" ]]; then
+  echo "==> Built & signed Release bundle at: ${APP_BUNDLE}"
+  exit 0
+fi
+
+pkill -x EquiliserMac >/dev/null 2>&1 || true
+
+INSTALL_TARGET="/Applications/${APP_NAME}"
+if [[ -w "/Applications" ]]; then
+  rm -rf "${INSTALL_TARGET}"
+  cp -R "${APP_BUNDLE}" "${INSTALL_TARGET}"
+  xattr -cr "${INSTALL_TARGET}" >/dev/null 2>&1 || true
+  touch "${INSTALL_TARGET}"
+  echo "==> Installed Equiliser Pro v1.0.1 to: ${INSTALL_TARGET}"
+else
+  USER_APPS="${HOME}/Applications"
+  mkdir -p "${USER_APPS}"
+  INSTALL_TARGET="${USER_APPS}/${APP_NAME}"
+  rm -rf "${INSTALL_TARGET}"
+  cp -R "${APP_BUNDLE}" "${INSTALL_TARGET}"
+  xattr -cr "${INSTALL_TARGET}" >/dev/null 2>&1 || true
+  echo "==> Installed Equiliser Pro v1.0.1 to: ${INSTALL_TARGET}"
+fi
+
+if [[ "${EQUILISER_NO_LAUNCH:-0}" != "1" ]]; then
+  echo "==> Launching Equiliser Pro v1.0.1..."
+  open "${INSTALL_TARGET}"
+fi

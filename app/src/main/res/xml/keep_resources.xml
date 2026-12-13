@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@raw/ui_pop,@raw/preset_preview_sample,@drawable/ic_splash_logo,@drawable/ic_launcher_foreground,@drawable/ic_launcher_background,@drawable/ic_stealth_pixel,@drawable/bg_widget_container,@drawable/bg_widget_power_on,@drawable/bg_widget_power_off,@drawable/bg_widget_preset_active,@drawable/bg_widget_preset_inactive,@layout/widget_equiliser,@xml/equiliser_widget_info,@xml/file_paths,@xml/locales_config" />

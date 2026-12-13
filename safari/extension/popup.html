@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none';" />
+  <title>Equiliser Pro v1.0.1 (Safari)</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="glass-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="brand-wrap">
+        <div class="brand-row">
+          <span class="brand">Equiliser Pro v1.0.1</span>
+          <span id="statusPill" class="pill active">• DSP ACTIVE</span>
+          <span class="pill guard-pill">Volume Guard [SAFE]</span>
+          <span id="contextBadge" class="pill subtle" hidden>AUTO CALL CLARITY</span>
+        </div>
+        <div id="activePresetSubtitle" class="subtitle">Safari Web Audio • 450ms smooth DSP</div>
+      </div>
+      <div class="topbar-actions">
+        <button id="langToggleBtn" class="ghost-btn tiny micro-btn" title="Switch Language (English / हिंदी)">हिंदी</button>
+        <button id="whatsNewBtn" class="ghost-btn tiny micro-btn" data-i18n="btn_whats_new" title="What's New in v1.0.1">★ What's New</button>
+        <button id="quickGuideBtn" class="ghost-btn tiny micro-btn" data-i18n="btn_tour" title="Open 3-Step Onboarding Tour">? Tour</button>
+        <button id="powerBtn" class="power-btn active" title="Toggle Safari DSP">⏻</button>
+      </div>
+    </header>
+
+    <!-- What's New in Equiliser Pro v1.0.1 -->
+    <section id="whatsNewBanner" class="changelog-banner">
+      <div class="banner-left">
+        <span class="banner-badge" data-i18n="whats_new_banner_badge">NEW</span>
+        <div class="banner-copy">
+          <strong data-i18n="whats_new_banner_title">What's New in Equiliser Pro — v1.0.1</strong>
+          <span data-i18n="whats_new_banner_sub">50 AutoEq headphones, Per-Website EQ, Auto Call Clarity, Karaoke, Sleep Timer, Safe Booster &amp; हिंदी UI</span>
+        </div>
+      </div>
+      <div class="banner-actions">
+        <button id="openWhatsNewBannerBtn" class="ghost-btn tiny accent micro-btn" data-i18n="whats_new_banner_open">View</button>
+        <button id="dismissWhatsNewBannerBtn" class="ghost-btn tiny micro-btn" aria-label="Dismiss banner">✕</button>
+      </div>
+    </section>
+
+    <!-- 3-Day / 5-Session Non-Intrusive Rating Prompt -->
+    <section id="ratingBanner" class="rating-banner" hidden>
+      <div class="rating-copy">
+        <strong data-i18n="rate_title">Enjoying Equiliser Pro — v1.0.1?</strong>
+        <span id="ratingBodyText" data-i18n="rate_body">You've used Equiliser Pro across multiple listening sessions! Would you like to rate Equiliser Pro?</span>
+      </div>
+      <div class="rating-actions">
+        <button id="rateYesBtn" class="ghost-btn tiny accent micro-btn" data-i18n="rate_yes">Rate 5★</button>
+        <button id="rateLaterBtn" class="ghost-btn tiny micro-btn" data-i18n="rate_later">Later</button>
+        <button id="rateDismissBtn" class="ghost-btn tiny micro-btn" data-i18n="rate_dismiss">No Thanks</button>
+      </div>
+    </section>
+
+    <!-- Preset Selector + Custom Save/Edit/Delete + Pin Site -->
+    <section class="preset-bar">
+      <select id="presetSelect" aria-label="Select EQ Preset"></select>
+      <button id="resetFlatBtn" class="ghost-btn micro-btn" data-i18n="btn_flat" title="Reset 10 bands to 0 dB">Flat</button>
+      <button id="saveCustomBtn" class="ghost-btn accent micro-btn" data-i18n="btn_save" title="Save custom preset">+ Save</button>
+      <button id="editCustomBtn" class="ghost-btn tiny micro-btn" data-i18n="btn_edit" title="Edit custom preset" hidden>✎ Edit</button>
+      <button id="deleteCustomBtn" class="ghost-btn tiny danger micro-btn" title="Delete custom preset" hidden>✕</button>
+      <button id="pinSiteBtn" class="ghost-btn micro-btn" data-i18n="btn_pin_site" title="Bind profile to active domain">Pin Domain</button>
+    </section>
+
+    <section class="output-presets-card">
+      <div class="card-head"><span data-i18n="output_presets_title">OUTPUT PRESETS</span><span class="mono">450MS SMOOTH</span></div>
+      <div id="outputPresetCards" class="output-presets-grid">
+        <button class="output-preset-card" type="button" data-preset-id="speaker_home_theater">
+          <span class="output-preset-icon">◖</span><span data-i18n="preset_home_theater">Home Theater</span>
+        </button>
+        <button class="output-preset-card" type="button" data-preset-id="speaker_party">
+          <span class="output-preset-icon">♫</span><span data-i18n="preset_party_speaker">Party Speaker</span>
+        </button>
+        <button class="output-preset-card" type="button" data-preset-id="speaker_small_clarity">
+          <span class="output-preset-icon">◉</span><span data-i18n="preset_small_speaker">Small Speaker Clarity</span>
+        </button>
+        <button class="output-preset-card" type="button" data-action="autoeq">
+          <span class="output-preset-icon">◌</span><span data-i18n="preset_autoeq_headphones">AutoEq Headphones</span>
+        </button>
+        <button class="output-preset-card" type="button" data-action="bluetooth">
+          <span class="output-preset-icon">⌁</span><span data-i18n="preset_bluetooth_device">Bluetooth Device</span>
+        </button>
+        <button class="output-preset-card" type="button" data-action="sites">
+          <span class="output-preset-icon">◎</span><span data-i18n="preset_website_eq">Per-Website EQ</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Inline Custom Save / Edit Drawer -->
+    <section id="customPresetDrawer" class="custom-drawer" hidden>
+      <div class="card-head">
+        <span id="customDrawerTitle" data-i18n="custom_modal_new">Save Custom Preset</span>
+        <button id="cancelCustomBtn" class="ghost-btn tiny micro-btn" data-i18n="btn_cancel">Cancel</button>
+      </div>
+      <div class="preset-bar">
+        <input id="customNameInput" class="text-input" type="text" maxlength="64" placeholder="Preset name (e.g. My AirPods Studio)…" />
+        <input id="customSubInput" class="text-input" type="text" maxlength="120" placeholder="Notes / subtitle…" />
+        <button id="confirmSaveBtn" class="ghost-btn accent micro-btn" data-i18n="btn_confirm_save">Save</button>
+      </div>
+    </section>
+
+    <!-- Navigation Tabs -->
+    <nav class="nav-tabs" role="tablist">
+      <button class="nav-tab active" data-tab="main" data-i18n="tab_main" type="button">EQ &amp; Quick</button>
+      <button class="nav-tab" data-tab="autoeq" data-i18n="tab_autoeq" type="button">50 AutoEq</button>
+      <button class="nav-tab" data-tab="sites" data-i18n="tab_sites" type="button">Per-Site EQ</button>
+      <button class="nav-tab" data-tab="tools" data-i18n="tab_tools" type="button">FX &amp; Timer</button>
+      <button class="nav-tab" data-tab="hub" data-i18n="tab_hub" type="button">Share &amp; Hub</button>
+    </nav>
+
+    <!-- TAB 1: MAIN SCREEN (Animated 60fps Curve + Direct Bass Boost & Preamp Gain + 8 Signature Genres + 10-Band EQ + Smart Auto) -->
+    <div id="tabPanelMain" class="tab-panel">
+      <!-- Animated 60fps Canvas + Smooth SVG Spline Overlay -->
+      <section class="canvas-card">
+        <div class="card-head">
+          <span data-i18n="curve_card_title">ANIMATED 60FPS RESPONSE &amp; LIVE SPECTRUM</span>
+          <span id="preampReadout" class="mono">Preamp -2.8 dB • Volume Guard -0.5 dBFS SAFE</span>
+        </div>
+        <div class="curve-stage">
+          <canvas id="eqCanvas" width="436" height="106"></canvas>
+          <svg id="eqSvgOverlay" class="eq-svg-overlay" viewBox="0 0 436 106" preserveAspectRatio="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="eqLineGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop id="svgStop1" offset="0%" stop-color="#00e5ff" />
+                <stop id="svgStop2" offset="100%" stop-color="#00e699" />
+              </linearGradient>
+              <linearGradient id="eqAreaGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop id="svgAreaStop1" offset="0%" stop-color="#00e5ff" stop-opacity="0.28" />
+                <stop offset="100%" stop-color="#00e699" stop-opacity="0.0" />
+              </linearGradient>
+            </defs>
+            <path id="eqSvgArea" d="" fill="url(#eqAreaGrad)"></path>
+            <path id="eqSvgPath" d="" fill="none" stroke="url(#eqLineGrad)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></path>
+            <g id="eqSvgDots"></g>
+          </svg>
+        </div>
+      </section>
+
+      <div class="master-controls-layout">
+      <section class="mini-card quick-deck">
+        <div class="card-head">
+          <span data-i18n="master_controls_title">MASTER CONTROLS</span>
+          <label class="inline-chk">
+            <input id="autoPreampQuickChk" type="checkbox" checked />
+            <span data-i18n="auto_preamp_short">Auto-Guard</span>
+          </label>
+        </div>
+        <div id="rotaryKnobs" class="rotary-knobs">
+          <div class="rotary-control" role="slider" tabindex="0" aria-label="Bass Boost" aria-valuemin="0" aria-valuemax="100" data-knob="bass" data-min="0" data-max="100" data-step="1">
+            <span class="rotary-label" data-i18n="bass_knob_label">BASS BOOST</span>
+            <span class="rotary-dial"><span class="rotary-indicator"></span><strong class="rotary-readout">10%</strong></span>
+          </div>
+          <div class="rotary-control" role="slider" tabindex="0" aria-label="Preamp" aria-valuemin="-15" aria-valuemax="15" data-knob="preamp" data-min="-15" data-max="15" data-step="0.5">
+            <span class="rotary-label" data-i18n="preamp_knob_label">PREAMP</span>
+            <span class="rotary-dial"><span class="rotary-indicator"></span><strong class="rotary-readout">0.0 dB</strong></span>
+          </div>
+          <div class="rotary-control" role="slider" tabindex="0" aria-label="Spatial Depth" aria-valuemin="0" aria-valuemax="100" data-knob="spatial" data-min="0" data-max="100" data-step="1">
+            <span class="rotary-label" data-i18n="spatial_knob_label">SPATIAL DEPTH</span>
+            <span class="rotary-dial"><span class="rotary-indicator"></span><strong class="rotary-readout">22%</strong></span>
+          </div>
+        </div>
+
+        <!-- 8 Signature Genres Pills: Bollywood, Rock, Pop, Classical, Hip-Hop, EDM, Gaming, Podcast -->
+        <div id="genreChipsRow" class="genre-chips-row"></div>
+      </section>
+
+      <!-- 10-Band Parametric EQ Faders -->
+      <section class="faders-card">
+        <div class="card-head">
+          <span data-i18n="faders_card_title">10-BAND PARAMETRIC EQ (450MS SMOOTH RAMP)</span>
+          <label class="q-inline">
+            <span id="selectedBandLabel">62 Hz Q: 1.05</span>
+            <input id="qSlider" type="range" min="0.50" max="4.00" step="0.05" value="1.41" />
+          </label>
+        </div>
+        <div id="fadersGrid" class="faders-grid"></div>
+      </section>
+      </div>
+
+      <!-- Main Smart Toggles -->
+      <section class="mini-card toggles-two-col">
+        <label class="toggle-line"><span data-i18n="smart_auto_label">Smart Auto Mode (Media / Speech / Calls)</span><input id="autoModeChk" type="checkbox" /></label>
+        <label class="toggle-line"><span data-i18n="smart_call_label">Auto Call Clarity (Meet, Zoom, Teams)</span><input id="autoCallChk" type="checkbox" checked /></label>
+        <label class="toggle-line"><span data-i18n="night_label">Night Mode Leveler</span><input id="nightChk" type="checkbox" /></label>
+        <label class="toggle-line"><span data-i18n="limiter_label">Additional Safe Limiter</span><input id="limiterChk" type="checkbox" checked /></label>
+      </section>
+    </div>
+
+    <!-- TAB 2: 50 AUTOEQ HEADPHONE PROFILES -->
+    <div id="tabPanelAutoeq" class="tab-panel" hidden>
+      <section class="mini-card">
+        <div class="card-head">
+          <span data-i18n="autoeq_card_title">50 AUTOEQ HEADPHONE PROFILES</span>
+          <button id="clearAutoEqBtn" class="ghost-btn tiny micro-btn" data-i18n="btn_clear">Clear</button>
+        </div>
+        <input id="autoEqSearchInput" class="text-input full-w" type="text" placeholder="Search AirPods Pro 2, Sony XM5, Buds3, HD600, boAt, HyperX…" />
+        <div id="autoEqCatRow" class="cat-chips-row"></div>
+        <select id="autoEqSelect" class="full-w" aria-label="AutoEQ Headphone Model" style="margin-top:6px;"></select>
+        <div id="autoEqCardsList" class="autoeq-list"></div>
+      </section>
+    </div>
+
+    <!-- TAB 3: PER-WEBSITE (PER-DOMAIN) EQ PROFILES -->
+    <div id="tabPanelSites" class="tab-panel" hidden>
+      <section class="mini-card">
+        <div class="card-head">
+          <span data-i18n="sites_card_title">PER-WEBSITE (PER-DOMAIN) EQ PROFILES</span>
+          <span id="activeDomainLabel" class="mono">youtube.com</span>
+        </div>
+
+        <div class="preset-bar" style="margin-top:4px;">
+          <input id="siteDomainInput" class="text-input" type="text" placeholder="Domain (e.g. youtube.com, open.spotify.com)" />
+          <select id="sitePresetSelect" aria-label="Domain Preset"></select>
+          <button id="saveSiteRuleBtn" class="ghost-btn accent micro-btn" data-i18n="sites_bind_btn">Save Rule</button>
+        </div>
+
+        <div class="sub-label" data-i18n="sites_quick_templates">1-Tap Popular Domain Profiles:</div>
+        <div id="popularDomainTemplates" class="genre-chips-row"></div>
+
+        <div id="savedSiteRulesList" class="site-rules-list"></div>
+      </section>
+    </div>
+
+    <!-- TAB 4: KARAOKE, VOLUME BOOSTER, SLEEP TIMER, SPATIAL & THEMES -->
+    <div id="tabPanelTools" class="tab-panel" hidden>
+      <!-- Sleep Timer (15 / 30 / 60 / Custom Min with 15s Fade-Out) -->
+      <section class="mini-card">
+        <div class="card-head">
+          <span data-i18n="sleep_card_title">SLEEP TIMER (15S SMOOTH FADE-OUT)</span>
+          <span id="sleepCountdownReadout" class="mono">Off</span>
+        </div>
+        <div class="sleep-row">
+          <button class="ghost-btn tiny sleep-preset-btn micro-btn" data-min="15" type="button">15m</button>
+          <button class="ghost-btn tiny sleep-preset-btn micro-btn" data-min="30" type="button">30m</button>
+          <button class="ghost-btn tiny sleep-preset-btn micro-btn" data-min="60" type="button">60m</button>
+          <input id="sleepCustomMinInput" class="text-input sleep-input" type="number" min="1" max="480" placeholder="Min" />
+          <button id="sleepStartCustomBtn" class="ghost-btn tiny accent micro-btn" data-i18n="sleep_start_btn" type="button">Set</button>
+          <button id="sleepCancelBtn" class="ghost-btn tiny danger micro-btn" data-i18n="sleep_cancel_btn" type="button">Cancel</button>
+        </div>
+      </section>
+
+      <!-- Karaoke / Vocal Remover & Volume Booster with Safe Limiter + Warning -->
+      <section class="mini-card">
+        <div class="card-head">
+          <span data-i18n="karaoke_card_title">KARAOKE VOCAL REMOVER &amp; SAFE VOLUME BOOSTER</span>
+        </div>
+        <label class="toggle-line">
+          <span data-i18n="karaoke_toggle">Karaoke / Vocal Remover (Mid-Side Vocal Cut)</span>
+          <input id="karaokeChk" type="checkbox" />
+        </label>
+        <div class="slider-row" style="margin-top:4px;">
+          <span data-i18n="karaoke_depth">Vocal Cancellation Depth</span>
+          <strong id="karaokeDepthVal" class="mono">78%</strong>
+        </div>
+        <input id="karaokeDepthSlider" type="range" min="0" max="100" step="1" value="78" />
+
+        <div class="slider-row" style="margin-top:6px;">
+          <span data-i18n="booster_label">Volume Booster (100% – 200%)</span>
+          <strong id="volumeBoostVal" class="mono">100%</strong>
+        </div>
+        <input id="volumeBoostSlider" type="range" min="100" max="200" step="1" value="100" />
+        <div id="boosterSafeNote" class="booster-note" data-i18n="booster_locked_note" hidden>Volume Guard (-0.5 dBFS) Locked Active &gt;100%</div>
+      </section>
+
+      <!-- Spatial, Harmonic, Orbit & Theme Controls -->
+      <section class="controls-grid">
+        <div class="mini-card">
+          <div class="slider-row"><span data-i18n="sub_punch_label">Sub-Bass Punch</span><strong id="subPunchVal">0%</strong></div>
+          <input id="subPunchSlider" type="range" min="0" max="100" step="1" value="0" />
+
+          <div class="slider-row"><span data-i18n="fidelity_label">Fidelity Exciter</span><strong id="fidelityVal">0%</strong></div>
+          <input id="fidelitySlider" type="range" min="0" max="100" step="1" value="0" />
+
+          <div class="slider-row"><span data-i18n="ms_width_label">M/S Soundstage</span><strong id="spatialVal">22%</strong></div>
+          <input id="spatialSlider" type="range" min="0" max="100" step="1" value="22" />
+
+          <div class="slider-row"><span data-i18n="surround_int_label">3D Surround Intensity</span><strong id="binauralIntVal">60%</strong></div>
+          <input id="binauralIntSlider" type="range" min="0" max="100" step="1" value="60" />
+
+          <div class="slider-row"><span data-i18n="room_size_label">3D Room Size</span><strong id="binauralRoomVal">40%</strong></div>
+          <input id="binauralRoomSlider" type="range" min="0" max="100" step="1" value="40" />
+
+          <div class="slider-row"><span data-i18n="balance_label">L / R Balance</span><strong id="balanceVal">0%</strong></div>
+          <input id="balanceSlider" type="range" min="-100" max="100" step="1" value="0" />
+        </div>
+
+        <div class="mini-card toggles-col">
+          <label class="toggle-line"><span data-i18n="binaural_label">3D Binaural Surround</span><input id="binauralChk" type="checkbox" /></label>
+          <label class="toggle-line"><span data-i18n="orbit_label">8D Ear-to-Ear Orbit</span><input id="orbitChk" type="checkbox" /></label>
+          <label class="toggle-line"><span data-i18n="auto_preamp_label">Auto-Preamp Guard</span><input id="autoPreampChk" type="checkbox" checked /></label>
+          <label class="toggle-line"><span data-i18n="edge_glow_label">Safari Edge Glow</span><input id="edgeGlowChk" type="checkbox" /></label>
+          <div class="slider-row" style="margin-top:4px;"><span data-i18n="orbit_speed_label">8D Orbit Speed</span><strong id="orbitSpeedVal">0.14 Hz</strong></div>
+          <input id="orbitSpeedSlider" type="range" min="0.05" max="0.50" step="0.01" value="0.14" />
+
+          <div class="slider-row" style="margin-top:4px;"><span data-i18n="theme_label">Popup Theme</span></div>
+          <div class="theme-bar">
+            <select id="themeSelect" aria-label="Select Background Theme"></select>
+            <div id="customThemePickers" class="custom-pickers" hidden>
+              <input id="customBgInput" type="color" value="#0a101d" title="Custom Background Tone" />
+              <input id="customAccentInput" type="color" value="#00e5ff" title="Custom Accent Tone" />
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- TAB 5: COMMUNITY PRESETS + .EQPRO SHARE & FULL JSON BACKUP/RESTORE -->
+    <div id="tabPanelHub" class="tab-panel" hidden>
+      <section class="mini-card">
+        <div class="card-head">
+          <span data-i18n="community_card_title">COMMUNITY PRESETS HUB</span>
+          <span class="mono">10 CURATED</span>
+        </div>
+        <input id="communitySearchInput" class="text-input full-w" type="text" placeholder="Search Bollywood, 808, FPS, Harman, Lo-Fi, IMAX…" />
+        <div id="communityList" class="community-list"></div>
+      </section>
+
+      <section class="mini-card" style="margin-top:8px;">
+        <div class="card-head">
+          <span data-i18n="share_card_title">.EQPRO SHARE &amp; FULL JSON BACKUP / RESTORE</span>
+        </div>
+        <div class="preset-bar" style="margin-bottom:6px;">
+          <input id="shareCodeInput" class="text-input" type="text" placeholder="Paste eqpro:// link, EQPRO1: code, or GraphicEQ…" />
+          <button id="importShareCodeBtn" class="ghost-btn accent micro-btn" data-i18n="apply_code_btn" type="button">Import</button>
+          <button id="copyShareLinkBtn" class="ghost-btn micro-btn" data-i18n="copy_share_btn" type="button">Copy Share Code</button>
+        </div>
+        <div class="share-grid">
+          <button id="exportEqProBtn" class="ghost-btn accent micro-btn" data-i18n="export_eqpro_btn" type="button">Export .eqpro</button>
+          <label class="ghost-btn file-btn micro-btn">
+            <span data-i18n="import_eqpro_btn">Import .eqpro / AutoEQ</span>
+            <input id="autoEqInput" type="file" accept=".eqpro,.txt,.json,text/plain,application/json" hidden />
+          </label>
+          <button id="exportJsonBtn" class="ghost-btn micro-btn" data-i18n="export_json_btn" type="button">Backup JSON</button>
+          <label class="ghost-btn file-btn micro-btn">
+            <span data-i18n="restore_json_btn">Restore JSON</span>
+            <input id="importJsonInput" type="file" accept=".json,application/json" hidden />
+          </label>
+        </div>
+      </section>
+    </div>
+
+    <!-- Popup Footer -->
+    <footer class="popup-footer">
+      <span id="footerVersionLabel" data-i18n="footer_version">Equiliser Pro for Safari • v1.0.1</span>
+      <span class="footer-privacy">100% Local RAM • Zero Mic • v1.0.1</span>
+    </footer>
+  </div>
+
+  <!-- Volume Booster Safety Warning Modal -->
+  <div id="boosterWarnModal" class="guide-modal" hidden role="dialog" aria-modal="true" aria-labelledby="boosterWarnTitle">
+    <div class="guide-dialog compact">
+      <div class="guide-header">
+        <h2 id="boosterWarnTitle" data-i18n="booster_warn_title">Volume Booster Hearing &amp; Speaker Warning</h2>
+      </div>
+      <p class="warn-body" data-i18n="booster_warn_body">
+        Boosting tab audio above 100% amplifies sound past reference level. High volume can harm hearing or distort speakers. The -0.5 dBFS Volume Guard remains active whenever Volume Booster exceeds 100%.
+      </p>
+      <div class="guide-footer">
+        <button id="cancelBoosterWarnBtn" class="ghost-btn micro-btn" data-i18n="booster_warn_cancel" type="button">Cancel</button>
+        <button id="acceptBoosterWarnBtn" class="ghost-btn accent micro-btn" data-i18n="booster_warn_accept" type="button">I Understand — Enable Safe Boost</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- What's New in Equiliser Pro v1.0.1 -->
+  <div id="whatsNewModal" class="guide-modal" hidden role="dialog" aria-modal="true" aria-labelledby="whatsNewModalTitle">
+    <div class="guide-dialog">
+      <div class="guide-header">
+        <div>
+          <span class="pill active" data-i18n="wn_modal_badge">EQUILISER PRO • v1.0.1</span>
+          <h2 id="whatsNewModalTitle" data-i18n="wn_modal_title" style="margin-top:4px;">What's New in Equiliser Pro — v1.0.1</h2>
+        </div>
+        <button id="closeWhatsNewModalBtn" class="ghost-btn tiny" aria-label="Close What's New">✕</button>
+      </div>
+      <div class="guide-body">
+        <div class="guide-step"><strong data-i18n="wn_item_1_t">1. Persistent Web Audio DSP &amp; Smart Auto Call Clarity</strong><span data-i18n="wn_item_1_d">Reliable attachment across YouTube, Spotify Web, Netflix, Prime Video &amp; Hotstar with 450ms parameter ramping, idle pause bypass, and automatic Call Clarity on Google Meet, Zoom Web &amp; Teams Web.</span></div>
+        <div class="guide-step"><strong data-i18n="wn_item_2_t">2. 50 AutoEq Headphone Profiles + Per-Website EQ</strong><span data-i18n="wn_item_2_d">50 calibrated headphone profiles with instant search &amp; category chips, plus automatic Per-Domain EQ rules.</span></div>
+        <div class="guide-step"><strong data-i18n="wn_item_3_t">3. Main Quick Sliders, 8 Signature Genres &amp; Custom CRUD</strong><span data-i18n="wn_item_3_d">Direct Bass Boost &amp; Preamp Gain sliders, Bollywood/Rock/Pop/Classical/Hip-Hop/EDM/Gaming/Podcast presets, and custom preset save/edit/delete.</span></div>
+        <div class="guide-step"><strong data-i18n="wn_item_4_t">4. Sleep Timer, Mid-Side Karaoke, Safe Booster &amp; .eqpro</strong><span data-i18n="wn_item_4_d">15/30/60/custom Sleep Timer with 15s fade-out, Mid-Side Karaoke Vocal Remover, 200% Safe Volume Booster, Community Presets, and .eqpro + Full JSON Backup/Restore.</span></div>
+        <div class="guide-step"><strong data-i18n="wn_item_5_t">5. 60fps Animated Spline UI &amp; Complete हिंदी / English Toggle</strong><span data-i18n="wn_item_5_d">Smooth 60fps animated EQ curve transitions, 3-step onboarding tour, and instant Hindi/English localization.</span></div>
+      </div>
+      <div class="guide-footer">
+        <button id="gotItWhatsNewBtn" class="ghost-btn accent micro-btn" data-i18n="wn_close_btn" type="button">Awesome — Let's Go</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3-Step First-Run Onboarding Tour & Safari Setup Modal -->
+  <div id="quickGuideModal" class="guide-modal" hidden role="dialog" aria-modal="true" aria-labelledby="guideTitle">
+    <div class="guide-dialog">
+      <div class="guide-header">
+        <div>
+          <h2 id="guideTitle">Equiliser Pro v1.0.1 Onboarding Tour</h2>
+          <p class="guide-sub">100% Local Privacy • Zero Mic • Zero Disk Recording • Zero Network</p>
+        </div>
+        <button id="closeQuickGuideBtn" class="ghost-btn tiny" aria-label="Close Quick Guide">✕</button>
+      </div>
+
+      <div class="guide-tabs">
+        <button id="guideTabTour" class="guide-tab active" type="button">3-Step Tour</button>
+        <button id="guideTabSetup" class="guide-tab" type="button">Safari Setup &amp; Privacy</button>
+      </div>
+
+      <div id="guidePanelTour" class="guide-body">
+        <div class="onboarding-dots">
+          <span class="ob-dot active" data-step="0"></span>
+          <span class="ob-dot" data-step="1"></span>
+          <span class="ob-dot" data-step="2"></span>
+        </div>
+        <div id="obSlide0" class="ob-slide">
+          <span class="pill active" data-i18n="ob_step_1_badge">STEP 1 OF 3 • PERSISTENT SAFARI WEBAUDIO DSP</span>
+          <h3 data-i18n="ob_step_1_title">64-Bit Parametric EQ Across Every Safari Tab</h3>
+          <p data-i18n="ob_step_1_desc">Attaches 10-band RBJ Biquad EQ + -0.5 dBFS Volume Guard to media with 450ms smooth ramping and automatic idle bypass on pause.</p>
+        </div>
+        <div id="obSlide1" class="ob-slide" hidden>
+          <span class="pill active" data-i18n="ob_step_2_badge">STEP 2 OF 3 • 50 AUTOEQ + PER-WEBSITE PROFILES</span>
+          <h3 data-i18n="ob_step_2_title">Calibrate Headphones &amp; Auto-Switch Per Domain</h3>
+          <p data-i18n="ob_step_2_desc">Pick from 50 Harman AutoEq headphone curves and assign automatic domain presets (youtube.com → Podcast, open.spotify.com → Bass Boost, meet.google.com → Auto Call Clarity).</p>
+        </div>
+        <div id="obSlide2" class="ob-slide" hidden>
+          <span class="pill active" data-i18n="ob_step_3_badge">STEP 3 OF 3 • KARAOKE, SLEEP TIMER &amp; 100% PRIVACY</span>
+          <h3 data-i18n="ob_step_3_title">Mid-Side Vocal Remover, Safe Booster &amp; Zero Telemetry</h3>
+          <p data-i18n="ob_step_3_desc">Enjoy real-time Karaoke vocal cancellation, 15s fade-out Sleep Timer, .eqpro sharing, and instant हिंदी / English UI — 100% local in browser RAM with zero microphone or network access.</p>
+        </div>
+      </div>
+
+      <div id="guidePanelSetup" class="guide-body" hidden>
+        <div class="guide-step"><strong>Step 1 — Enable Developer Features</strong><span>Open <b>Safari → Settings → Advanced</b> and check <b>"Show features for web developers"</b>.</span></div>
+        <div class="guide-step"><strong>Step 2 — Allow Unsigned Extensions</strong><span>Open <b>Safari → Settings → Developer</b> and check <b>"Allow unsigned extensions"</b>.</span></div>
+        <div class="guide-step"><strong>Step 3 — Enable Equiliser &amp; Grant Site Access</strong><span>Open <b>Safari → Settings → Extensions</b>, enable <b>Equiliser Pro</b>, and choose <b>"Always Allow on Every Website"</b>.</span></div>
+        <div class="guide-step"><strong>100% Local Privacy Guarantee</strong><span>Equiliser NEVER accesses your microphone, NEVER records or saves audio to disk, and makes ZERO network requests. All DSP runs locally in real-time browser RAM.</span></div>
+      </div>
+
+      <div class="guide-footer between">
+        <button id="obSkipBtn" class="ghost-btn tiny micro-btn" data-i18n="ob_skip" type="button">Skip</button>
+        <div style="display:flex;gap:6px;">
+          <button id="obBackBtn" class="ghost-btn tiny micro-btn" data-i18n="ob_back" type="button" hidden>Back</button>
+          <button id="obNextBtn" class="ghost-btn accent micro-btn" data-i18n="ob_next" type="button">Next →</button>
+          <button id="completeQuickGuideBtn" class="ghost-btn accent micro-btn" data-i18n="ob_finish" type="button" hidden>Start Listening — v1.0.1</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

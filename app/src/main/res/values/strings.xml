@@ -1,0 +1,187 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Equiliser Pro</string>
+    <string name="app_title_upper">EQUILISER PRO</string>
+    <string name="notif_channel_name">Audio DSP Controls</string>
+    <string name="notif_channel_desc">Shows active preset, output device, and quick DSP controls</string>
+    <string name="notif_stealth_channel_name">Stealth DSP Engine</string>
+    <string name="notif_stealth_channel_desc">Silent invisible background anchor keeping 64-bit DSP alive</string>
+    <string name="notif_persistent_channel_name">Persistent DSP Audio Engine</string>
+    <string name="notif_persistent_channel_desc">Silent media playback anchor keeping system-wide EQ active when UI is closed</string>
+    <string name="widget_description">Toggle Equiliser Pro DSP and quick-switch your 4 favorite presets from your Home Screen</string>
+    <string name="qs_tile_label">Equiliser Pro</string>
+
+    <!-- Header & Status -->
+    <string name="status_call_clarity_on">CALL CLARITY ON</string>
+    <string name="status_bypassed">BYPASSED</string>
+    <string name="status_silent_bg">SILENT BG ON</string>
+    <string name="status_dsp_on">ZERO-NOTIF DSP ON</string>
+    <string name="status_karaoke_on">KARAOKE</string>
+    <string name="btn_quick_guide">\? Quick Guide</string>
+    <string name="cd_toggle_dsp">Toggle DSP Engine</string>
+    <string name="cd_privacy_security">Privacy &amp; Security Status</string>
+    <string name="cd_mute_sounds">Mute tactile sounds</string>
+    <string name="cd_enable_sounds">Enable tactile sounds</string>
+
+    <!-- Presets & Output -->
+    <string name="label_pro_presets">PRO AUDIOPHILE PRESETS (%1$d)</string>
+    <string name="label_per_app_auto">PER-APP AUTO • %1$s</string>
+    <string name="label_bt_auto_active">BLUETOOTH AUTO-PRESET ACTIVE</string>
+    <string name="label_custom_profile">Custom Profile</string>
+    <string name="label_edited_suffix">%1$s • Edited</string>
+    <string name="btn_autoeq">AutoEQ</string>
+    <string name="btn_save">Save</string>
+    <string name="btn_presets">Presets</string>
+    <string name="btn_community">Community</string>
+    <string name="chip_smart_auto">Smart Auto-Adaptive</string>
+    <string name="btn_preview_sound">Preview Sound (2.5s)</string>
+    <string name="btn_stop_preview">Stop Preview</string>
+    <string name="label_auto_preview">Auto-Preview</string>
+    <string name="title_auto_genre">Auto-Select Preset by Song / Audio</string>
+    <string name="subtitle_auto_genre">Analyzes de-biased pre-EQ spectrum to balance bass, vocals &amp; highs</string>
+    <string name="title_auto_device">Auto-Switch Profile by Output (%1$s)</string>
+
+    <!-- Quick Sliders & Sleep Timer -->
+    <string name="header_quick_controls">QUICK BASS &amp; PREAMP</string>
+    <string name="label_sleep_timer">Sleep Timer</string>
+    <string name="label_sleep_active">Sleep %1$s</string>
+    <string name="title_bass_boost">Bass Boost</string>
+    <string name="subtitle_bass_boost">Sub-harmonic &lt;90 Hz punch &amp; hardware bass shelf</string>
+    <string name="title_preamp_gain">Preamp Gain</string>
+    <string name="label_auto_on">Auto ON</string>
+    <string name="label_auto_off">Auto OFF</string>
+    <string name="title_sleep_sheet">Sleep Timer &amp; Smooth Fade-Out</string>
+    <string name="subtitle_sleep_sheet">Gradually fades preamp gain down over the final %1$d seconds, then shuts off DSP cleanly.</string>
+    <string name="label_sleep_fading">SMOOTH 15s FADE-OUT ACTIVE</string>
+    <string name="label_sleep_running">SLEEP COUNTDOWN RUNNING</string>
+    <string name="btn_extend_5m">+5 min</string>
+    <string name="btn_cancel_timer">Cancel Timer</string>
+    <string name="label_quick_durations">QUICK DURATION PRESETS</string>
+    <string name="label_custom_minutes">CUSTOM MINUTES (1 – 720 MIN)</string>
+    <string name="hint_minutes">Minutes</string>
+    <string name="btn_start_custom">Start Custom</string>
+    <string name="label_qs_tile_action">QUICK SETTINGS TILE TAP ACTION</string>
+
+    <!-- Frequency Graph & Equalizer -->
+    <string name="header_realtime_response">REAL-TIME RESPONSE</string>
+    <string name="header_10_band_eq">10-BAND PARAMETRIC EQUALIZER</string>
+    <string name="btn_reset_flat">Reset Flat</string>
+
+    <!-- Visualizer & Edge Glow -->
+    <string name="header_live_visualizer">LIVE MULTI-MODE VISUALIZER</string>
+    <string name="header_edge_lighting">REACTIVE SCREEN EDGE GLOW</string>
+    <string name="btn_tune">Tune</string>
+    <string name="btn_hide_tune">Hide Tune</string>
+    <string name="btn_direct_fft">Direct FFT</string>
+
+    <!-- Dynamics, Spatial, Karaoke & Settings -->
+    <string name="header_autoeq">AUTOEQ HEADPHONE CALIBRATION</string>
+    <string name="btn_clear">Clear</string>
+    <string name="header_spatial_suite">3D BINAURAL SURROUND &amp; HARMONIC SUITE</string>
+    <string name="title_binaural_3d">3D Binaural Virtual Surround</string>
+    <string name="subtitle_binaural_3d">HRTF pinna contour, room early-reflection warmth &amp; stereo soundstage expansion</string>
+    <string name="title_karaoke_mode">Karaoke / Vocal Remover Mode</string>
+    <string name="subtitle_karaoke_mode">Attenuates center-panned vocals (300 Hz – 3.5 kHz) while preserving stereo instrumental side channels</string>
+    <string name="label_karaoke_strength">Vocal Suppression Depth</string>
+    <string name="title_night_mode">Night Mode (Soft-Knee Dialogue Compressor)</string>
+    <string name="subtitle_night_mode">4:1 soft-knee compression at -24 dBFS tames loud transients while lifting quiet speech</string>
+    <string name="header_preamp_mbc">ANTI-CLIPPING PREAMP, MBC &amp; LIMITER</string>
+    <string name="header_call_clarity">CALL CLARITY &amp; VOICE DSP</string>
+    <string name="header_background_battery">SILENT BACKGROUND &amp; ULTRA-LOW BATTERY</string>
+    <string name="title_keep_eq_bg">Keep EQ Active After Closing from Recents</string>
+    <string name="title_ultra_low_battery">Ultra-Low Battery Idle Suspend (0.0%%)</string>
+    <string name="title_global_mix">Global Output Mix (Session ID 0)</string>
+    <string name="title_idle_timeout">Smart DSP Auto-Off Idle Timeout</string>
+
+    <!-- Language & About Card -->
+    <string name="header_language_about">LANGUAGE, WEAR OS &amp; ABOUT</string>
+    <string name="title_app_language">App Language / ऐप की भाषा</string>
+    <string name="subtitle_app_language">Switch instantly between English and Hindi without restarting your phone</string>
+    <string name="lang_english">English</string>
+    <string name="lang_hindi">हिंदी (Hindi)</string>
+    <string name="label_version_format">v%1$s (Build %2$d)</string>
+    <string name="label_compat_badge">Android 9 – 17+ Ready • 16 KB Aligned</string>
+    <string name="label_wear_bridge">Wear OS Control Bridge Active (/eq/toggle, /eq/preset)</string>
+    <string name="btn_whats_new">What\'s New (Update 3)</string>
+    <string name="btn_rate_app">Rate App</string>
+    <string name="btn_replay_onboarding">Setup Wizard</string>
+
+    <!-- Preset Manager & Community Hub -->
+    <string name="title_preset_manager">Presets, Genres, Community &amp; AutoEQ</string>
+    <string name="subtitle_preset_manager">Pin ★ favorites for Widget &amp; Quick Tile • Share .eqpro or browse Community Hub</string>
+    <string name="btn_save_custom">Save Custom</string>
+    <string name="hint_search_presets">Search Bollywood, Gaming, Podcast, Sony, AirPods, Community…</string>
+    <string name="tab_all">All</string>
+    <string name="tab_community">Community</string>
+    <string name="tab_autoeq">AutoEq Headphones</string>
+    <string name="tab_genres">Genres</string>
+    <string name="tab_gaming_podcast">Gaming/Podcast</string>
+    <string name="tab_custom">Custom</string>
+    <string name="tab_favorites">★ Favorites</string>
+    <string name="community_header">Community Presets Hub</string>
+    <string name="community_status_online">Live Repository Synced</string>
+    <string name="community_status_offline">Offline Cache Ready</string>
+    <string name="btn_apply_and_save">Apply &amp; Save</string>
+    <string name="btn_submit_preset">Submit My Preset</string>
+    <string name="btn_refresh">Refresh</string>
+    <string name="label_upvotes">%1$d Upvotes</string>
+    <string name="label_downloads">%1$d Saves</string>
+
+    <!-- Onboarding 3-Screen Flow -->
+    <string name="onboarding_skip">Skip</string>
+    <string name="onboarding_next">Next</string>
+    <string name="onboarding_back">Back</string>
+    <string name="onboarding_finish">Start Using Equiliser Pro</string>
+    <string name="onboarding_step1_badge">STEP 1 OF 3 • STUDIO DSP ENGINE</string>
+    <string name="onboarding_step1_title">Transform Every Song &amp; App</string>
+    <string name="onboarding_step1_desc">10-band parametric EQ backed by 64-band hardware DynamicsProcessing, 50+ AutoEQ headphone curves, Karaoke Vocal Remover, and smooth 120 FPS motion UI.</string>
+    <string name="onboarding_step2_badge">STEP 2 OF 3 • LIVE SOUND TEST</string>
+    <string name="onboarding_step2_title">Hear the Difference Right Now</string>
+    <string name="onboarding_step2_desc">Tap a preset below to switch EQ live and audition our 2.5-second studio sound sample on the spot.</string>
+    <string name="onboarding_test_flat">Flat Reference</string>
+    <string name="onboarding_test_bass">808 Bass Boost</string>
+    <string name="onboarding_test_bollywood">Bollywood Vocals</string>
+    <string name="onboarding_step3_badge">STEP 3 OF 3 • QUICK PERMISSIONS</string>
+    <string name="onboarding_step3_title">Unlock Full Visuals &amp; Automation</string>
+    <string name="onboarding_step3_desc">All permissions are optional. Grant only what you need for real-time FFT visuals, silent persistent DSP, and Bluetooth Auto-Presets.</string>
+    <string name="perm_fft_title">Live Audio FFT Visualizer</string>
+    <string name="perm_fft_desc">Reads audio spectrum energy only — zero voice recording.</string>
+    <string name="perm_notif_title">Background DSP Anchor (Android 13+)</string>
+    <string name="perm_notif_desc">Keeps EQ alive when Permanent Background Mode is enabled.</string>
+    <string name="perm_bt_title">Bluetooth Device Auto-Preset</string>
+    <string name="perm_bt_desc">Auto-switches EQ when your earbuds or car audio connect.</string>
+    <string name="btn_grant">Allow</string>
+    <string name="btn_granted">Granted ✓</string>
+
+    <!-- What's New (Update #3) -->
+    <string name="whats_new_badge">UPDATE #3 • RELEASE NOTES</string>
+    <string name="whats_new_title">What\'s New in Equiliser Pro v3.0</string>
+    <string name="whats_new_subtitle">Our biggest upgrade yet — 20 new audiophile features, silky 120 FPS animations, Hindi UI &amp; full Android 9–17+ readiness.</string>
+    <string name="whats_new_cta">Explore Update 3</string>
+    <string name="wn_item1_title">Resilient Background DSP &amp; Smart Idle</string>
+    <string name="wn_item1_desc">Persistent mediaPlayback DSP service with Smart Auto-Off standby for 0.0% idle battery drain.</string>
+    <string name="wn_item2_title">Enhanced Smart Auto Mode &amp; Per-App EQ</string>
+    <string name="wn_item2_desc">Real-time 8-genre classifier + automatic EQ switching per music/gaming app and Bluetooth device.</string>
+    <string name="wn_item3_title">50+ AutoEq Headphone Profiles</string>
+    <string name="wn_item3_desc">Expanded Harman-target calibration library covering Sony, Apple, Samsung, OnePlus, boAt, Sennheiser &amp; IEMs.</string>
+    <string name="wn_item4_title">Karaoke / Vocal Remover Mode</string>
+    <string name="wn_item4_desc">Attenuates center-panned 300 Hz–3.5 kHz vocals while preserving stereo instrumental side channels.</string>
+    <string name="wn_item5_title">Community Presets Hub &amp; Wear OS Bridge</string>
+    <string name="wn_item5_desc">Browse, upvote &amp; save community presets (with offline cache) and control EQ from your Wear OS watch.</string>
+    <string name="wn_item6_title">Home Widget, Quick Tile &amp; Sleep Timer</string>
+    <string name="wn_item6_desc">4-preset Home Screen Widget, Quick Settings Tile, animated Sleep Timer ring &amp; smooth 15s fade-out.</string>
+    <string name="wn_item7_title">60/120 FPS Animated UI &amp; Full Hindi Support</string>
+    <string name="wn_item7_desc">Spring micro-interactions, animated cubic EQ spline curve, instant English/हिंदी toggle &amp; Android 9–17+ support.</string>
+
+    <!-- Delayed Rating Prompt -->
+    <string name="rating_title">Enjoying Equiliser Pro?</string>
+    <string name="rating_message">You\'ve been tuning your sound with Equiliser Pro for a few days. A quick 5-star review helps independent audio engineering grow!</string>
+    <string name="rating_btn_rate">Rate Now ★</string>
+    <string name="rating_btn_later">Remind Me Later</string>
+    <string name="rating_btn_no">No Thanks</string>
+
+    <!-- Generic Actions -->
+    <string name="btn_close">Close</string>
+    <string name="btn_got_it">Got It</string>
+    <string name="btn_cancel">Cancel</string>
+</resources>

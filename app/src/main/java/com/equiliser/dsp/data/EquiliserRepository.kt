@@ -1,0 +1,1058 @@
+package com.equiliser.dsp.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import com.equiliser.dsp.audio.BluetoothPresetController
+import com.equiliser.dsp.audio.memoryKey
+import com.equiliser.dsp.model.AppBackgroundTheme
+import com.equiliser.dsp.model.AppEqProfile
+import com.equiliser.dsp.model.BackupRestoreSummary
+import com.equiliser.dsp.model.BluetoothDeviceBinding
+import com.equiliser.dsp.model.ConnectedAudioOutput
+import com.equiliser.dsp.model.DeviceAudioMemory
+import com.equiliser.dsp.model.DspConstants
+import com.equiliser.dsp.model.EdgeColorTheme
+import com.equiliser.dsp.model.EdgeTriggerMode
+import com.equiliser.dsp.model.EqPreset
+import com.equiliser.dsp.model.EqStageMode
+import com.equiliser.dsp.model.EquiliserBackupPayload
+import com.equiliser.dsp.model.OutputDeviceProfile
+import com.equiliser.dsp.model.PersistedDspConfig
+import com.equiliser.dsp.model.QuickTileTapMode
+import com.equiliser.dsp.model.VisualizerPalette
+import com.equiliser.dsp.model.VisualizerStyle
+import com.equiliser.dsp.preset.AutoEqDatabase
+import com.equiliser.dsp.preset.BuiltInPresets
+import com.equiliser.dsp.preset.PresetShareHelper
+import com.equiliser.dsp.security.EncryptedPreferenceVault
+import com.google.gson.Gson
+import com.google.gson.GsonBuilder
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import java.util.UUID
+
+private val Context.equiliserDataStore: DataStore<Preferences> by androidx.datastore.preferences.preferencesDataStore(
+    name = "equiliser_dsp_prefs"
+)
+
+class EquiliserRepository(private val appContext: Context) {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val gson: Gson = GsonBuilder().serializeNulls().create()
+    private val prettyGson: Gson = GsonBuilder().setPrettyPrinting().create()
+
+    private object Keys {
+        val ENCRYPTED_CONFIG_V5 = stringPreferencesKey("encrypted_dsp_config_v5")
+        val ENCRYPTED_CONFIG_V4 = stringPreferencesKey("encrypted_dsp_config_v4")
+        val CONFIG_V3_JSON = stringPreferencesKey("persisted_dsp_config_v3")
+        val CONFIG_JSON = stringPreferencesKey("persisted_dsp_config_v2")
+        val LEGACY_CONFIG_JSON = stringPreferencesKey("persisted_dsp_config_v1")
+    }
+
+    private fun defaultInitialConfig(): PersistedDspConfig {
+        val harman = BuiltInPresets.findById("harman_over_ear_2018") ?: BuiltInPresets.ALL.first()
+        return PersistedDspConfig(
+            dspEnabled = true,
+            attachGlobalMix = true,
+            activePresetId = harman.id,
+            isModifiedFromPreset = false,
+            bands = harman.bands,
+            preampDb = harman.preampDb,
+            autoPreamp = harman.autoPreamp,
+            bassBoostPercent = harman.bassBoostPercent,
+            virtualizerPercent = harman.virtualizerPercent,
+            binaural3dEnabled = harman.binaural3dEnabled,
+            binauralRoomSizePercent = harman.binauralRoomSizePercent,
+            binauralSurroundIntensityPercent = harman.binauralSurroundIntensityPercent,
+            subBassPunchPercent = harman.subBassPunchPercent,
+            fidelityEnhancerPercent = harman.fidelityEnhancerPercent,
+            nightModeEnabled = harman.nightModeEnabled,
+            limiterEnabled = harman.limiterEnabled,
+            mbcEnabled = true,
+            stageMode = harman.stageMode,
+            permanentBackgroundMode = true,
+            ultraLowBatteryMode = true,
+            callClarityEnabled = true,
+            autoPreviewOnPresetTap = false,
+            stealthNotificationMode = true,
+            schemaVersion = 6,
+            volumeBoostDb = 0.0f,
+            smartIdleAutoOffEnabled = true,
+            smartIdleTimeoutMinutes = DspConstants.DEFAULT_IDLE_TIMEOUT_MINUTES,
+            bluetoothAutoPresetEnabled = true,
+            backgroundTheme = AppBackgroundTheme.AMOLED_PITCH_BLACK,
+            customBackgroundPrimaryArgb = 0xFF0A101DL,
+            customBackgroundSecondaryArgb = 0xFF1A0B2EL,
+            customBackgroundSolidOnly = false,
+            customThemeAccentArgb = 0xFF00E5FFL,
+            visualizerEnabled = true,
+            visualizerStyle = VisualizerStyle.CLASSIC_BARS,
+            visualizerPalette = VisualizerPalette.MATCH_THEME,
+            visualizerSensitivity = 1.15f,
+            visualizerSmoothing = 0.55f,
+            edgeLightingEnabled = false,
+            edgeOverlayOverOtherApps = false,
+            edgeTriggerMode = EdgeTriggerMode.FULL_SPECTRUM,
+            edgeThicknessDp = 2.6f,
+            edgeGlowBlurDp = 12.0f,
+            edgeOpacity = 0.85f,
+            edgeSpeed = 1.0f,
+            edgeColorTheme = EdgeColorTheme.ADAPTIVE_THEME,
+            edgeCustomColorArgb = 0xFF00E5FFL
+        )
+    }
+
+    val configFlow: StateFlow<PersistedDspConfig> = appContext.equiliserDataStore.data
+        .map { prefs ->
+            val v5Decrypted = EncryptedPreferenceVault.decrypt(prefs[Keys.ENCRYPTED_CONFIG_V5])
+            val v4Decrypted = EncryptedPreferenceVault.decrypt(prefs[Keys.ENCRYPTED_CONFIG_V4])
+            val v3Raw = prefs[Keys.CONFIG_V3_JSON]
+            val raw = v5Decrypted ?: v4Decrypted ?: v3Raw ?: prefs[Keys.CONFIG_JSON] ?: prefs[Keys.LEGACY_CONFIG_JSON]
+            if (raw.isNullOrBlank()) {
+                defaultInitialConfig()
+            } else {
+                runCatching {
+                    val parsed = sanitizeConfig(gson.fromJson(raw, PersistedDspConfig::class.java))
+                    when {
+                        v5Decrypted != null -> parsed
+                        v4Decrypted != null || v3Raw != null -> parsed.copy(autoPreviewOnPresetTap = false)
+                        else -> parsed.copy(
+                            permanentBackgroundMode = true,
+                            ultraLowBatteryMode = true,
+                            autoPreviewOnPresetTap = false
+                        )
+                    }
+                }.getOrElse { defaultInitialConfig() }
+            }
+        }
+        .stateIn(
+            scope = scope,
+            started = SharingStarted.Eagerly,
+            initialValue = defaultInitialConfig()
+        )
+
+    @Suppress("SENSELESS_COMPARISON")
+    private fun sanitizeConfig(cfg: PersistedDspConfig?): PersistedDspConfig {
+        if (cfg == null) return defaultInitialConfig()
+        val cleanBands = if (cfg.bands != null && cfg.bands.size == 10) {
+            cfg.bands.mapIndexed { idx, b ->
+                b.copy(index = idx).clamped()
+            }
+        } else {
+            PersistedDspConfig.defaultFlatBands()
+        }
+        val rawMap = cfg.devicePresetMap ?: emptyMap()
+        val migratedMap = rawMap.mapValues { (_, v) -> BuiltInPresets.resolveCanonicalId(v) }
+        val mergedDeviceMap = mapOf(
+            OutputDeviceProfile.SPEAKER.key to OutputDeviceProfile.SPEAKER.defaultPresetId,
+            OutputDeviceProfile.WIRED_HEADPHONES.key to OutputDeviceProfile.WIRED_HEADPHONES.defaultPresetId,
+            OutputDeviceProfile.BLUETOOTH.key to OutputDeviceProfile.BLUETOOTH.defaultPresetId
+        ) + migratedMap
+
+        val cleanDeviceMemory = (cfg.deviceProfileMemory ?: emptyMap()).mapValues { (_, mem) ->
+            mem.copy(
+                presetId = BuiltInPresets.resolveCanonicalId(mem.presetId),
+                autoEqProfileId = AutoEqDatabase.profileForId(mem.autoEqProfileId)?.id,
+                binauralRoomSizePercent = mem.binauralRoomSizePercent.coerceIn(0f, 100f),
+                binauralSurroundIntensityPercent = mem.binauralSurroundIntensityPercent.coerceIn(0f, 100f),
+                subBassPunchPercent = mem.subBassPunchPercent.coerceIn(0f, 100f),
+                fidelityEnhancerPercent = mem.fidelityEnhancerPercent.coerceIn(0f, 100f)
+            )
+        }
+
+        val canonicalActiveId = BuiltInPresets.resolveCanonicalId(
+            if (cfg.activePresetId.isNullOrBlank()) "harman_over_ear_2018" else cfg.activePresetId
+        )
+
+        val cleanSens = if (cfg.visualizerSensitivity <= 0.05f) 1.15f else cfg.visualizerSensitivity.coerceIn(0.4f, 2.5f)
+        val cleanSmooth = if (cfg.visualizerSmoothing <= 0.05f) 0.55f else cfg.visualizerSmoothing.coerceIn(0.15f, 0.85f)
+        val cleanThick = if (cfg.edgeThicknessDp <= 0.2f) 2.6f else cfg.edgeThicknessDp.coerceIn(1.0f, 8.0f)
+        val cleanCorner = cfg.edgeCornerRadiusDp.coerceIn(0.0f, 48.0f)
+        val cleanBlur = if (cfg.edgeGlowBlurDp < 0f) 12.0f else cfg.edgeGlowBlurDp.coerceIn(0.0f, 28.0f)
+        val cleanOpacity = if (cfg.edgeOpacity <= 0.05f) 0.85f else cfg.edgeOpacity.coerceIn(0.15f, 1.0f)
+        val cleanPulseSens = if (cfg.edgePulseSensitivity <= 0.05f) 1.15f else cfg.edgePulseSensitivity.coerceIn(0.4f, 2.5f)
+        val cleanSpeed = if (cfg.edgeSpeed <= 0.05f) 1.0f else cfg.edgeSpeed.coerceIn(0.3f, 2.5f)
+        val cleanCustomColor = if (cfg.edgeCustomColorArgb == 0L) 0xFF00E5FFL else cfg.edgeCustomColorArgb
+        val cleanCustomStop2 = if (cfg.edgeCustomStop2Argb == 0L) 0xFFFF2E93L else cfg.edgeCustomStop2Argb
+        val cleanCustomStop3 = if (cfg.edgeCustomStop3Argb == 0L) 0xFF00E676L else cfg.edgeCustomStop3Argb
+        val cleanBassColor = if (cfg.edgeBassColorArgb == 0L) 0xFFFF1744L else cfg.edgeBassColorArgb
+        val cleanVocalColor = if (cfg.edgeVocalColorArgb == 0L) 0xFF00E5FFL else cfg.edgeVocalColorArgb
+        val cleanBgPrimary = if (cfg.customBackgroundPrimaryArgb == 0L) 0xFF0A101DL else cfg.customBackgroundPrimaryArgb
+        val cleanBgSecondary = if (cfg.customBackgroundSecondaryArgb == 0L) 0xFF1A0B2EL else cfg.customBackgroundSecondaryArgb
+        val cleanThemeAccent = if (cfg.customThemeAccentArgb == 0L) 0xFF00E5FFL else cfg.customThemeAccentArgb
+        val cleanOrbitSpeed = if (cfg.orbit3dSpeedHz <= 0.01f) 0.14f else cfg.orbit3dSpeedHz.coerceIn(0.05f, 0.50f)
+        val cleanOrbitDepth = if (cfg.orbit3dDepthPercent <= 1f) 80f else cfg.orbit3dDepthPercent.coerceIn(15f, 100f)
+        val cleanBalance = cfg.stereoBalance.coerceIn(-100f, 100f)
+        val cleanRoom = if (cfg.binauralRoomSizePercent < 0f) 40f else cfg.binauralRoomSizePercent.coerceIn(0f, 100f)
+        val cleanSurround = if (cfg.binauralSurroundIntensityPercent < 0f) 60f else cfg.binauralSurroundIntensityPercent.coerceIn(0f, 100f)
+        val cleanPunch = cfg.subBassPunchPercent.coerceIn(0f, 100f)
+        val cleanFidelity = cfg.fidelityEnhancerPercent.coerceIn(0f, 100f)
+        val cleanKaraokeStrength = if (cfg.karaokeStrengthPercent < 10f) 85f else cfg.karaokeStrengthPercent.coerceIn(10f, 100f)
+        val cleanAutoEq = AutoEqDatabase.profileForId(cfg.autoEqProfileId)?.id
+
+        val isUpgradeToV6 = cfg.schemaVersion < 6
+        val cleanCallClarity = if (isUpgradeToV6) true else cfg.callClarityEnabled
+        val cleanBtAuto = if (isUpgradeToV6) true else cfg.bluetoothAutoPresetEnabled
+        val cleanSmartIdleEnabled = if (isUpgradeToV6) true else cfg.smartIdleAutoOffEnabled
+        val cleanSmartIdleMinutes = if (isUpgradeToV6) {
+            DspConstants.DEFAULT_IDLE_TIMEOUT_MINUTES
+        } else {
+            cfg.smartIdleTimeoutMinutes.coerceIn(0, 120)
+        }
+        val cleanVolumeBoost = cfg.volumeBoostDb.coerceIn(0f, DspConstants.MAX_VOLUME_BOOST_DB)
+        val cleanBtBindings = (cfg.bluetoothBindings ?: emptyList())
+            .filter { it.address.isNotBlank() || it.deviceName.isNotBlank() }
+            .map { binding ->
+                binding.copy(
+                    presetId = binding.presetId?.let { BuiltInPresets.resolveCanonicalId(it) },
+                    autoEqProfileId = AutoEqDatabase.profileForId(binding.autoEqProfileId)?.id
+                )
+            }
+        val cleanPerAppProfiles = (cfg.perAppProfiles ?: emptyList())
+            .filter { it.packageName.isNotBlank() }
+            .map { profile ->
+                profile.copy(
+                    presetId = BuiltInPresets.resolveCanonicalId(profile.presetId)
+                )
+            }
+
+        val cleanCustomPresets = (cfg.customPresets ?: emptyList()).map { cp ->
+            cp.copy(
+                isBuiltIn = false,
+                category = "Custom",
+                bands = if (cp.bands != null && cp.bands.size == 10) {
+                    cp.bands.mapIndexed { idx, b -> b.copy(index = idx).clamped() }
+                } else {
+                    PersistedDspConfig.defaultFlatBands()
+                },
+                stageMode = cp.stageMode ?: EqStageMode.DUAL_PRE_POST
+            )
+        }
+        val validPresetIds = (BuiltInPresets.ALL.map { it.id } + cleanCustomPresets.map { it.id }).toSet()
+        val rawFavorites = cfg.favoritePresetIds
+        val cleanFavorites = if (rawFavorites == null) {
+            DspConstants.DEFAULT_FAVORITE_PRESET_IDS.filter { it in validPresetIds }
+        } else {
+            rawFavorites
+                .map { BuiltInPresets.resolveCanonicalId(it) }
+                .distinct()
+                .filter { it in validPresetIds }
+        }
+
+        return cfg.copy(
+            schemaVersion = 6,
+            activePresetId = canonicalActiveId,
+            bands = cleanBands,
+            orbit3dSpeedHz = cleanOrbitSpeed,
+            orbit3dDepthPercent = cleanOrbitDepth,
+            stereoBalance = cleanBalance,
+            binauralRoomSizePercent = cleanRoom,
+            binauralSurroundIntensityPercent = cleanSurround,
+            subBassPunchPercent = cleanPunch,
+            fidelityEnhancerPercent = cleanFidelity,
+            karaokeStrengthPercent = cleanKaraokeStrength,
+            autoEqProfileId = cleanAutoEq,
+            callClarityEnabled = cleanCallClarity,
+            volumeBoostDb = cleanVolumeBoost,
+            smartIdleAutoOffEnabled = cleanSmartIdleEnabled,
+            smartIdleTimeoutMinutes = cleanSmartIdleMinutes,
+            bluetoothAutoPresetEnabled = cleanBtAuto,
+            bluetoothBindings = cleanBtBindings,
+            perAppProfiles = cleanPerAppProfiles,
+            favoritePresetIds = cleanFavorites,
+            quickTileTapMode = cfg.quickTileTapMode ?: QuickTileTapMode.CYCLE_FAVORITES_AND_OFF,
+            preBluetoothPresetId = cfg.preBluetoothPresetId?.let { BuiltInPresets.resolveCanonicalId(it) },
+            preBluetoothAutoEqId = AutoEqDatabase.profileForId(cfg.preBluetoothAutoEqId)?.id,
+            customPresets = cleanCustomPresets,
+            devicePresetMap = mergedDeviceMap,
+            deviceProfileMemory = cleanDeviceMemory,
+            stageMode = cfg.stageMode ?: EqStageMode.DUAL_PRE_POST,
+            backgroundTheme = cfg.backgroundTheme ?: AppBackgroundTheme.AMOLED_PITCH_BLACK,
+            customBackgroundPrimaryArgb = cleanBgPrimary,
+            customBackgroundSecondaryArgb = cleanBgSecondary,
+            customThemeAccentArgb = cleanThemeAccent,
+            visualizerStyle = cfg.visualizerStyle ?: VisualizerStyle.CLASSIC_BARS,
+            visualizerPalette = cfg.visualizerPalette ?: VisualizerPalette.MATCH_THEME,
+            visualizerSensitivity = cleanSens,
+            visualizerSmoothing = cleanSmooth,
+            edgeTriggerMode = cfg.edgeTriggerMode ?: EdgeTriggerMode.FULL_SPECTRUM,
+            edgeThicknessDp = cleanThick,
+            edgeCornerRadiusDp = cleanCorner,
+            edgeGlowBlurDp = cleanBlur,
+            edgeOpacity = cleanOpacity,
+            edgePulseSensitivity = cleanPulseSens,
+            edgeSpeed = cleanSpeed,
+            edgeColorTheme = cfg.edgeColorTheme ?: EdgeColorTheme.ADAPTIVE_THEME,
+            edgeCustomColorArgb = cleanCustomColor,
+            edgeCustomStop2Argb = cleanCustomStop2,
+            edgeCustomStop3Argb = cleanCustomStop3,
+            edgeBassColorArgb = cleanBassColor,
+            edgeVocalColorArgb = cleanVocalColor
+        )
+    }
+
+    private fun snapshotDeviceMemory(cfg: PersistedDspConfig): DeviceAudioMemory = DeviceAudioMemory(
+        presetId = cfg.activePresetId,
+        autoEqProfileId = cfg.autoEqProfileId,
+        binaural3dEnabled = cfg.binaural3dEnabled,
+        binauralRoomSizePercent = cfg.binauralRoomSizePercent,
+        binauralSurroundIntensityPercent = cfg.binauralSurroundIntensityPercent,
+        subBassPunchPercent = cfg.subBassPunchPercent,
+        fidelityEnhancerPercent = cfg.fidelityEnhancerPercent,
+        nightModeEnabled = cfg.nightModeEnabled
+    )
+
+    fun withSavedDeviceMemory(cfg: PersistedDspConfig, output: ConnectedAudioOutput?): PersistedDspConfig {
+        if (output == null) return cfg
+        val key = output.memoryKey()
+        return cfg.copy(
+            devicePresetMap = cfg.devicePresetMap + (output.profile.key to cfg.activePresetId),
+            deviceProfileMemory = cfg.deviceProfileMemory + (key to snapshotDeviceMemory(cfg))
+        )
+    }
+
+    suspend fun updateConfig(transform: (PersistedDspConfig) -> PersistedDspConfig) {
+        appContext.equiliserDataStore.edit { prefs ->
+            val v5Decrypted = EncryptedPreferenceVault.decrypt(prefs[Keys.ENCRYPTED_CONFIG_V5])
+            val v4Decrypted = EncryptedPreferenceVault.decrypt(prefs[Keys.ENCRYPTED_CONFIG_V4])
+            val v3Raw = prefs[Keys.CONFIG_V3_JSON]
+            val currentRaw = v5Decrypted ?: v4Decrypted ?: v3Raw ?: prefs[Keys.CONFIG_JSON] ?: prefs[Keys.LEGACY_CONFIG_JSON]
+            val current = if (currentRaw.isNullOrBlank()) {
+                defaultInitialConfig()
+            } else {
+                runCatching {
+                    val parsed = sanitizeConfig(gson.fromJson(currentRaw, PersistedDspConfig::class.java))
+                    when {
+                        v5Decrypted != null -> parsed
+                        v4Decrypted != null || v3Raw != null -> parsed.copy(autoPreviewOnPresetTap = false)
+                        else -> parsed.copy(
+                            permanentBackgroundMode = true,
+                            ultraLowBatteryMode = true,
+                            autoPreviewOnPresetTap = false
+                        )
+                    }
+                }.getOrElse { defaultInitialConfig() }
+            }
+            val updated = sanitizeConfig(transform(current))
+            val encoded = gson.toJson(updated)
+            prefs[Keys.ENCRYPTED_CONFIG_V5] = EncryptedPreferenceVault.encrypt(encoded)
+            prefs.remove(Keys.ENCRYPTED_CONFIG_V4)
+            prefs.remove(Keys.CONFIG_V3_JSON)
+            prefs.remove(Keys.CONFIG_JSON)
+            prefs.remove(Keys.LEGACY_CONFIG_JSON)
+        }
+    }
+
+    fun findPreset(presetId: String, customPresets: List<EqPreset>): EqPreset? {
+        return BuiltInPresets.findById(presetId) ?: customPresets.firstOrNull { it.id == presetId }
+    }
+
+    fun resolveFavoritePresets(cfg: PersistedDspConfig, fallbackIfEmpty: Boolean = true): List<EqPreset> {
+        val explicit = cfg.favoritePresetIds.mapNotNull { findPreset(it, cfg.customPresets) }
+        if (explicit.isNotEmpty() || !fallbackIfEmpty) return explicit
+        return DspConstants.DEFAULT_FAVORITE_PRESET_IDS.mapNotNull { findPreset(it, cfg.customPresets) }
+    }
+
+    fun resolveQuickWidgetPresets(cfg: PersistedDspConfig, targetCount: Int = 4): List<EqPreset> {
+        val result = ArrayList<EqPreset>(targetCount)
+        for (fav in resolveFavoritePresets(cfg, fallbackIfEmpty = true)) {
+            if (result.none { it.id == fav.id }) result.add(fav)
+            if (result.size >= targetCount) return result
+        }
+        val fallbacks = DspConstants.DEFAULT_FAVORITE_PRESET_IDS.mapNotNull { BuiltInPresets.findById(it) } +
+            BuiltInPresets.ALL
+        for (candidate in fallbacks) {
+            if (result.none { it.id == candidate.id }) result.add(candidate)
+            if (result.size >= targetCount) break
+        }
+        return result
+    }
+
+    suspend fun toggleFavoritePreset(presetId: String): Boolean {
+        val canonical = BuiltInPresets.resolveCanonicalId(presetId)
+        var nowPinned = false
+        updateConfig { current ->
+            val exists = canonical in current.favoritePresetIds
+            val updated = if (exists) {
+                nowPinned = false
+                current.favoritePresetIds.filterNot { it == canonical }
+            } else {
+                nowPinned = true
+                current.favoritePresetIds + canonical
+            }
+            current.copy(favoritePresetIds = updated)
+        }
+        return nowPinned
+    }
+
+    suspend fun setQuickTileTapMode(mode: QuickTileTapMode) {
+        updateConfig { it.copy(quickTileTapMode = mode) }
+    }
+
+    suspend fun applyPreset(presetId: String, currentOutput: ConnectedAudioOutput?) {
+        updateConfig { current ->
+            val preset = findPreset(presetId, current.customPresets) ?: return@updateConfig current
+            val next = current.copy(
+                dspEnabled = true,
+                activePresetId = preset.id,
+                autoGenrePresetMode = false,
+                isModifiedFromPreset = false,
+                bands = preset.bands.map { it.clamped() },
+                preampDb = preset.preampDb,
+                autoPreamp = preset.autoPreamp,
+                bassBoostPercent = preset.bassBoostPercent,
+                virtualizerPercent = preset.virtualizerPercent,
+                orbit3dEnabled = preset.orbit3dEnabled,
+                orbit3dSpeedHz = preset.orbit3dSpeedHz,
+                orbit3dDepthPercent = preset.orbit3dDepthPercent,
+                stereoBalance = preset.stereoBalance,
+                binaural3dEnabled = preset.binaural3dEnabled,
+                binauralRoomSizePercent = preset.binauralRoomSizePercent,
+                binauralSurroundIntensityPercent = preset.binauralSurroundIntensityPercent,
+                subBassPunchPercent = preset.subBassPunchPercent,
+                fidelityEnhancerPercent = preset.fidelityEnhancerPercent,
+                nightModeEnabled = preset.nightModeEnabled,
+                limiterEnabled = preset.limiterEnabled,
+                stageMode = preset.stageMode
+            )
+            withSavedDeviceMemory(next, currentOutput)
+        }
+    }
+
+    suspend fun applyAutoDetectedPreset(presetId: String) {
+        val snapshot = configFlow.value
+        if (!snapshot.autoGenrePresetMode || !snapshot.dspEnabled) return
+        if (snapshot.activePresetId == presetId && !snapshot.isModifiedFromPreset) return
+        updateConfig { current ->
+            if (!current.autoGenrePresetMode || !current.dspEnabled) return@updateConfig current
+            val preset = findPreset(presetId, current.customPresets) ?: return@updateConfig current
+            if (current.activePresetId == preset.id && !current.isModifiedFromPreset) {
+                return@updateConfig current
+            }
+            current.copy(
+                activePresetId = preset.id,
+                isModifiedFromPreset = false,
+                bands = preset.bands.map { it.clamped() },
+                preampDb = preset.preampDb,
+                autoPreamp = preset.autoPreamp,
+                bassBoostPercent = preset.bassBoostPercent,
+                virtualizerPercent = preset.virtualizerPercent,
+                binaural3dEnabled = preset.binaural3dEnabled,
+                binauralRoomSizePercent = preset.binauralRoomSizePercent,
+                binauralSurroundIntensityPercent = preset.binauralSurroundIntensityPercent,
+                subBassPunchPercent = preset.subBassPunchPercent,
+                fidelityEnhancerPercent = preset.fidelityEnhancerPercent,
+                nightModeEnabled = preset.nightModeEnabled,
+                limiterEnabled = preset.limiterEnabled,
+                stageMode = preset.stageMode
+            )
+        }
+    }
+
+    suspend fun setOnboardingCompleted(completed: Boolean = true) {
+        if (configFlow.value.hasCompletedOnboarding == completed) return
+        updateConfig { current ->
+            current.copy(hasCompletedOnboarding = completed)
+        }
+    }
+
+    suspend fun onOutputDeviceChanged(
+        previousOutput: ConnectedAudioOutput?,
+        newOutput: ConnectedAudioOutput
+    ) {
+        updateConfig { rawCurrent ->
+            val current = withSavedDeviceMemory(rawCurrent, previousOutput)
+
+            // Check Bluetooth device-specific Auto-Preset binding first when routing to Bluetooth
+            if (newOutput.profile == OutputDeviceProfile.BLUETOOTH && current.bluetoothAutoPresetEnabled) {
+                val queryName = newOutput.rawProductName.ifBlank { newOutput.deviceName }
+                val btMatch = BluetoothPresetController.findMatchingBinding(
+                    bindings = current.bluetoothBindings,
+                    address = newOutput.bluetoothAddress,
+                    deviceName = queryName
+                )
+                if (btMatch != null) {
+                    return@updateConfig applyBluetoothBindingInternal(current, btMatch)
+                }
+            }
+
+            // Revert Bluetooth Auto-Preset cleanly if switching away from Bluetooth
+            var baseAfterBtRevert = current
+            if (newOutput.profile != OutputDeviceProfile.BLUETOOTH && current.activeBoundBluetoothKey != null) {
+                baseAfterBtRevert = revertBluetoothBindingInternal(current)
+                if (!baseAfterBtRevert.autoDeviceSwitch || baseAfterBtRevert.autoGenrePresetMode) {
+                    return@updateConfig baseAfterBtRevert
+                }
+            }
+
+            if (!baseAfterBtRevert.autoDeviceSwitch || baseAfterBtRevert.autoGenrePresetMode) {
+                return@updateConfig baseAfterBtRevert
+            }
+
+            val savedMemory = baseAfterBtRevert.deviceProfileMemory[newOutput.memoryKey()]
+            val targetId = savedMemory?.presetId
+                ?: baseAfterBtRevert.devicePresetMap[newOutput.profile.key]
+                ?: newOutput.profile.defaultPresetId
+            val preset = findPreset(targetId, baseAfterBtRevert.customPresets)
+                ?: BuiltInPresets.findById(newOutput.profile.defaultPresetId)
+                ?: return@updateConfig baseAfterBtRevert
+
+            val resolvedAutoEq = if (newOutput.profile == OutputDeviceProfile.SPEAKER) {
+                null
+            } else {
+                savedMemory?.autoEqProfileId
+            }
+
+            baseAfterBtRevert.copy(
+                activePresetId = preset.id,
+                isModifiedFromPreset = false,
+                bands = preset.bands.map { it.clamped() },
+                preampDb = preset.preampDb,
+                autoPreamp = preset.autoPreamp,
+                bassBoostPercent = preset.bassBoostPercent,
+                virtualizerPercent = preset.virtualizerPercent,
+                autoEqProfileId = resolvedAutoEq,
+                binaural3dEnabled = savedMemory?.binaural3dEnabled ?: preset.binaural3dEnabled,
+                binauralRoomSizePercent = savedMemory?.binauralRoomSizePercent ?: preset.binauralRoomSizePercent,
+                binauralSurroundIntensityPercent = savedMemory?.binauralSurroundIntensityPercent ?: preset.binauralSurroundIntensityPercent,
+                subBassPunchPercent = savedMemory?.subBassPunchPercent ?: preset.subBassPunchPercent,
+                fidelityEnhancerPercent = savedMemory?.fidelityEnhancerPercent ?: preset.fidelityEnhancerPercent,
+                nightModeEnabled = savedMemory?.nightModeEnabled ?: preset.nightModeEnabled,
+                limiterEnabled = preset.limiterEnabled,
+                stageMode = preset.stageMode
+            )
+        }
+    }
+
+    private fun applyBluetoothBindingInternal(
+        current: PersistedDspConfig,
+        binding: BluetoothDeviceBinding
+    ): PersistedDspConfig {
+        val targetPreset = binding.presetId?.let { findPreset(it, current.customPresets) }
+        val resolvedAutoEq = binding.autoEqProfileId?.let { AutoEqDatabase.profileForId(it)?.id }
+            ?: current.autoEqProfileId
+        val boundKey = binding.address.ifBlank { "NAME:${binding.deviceName.lowercase()}" }
+        val prevPresetId = if (current.activeBoundBluetoothKey == null) current.activePresetId else current.preBluetoothPresetId
+        val prevAutoEqId = if (current.activeBoundBluetoothKey == null) current.autoEqProfileId else current.preBluetoothAutoEqId
+
+        return if (targetPreset != null) {
+            current.copy(
+                activePresetId = targetPreset.id,
+                isModifiedFromPreset = false,
+                autoGenrePresetMode = false,
+                bands = targetPreset.bands.map { it.clamped() },
+                preampDb = targetPreset.preampDb,
+                autoPreamp = targetPreset.autoPreamp,
+                bassBoostPercent = targetPreset.bassBoostPercent,
+                virtualizerPercent = targetPreset.virtualizerPercent,
+                binaural3dEnabled = targetPreset.binaural3dEnabled,
+                binauralRoomSizePercent = targetPreset.binauralRoomSizePercent,
+                binauralSurroundIntensityPercent = targetPreset.binauralSurroundIntensityPercent,
+                subBassPunchPercent = targetPreset.subBassPunchPercent,
+                fidelityEnhancerPercent = targetPreset.fidelityEnhancerPercent,
+                nightModeEnabled = targetPreset.nightModeEnabled,
+                limiterEnabled = targetPreset.limiterEnabled,
+                stageMode = targetPreset.stageMode,
+                autoEqProfileId = resolvedAutoEq,
+                activeBoundBluetoothKey = boundKey,
+                preBluetoothPresetId = prevPresetId,
+                preBluetoothAutoEqId = prevAutoEqId
+            )
+        } else {
+            current.copy(
+                autoEqProfileId = resolvedAutoEq,
+                activeBoundBluetoothKey = boundKey,
+                preBluetoothPresetId = prevPresetId,
+                preBluetoothAutoEqId = prevAutoEqId
+            )
+        }
+    }
+
+    private fun revertBluetoothBindingInternal(current: PersistedDspConfig): PersistedDspConfig {
+        if (current.activeBoundBluetoothKey == null) return current
+        val restorePresetId = current.preBluetoothPresetId ?: "harman_over_ear_2018"
+        val preset = findPreset(restorePresetId, current.customPresets)
+            ?: BuiltInPresets.findById("harman_over_ear_2018")
+        val restoredAutoEq = AutoEqDatabase.profileForId(current.preBluetoothAutoEqId)?.id
+
+        return if (preset != null) {
+            current.copy(
+                activePresetId = preset.id,
+                isModifiedFromPreset = false,
+                bands = preset.bands.map { it.clamped() },
+                preampDb = preset.preampDb,
+                autoPreamp = preset.autoPreamp,
+                bassBoostPercent = preset.bassBoostPercent,
+                virtualizerPercent = preset.virtualizerPercent,
+                binaural3dEnabled = preset.binaural3dEnabled,
+                binauralRoomSizePercent = preset.binauralRoomSizePercent,
+                binauralSurroundIntensityPercent = preset.binauralSurroundIntensityPercent,
+                subBassPunchPercent = preset.subBassPunchPercent,
+                fidelityEnhancerPercent = preset.fidelityEnhancerPercent,
+                nightModeEnabled = preset.nightModeEnabled,
+                limiterEnabled = preset.limiterEnabled,
+                stageMode = preset.stageMode,
+                autoEqProfileId = restoredAutoEq,
+                activeBoundBluetoothKey = null,
+                preBluetoothPresetId = null,
+                preBluetoothAutoEqId = null
+            )
+        } else {
+            current.copy(
+                autoEqProfileId = restoredAutoEq,
+                activeBoundBluetoothKey = null,
+                preBluetoothPresetId = null,
+                preBluetoothAutoEqId = null
+            )
+        }
+    }
+
+    suspend fun setVolumeBoostDb(db: Float) {
+        val clamped = db.coerceIn(0f, DspConstants.MAX_VOLUME_BOOST_DB)
+        updateConfig { it.copy(volumeBoostDb = clamped) }
+    }
+
+    suspend fun setSmartIdleAutoOff(enabled: Boolean, timeoutMinutes: Int) {
+        updateConfig {
+            it.copy(
+                smartIdleAutoOffEnabled = enabled,
+                smartIdleTimeoutMinutes = timeoutMinutes.coerceIn(0, 120)
+            )
+        }
+    }
+
+    suspend fun setBluetoothAutoPresetEnabled(enabled: Boolean) {
+        updateConfig { it.copy(bluetoothAutoPresetEnabled = enabled) }
+    }
+
+    suspend fun upsertBluetoothBinding(binding: BluetoothDeviceBinding) {
+        updateConfig { current ->
+            val cleanAddr = binding.address.trim()
+            val cleanName = binding.deviceName.trim()
+            val filtered = current.bluetoothBindings.filterNot { existing ->
+                (cleanAddr.isNotBlank() && existing.address.equals(cleanAddr, ignoreCase = true)) ||
+                    (cleanAddr.isBlank() && existing.deviceName.equals(cleanName, ignoreCase = true))
+            }
+            current.copy(bluetoothBindings = filtered + binding.copy(address = cleanAddr, deviceName = cleanName))
+        }
+    }
+
+    suspend fun removeBluetoothBinding(addressOrNameKey: String) {
+        updateConfig { current ->
+            val filtered = current.bluetoothBindings.filterNot {
+                it.address.equals(addressOrNameKey, ignoreCase = true) ||
+                    "NAME:${it.deviceName.lowercase()}" == addressOrNameKey.lowercase() ||
+                    it.deviceName.equals(addressOrNameKey, ignoreCase = true)
+            }
+            val clearedActive = if (current.activeBoundBluetoothKey?.equals(addressOrNameKey, ignoreCase = true) == true) {
+                revertBluetoothBindingInternal(current)
+            } else {
+                current
+            }
+            clearedActive.copy(bluetoothBindings = filtered)
+        }
+    }
+
+    suspend fun applyBluetoothAutoBinding(binding: BluetoothDeviceBinding) {
+        updateConfig { current ->
+            if (!current.bluetoothAutoPresetEnabled || !current.dspEnabled) return@updateConfig current
+            applyBluetoothBindingInternal(current, binding)
+        }
+    }
+
+    suspend fun revertBluetoothAutoBinding() {
+        updateConfig { current ->
+            revertBluetoothBindingInternal(current)
+        }
+    }
+
+    suspend fun setPerAppEqEnabled(enabled: Boolean) {
+        updateConfig { it.copy(perAppEqEnabled = enabled) }
+    }
+
+    suspend fun upsertPerAppProfile(profile: AppEqProfile) {
+        updateConfig { current ->
+            val filtered = current.perAppProfiles.filterNot {
+                it.packageName.equals(profile.packageName, ignoreCase = true)
+            }
+            current.copy(perAppProfiles = filtered + profile)
+        }
+    }
+
+    suspend fun removePerAppProfile(packageName: String) {
+        updateConfig { current ->
+            current.copy(
+                perAppProfiles = current.perAppProfiles.filterNot {
+                    it.packageName.equals(packageName, ignoreCase = true)
+                }
+            )
+        }
+    }
+
+    suspend fun updateBand(index: Int, gainDb: Float? = null, qFactor: Float? = null) {
+        updateConfig { current ->
+            val updatedBands = current.bands.mapIndexed { i, band ->
+                if (i == index) {
+                    band.copy(
+                        gainDb = gainDb ?: band.gainDb,
+                        qFactor = qFactor ?: band.qFactor
+                    ).clamped()
+                } else {
+                    band
+                }
+            }
+            current.copy(
+                bands = updatedBands,
+                autoGenrePresetMode = false,
+                isModifiedFromPreset = true
+            )
+        }
+    }
+
+    suspend fun resetBandsFlat() {
+        updateConfig { current ->
+            current.copy(
+                bands = PersistedDspConfig.defaultFlatBands(),
+                autoGenrePresetMode = false,
+                isModifiedFromPreset = true
+            )
+        }
+    }
+
+    suspend fun saveCustomPreset(
+        name: String,
+        subtitle: String = "User tuned custom 10-band DSP profile",
+        pinAsFavorite: Boolean = true,
+        currentOutput: ConnectedAudioOutput?
+    ): EqPreset {
+        val newId = "custom_" + UUID.randomUUID().toString().take(8)
+        var createdPreset: EqPreset? = null
+        updateConfig { current ->
+            val cleanSub = subtitle.trim().ifEmpty {
+                String.format(
+                    java.util.Locale.US,
+                    "Custom 10-band EQ • Bass %.0f%% • Virt %.0f%% • Preamp %+.1f dB",
+                    current.bassBoostPercent,
+                    current.virtualizerPercent,
+                    current.preampDb
+                )
+            }
+            val preset = EqPreset(
+                id = newId,
+                name = name.trim().ifEmpty { "Custom Preset" },
+                subtitle = cleanSub,
+                category = "Custom",
+                isBuiltIn = false,
+                bands = current.bands.map { it.clamped() },
+                preampDb = current.preampDb,
+                autoPreamp = current.autoPreamp,
+                bassBoostPercent = current.bassBoostPercent,
+                virtualizerPercent = current.virtualizerPercent,
+                orbit3dEnabled = current.orbit3dEnabled,
+                orbit3dSpeedHz = current.orbit3dSpeedHz,
+                orbit3dDepthPercent = current.orbit3dDepthPercent,
+                stereoBalance = current.stereoBalance,
+                binaural3dEnabled = current.binaural3dEnabled,
+                binauralRoomSizePercent = current.binauralRoomSizePercent,
+                binauralSurroundIntensityPercent = current.binauralSurroundIntensityPercent,
+                subBassPunchPercent = current.subBassPunchPercent,
+                fidelityEnhancerPercent = current.fidelityEnhancerPercent,
+                nightModeEnabled = current.nightModeEnabled,
+                limiterEnabled = current.limiterEnabled,
+                stageMode = current.stageMode
+            )
+            createdPreset = preset
+            val updatedFavs = if (pinAsFavorite) {
+                (listOf(preset.id) + current.favoritePresetIds).distinct()
+            } else {
+                current.favoritePresetIds
+            }
+            val next = current.copy(
+                activePresetId = preset.id,
+                isModifiedFromPreset = false,
+                customPresets = current.customPresets + preset,
+                favoritePresetIds = updatedFavs
+            )
+            withSavedDeviceMemory(next, currentOutput)
+        }
+        return createdPreset!!
+    }
+
+    suspend fun updateCustomPreset(
+        presetId: String,
+        newName: String,
+        newSubtitle: String,
+        overwriteWithCurrentDspState: Boolean,
+        pinAsFavorite: Boolean,
+        editedPreampDb: Float? = null,
+        editedBassBoostPercent: Float? = null,
+        editedVirtualizerPercent: Float? = null,
+        currentOutput: ConnectedAudioOutput?
+    ) {
+        val cleanName = newName.trim()
+        if (cleanName.isEmpty()) return
+        updateConfig { current ->
+            var updatedTarget: EqPreset? = null
+            val nextCustomList = current.customPresets.map { existing ->
+                if (existing.id != presetId || existing.isBuiltIn) {
+                    existing
+                } else {
+                    val base = if (overwriteWithCurrentDspState) {
+                        existing.copy(
+                            bands = current.bands.map { it.clamped() },
+                            preampDb = editedPreampDb ?: current.preampDb,
+                            autoPreamp = current.autoPreamp,
+                            bassBoostPercent = editedBassBoostPercent ?: current.bassBoostPercent,
+                            virtualizerPercent = editedVirtualizerPercent ?: current.virtualizerPercent,
+                            orbit3dEnabled = current.orbit3dEnabled,
+                            orbit3dSpeedHz = current.orbit3dSpeedHz,
+                            orbit3dDepthPercent = current.orbit3dDepthPercent,
+                            stereoBalance = current.stereoBalance,
+                            binaural3dEnabled = current.binaural3dEnabled,
+                            binauralRoomSizePercent = current.binauralRoomSizePercent,
+                            binauralSurroundIntensityPercent = current.binauralSurroundIntensityPercent,
+                            subBassPunchPercent = current.subBassPunchPercent,
+                            fidelityEnhancerPercent = current.fidelityEnhancerPercent,
+                            nightModeEnabled = current.nightModeEnabled,
+                            limiterEnabled = current.limiterEnabled,
+                            stageMode = current.stageMode
+                        )
+                    } else {
+                        existing.copy(
+                            preampDb = (editedPreampDb ?: existing.preampDb).coerceIn(DspConstants.MIN_PREAMP_DB, DspConstants.MAX_PREAMP_DB),
+                            bassBoostPercent = (editedBassBoostPercent ?: existing.bassBoostPercent).coerceIn(0f, 100f),
+                            virtualizerPercent = (editedVirtualizerPercent ?: existing.virtualizerPercent).coerceIn(0f, 100f)
+                        )
+                    }
+                    base.copy(
+                        name = cleanName,
+                        subtitle = newSubtitle.trim().ifBlank { existing.subtitle }
+                    ).also { updatedTarget = it }
+                }
+            }
+            val updatedFavs = if (pinAsFavorite) {
+                if (presetId in current.favoritePresetIds) current.favoritePresetIds else current.favoritePresetIds + presetId
+            } else {
+                current.favoritePresetIds.filterNot { it == presetId }
+            }
+            val tgt = updatedTarget
+            val next = if (tgt != null && current.activePresetId == presetId) {
+                current.copy(
+                    customPresets = nextCustomList,
+                    favoritePresetIds = updatedFavs,
+                    isModifiedFromPreset = false,
+                    bands = tgt.bands,
+                    preampDb = tgt.preampDb,
+                    autoPreamp = tgt.autoPreamp,
+                    bassBoostPercent = tgt.bassBoostPercent,
+                    virtualizerPercent = tgt.virtualizerPercent
+                )
+            } else {
+                current.copy(
+                    customPresets = nextCustomList,
+                    favoritePresetIds = updatedFavs
+                )
+            }
+            withSavedDeviceMemory(next, currentOutput)
+        }
+    }
+
+    suspend fun addImportedPreset(preset: EqPreset, currentOutput: ConnectedAudioOutput?) {
+        val clean = PresetShareHelper.sanitizeImportedPreset(preset, preset.name)
+        updateConfig { current ->
+            val next = current.copy(
+                dspEnabled = true,
+                activePresetId = clean.id,
+                isModifiedFromPreset = false,
+                bands = clean.bands.map { it.clamped() },
+                preampDb = clean.preampDb,
+                autoPreamp = clean.autoPreamp,
+                bassBoostPercent = clean.bassBoostPercent,
+                virtualizerPercent = clean.virtualizerPercent,
+                orbit3dEnabled = clean.orbit3dEnabled,
+                orbit3dSpeedHz = clean.orbit3dSpeedHz,
+                orbit3dDepthPercent = clean.orbit3dDepthPercent,
+                stereoBalance = clean.stereoBalance,
+                binaural3dEnabled = clean.binaural3dEnabled,
+                binauralRoomSizePercent = clean.binauralRoomSizePercent,
+                binauralSurroundIntensityPercent = clean.binauralSurroundIntensityPercent,
+                subBassPunchPercent = clean.subBassPunchPercent,
+                fidelityEnhancerPercent = clean.fidelityEnhancerPercent,
+                nightModeEnabled = clean.nightModeEnabled,
+                limiterEnabled = clean.limiterEnabled,
+                stageMode = clean.stageMode,
+                customPresets = current.customPresets + clean
+            )
+            withSavedDeviceMemory(next, currentOutput)
+        }
+    }
+
+    suspend fun renameCustomPreset(presetId: String, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        updateConfig { current ->
+            current.copy(
+                customPresets = current.customPresets.map { p ->
+                    if (p.id == presetId && !p.isBuiltIn) p.copy(name = trimmed) else p
+                }
+            )
+        }
+    }
+
+    suspend fun duplicatePreset(sourcePresetId: String, currentOutput: ConnectedAudioOutput?) {
+        updateConfig { current ->
+            val source = findPreset(sourcePresetId, current.customPresets) ?: return@updateConfig current
+            val copyPreset = source.copy(
+                id = "custom_" + UUID.randomUUID().toString().take(8),
+                name = "${source.name} (Copy)",
+                category = "Custom",
+                isBuiltIn = false
+            )
+            val next = current.copy(
+                activePresetId = copyPreset.id,
+                isModifiedFromPreset = false,
+                customPresets = current.customPresets + copyPreset
+            )
+            withSavedDeviceMemory(next, currentOutput)
+        }
+    }
+
+    suspend fun deleteCustomPreset(presetId: String) {
+        updateConfig { current ->
+            val remaining = current.customPresets.filterNot { it.id == presetId }
+            val fallbackId = if (current.activePresetId == presetId) "harman_over_ear_2018" else current.activePresetId
+            val fallbackPreset = findPreset(fallbackId, remaining) ?: BuiltInPresets.ALL.first()
+            val cleanedDeviceMap = current.devicePresetMap.mapValues { (k, v) ->
+                if (v == presetId) OutputDeviceProfile.fromKey(k).defaultPresetId else v
+            }
+            val cleanedDeviceMemory = current.deviceProfileMemory.mapValues { (_, mem) ->
+                if (mem.presetId == presetId) mem.copy(presetId = fallbackPreset.id) else mem
+            }
+            val cleanedBtBindings = current.bluetoothBindings.map { b ->
+                if (b.presetId == presetId) b.copy(presetId = fallbackPreset.id) else b
+            }
+            val cleanedPerApp = current.perAppProfiles.map { p ->
+                if (p.presetId == presetId) p.copy(presetId = fallbackPreset.id) else p
+            }
+            current.copy(
+                activePresetId = fallbackPreset.id,
+                isModifiedFromPreset = false,
+                bands = if (current.activePresetId == presetId) fallbackPreset.bands else current.bands,
+                preampDb = if (current.activePresetId == presetId) fallbackPreset.preampDb else current.preampDb,
+                bassBoostPercent = if (current.activePresetId == presetId) fallbackPreset.bassBoostPercent else current.bassBoostPercent,
+                virtualizerPercent = if (current.activePresetId == presetId) fallbackPreset.virtualizerPercent else current.virtualizerPercent,
+                customPresets = remaining,
+                favoritePresetIds = current.favoritePresetIds.filterNot { it == presetId },
+                bluetoothBindings = cleanedBtBindings,
+                perAppProfiles = cleanedPerApp,
+                devicePresetMap = cleanedDeviceMap,
+                deviceProfileMemory = cleanedDeviceMemory
+            )
+        }
+    }
+
+    fun exportBackupJson(): String {
+        val current = configFlow.value
+        val payload = EquiliserBackupPayload(
+            version = 7,
+            exportedAtEpochMs = System.currentTimeMillis(),
+            activePresetId = current.activePresetId,
+            autoDeviceSwitch = current.autoDeviceSwitch,
+            devicePresetMap = current.devicePresetMap,
+            deviceProfileMemory = current.deviceProfileMemory,
+            favoritePresetIds = current.favoritePresetIds,
+            customPresets = current.customPresets,
+            bluetoothBindings = current.bluetoothBindings,
+            perAppProfiles = current.perAppProfiles,
+            currentConfig = current
+        )
+        return prettyGson.toJson(payload)
+    }
+
+    @Suppress("SENSELESS_COMPARISON")
+    suspend fun importBackupJson(rawJson: String): Result<BackupRestoreSummary> {
+        return runCatching {
+            val parsed = gson.fromJson(rawJson, EquiliserBackupPayload::class.java)
+                ?: throw IllegalArgumentException("Invalid JSON backup file")
+            val rawPresets = parsed.customPresets ?: parsed.currentConfig?.customPresets ?: emptyList()
+            val incomingPresets = rawPresets.map { p ->
+                p.copy(
+                    id = p.id?.takeIf { it.isNotBlank() } ?: ("custom_" + UUID.randomUUID().toString().take(8)),
+                    name = (p.name ?: "Custom Preset").trim().ifEmpty { "Custom Preset" },
+                    subtitle = (p.subtitle ?: "Restored custom preset").trim(),
+                    category = "Custom",
+                    isBuiltIn = false,
+                    bands = if (p.bands != null && p.bands.size == 10) {
+                        p.bands.mapIndexed { idx, b -> b.copy(index = idx).clamped() }
+                    } else {
+                        PersistedDspConfig.defaultFlatBands()
+                    },
+                    stageMode = p.stageMode ?: EqStageMode.DUAL_PRE_POST
+                )
+            }
+            val incomingBt = ((parsed.bluetoothBindings ?: emptyList()) +
+                (parsed.currentConfig?.bluetoothBindings ?: emptyList()))
+                .filter { it.address.isNotBlank() || it.deviceName.isNotBlank() }
+                .distinctBy { "${it.address.lowercase()}|${it.deviceName.lowercase()}" }
+
+            val incomingPerApp = ((parsed.perAppProfiles ?: emptyList()) +
+                (parsed.currentConfig?.perAppProfiles ?: emptyList()))
+                .filter { it.packageName.isNotBlank() }
+                .distinctBy { it.packageName.lowercase() }
+
+            val incomingFavs = ((parsed.favoritePresetIds ?: emptyList()) +
+                (parsed.currentConfig?.favoritePresetIds ?: emptyList()))
+                .distinct()
+
+            updateConfig { current ->
+                val mergedPresetsMap = LinkedHashMap<String, EqPreset>()
+                current.customPresets.forEach { mergedPresetsMap[it.id] = it }
+                incomingPresets.forEach { mergedPresetsMap[it.id] = it }
+
+                val mergedBtMap = LinkedHashMap<String, BluetoothDeviceBinding>()
+                current.bluetoothBindings.forEach { b ->
+                    val key = if (b.address.isNotBlank()) "ADDR:${b.address.lowercase()}" else "NAME:${b.deviceName.lowercase()}"
+                    mergedBtMap[key] = b
+                }
+                incomingBt.forEach { b ->
+                    val key = if (b.address.isNotBlank()) "ADDR:${b.address.lowercase()}" else "NAME:${b.deviceName.lowercase()}"
+                    mergedBtMap[key] = b
+                }
+
+                val mergedAppMap = LinkedHashMap<String, AppEqProfile>()
+                current.perAppProfiles.forEach { p -> mergedAppMap[p.packageName.lowercase()] = p }
+                incomingPerApp.forEach { p -> mergedAppMap[p.packageName.lowercase()] = p }
+
+                val base = if (parsed.currentConfig != null) sanitizeConfig(parsed.currentConfig) else current
+                val mergedFavs = (incomingFavs + current.favoritePresetIds).distinct()
+
+                sanitizeConfig(
+                    base.copy(
+                        customPresets = mergedPresetsMap.values.toList(),
+                        bluetoothBindings = mergedBtMap.values.toList(),
+                        bluetoothAutoPresetEnabled = base.bluetoothAutoPresetEnabled || mergedBtMap.isNotEmpty(),
+                        perAppProfiles = mergedAppMap.values.toList(),
+                        perAppEqEnabled = base.perAppEqEnabled || mergedAppMap.isNotEmpty(),
+                        favoritePresetIds = mergedFavs,
+                        devicePresetMap = current.devicePresetMap + (parsed.devicePresetMap ?: emptyMap()),
+                        deviceProfileMemory = current.deviceProfileMemory + (parsed.deviceProfileMemory ?: emptyMap()),
+                        autoDeviceSwitch = parsed.autoDeviceSwitch
+                    )
+                )
+            }
+            BackupRestoreSummary(
+                customPresetsCount = incomingPresets.size,
+                bluetoothBindingsCount = incomingBt.size,
+                perAppRulesCount = incomingPerApp.size
+            )
+        }
+    }
+}

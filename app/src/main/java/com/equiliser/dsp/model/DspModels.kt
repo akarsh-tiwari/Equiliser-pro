@@ -1,0 +1,497 @@
+package com.equiliser.dsp.model
+
+import com.google.gson.annotations.SerializedName
+import kotlin.math.roundToInt
+
+object DspConstants {
+    val ISO_FREQUENCIES = floatArrayOf(
+        31f, 62f, 125f, 250f, 500f, 1000f, 2000f, 4000f, 8000f, 16000f
+    )
+
+    val ISO_SHORT_LABELS = listOf(
+        "31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"
+    )
+
+    val ISO_FULL_LABELS = listOf(
+        "31 Hz", "62 Hz", "125 Hz", "250 Hz", "500 Hz",
+        "1 kHz", "2 kHz", "4 kHz", "8 kHz", "16 kHz"
+    )
+
+    const val MIN_BAND_GAIN_DB = -12.0f
+    const val MAX_BAND_GAIN_DB = 12.0f
+    const val MIN_Q_FACTOR = 0.5f
+    const val MAX_Q_FACTOR = 4.0f
+    const val DEFAULT_Q_FACTOR = 1.41f
+
+    const val MIN_PREAMP_DB = -15.0f
+    const val MAX_PREAMP_DB = 15.0f
+
+    const val LIMITER_THRESHOLD_DBFS = -0.5f
+    const val LIMITER_SOFT_KNEE_START_DBFS = -3.0f
+    const val LIMITER_ATTACK_MS = 5.0f
+    const val LIMITER_RELEASE_MS = 120.0f
+    const val LIMITER_RATIO = 20.0f
+
+    const val PRE_EQ_BAND_COUNT = 32
+    const val POST_EQ_BAND_COUNT = 64
+    const val MBC_BAND_COUNT = 4
+
+    const val VISUALIZER_BIN_COUNT = 32
+    const val VISUALIZER_WAVE_POINTS = 64
+
+    const val MAX_VOLUME_BOOST_DB = 12.0f
+    const val SAFE_VOLUME_BOOST_THRESHOLD_DB = 6.0f
+    const val DEFAULT_IDLE_TIMEOUT_MINUTES = 15
+    val IDLE_TIMEOUT_OPTIONS_MINUTES = listOf(0, 5, 15, 30, 60)
+    const val GAIN_RAMP_DURATION_MS = 450L
+    const val GAIN_RAMP_STEPS = 30
+
+    const val SLEEP_TIMER_FADE_SECONDS = 15
+    const val SLEEP_TIMER_FADE_MS = 15_000L
+    val SLEEP_TIMER_PRESET_MINUTES = listOf(15, 30, 60)
+
+    val DEFAULT_FAVORITE_PRESET_IDS = listOf(
+        "harman_over_ear_2018",
+        "bollywood_hindi_vocals",
+        "hip_hop_808_boom",
+        "competitive_gaming_fps"
+    )
+}
+
+enum class QuickTileTapMode(val title: String, val subtitle: String) {
+    @SerializedName("CYCLE_FAVORITES_AND_OFF")
+    CYCLE_FAVORITES_AND_OFF(
+        title = "Cycle Favorites + OFF",
+        subtitle = "Each tap steps through pinned favorite presets, then turns DSP OFF"
+    ),
+
+    @SerializedName("TOGGLE_ONLY")
+    TOGGLE_ONLY(
+        title = "Instant ON / OFF Toggle",
+        subtitle = "Single tap toggles Equiliser Pro ON or OFF on active preset"
+    )
+}
+
+enum class EqStageMode(val title: String, val subtitle: String) {
+    @SerializedName("DUAL_PRE_POST")
+    DUAL_PRE_POST(
+        title = "Pre + Post Hybrid",
+        subtitle = "35% Pre-EQ warmth + sub-bass shelf, 65% Post-EQ precision before -0.1 dBFS limiter"
+    ),
+
+    @SerializedName("POST_EQ_ONLY")
+    POST_EQ_ONLY(
+        title = "Post-EQ Linear",
+        subtitle = "100% clean parametric sculpting in 64-band Post-EQ stage"
+    ),
+
+    @SerializedName("PRE_EQ_ONLY")
+    PRE_EQ_ONLY(
+        title = "Pre-EQ Dynamic",
+        subtitle = "100% Pre-EQ shaping feeding multi-band compressor & brickwall limiter"
+    )
+}
+
+enum class VisualizerStyle(val title: String, val shortLabel: String) {
+    @SerializedName("CLASSIC_BARS")
+    CLASSIC_BARS("Dynamic Frequency Bars", "Freq Bars"),
+
+    @SerializedName("CIRCULAR_HALO")
+    CIRCULAR_HALO("Circular Radial Pulse", "Radial Pulse"),
+
+    @SerializedName("BEZIER_FLUID_WAVE")
+    BEZIER_FLUID_WAVE("Layered Fluid Waveform", "Fluid Wave"),
+
+    @SerializedName("MIRROR_SYMMETRICAL")
+    MIRROR_SYMMETRICAL("Mirror Symmetrical Spectrum", "Mirror Spec"),
+
+    @SerializedName("RETRO_LED_VU")
+    RETRO_LED_VU("LED Studio VU Matrix", "LED Matrix"),
+
+    @SerializedName("SUB_BASS_EARTHQUAKE")
+    SUB_BASS_EARTHQUAKE("Sub-Bass Earthquake Wave", "Bass Quake"),
+
+    @SerializedName("PARTICLE_STARBURST")
+    PARTICLE_STARBURST("Particle Starburst", "Starburst"),
+
+    @SerializedName("MINIMAL_VOCAL_LINE")
+    MINIMAL_VOCAL_LINE("Minimalist Vocal Line", "Vocal Line")
+}
+
+enum class VisualizerPalette(val title: String) {
+    @SerializedName("MATCH_THEME")
+    MATCH_THEME("Match Background Theme"),
+
+    @SerializedName("CYAN_EMERALD")
+    CYAN_EMERALD("Cyan / Emerald"),
+
+    @SerializedName("NEON_PURPLE_PINK")
+    NEON_PURPLE_PINK("Neon Purple / Pink"),
+
+    @SerializedName("FIRE_GOLD")
+    FIRE_GOLD("Fire Gold"),
+
+    @SerializedName("ADAPTIVE_ACCENT")
+    ADAPTIVE_ACCENT("Adaptive Accent")
+}
+
+enum class EdgeTriggerMode(val title: String, val shortLabel: String) {
+    @SerializedName("FULL_SPECTRUM")
+    FULL_SPECTRUM("Both (Bass + Vocals)", "Both"),
+
+    @SerializedName("BASS_ONLY")
+    BASS_ONLY("Bass Only (20–150 Hz)", "Bass Only"),
+
+    @SerializedName("VOCALS_ONLY")
+    VOCALS_ONLY("Vocals Only (1–8 kHz)", "Vocals Only")
+}
+
+enum class EdgeColorTheme(val title: String) {
+    @SerializedName("ADAPTIVE_THEME")
+    ADAPTIVE_THEME("Match Theme"),
+
+    @SerializedName("CYBER_CYAN")
+    CYBER_CYAN("Cyber Cyan"),
+
+    @SerializedName("RGB_SPECTRUM")
+    RGB_SPECTRUM("RGB Flow"),
+
+    @SerializedName("BASS_RED_GOLD")
+    BASS_RED_GOLD("Bass Crimson-Gold"),
+
+    @SerializedName("AMOLED_WHITE")
+    AMOLED_WHITE("AMOLED Pure White"),
+
+    @SerializedName("CUSTOM")
+    CUSTOM("Custom Multi-Stop"),
+
+    @SerializedName("SPLIT_BASS_VOCAL")
+    SPLIT_BASS_VOCAL("Bass vs Vocal Split")
+}
+
+enum class AppBackgroundTheme(
+    val title: String,
+    val shortLabel: String,
+    val subtitle: String
+) {
+    @SerializedName("AMOLED_PITCH_BLACK")
+    AMOLED_PITCH_BLACK(
+        title = "Pure AMOLED Pitch Black",
+        shortLabel = "AMOLED #000",
+        subtitle = "Zero-glow #000000 OLED battery saver"
+    ),
+
+    @SerializedName("FROSTED_TRANSLUCENT_GLASS")
+    FROSTED_TRANSLUCENT_GLASS(
+        title = "Frosted Translucent Glass",
+        shortLabel = "Frosted Glass",
+        subtitle = "Translucent blur glassmorphism"
+    ),
+
+    @SerializedName("MIDNIGHT_CYBERPUNK_NEON")
+    MIDNIGHT_CYBERPUNK_NEON(
+        title = "Midnight Cyberpunk Neon",
+        shortLabel = "Cyberpunk",
+        subtitle = "Deep neon violet-magenta reactive gradient"
+    ),
+
+    @SerializedName("WARM_STUDIO_AMBER")
+    WARM_STUDIO_AMBER(
+        title = "Warm Studio Amber / Vinyl",
+        shortLabel = "Studio Amber",
+        subtitle = "Analog vacuum-tube gold & warm walnut dark"
+    ),
+
+    @SerializedName("MINIMALIST_LIGHT_SILVER")
+    MINIMALIST_LIGHT_SILVER(
+        title = "Minimalist Light / Clean Silver",
+        shortLabel = "Clean Silver",
+        subtitle = "Crisp daylight studio silver & clean blue"
+    ),
+
+    @SerializedName("CUSTOM_GRADIENT")
+    CUSTOM_GRADIENT(
+        title = "Custom Gradient & Solid",
+        shortLabel = "Custom",
+        subtitle = "User-picked background gradient/solid + accent"
+    )
+}
+
+enum class OutputDeviceProfile(
+    val key: String,
+    val displayName: String,
+    val defaultPresetId: String
+) {
+    @SerializedName("SPEAKER")
+    SPEAKER(
+        key = "SPEAKER",
+        displayName = "Phone Speaker",
+        defaultPresetId = "dolby_cinema_pro"
+    ),
+
+    @SerializedName("WIRED_HEADPHONES")
+    WIRED_HEADPHONES(
+        key = "WIRED_HEADPHONES",
+        displayName = "Wired 3.5mm / DAC",
+        defaultPresetId = "harman_over_ear_2018"
+    ),
+
+    @SerializedName("BLUETOOTH")
+    BLUETOOTH(
+        key = "BLUETOOTH",
+        displayName = "Bluetooth Audio",
+        defaultPresetId = "harman_ie_tws"
+    );
+
+    companion object {
+        fun fromKey(key: String?): OutputDeviceProfile {
+            return entries.firstOrNull { it.key == key } ?: SPEAKER
+        }
+    }
+}
+
+data class EqBandConfig(
+    @SerializedName("index") val index: Int,
+    @SerializedName("frequencyHz") val frequencyHz: Float,
+    @SerializedName("gainDb") val gainDb: Float = 0.0f,
+    @SerializedName("qFactor") val qFactor: Float = DspConstants.DEFAULT_Q_FACTOR,
+    @SerializedName("enabled") val enabled: Boolean = true
+) {
+    fun clamped(): EqBandConfig = copy(
+        gainDb = ((gainDb.coerceIn(DspConstants.MIN_BAND_GAIN_DB, DspConstants.MAX_BAND_GAIN_DB) * 10f).roundToInt()) / 10f,
+        qFactor = ((qFactor.coerceIn(DspConstants.MIN_Q_FACTOR, DspConstants.MAX_Q_FACTOR) * 100f).roundToInt()) / 100f
+    )
+}
+
+data class AutoEqHeadphoneProfile(
+    @SerializedName("id") val id: String,
+    @SerializedName("brand") val brand: String,
+    @SerializedName("model") val model: String,
+    @SerializedName("category") val category: String,
+    @SerializedName("preampDb") val preampDb: Float,
+    @SerializedName("bandGainsDb") val bandGainsDb: List<Float>,
+    @SerializedName("bandQs") val bandQs: List<Float> = emptyList()
+)
+
+data class BluetoothDeviceBinding(
+    @SerializedName("address") val address: String,
+    @SerializedName("deviceName") val deviceName: String,
+    @SerializedName("presetId") val presetId: String? = null,
+    @SerializedName("autoEqProfileId") val autoEqProfileId: String? = null,
+    @SerializedName("enabled") val enabled: Boolean = true
+)
+
+data class AppEqProfile(
+    @SerializedName("packageName") val packageName: String,
+    @SerializedName("appName") val appName: String,
+    @SerializedName("presetId") val presetId: String,
+    @SerializedName("enabled") val enabled: Boolean = true
+)
+
+data class PairedBluetoothDeviceItem(
+    val address: String,
+    val name: String,
+    val isConnected: Boolean = false
+)
+
+data class InstalledAppItem(
+    val packageName: String,
+    val appName: String,
+    val isPopularMediaOrGame: Boolean = false
+)
+
+data class DeviceAudioMemory(
+    @SerializedName("presetId") val presetId: String,
+    @SerializedName("autoEqProfileId") val autoEqProfileId: String? = null,
+    @SerializedName("binaural3dEnabled") val binaural3dEnabled: Boolean = false,
+    @SerializedName("binauralRoomSizePercent") val binauralRoomSizePercent: Float = 40.0f,
+    @SerializedName("binauralSurroundIntensityPercent") val binauralSurroundIntensityPercent: Float = 60.0f,
+    @SerializedName("subBassPunchPercent") val subBassPunchPercent: Float = 0.0f,
+    @SerializedName("fidelityEnhancerPercent") val fidelityEnhancerPercent: Float = 0.0f,
+    @SerializedName("nightModeEnabled") val nightModeEnabled: Boolean = false
+)
+
+data class EqPreset(
+    @SerializedName("id") val id: String,
+    @SerializedName("name") val name: String,
+    @SerializedName("subtitle") val subtitle: String,
+    @SerializedName("category") val category: String,
+    @SerializedName("isBuiltIn") val isBuiltIn: Boolean,
+    @SerializedName("bands") val bands: List<EqBandConfig>,
+    @SerializedName("preampDb") val preampDb: Float = 0.0f,
+    @SerializedName("autoPreamp") val autoPreamp: Boolean = true,
+    @SerializedName("bassBoostPercent") val bassBoostPercent: Float = 0.0f,
+    @SerializedName("virtualizerPercent") val virtualizerPercent: Float = 0.0f,
+    @SerializedName("orbit3dEnabled") val orbit3dEnabled: Boolean = false,
+    @SerializedName("orbit3dSpeedHz") val orbit3dSpeedHz: Float = 0.14f,
+    @SerializedName("orbit3dDepthPercent") val orbit3dDepthPercent: Float = 80.0f,
+    @SerializedName("stereoBalance") val stereoBalance: Float = 0.0f,
+    @SerializedName("binaural3dEnabled") val binaural3dEnabled: Boolean = false,
+    @SerializedName("binauralRoomSizePercent") val binauralRoomSizePercent: Float = 40.0f,
+    @SerializedName("binauralSurroundIntensityPercent") val binauralSurroundIntensityPercent: Float = 60.0f,
+    @SerializedName("subBassPunchPercent") val subBassPunchPercent: Float = 0.0f,
+    @SerializedName("fidelityEnhancerPercent") val fidelityEnhancerPercent: Float = 0.0f,
+    @SerializedName("nightModeEnabled") val nightModeEnabled: Boolean = false,
+    @SerializedName("limiterEnabled") val limiterEnabled: Boolean = true,
+    @SerializedName("stageMode") val stageMode: EqStageMode = EqStageMode.DUAL_PRE_POST
+)
+
+data class ConnectedAudioOutput(
+    val profile: OutputDeviceProfile = OutputDeviceProfile.SPEAKER,
+    val deviceName: String = "Built-in Stereo Speaker",
+    val rawDeviceType: Int = 2,
+    val rawProductName: String = "",
+    val bluetoothAddress: String? = null
+)
+
+data class ActiveSessionInfo(
+    val sessionId: Int,
+    val packageName: String,
+    val isGlobalMix: Boolean,
+    val attachedAtMs: Long = System.currentTimeMillis()
+)
+
+data class DolbyConflictStatus(
+    val isDetected: Boolean = false,
+    val packageName: String? = null,
+    val label: String = "Dolby Atmos",
+    val details: String = ""
+)
+
+class VisualizerFrame(
+    val spectrum: FloatArray = FloatArray(DspConstants.VISUALIZER_BIN_COUNT),
+    val peakHold: FloatArray = FloatArray(DspConstants.VISUALIZER_BIN_COUNT),
+    val waveform: FloatArray = FloatArray(DspConstants.VISUALIZER_WAVE_POINTS),
+    val subBassLevel: Float = 0f,
+    val vocalMidLevel: Float = 0f,
+    val highShimmerLevel: Float = 0f,
+    val overallRms: Float = 0f,
+    val isAudioActive: Boolean = false,
+    val isUsingFallbackSynthesis: Boolean = false,
+    val phaseRad: Float = 0f,
+    val frameTimestampNs: Long = 0L
+)
+
+data class PersistedDspConfig(
+    @SerializedName("dspEnabled") val dspEnabled: Boolean = true,
+    @SerializedName("attachGlobalMix") val attachGlobalMix: Boolean = true,
+    @SerializedName("activePresetId") val activePresetId: String = "harman_over_ear_2018",
+    @SerializedName("isModifiedFromPreset") val isModifiedFromPreset: Boolean = false,
+    @SerializedName("bands") val bands: List<EqBandConfig> = defaultFlatBands(),
+    @SerializedName("preampDb") val preampDb: Float = 0.0f,
+    @SerializedName("autoPreamp") val autoPreamp: Boolean = true,
+    @SerializedName("bassBoostPercent") val bassBoostPercent: Float = 0.0f,
+    @SerializedName("virtualizerPercent") val virtualizerPercent: Float = 0.0f,
+    @SerializedName("orbit3dEnabled") val orbit3dEnabled: Boolean = false,
+    @SerializedName("orbit3dSpeedHz") val orbit3dSpeedHz: Float = 0.14f,
+    @SerializedName("orbit3dDepthPercent") val orbit3dDepthPercent: Float = 80.0f,
+    @SerializedName("stereoBalance") val stereoBalance: Float = 0.0f,
+    @SerializedName("limiterEnabled") val limiterEnabled: Boolean = true,
+    @SerializedName("mbcEnabled") val mbcEnabled: Boolean = true,
+    @SerializedName("stageMode") val stageMode: EqStageMode = EqStageMode.DUAL_PRE_POST,
+    @SerializedName("permanentBackgroundMode") val permanentBackgroundMode: Boolean = true,
+    @SerializedName("ultraLowBatteryMode") val ultraLowBatteryMode: Boolean = true,
+    @SerializedName("callClarityEnabled") val callClarityEnabled: Boolean = true,
+    @SerializedName("uiSoundsEnabled") val uiSoundsEnabled: Boolean = true,
+    @SerializedName("autoPreviewOnPresetTap") val autoPreviewOnPresetTap: Boolean = false,
+    @SerializedName("stealthNotificationMode") val stealthNotificationMode: Boolean = true,
+    @SerializedName("backgroundTheme") val backgroundTheme: AppBackgroundTheme = AppBackgroundTheme.AMOLED_PITCH_BLACK,
+    @SerializedName("customBackgroundPrimaryArgb") val customBackgroundPrimaryArgb: Long = 0xFF0A101DL,
+    @SerializedName("customBackgroundSecondaryArgb") val customBackgroundSecondaryArgb: Long = 0xFF1A0B2EL,
+    @SerializedName("customBackgroundSolidOnly") val customBackgroundSolidOnly: Boolean = false,
+    @SerializedName("customThemeAccentArgb") val customThemeAccentArgb: Long = 0xFF00E5FFL,
+    @SerializedName("visualizerEnabled") val visualizerEnabled: Boolean = true,
+    @SerializedName("visualizerStyle") val visualizerStyle: VisualizerStyle = VisualizerStyle.CLASSIC_BARS,
+    @SerializedName("visualizerPalette") val visualizerPalette: VisualizerPalette = VisualizerPalette.MATCH_THEME,
+    @SerializedName("visualizerSensitivity") val visualizerSensitivity: Float = 1.15f,
+    @SerializedName("visualizerSmoothing") val visualizerSmoothing: Float = 0.55f,
+    @SerializedName("edgeLightingEnabled") val edgeLightingEnabled: Boolean = false,
+    @SerializedName("edgeOverlayOverOtherApps") val edgeOverlayOverOtherApps: Boolean = false,
+    @SerializedName("edgeTriggerMode") val edgeTriggerMode: EdgeTriggerMode = EdgeTriggerMode.FULL_SPECTRUM,
+    @SerializedName("edgeThicknessDp") val edgeThicknessDp: Float = 2.6f,
+    @SerializedName("edgeCornerRadiusDp") val edgeCornerRadiusDp: Float = 0.0f,
+    @SerializedName("edgeGlowBlurDp") val edgeGlowBlurDp: Float = 12.0f,
+    @SerializedName("edgeOpacity") val edgeOpacity: Float = 0.85f,
+    @SerializedName("edgePulseSensitivity") val edgePulseSensitivity: Float = 1.15f,
+    @SerializedName("edgeSpeed") val edgeSpeed: Float = 1.0f,
+    @SerializedName("edgeColorTheme") val edgeColorTheme: EdgeColorTheme = EdgeColorTheme.ADAPTIVE_THEME,
+    @SerializedName("edgeCustomColorArgb") val edgeCustomColorArgb: Long = 0xFF00E5FFL,
+    @SerializedName("edgeCustomStop2Argb") val edgeCustomStop2Argb: Long = 0xFFFF2E93L,
+    @SerializedName("edgeCustomStop3Argb") val edgeCustomStop3Argb: Long = 0xFF00E676L,
+    @SerializedName("edgeUseThreeStops") val edgeUseThreeStops: Boolean = true,
+    @SerializedName("edgeBassColorArgb") val edgeBassColorArgb: Long = 0xFFFF1744L,
+    @SerializedName("edgeVocalColorArgb") val edgeVocalColorArgb: Long = 0xFF00E5FFL,
+    @SerializedName("autoDeviceSwitch") val autoDeviceSwitch: Boolean = true,
+    @SerializedName("autoGenrePresetMode") val autoGenrePresetMode: Boolean = false,
+    @SerializedName("devicePresetMap") val devicePresetMap: Map<String, String> = mapOf(
+        OutputDeviceProfile.SPEAKER.key to OutputDeviceProfile.SPEAKER.defaultPresetId,
+        OutputDeviceProfile.WIRED_HEADPHONES.key to OutputDeviceProfile.WIRED_HEADPHONES.defaultPresetId,
+        OutputDeviceProfile.BLUETOOTH.key to OutputDeviceProfile.BLUETOOTH.defaultPresetId
+    ),
+    @SerializedName("deviceProfileMemory") val deviceProfileMemory: Map<String, DeviceAudioMemory> = emptyMap(),
+    @SerializedName("customPresets") val customPresets: List<EqPreset> = emptyList(),
+    @SerializedName("dolbyAlertDismissed") val dolbyAlertDismissed: Boolean = false,
+    @SerializedName("binaural3dEnabled") val binaural3dEnabled: Boolean = false,
+    @SerializedName("binauralRoomSizePercent") val binauralRoomSizePercent: Float = 40.0f,
+    @SerializedName("binauralSurroundIntensityPercent") val binauralSurroundIntensityPercent: Float = 60.0f,
+    @SerializedName("subBassPunchPercent") val subBassPunchPercent: Float = 0.0f,
+    @SerializedName("fidelityEnhancerPercent") val fidelityEnhancerPercent: Float = 0.0f,
+    @SerializedName("nightModeEnabled") val nightModeEnabled: Boolean = false,
+    @SerializedName("karaokeVocalRemoverEnabled") val karaokeVocalRemoverEnabled: Boolean = false,
+    @SerializedName("karaokeStrengthPercent") val karaokeStrengthPercent: Float = 85.0f,
+    @SerializedName("autoEqProfileId") val autoEqProfileId: String? = null,
+    @SerializedName("hasCompletedOnboarding") val hasCompletedOnboarding: Boolean = false,
+    @SerializedName("schemaVersion") val schemaVersion: Int = 6,
+    @SerializedName("volumeBoostDb") val volumeBoostDb: Float = 0.0f,
+    @SerializedName("smartIdleAutoOffEnabled") val smartIdleAutoOffEnabled: Boolean = true,
+    @SerializedName("smartIdleTimeoutMinutes") val smartIdleTimeoutMinutes: Int = DspConstants.DEFAULT_IDLE_TIMEOUT_MINUTES,
+    @SerializedName("bluetoothAutoPresetEnabled") val bluetoothAutoPresetEnabled: Boolean = true,
+    @SerializedName("bluetoothBindings") val bluetoothBindings: List<BluetoothDeviceBinding> = emptyList(),
+    @SerializedName("activeBoundBluetoothKey") val activeBoundBluetoothKey: String? = null,
+    @SerializedName("preBluetoothPresetId") val preBluetoothPresetId: String? = null,
+    @SerializedName("preBluetoothAutoEqId") val preBluetoothAutoEqId: String? = null,
+    @SerializedName("perAppEqEnabled") val perAppEqEnabled: Boolean = false,
+    @SerializedName("perAppProfiles") val perAppProfiles: List<AppEqProfile> = emptyList(),
+    @SerializedName("favoritePresetIds") val favoritePresetIds: List<String> = DspConstants.DEFAULT_FAVORITE_PRESET_IDS,
+    @SerializedName("quickTileTapMode") val quickTileTapMode: QuickTileTapMode = QuickTileTapMode.CYCLE_FAVORITES_AND_OFF
+) {
+    companion object {
+        fun defaultFlatBands(): List<EqBandConfig> =
+            DspConstants.ISO_FREQUENCIES.mapIndexed { idx, freq ->
+                EqBandConfig(
+                    index = idx,
+                    frequencyHz = freq,
+                    gainDb = 0.0f,
+                    qFactor = DspConstants.DEFAULT_Q_FACTOR,
+                    enabled = true
+                )
+            }
+    }
+}
+
+data class EquiliserBackupPayload(
+    @SerializedName("version") val version: Int = 7,
+    @SerializedName("exportedAtEpochMs") val exportedAtEpochMs: Long = System.currentTimeMillis(),
+    @SerializedName("activePresetId") val activePresetId: String,
+    @SerializedName("autoDeviceSwitch") val autoDeviceSwitch: Boolean,
+    @SerializedName("devicePresetMap") val devicePresetMap: Map<String, String>,
+    @SerializedName("deviceProfileMemory") val deviceProfileMemory: Map<String, DeviceAudioMemory> = emptyMap(),
+    @SerializedName("favoritePresetIds") val favoritePresetIds: List<String> = emptyList(),
+    @SerializedName("customPresets") val customPresets: List<EqPreset>,
+    @SerializedName("bluetoothBindings") val bluetoothBindings: List<BluetoothDeviceBinding> = emptyList(),
+    @SerializedName("perAppProfiles") val perAppProfiles: List<AppEqProfile> = emptyList(),
+    @SerializedName("currentConfig") val currentConfig: PersistedDspConfig? = null
+)
+
+data class EquiliserPresetSharePayload(
+    @SerializedName("format") val format: String = "equiliser_pro_preset",
+    @SerializedName("version") val version: Int = 1,
+    @SerializedName("exportedAtEpochMs") val exportedAtEpochMs: Long = System.currentTimeMillis(),
+    @SerializedName("preset") val preset: EqPreset
+)
+
+data class BackupRestoreSummary(
+    val customPresetsCount: Int,
+    val bluetoothBindingsCount: Int,
+    val perAppRulesCount: Int
+)
