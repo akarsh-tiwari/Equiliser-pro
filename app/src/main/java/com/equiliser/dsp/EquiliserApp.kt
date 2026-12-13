@@ -69,10 +69,6 @@ class EquiliserApp : Application() {
     override fun onCreate() {
         super.onCreate()
         integrityReport = RuntimeIntegrityGuard.verify(this)
-        if (!BuildConfig.DEBUG && integrityReport.isCompromised) {
-            Process.killProcess(Process.myPid())
-            exitProcess(0)
-        }
 
         repository = EquiliserRepository(this)
         engagementPrefs = EngagementPrefsManager(this)

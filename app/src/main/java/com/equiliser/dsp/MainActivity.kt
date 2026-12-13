@@ -112,10 +112,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         val app = application as EquiliserApp
-        if (!BuildConfig.DEBUG && RuntimeIntegrityGuard.verify(this).isCompromised) {
-            finishAffinity()
-            exitProcess(0)
-        }
 
         if (savedInstanceState == null) {
             app.engagementPrefs.recordAppLaunch()

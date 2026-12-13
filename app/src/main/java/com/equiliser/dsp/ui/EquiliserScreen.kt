@@ -2,26 +2,37 @@ package com.equiliser.dsp.ui
 
 import android.view.View
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.res.painterResource
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -156,6 +167,17 @@ fun EquiliserScreen(
     var checkedRatingPrompt by remember { mutableStateOf(false) }
     var showRecordAudioRationale by remember { mutableStateOf(false) }
     var showOverlayRationale by remember { mutableStateOf(false) }
+    var showLaunchLoader by remember { mutableStateOf(true) }
+    val launchProgress = remember { Animatable(0f) }
+
+    LaunchedEffect(Unit) {
+        launchProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 850, easing = FastOutSlowInEasing)
+        )
+        delay(120)
+        showLaunchLoader = false
+    }
 
     val anyOverlayOpen = showPresetSheet || showAutoEqSheet || showBluetoothSheet || showPerAppSheet ||
         showSleepTimerSheet || showOemBatteryGuide || showSaveDialog || showSubmitCommunityDialog ||
@@ -600,6 +622,16 @@ fun EquiliserScreen(
             InAppEdgeGlowOverlay(
                 config = state.config,
                 frameFlow = viewModel.visualizerFrame
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showLaunchLoader,
+            exit = fadeOut(animationSpec = tween(durationMillis = 260))
+        ) {
+            LaunchLoadingOverlay(
+                progress = launchProgress.value,
+                accentColor = tokens.accentPrimary
             )
         }
     }
@@ -1677,6 +1709,122 @@ private fun PresetAndOutputCard(
                         uncheckedTrackColor = tokens.elevatedSurface,
                         uncheckedBorderColor = tokens.borderSubtle
                     )
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LaunchLoadingOverlay(
+    progress: Float,
+    accentColor: Color
+) {
+    val clamped = progress.coerceIn(0f, 1f)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xFF0F0F11), Color(0xFF161618))
+                )
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
+    ) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.ic_splash_logo),
+                contentDescription = "Equiliser Pro",
+                modifier = Modifier.size(92.dp)
+            )
+            Text(
+                text = "Equiliser Pro",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color(0xFFF2F7FA)
+            )
+            Text(
+                text = "v1.0.1 • 64-Bit Audiophile DSP",
+                style = MaterialTheme.typography.labelMedium,
+                color = Color(0xFF8EA0B2)
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 28.dp, vertical = 34.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Initializing DSP Engine...",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color(0xFFB6C2CF)
+                )
+                Text(
+                    text = "${(clamped * 100).toInt()}%",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = accentColor
+                )
+            }
+
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(14.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                val thumbSize = 14.dp
+                val travelWidth = (maxWidth - thumbSize).coerceAtLeast(0.dp)
+                val thumbOffset = travelWidth * clamped
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xFF26262B))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(clamped.coerceAtLeast(0.02f))
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(accentColor, Color(0xFFFF7A33))
+                                )
+                            )
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .offset(x = thumbOffset)
+                        .size(thumbSize)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                        .padding(3.dp)
+                        .clip(CircleShape)
+                        .background(accentColor)
                 )
             }
         }
