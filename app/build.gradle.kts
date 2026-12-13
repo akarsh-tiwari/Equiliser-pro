@@ -48,8 +48,10 @@ android {
             isShrinkResources = true
             isDebuggable = false
             val relSigning = signingConfigs.findByName("release")
-            if (relSigning?.storeFile != null) {
-                signingConfig = relSigning
+            signingConfig = if (relSigning?.storeFile != null) {
+                relSigning
+            } else {
+                signingConfigs.getByName("debug")
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

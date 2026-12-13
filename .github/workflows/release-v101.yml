@@ -32,8 +32,30 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
+      - name: Prepare Android release signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release-keystore.jks
+          elif [ ! -f release-keystore.jks ]; then
+            keytool -genkeypair -v \
+              -keystore release-keystore.jks \
+              -storetype PKCS12 \
+              -alias "${{ secrets.EQUILISER_KEY_ALIAS || 'equiliser_pro_key' }}" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "${{ secrets.EQUILISER_STORE_PASS || 'EquiliserPro2026!' }}" \
+              -keypass "${{ secrets.EQUILISER_KEY_PASS || 'EquiliserPro2026!' }}" \
+              -dname "CN=Equiliser Audio Labs, OU=Mobile DSP, O=Equiliser, L=Bengaluru, ST=KA, C=IN"
+          fi
       - name: Run Android JUnit tests and assemble release APK
         run: ./gradlew --no-daemon testDebugUnitTest assembleRelease
+      - name: Verify Android APK signature
+        run: |
+          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -n 1)"
+          "$APKSIGNER" verify --verbose app/build/outputs/apk/release/Equiliser-Pro-v1.0.1-release.apk
       - uses: actions/upload-artifact@v4
         with:
           name: release-android
