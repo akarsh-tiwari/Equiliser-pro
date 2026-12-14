@@ -127,6 +127,5 @@ dependencies {
     implementation("com.google.android.gms:play-services-wearable:18.2.0")
 
     debugImplementation(libs.androidx.ui.tooling)
-debugImplementation(libs.androidx.ui.tooling)
     testImplementation("junit:junit:4.13.2")
 }

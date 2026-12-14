@@ -20,15 +20,13 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import androidx.core.view.ViewCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.equiliser.dsp.security.RuntimeIntegrityGuard
+import com.equiliser.dsp.crash.CrashReporter
 import com.equiliser.dsp.service.EquiliserDspService
 import com.equiliser.dsp.ui.EquiliserScreen
 import com.equiliser.dsp.ui.theme.EquiliserTheme
 import com.equiliser.dsp.ui.theme.resolveThemeTokens
 import com.equiliser.dsp.viewmodel.EquiliserViewModel
-import kotlin.system.exitProcess
 
 class MainActivity : AppCompatActivity() {
 
@@ -75,8 +73,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        val splashScreen = installSplashScreen()
-        splashScreen.setOnExitAnimationListener { splashProvider ->
+        val splashScreen = runCatching { installSplashScreen() }.getOrNull()
+        splashScreen?.setOnExitAnimationListener { splashProvider ->
             runCatching {
                 val iconView = splashProvider.iconView
                 val fadeOut = ObjectAnimator.ofFloat(splashProvider.view, View.ALPHA, 1f, 0f).apply {
@@ -104,32 +102,20 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-        )
         super.onCreate(savedInstanceState)
 
-        // Ensure edge-to-edge WindowInsets dispatch cleanly on Android 9 through Android 16/17+
-        ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { v, insets ->
-            ViewCompat.onApplyWindowInsets(v, insets)
+        runCatching {
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+                navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            )
         }
 
         val app = application as EquiliserApp
+        CrashReporter.install(app)
 
         if (savedInstanceState == null) {
-            app.engagementPrefs.recordAppLaunch()
-        }
-
-        val initialCfg = app.repository.configFlow.value
-        if (initialCfg.dspEnabled) {
-            app.ensureSessionActive()
-            if (!initialCfg.permanentBackgroundMode) {
-                EquiliserDspService.clearAllNotifications(this)
-            }
-            EquiliserDspService.ensureRunning(this, initialCfg.permanentBackgroundMode)
-        } else {
-            EquiliserDspService.clearAllNotifications(this)
+            runCatching { app.engagementPrefs.recordAppLaunch() }
         }
 
         runCatching { handleIncomingIntent(intent) }
@@ -140,18 +126,20 @@ class MainActivity : AppCompatActivity() {
             val isLightTheme = resolveThemeTokens(state.config).isLight
 
             LaunchedEffect(isLightTheme) {
-                enableEdgeToEdge(
-                    statusBarStyle = if (isLightTheme) {
-                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                    },
-                    navigationBarStyle = if (isLightTheme) {
-                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                    }
-                )
+                runCatching {
+                    enableEdgeToEdge(
+                        statusBarStyle = if (isLightTheme) {
+                            SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                        },
+                        navigationBarStyle = if (isLightTheme) {
+                            SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                        }
+                    )
+                }
             }
 
             EquiliserTheme(config = state.config) {
@@ -237,21 +225,35 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        runCatching { viewModel.setUiForegroundVisible(true) }
         val app = application as EquiliserApp
-        val cfg = app.repository.configFlow.value
-        if (cfg.dspEnabled) {
-            app.ensureSessionActive()
-            EquiliserDspService.ensureRunning(this, cfg.permanentBackgroundMode)
-        } else {
-            EquiliserDspService.clearAllNotifications(this)
+        window.decorView.post {
+            if (isFinishing || isDestroyed) return@post
+            runCatching {
+                val cfg = app.repository.configFlow.value
+                if (cfg.dspEnabled) {
+                    app.ensureSessionActive()
+                    if (!cfg.permanentBackgroundMode) {
+                        EquiliserDspService.clearAllNotifications(this)
+                    }
+                    EquiliserDspService.ensureRunning(this, cfg.permanentBackgroundMode)
+                } else {
+                    EquiliserDspService.clearAllNotifications(this)
+                }
+            }.onFailure {
+                CrashReporter.recordNonFatal(app, "onStartSync", it)
+            }
         }
-        viewModel.setUiForegroundVisible(true)
     }
 
     override fun onResume() {
         super.onResume()
-        viewModel.setUiForegroundVisible(true)
-        viewModel.refreshEnvironment(this)
+        runCatching {
+            viewModel.setUiForegroundVisible(true)
+            viewModel.refreshEnvironment(this)
+        }.onFailure {
+            CrashReporter.recordNonFatal(applicationContext, "onResume", it)
+        }
     }
 
     override fun onPause() {

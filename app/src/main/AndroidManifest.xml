@@ -88,6 +88,13 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".crash.CrashReportActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:process=":crash"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+
         <service
             android:name=".service.EquiliserDspService"
             android:enabled="true"

@@ -1,12 +1,7 @@
-# R8 Release Optimization & Randomized Dictionary Obfuscation Rules
--optimizationpasses 5
--repackageclasses 'o'
--allowaccessmodification
--obfuscationdictionary proguard-dictionary.txt
--classobfuscationdictionary proguard-dictionary.txt
--packageobfuscationdictionary proguard-dictionary.txt
--renamesourcefileattribute SourceFile
--keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
+# R8 Release Shrinking Rules (preserve stack traces & prevent aggressive R8 full-mode/dictionary breakage)
+-optimizationpasses 1
+-dontobfuscate
+-keepattributes SourceFile,LineNumberTable,Signature,InnerClasses,EnclosingMethod,*Annotation*
 -keepclassmembers class * {
     @com.google.gson.annotations.SerializedName <fields>;
 }
@@ -43,6 +38,8 @@
 # Preserve Android manifest entry points
 -keep class com.equiliser.dsp.EquiliserApp { public <init>(); }
 -keep class com.equiliser.dsp.MainActivity { public <init>(); }
+-keep class com.equiliser.dsp.crash.CrashReportActivity { public <init>(); }
+-keep class com.equiliser.dsp.crash.CrashReporter { *; }
 -keep class com.equiliser.dsp.service.EquiliserDspService { public <init>(); }
 -keep class com.equiliser.dsp.receiver.AudioSessionReceiver { public <init>(); }
 -keep class com.equiliser.dsp.tile.EquiliserTileService { public <init>(); }
@@ -51,3 +48,9 @@
 -keep class androidx.appcompat.app.AppLocalesMetadataHolderService { public <init>(); }
 -keep class androidx.core.content.FileProvider { public <init>(); }
 -keep class com.equiliser.dsp.viewmodel.EquiliserViewModel { public <init>(android.app.Application); }
+
+# Keep DataStore protobuf and Coroutines service-loaded dispatchers/handlers intact
+-keep class androidx.datastore.preferences.protobuf.** { *; }
+-keepnames class kotlinx.coroutines.internal.MainDispatcherFactory
+-keep class * implements kotlinx.coroutines.internal.MainDispatcherFactory { *; }
+-keep class * implements kotlinx.coroutines.CoroutineExceptionHandler { *; }

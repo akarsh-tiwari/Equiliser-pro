@@ -29,6 +29,7 @@ import com.equiliser.dsp.EquiliserApp
 import com.equiliser.dsp.MainActivity
 import com.equiliser.dsp.R
 import com.equiliser.dsp.audio.BluetoothPresetController
+import com.equiliser.dsp.crash.CrashReporter
 import com.equiliser.dsp.model.PersistedDspConfig
 import com.equiliser.dsp.overlay.EdgeLightingOverlayController
 import com.equiliser.dsp.preset.BuiltInPresets
@@ -209,7 +210,11 @@ class EquiliserDspService : Service() {
         val app = application as EquiliserApp
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
         app.visualizerEngine.setScreenInteractive(pm?.isInteractive ?: true)
-        edgeOverlayController = EdgeLightingOverlayController(this)
+        runCatching {
+            edgeOverlayController = EdgeLightingOverlayController(this)
+        }.onFailure {
+            CrashReporter.recordNonFatal(this, "edgeOverlayController.init", it)
+        }
 
         val initialCfg = app.repository.configFlow.value
         if (initialCfg.permanentBackgroundMode && initialCfg.dspEnabled) {
@@ -252,13 +257,19 @@ class EquiliserDspService : Service() {
             ) { cfg, frame, uiVisible, screenInteractive ->
                 OverlaySyncState(cfg, frame, uiVisible, screenInteractive)
             }.collect { st ->
-                edgeOverlayController.sync(
-                    config = st.config,
-                    frame = st.frame,
-                    uiVisible = st.uiVisible,
-                    sessionActive = app.isSessionActive,
-                    screenInteractive = st.screenInteractive
-                )
+                if (::edgeOverlayController.isInitialized) {
+                    runCatching {
+                        edgeOverlayController.sync(
+                            config = st.config,
+                            frame = st.frame,
+                            uiVisible = st.uiVisible,
+                            sessionActive = app.isSessionActive,
+                            screenInteractive = st.screenInteractive
+                        )
+                    }.onFailure {
+                        CrashReporter.recordNonFatal(this@EquiliserDspService, "edgeOverlayController.sync", it)
+                    }
+                }
             }
         }
     }
@@ -280,6 +291,9 @@ class EquiliserDspService : Service() {
             promoteForeground(buildPersistentNotification(cfg, app.dspEngine.isIdleAutoSuspendedFlow.value))
             app.ensureSessionActive()
             app.dspEngine.verifyAndReattachActiveSessions()
+        } else if (startedAsFg && !isForegroundPromoted) {
+            ensurePersistentChannel()
+            promoteForeground(buildFallbackNotification())
         }
 
         if (!cfg.dspEnabled || (!app.isSessionActive && !cfg.permanentBackgroundMode)) {
@@ -312,6 +326,10 @@ class EquiliserDspService : Service() {
                 }
             }
             ACTION_STOP_SERVICE -> {
+                if (startedAsFg && !isForegroundPromoted) {
+                    ensurePersistentChannel()
+                    promoteForeground(buildFallbackNotification())
+                }
                 shutdownCompletely()
                 return START_NOT_STICKY
             }
@@ -464,7 +482,7 @@ class EquiliserDspService : Service() {
     }
 
     private fun promoteForeground(notification: Notification) {
-        val primaryOk = runCatching {
+        val primaryResult = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ServiceCompat.startForeground(
                     this,
@@ -475,15 +493,16 @@ class EquiliserDspService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
-            true
-        }.getOrDefault(false)
+        }.onFailure {
+            CrashReporter.recordNonFatal(this, "promoteForeground.primary", it)
+        }
 
-        if (primaryOk) {
+        if (primaryResult.isSuccess) {
             isForegroundPromoted = true
             return
         }
 
-        val fallbackOk = runCatching {
+        val fallbackResult = runCatching {
             val safeNotif = buildFallbackNotification()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ServiceCompat.startForeground(
@@ -495,9 +514,10 @@ class EquiliserDspService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, safeNotif)
             }
-            true
-        }.getOrDefault(false)
-        if (fallbackOk) {
+        }.onFailure {
+            CrashReporter.recordNonFatal(this, "promoteForeground.fallback", it)
+        }
+        if (fallbackResult.isSuccess) {
             isForegroundPromoted = true
         }
     }
@@ -537,26 +557,30 @@ class EquiliserDspService : Service() {
     }
 
     private fun ensurePersistentChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            runCatching {
-                nm.deleteNotificationChannel(LEGACY_CHANNEL_ID_STANDARD)
-                nm.deleteNotificationChannel(LEGACY_CHANNEL_ID_STEALTH)
-                nm.deleteNotificationChannel(LEGACY_CHANNEL_ID_NONE)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                runCatching {
+                    nm.deleteNotificationChannel(LEGACY_CHANNEL_ID_STANDARD)
+                    nm.deleteNotificationChannel(LEGACY_CHANNEL_ID_STEALTH)
+                    nm.deleteNotificationChannel(LEGACY_CHANNEL_ID_NONE)
+                }
+                val channel = NotificationChannel(
+                    CHANNEL_ID_PERSISTENT_SILENT,
+                    getString(R.string.notif_persistent_channel_name),
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = getString(R.string.notif_persistent_channel_desc)
+                    setShowBadge(false)
+                    enableVibration(false)
+                    enableLights(false)
+                    setSound(null, null)
+                    lockscreenVisibility = Notification.VISIBILITY_SECRET
+                }
+                nm.createNotificationChannel(channel)
             }
-            val channel = NotificationChannel(
-                CHANNEL_ID_PERSISTENT_SILENT,
-                getString(R.string.notif_persistent_channel_name),
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = getString(R.string.notif_persistent_channel_desc)
-                setShowBadge(false)
-                enableVibration(false)
-                enableLights(false)
-                setSound(null, null)
-                lockscreenVisibility = Notification.VISIBILITY_SECRET
-            }
-            nm.createNotificationChannel(channel)
+        }.onFailure {
+            CrashReporter.recordNonFatal(this, "ensurePersistentChannel", it)
         }
     }
 
@@ -579,12 +603,24 @@ class EquiliserDspService : Service() {
             presetName
         }
 
+        val strictApi33Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        val useStealthVisuals = cfg.stealthNotificationMode && !strictApi33Plus
+        val smallIconRes = if (useStealthVisuals) R.drawable.ic_stealth_pixel else R.drawable.ic_equalizer_notif
+        val notifTitle = when {
+            useStealthVisuals -> ""
+            cfg.stealthNotificationMode -> "Equiliser Pro"
+            else -> "Equiliser Pro DSP"
+        }
+        val notifText = when {
+            useStealthVisuals -> ""
+            cfg.stealthNotificationMode -> "Audio DSP active"
+            else -> contentText
+        }
+
         return NotificationCompat.Builder(this, CHANNEL_ID_PERSISTENT_SILENT)
-            .setSmallIcon(
-                if (cfg.stealthNotificationMode) R.drawable.ic_stealth_pixel else R.drawable.ic_equalizer_notif
-            )
-            .setContentTitle(if (cfg.stealthNotificationMode) "" else "Equiliser Pro DSP")
-            .setContentText(if (cfg.stealthNotificationMode) "" else contentText)
+            .setSmallIcon(smallIconRes)
+            .setContentTitle(notifTitle)
+            .setContentText(notifText)
             .setShowWhen(false)
             .setContentIntent(openAppPending)
             .setOngoing(true)

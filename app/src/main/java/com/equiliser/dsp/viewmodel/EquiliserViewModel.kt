@@ -23,6 +23,7 @@ import com.equiliser.dsp.audio.DolbyConflictDetector
 import com.equiliser.dsp.audio.PerAppAudioDetector
 import com.equiliser.dsp.audio.SleepTimerState
 import com.equiliser.dsp.community.CommunityPresetItem
+import com.equiliser.dsp.crash.CrashReporter
 import com.equiliser.dsp.model.ActiveSessionInfo
 import com.equiliser.dsp.model.AppBackgroundTheme
 import com.equiliser.dsp.model.AppEqProfile
@@ -276,24 +277,38 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refreshEnvironment(context: Context) {
         val cfg = repo.configFlow.value
-        app.deviceMonitor.refresh()
-        _dolbyStatus.value = DolbyConflictDetector.inspect(context)
-        _permissions.value = inspectPermissions(context)
-        refreshPairedBluetoothDevices(context)
+        runCatching { app.deviceMonitor.refresh() }
+            .onFailure { CrashReporter.recordNonFatal(app, "refreshEnvironment.deviceMonitor", it) }
+        _dolbyStatus.value = runCatching { DolbyConflictDetector.inspect(context) }
+            .onFailure { CrashReporter.recordNonFatal(app, "refreshEnvironment.dolby", it) }
+            .getOrDefault(_dolbyStatus.value)
+        _permissions.value = runCatching { inspectPermissions(context) }
+            .onFailure { CrashReporter.recordNonFatal(app, "refreshEnvironment.permissions", it) }
+            .getOrDefault(_permissions.value)
+        runCatching { refreshPairedBluetoothDevices(context) }
+            .onFailure { CrashReporter.recordNonFatal(app, "refreshEnvironment.bluetooth", it) }
         if (cfg.dspEnabled) {
-            app.ensureSessionActive()
-            app.dspEngine.startCallbacks()
-            app.visualizerEngine.refreshCaptureSession()
+            runCatching { app.ensureSessionActive() }
+                .onFailure { CrashReporter.recordNonFatal(app, "refreshEnvironment.ensureSession", it) }
+            runCatching { app.dspEngine.startCallbacks() }
+                .onFailure { CrashReporter.recordNonFatal(app, "refreshEnvironment.startCallbacks", it) }
+            runCatching { app.visualizerEngine.refreshCaptureSession() }
+                .onFailure { CrashReporter.recordNonFatal(app, "refreshEnvironment.visualizer", it) }
             if (!cfg.permanentBackgroundMode) {
                 EquiliserDspService.clearAllNotifications(context)
             }
-            EquiliserDspService.ensureRunning(context, cfg.permanentBackgroundMode)
+            runCatching { EquiliserDspService.ensureRunning(context, cfg.permanentBackgroundMode) }
+                .onFailure { CrashReporter.recordNonFatal(app, "refreshEnvironment.ensureRunning", it) }
         } else {
-            app.uiSoundController.stopPreview(app.dspEngine)
-            app.dspEngine.bypassAndReleaseAllImmediate()
-            app.visualizerEngine.onConfigChanged(cfg)
+            runCatching { app.uiSoundController.stopPreview(app.dspEngine) }
+                .onFailure { CrashReporter.recordNonFatal(app, "refreshEnvironment.stopPreview", it) }
+            runCatching { app.dspEngine.bypassAndReleaseAllImmediate() }
+                .onFailure { CrashReporter.recordNonFatal(app, "refreshEnvironment.bypass", it) }
+            runCatching { app.visualizerEngine.onConfigChanged(cfg) }
+                .onFailure { CrashReporter.recordNonFatal(app, "refreshEnvironment.visualizerOff", it) }
             EquiliserDspService.clearAllNotifications(context)
-            context.stopService(Intent(context, EquiliserDspService::class.java))
+            runCatching { context.stopService(Intent(context, EquiliserDspService::class.java)) }
+                .onFailure { CrashReporter.recordNonFatal(app, "refreshEnvironment.stopService", it) }
         }
     }
 
@@ -328,7 +343,7 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun isMediaStreamMuted(): Boolean {
         val am = app.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return false
-        return am.isStreamMute(android.media.AudioManager.STREAM_MUSIC)
+        return runCatching { am.isStreamMute(android.media.AudioManager.STREAM_MUSIC) }.getOrDefault(false)
     }
 
     fun toggleMediaMute(): Boolean {
@@ -1425,10 +1440,14 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun currentAppLanguageTag(): String {
-        val appLocales = AppCompatDelegate.getApplicationLocales()
-        val tag = if (!appLocales.isEmpty) {
-            appLocales.toLanguageTags()
-        } else {
+        val tag = runCatching {
+            val appLocales = AppCompatDelegate.getApplicationLocales()
+            if (!appLocales.isEmpty) {
+                appLocales.toLanguageTags()
+            } else {
+                java.util.Locale.getDefault().language
+            }
+        }.getOrElse {
             java.util.Locale.getDefault().language
         }
         return if (tag.startsWith("hi", ignoreCase = true)) "hi" else "en"

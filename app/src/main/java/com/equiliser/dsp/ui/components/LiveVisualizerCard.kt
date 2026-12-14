@@ -481,7 +481,8 @@ private fun DrawScope.drawCircularRadialHalo(frame: VisualizerFrame, colors: Pal
     val cx = size.width / 2f
     val cy = size.height / 2f
     val minDim = min(size.width, size.height)
-    val baseR = minDim * (0.22f + frame.subBassLevel * 0.08f)
+    if (minDim <= 1f) return
+    val baseR = (minDim * (0.22f + frame.subBassLevel * 0.08f)).coerceAtLeast(1f)
     val maxSpike = minDim * 0.25f
 
     // Outer ambient halo bloom
@@ -491,13 +492,14 @@ private fun DrawScope.drawCircularRadialHalo(frame: VisualizerFrame, colors: Pal
         center = Offset(cx, cy)
     )
     // Center core orb
+    val innerGlowRadius = (baseR * 1.15f).coerceAtLeast(1f)
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(colors.secondary.copy(alpha = 0.65f), colors.primary.copy(alpha = 0.15f), Color.Transparent),
             center = Offset(cx, cy),
-            radius = baseR * 1.15f
+            radius = innerGlowRadius
         ),
-        radius = baseR * 1.15f,
+        radius = innerGlowRadius,
         center = Offset(cx, cy)
     )
     drawCircle(

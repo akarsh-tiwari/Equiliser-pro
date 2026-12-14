@@ -544,6 +544,7 @@ private fun ReactiveEqAmbientGlowLayer(
 
         val energy = (frame.overallRms * 0.65f + frame.subBassLevel * 0.35f).coerceIn(0f, 1f)
         if (energy > 0.02f) {
+            val ambientRadius = (plotW * (0.38f + energy * 0.22f)).coerceAtLeast(1f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
@@ -552,9 +553,9 @@ private fun ReactiveEqAmbientGlowLayer(
                         Color.Transparent
                     ),
                     center = Offset(leftPad + plotW * 0.28f, topPad + plotH * 0.5f),
-                    radius = plotW * (0.38f + energy * 0.22f)
+                    radius = ambientRadius
                 ),
-                radius = plotW * (0.38f + energy * 0.22f),
+                radius = ambientRadius,
                 center = Offset(leftPad + plotW * 0.28f, topPad + plotH * 0.5f)
             )
         }

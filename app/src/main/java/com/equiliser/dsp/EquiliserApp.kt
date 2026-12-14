@@ -2,7 +2,6 @@ package com.equiliser.dsp
 
 import android.app.Application
 import android.content.Intent
-import android.os.Process
 import android.os.SystemClock
 import com.equiliser.dsp.audio.AudioDeviceMonitor
 import com.equiliser.dsp.audio.AudioVisualizerEngine
@@ -13,6 +12,7 @@ import com.equiliser.dsp.audio.SleepTimerController
 import com.equiliser.dsp.audio.SmartAutoPresetClassifier
 import com.equiliser.dsp.audio.UiSoundAndPreviewController
 import com.equiliser.dsp.community.CommunityPresetRepository
+import com.equiliser.dsp.crash.CrashReporter
 import com.equiliser.dsp.data.EngagementPrefsManager
 import com.equiliser.dsp.data.EquiliserRepository
 import com.equiliser.dsp.model.QuickTileTapMode
@@ -27,7 +27,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import kotlin.system.exitProcess
 
 class EquiliserApp : Application() {
 
@@ -71,7 +70,23 @@ class EquiliserApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        integrityReport = RuntimeIntegrityGuard.verify(this)
+        if (CrashReporter.isCrashProcess(this)) {
+            return
+        }
+        CrashReporter.install(this)
+
+        integrityReport = runCatching {
+            RuntimeIntegrityGuard.verify(this)
+        }.getOrElse {
+            CrashReporter.recordNonFatal(this, "integrityGuard", it)
+            IntegrityReport(
+                validSignature = true,
+                packageIntact = true,
+                hookDetected = false,
+                debuggerAttached = false,
+                installerSource = null
+            )
+        }
 
         repository = EquiliserRepository(this)
         engagementPrefs = EngagementPrefsManager(this)
@@ -102,11 +117,10 @@ class EquiliserApp : Application() {
                 }
             }
         }
-        dspEngine.setConnectedOutput(deviceMonitor.currentOutput.value)
-
-        val initialCfg = repository.configFlow.value
-        if (initialCfg.permanentBackgroundMode && initialCfg.dspEnabled) {
-            ensureSessionActive()
+        runCatching {
+            dspEngine.setConnectedOutput(deviceMonitor.currentOutput.value)
+        }.onFailure {
+            CrashReporter.recordNonFatal(this, "setConnectedOutput", it)
         }
 
         appScope.launch {
@@ -277,10 +291,26 @@ class EquiliserApp : Application() {
         if (isSessionActive) return
         isSessionActive = true
         val cfg = repository.configFlow.value
-        deviceMonitor.start()
-        dspEngine.resumeSession(cfg)
-        visualizerEngine.onConfigChanged(cfg)
-        visualizerEngine.setSessionSuspended(false)
+        runCatching {
+            deviceMonitor.start()
+        }.onFailure {
+            CrashReporter.recordNonFatal(this, "deviceMonitor.start", it)
+        }
+        runCatching {
+            dspEngine.resumeSession(cfg)
+        }.onFailure {
+            CrashReporter.recordNonFatal(this, "dspEngine.resumeSession", it)
+        }
+        runCatching {
+            visualizerEngine.onConfigChanged(cfg)
+        }.onFailure {
+            CrashReporter.recordNonFatal(this, "visualizerEngine.onConfigChanged", it)
+        }
+        runCatching {
+            visualizerEngine.setSessionSuspended(false)
+        }.onFailure {
+            CrashReporter.recordNonFatal(this, "visualizerEngine.setSessionSuspended", it)
+        }
     }
 
     suspend fun setDspEnabledFromExternalControl(enabled: Boolean) {
