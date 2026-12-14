@@ -57,12 +57,11 @@ class CrashReportActivity : Activity() {
         }
 
         root.setOnApplyWindowInsetsListener { view, insets ->
-            @Suppress("DEPRECATION")
             val (topInset, bottomInset) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val bars = insets.getInsets(WindowInsets.Type.systemBars())
                 bars.top to bars.bottom
             } else {
-                insets.systemWindowInsetTop to insets.systemWindowInsetBottom
+                legacyTopBottomInsets(insets)
             }
             view.setPadding(sidePad, topBase + topInset, sidePad, bottomBase + bottomInset)
             insets
@@ -169,6 +168,11 @@ class CrashReportActivity : Activity() {
         root.addView(scrollView)
 
         setContentView(root)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun legacyTopBottomInsets(insets: WindowInsets): Pair<Int, Int> {
+        return insets.systemWindowInsetTop to insets.systemWindowInsetBottom
     }
 
     private fun dp(value: Int): Int {
