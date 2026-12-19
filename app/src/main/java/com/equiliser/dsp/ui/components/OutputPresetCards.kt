@@ -28,8 +28,9 @@ fun OutputPresetCards(
 ) {
     val tokens = LocalEquiliserTokens.current
     val speakerPresets = listOf(
+        "speaker_unified" to ("SPEAKER" to "Full DSP all-around"),
         "speaker_home_theater" to ("HOME THEATER" to "Soundbar / cinema"),
-        "speaker_party_large_dj" to ("PARTY SPEAKER" to "Large / DJ system"),
+        "speaker_party" to ("PARTY SPEAKER" to "Large / DJ system"),
         "speaker_small_clarity" to ("SMALL SPEAKER" to "Built-in clarity")
     )
 

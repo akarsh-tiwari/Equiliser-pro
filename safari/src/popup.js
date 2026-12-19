@@ -296,7 +296,15 @@ function selectPresetObject(chosen) {
   state.highPassHz = chosen.highPassHz ?? 20;
   state.bassBoostPercent = chosen.bassBoostPercent;
   state.virtualizerPercent = chosen.virtualizerPercent;
-  state.limiterEnabled = chosen.limiterEnabled;
+  const targetBoost = Math.max(100, Math.min(200, Math.round(Number(chosen.volumeBoostPercent) || 100)));
+  state.volumeBoostPercent = targetBoost;
+  if (targetBoost > 100) {
+    state.volumeBoostWarningAccepted = true;
+  }
+  state.mbcEnabled = chosen.mbcEnabled !== false;
+  state.subBassPunchPercent = Math.max(0, Math.min(100, Number(chosen.subBassPunchPercent) || 0));
+  state.fidelityEnhancerPercent = Math.max(0, Math.min(100, Number(chosen.fidelityEnhancerPercent) || 0));
+  state.limiterEnabled = targetBoost > 100 ? true : chosen.limiterEnabled;
   state.stageMode = chosen.stageMode || "DUAL_PRE_POST";
   persistState();
 }
@@ -919,7 +927,7 @@ function renderUI() {
   applyLocalization();
   updateHeaderReadouts();
 
-  // What's New v1.0.1 changelog banner
+  // What's New v1.0.2 changelog banner
   els.whatsNewBanner.hidden = (Number(state.whatsNewDismissedVersion) || 0) >= APP_BUILD_VERSION;
 
   // 3-Day / 5-Session Rating Banner
@@ -1117,6 +1125,10 @@ els.confirmSaveBtn.addEventListener("click", () => {
         highPassHz: state.highPassHz,
         bassBoostPercent: state.bassBoostPercent,
         virtualizerPercent: state.virtualizerPercent,
+        volumeBoostPercent: state.volumeBoostPercent,
+        mbcEnabled: state.mbcEnabled,
+        subBassPunchPercent: state.subBassPunchPercent,
+        fidelityEnhancerPercent: state.fidelityEnhancerPercent,
         limiterEnabled: state.limiterEnabled,
         stageMode: state.stageMode
       });
@@ -1136,6 +1148,10 @@ els.confirmSaveBtn.addEventListener("click", () => {
         highPassHz: state.highPassHz,
         bassBoostPercent: state.bassBoostPercent,
         virtualizerPercent: state.virtualizerPercent,
+        volumeBoostPercent: state.volumeBoostPercent,
+        mbcEnabled: state.mbcEnabled,
+        subBassPunchPercent: state.subBassPunchPercent,
+        fidelityEnhancerPercent: state.fidelityEnhancerPercent,
         limiterEnabled: state.limiterEnabled,
         stageMode: state.stageMode
       })
@@ -1412,7 +1428,7 @@ function getCurrentPresetSnapshotForExport() {
   return {
     id: active ? active.id : "custom_export",
     name: active ? active.name : "Equiliser Safari Preset",
-    subtitle: active ? active.subtitle : "Exported from Equiliser Pro Safari v1.0.1",
+    subtitle: active ? active.subtitle : "Exported from Equiliser Pro Safari v1.0.2",
     bands: state.bands.map((b) => ({ ...b })),
     preampDb: state.preampDb,
     autoPreamp: state.autoPreamp,
@@ -1420,6 +1436,10 @@ function getCurrentPresetSnapshotForExport() {
     highPassHz: state.highPassHz,
     bassBoostPercent: state.bassBoostPercent,
     virtualizerPercent: state.virtualizerPercent,
+    volumeBoostPercent: state.volumeBoostPercent,
+    mbcEnabled: state.mbcEnabled,
+    subBassPunchPercent: state.subBassPunchPercent,
+    fidelityEnhancerPercent: state.fidelityEnhancerPercent,
     limiterEnabled: state.limiterEnabled,
     stageMode: state.stageMode
   };

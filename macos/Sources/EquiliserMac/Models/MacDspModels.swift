@@ -1,9 +1,9 @@
 import Foundation
 
 public enum DspConstants {
-    public static let appMarketingVersion: String = "1.0.1"
-    public static let appBuildVersion: Int = 4
-    public static let aboutVersionDisplay: String = "v1.0.1"
+    public static let appMarketingVersion: String = "1.0.2"
+    public static let appBuildVersion: Int = 5
+    public static let aboutVersionDisplay: String = "v1.0.2"
 
     public static let isoFrequencies: [Double] = [
         32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000
@@ -327,6 +327,10 @@ public struct EqPreset: Codable, Equatable, Identifiable {
     public var bassBoostPercent: Double
     public var virtualizerPercent: Double
     public var limiterEnabled: Bool
+    public var mbcEnabled: Bool
+    public var volumeBoostPercent: Double
+    public var subBassPunchPercent: Double
+    public var fidelityEnhancerPercent: Double
     public var stageMode: EqStageMode
     public var highPassHz: Double
 
@@ -342,6 +346,10 @@ public struct EqPreset: Codable, Equatable, Identifiable {
         bassBoostPercent: Double = 0.0,
         virtualizerPercent: Double = 0.0,
         limiterEnabled: Bool = true,
+        mbcEnabled: Bool = true,
+        volumeBoostPercent: Double = 100.0,
+        subBassPunchPercent: Double = 0.0,
+        fidelityEnhancerPercent: Double = 0.0,
         stageMode: EqStageMode = .DUAL_PRE_POST,
         highPassHz: Double = 0.0
     ) {
@@ -356,6 +364,10 @@ public struct EqPreset: Codable, Equatable, Identifiable {
         self.bassBoostPercent = bassBoostPercent
         self.virtualizerPercent = virtualizerPercent
         self.limiterEnabled = limiterEnabled
+        self.mbcEnabled = mbcEnabled
+        self.volumeBoostPercent = volumeBoostPercent
+        self.subBassPunchPercent = subBassPunchPercent
+        self.fidelityEnhancerPercent = fidelityEnhancerPercent
         self.stageMode = stageMode
         self.highPassHz = highPassHz
     }
@@ -373,6 +385,10 @@ public struct EqPreset: Codable, Equatable, Identifiable {
         bassBoostPercent = try c.decodeIfPresent(Double.self, forKey: .bassBoostPercent) ?? 0.0
         virtualizerPercent = try c.decodeIfPresent(Double.self, forKey: .virtualizerPercent) ?? 0.0
         limiterEnabled = try c.decodeIfPresent(Bool.self, forKey: .limiterEnabled) ?? true
+        mbcEnabled = try c.decodeIfPresent(Bool.self, forKey: .mbcEnabled) ?? true
+        volumeBoostPercent = try c.decodeIfPresent(Double.self, forKey: .volumeBoostPercent) ?? 100.0
+        subBassPunchPercent = try c.decodeIfPresent(Double.self, forKey: .subBassPunchPercent) ?? 0.0
+        fidelityEnhancerPercent = try c.decodeIfPresent(Double.self, forKey: .fidelityEnhancerPercent) ?? 0.0
         stageMode = try c.decodeIfPresent(EqStageMode.self, forKey: .stageMode) ?? .DUAL_PRE_POST
         highPassHz = try c.decodeIfPresent(Double.self, forKey: .highPassHz) ?? 0.0
     }
@@ -810,6 +826,7 @@ public struct PersistedDspConfig: Codable, Equatable {
         customPresets: [EqPreset] = [],
         favoritePresetIds: [String] = [
             "m4_air_speakers_master",
+            "speaker_unified",
             "speaker_home_theater",
             "speaker_party",
             "bollywood_hindi_vocals"

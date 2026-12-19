@@ -39,53 +39,95 @@ object BuiltInPresets {
         "podcast" to "podcast_clear_speech",
         "pop" to "pop_modern_radio",
         "classical" to "classical_orchestral_hall",
-        "hip_hop" to "hip_hop_808_boom"
+        "hip_hop" to "hip_hop_808_boom",
+        "speaker" to "speaker_unified",
+        "speaker_party_large_dj" to "speaker_party"
     )
 
     // 10 ISO Bands: 31Hz, 62Hz, 125Hz, 250Hz, 500Hz, 1kHz, 2kHz, 4kHz, 8kHz, 16kHz
     val ALL: List<EqPreset> = listOf(
         EqPreset(
+            id = "speaker_unified",
+            name = "Speaker",
+            subtitle = "Full-featured all-around speaker tuning with punchy bass boost, clean makeup gain, spatial width, MBC dynamics & 45 Hz excursion guard",
+            category = "Speaker Output",
+            isBuiltIn = true,
+            bands = bandsFrom(
+                gains = floatArrayOf(2.5f, 4.0f, 2.0f, -1.0f, -0.5f, 0.5f, 2.5f, 3.0f, 2.0f, 1.8f),
+                qs = floatArrayOf(0.95f, 1.08f, 1.25f, 1.55f, 1.41f, 1.35f, 1.25f, 1.28f, 1.40f, 1.00f)
+            ),
+            preampDb = 0.0f,
+            autoPreamp = true,
+            bassBoostPercent = 28f,
+            virtualizerPercent = 35f,
+            subBassPunchPercent = 20f,
+            fidelityEnhancerPercent = 15f,
+            mbcEnabled = true,
+            volumeBoostDb = 2.0f,
+            highPassHz = 45f,
+            limiterEnabled = true,
+            stageMode = EqStageMode.DUAL_PRE_POST
+        ),
+        EqPreset(
             id = "speaker_home_theater",
             name = "Home Theater / Soundbar",
-            subtitle = "Impactful cinema curve with controlled low-end, clear dialogue and wide soundstage",
+            subtitle = "Impactful cinema curve with full-chain bass boost, dialogue clarity, wide soundstage, MBC dynamics & 30 Hz sub-rumble filter",
             category = "Speaker Output",
             isBuiltIn = true,
             bands = bandsFrom(
                 gains = floatArrayOf(4.5f, 5.5f, 0f, -2.0f, -1.5f, 0f, 3.5f, 4.0f, 3.0f, 2.5f)
             ),
-            preampDb = -3.5f,
+            preampDb = 0.0f,
             autoPreamp = true,
+            bassBoostPercent = 35f,
             virtualizerPercent = 55f,
+            subBassPunchPercent = 25f,
+            fidelityEnhancerPercent = 18f,
+            mbcEnabled = true,
+            volumeBoostDb = 2.0f,
+            highPassHz = 30f,
             limiterEnabled = true,
             stageMode = EqStageMode.DUAL_PRE_POST
         ),
         EqPreset(
-            id = "speaker_party_large_dj",
+            id = "speaker_party",
             name = "Party Speaker / Large DJ System",
-            subtitle = "Punchy party tuning with sub-rumble protection, crisp highs and tight peak control",
+            subtitle = "High-output party tuning with deep bass boost, 35 Hz excursion filter, club width, makeup loudness & tight MBC peak control",
             category = "Speaker Output",
             isBuiltIn = true,
             bands = bandsFrom(
-                gains = floatArrayOf(-12.0f, 6.5f, 6.0f, 0f, -3.0f, 0f, 0f, 4.0f, 5.5f, 4.5f)
+                gains = floatArrayOf(0.0f, 6.5f, 6.0f, 0f, -3.0f, 0f, 0f, 4.0f, 5.5f, 4.5f)
             ),
-            preampDb = -4.5f,
+            preampDb = 0.0f,
             autoPreamp = true,
-            bassBoostPercent = 18f,
-            subBassPunchPercent = 12f,
+            bassBoostPercent = 45f,
+            virtualizerPercent = 25f,
+            subBassPunchPercent = 30f,
+            fidelityEnhancerPercent = 20f,
+            mbcEnabled = true,
+            volumeBoostDb = 2.5f,
+            highPassHz = 35f,
             limiterEnabled = true,
             stageMode = EqStageMode.DUAL_PRE_POST
         ),
         EqPreset(
             id = "speaker_small_clarity",
             name = "Small / Built-in Speaker Clarity",
-            subtitle = "Cuts sub-60 Hz rumble and brings vocals and detail forward on compact speakers",
+            subtitle = "70 Hz excursion guard with controlled bass boost, forward vocal clarity, spatial width, MBC leveling & loudness makeup",
             category = "Speaker Output",
             isBuiltIn = true,
             bands = bandsFrom(
-                gains = floatArrayOf(-12.0f, -6.0f, 3.0f, 0f, 0f, 0f, 4.0f, 3.5f, 0f, 0f)
+                gains = floatArrayOf(-10.0f, -8.0f, 3.0f, 0f, 0.5f, 1.0f, 4.0f, 3.5f, 1.5f, 1.0f)
             ),
-            preampDb = -1.5f,
+            preampDb = 0.0f,
             autoPreamp = true,
+            bassBoostPercent = 15f,
+            virtualizerPercent = 22f,
+            subBassPunchPercent = 10f,
+            fidelityEnhancerPercent = 22f,
+            mbcEnabled = true,
+            volumeBoostDb = 2.5f,
+            highPassHz = 70f,
             limiterEnabled = true,
             stageMode = EqStageMode.DUAL_PRE_POST
         ),
@@ -584,19 +626,23 @@ object BuiltInPresets {
         EqPreset(
             id = "call_voice_clarity",
             name = "Call Clarity & Voice Boost",
-            subtitle = "Low-latency call tuning: attenuates <150 Hz wind/rumble & lifts 1–4 kHz speech articulation",
+            subtitle = "High-priority HD call tuning: 100 Hz low-cut removes mud/wind, boosts 1–4 kHz speech presence with clean unity gain",
             category = "Voice & Calls",
             isBuiltIn = true,
             bands = bandsFrom(
-                gains = floatArrayOf(-8.5f, -6.5f, -3.5f, -1.2f, 1.0f, 3.2f, 4.6f, 4.2f, 1.0f, -2.0f),
+                gains = floatArrayOf(-8.0f, -6.0f, -3.0f, -1.0f, 0.8f, 2.2f, 4.2f, 3.6f, 0.8f, -1.5f),
                 qs = floatArrayOf(0.85f, 1.05f, 1.35f, 1.55f, 1.35f, 1.18f, 1.15f, 1.25f, 1.65f, 1.10f)
             ),
-            preampDb = 0.0f,
+            preampDb = 0.5f,
             autoPreamp = true,
             bassBoostPercent = 0f,
             virtualizerPercent = 0f,
-            fidelityEnhancerPercent = 22f,
-            nightModeEnabled = true,
+            subBassPunchPercent = 0f,
+            fidelityEnhancerPercent = 0f,
+            nightModeEnabled = false,
+            mbcEnabled = true,
+            volumeBoostDb = 0f,
+            highPassHz = 100f,
             limiterEnabled = true,
             stageMode = EqStageMode.PRE_EQ_ONLY
         )

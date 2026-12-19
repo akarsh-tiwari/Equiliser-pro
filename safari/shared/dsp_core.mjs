@@ -1,6 +1,6 @@
-export const APP_BUILD_VERSION = 301;
-export const APP_VERSION_STRING = "1.0.1";
-export const APP_VERSION_LABEL = "v1.0.1";
+export const APP_BUILD_VERSION = 302;
+export const APP_VERSION_STRING = "1.0.2";
+export const APP_VERSION_LABEL = "v1.0.2";
 
 export const STORAGE_KEY = "equiliser_config_v3";
 export const LEGACY_STORAGE_KEYS = ["equiliser_config_v2_2", "equiliser_config_v2"];
@@ -50,7 +50,13 @@ export const LEGACY_PRESET_ALIASES = {
   edm: "punchy_club_edm",
   gaming: "competitive_gaming_fps",
   podcast: "podcast_clear_speech",
-  call_clarity: "call_voice_clarity"
+  call_clarity: "call_voice_clarity",
+  speaker: "speaker_unified",
+  speaker_default: "speaker_unified",
+  home_theater_soundbar: "speaker_home_theater",
+  party_speaker_large_dj: "speaker_party",
+  speaker_party_large_dj: "speaker_party",
+  small_speaker_clarity: "speaker_small_clarity"
 };
 
 export const SIGNATURE_GENRE_SHORTCUTS = [
@@ -405,67 +411,151 @@ export const BUILT_IN_PRESETS = [
   {
     id: "call_voice_clarity",
     name: "Auto Call Clarity & Voice Boost",
-    subtitle: "Low-latency browser call tuning (Meet, Zoom, Teams): attenuates <150 Hz rumble & lifts 1–4 kHz speech articulation",
+    subtitle: "Low-latency browser call tuning (Meet, Zoom, Teams): 100 Hz high-pass rumble cut & 1–4 kHz HD speech articulation",
     category: "Voice & Calls",
     isBuiltIn: true,
     bands: makeBands(
       [-8.5, -6.5, -3.5, -1.2, 1.0, 3.2, 4.6, 4.2, 1.0, -2.0],
       [0.85, 1.05, 1.35, 1.55, 1.35, 1.18, 1.15, 1.25, 1.65, 1.10]
     ),
-    preampDb: 0.0,
+    preampDb: 0.5,
     autoPreamp: true,
+    autoPreampTrimDb: 0,
+    highPassHz: 100,
     bassBoostPercent: 0,
     virtualizerPercent: 0,
+    volumeBoostPercent: 106,
+    mbcEnabled: true,
+    subBassPunchPercent: 0,
+    fidelityEnhancerPercent: 10,
     limiterEnabled: true,
     stageMode: "PRE_EQ_ONLY"
   },
   {
-    id: "speaker_home_theater",
-    name: "Home Theater",
-    subtitle: "Soundbar punch with lifted 31–64 Hz impact, clean low mids and a wide cinematic presence",
+    id: "speaker_unified",
+    name: "Speaker",
+    subtitle: "Full-chain unified Speaker profile: 45 Hz rumble guard, balanced Bass Boost, Makeup Gain, Spatial Width & Studio MBC",
     category: "Speaker",
     isBuiltIn: true,
-    bands: makeBands([4.5, 5.5, 1.0, -2.0, -1.5, 0.8, 3.5, 4.0, 3.0, 2.5]),
-    preampDb: 0,
+    bands: makeBands([2.5, 4.0, 2.0, -1.0, -0.5, 0.5, 2.5, 3.0, 2.0, 1.8]),
+    preampDb: 0.0,
     autoPreamp: true,
-    autoPreampTrimDb: -3.5,
-    highPassHz: 20,
-    bassBoostPercent: 0,
+    autoPreampTrimDb: 0,
+    highPassHz: 45,
+    bassBoostPercent: 28,
+    virtualizerPercent: 35,
+    volumeBoostPercent: 126,
+    mbcEnabled: true,
+    subBassPunchPercent: 20,
+    fidelityEnhancerPercent: 15,
+    limiterEnabled: true,
+    stageMode: "DUAL_PRE_POST"
+  },
+  {
+    id: "speaker_home_theater",
+    name: "Home Theater",
+    subtitle: "Full-chain soundbar & theater punch: 30 Hz rumble protection, rich Bass Boost, Makeup Gain, wide Spatial & Studio MBC",
+    category: "Speaker",
+    isBuiltIn: true,
+    bands: makeBands([4.5, 5.5, 0.0, -2.0, -1.5, 0.0, 3.5, 4.0, 3.0, 2.5]),
+    preampDb: 0.0,
+    autoPreamp: true,
+    autoPreampTrimDb: 0,
+    highPassHz: 30,
+    bassBoostPercent: 35,
     virtualizerPercent: 55,
+    volumeBoostPercent: 126,
+    mbcEnabled: true,
+    subBassPunchPercent: 25,
+    fidelityEnhancerPercent: 18,
     limiterEnabled: true,
     stageMode: "DUAL_PRE_POST"
   },
   {
     id: "speaker_party",
     name: "Party Speaker",
-    subtitle: "High-impact DJ curve with 30 Hz sub-rumble protection, tight guard and sparkling top end",
+    subtitle: "Full-chain high-impact DJ curve: 35 Hz excursion guard, heavy Bass Boost, +2.5 dB Makeup Gain, Spatial & Studio MBC",
     category: "Speaker",
     isBuiltIn: true,
-    bands: makeBands([0.0, 6.5, 6.0, 1.0, -3.0, 0.5, 2.5, 4.0, 5.5, 4.5]),
-    preampDb: 0,
+    bands: makeBands([0.0, 6.5, 6.0, 0.0, -3.0, 0.0, 0.0, 4.0, 5.5, 4.5]),
+    preampDb: 0.0,
     autoPreamp: true,
-    autoPreampTrimDb: -4.5,
-    highPassHz: 30,
-    bassBoostPercent: 0,
-    virtualizerPercent: 35,
+    autoPreampTrimDb: 0,
+    highPassHz: 35,
+    bassBoostPercent: 45,
+    virtualizerPercent: 25,
+    volumeBoostPercent: 133,
+    mbcEnabled: true,
+    subBassPunchPercent: 30,
+    fidelityEnhancerPercent: 20,
     limiterEnabled: true,
     stageMode: "DUAL_PRE_POST"
   },
   {
     id: "speaker_small_clarity",
     name: "Small Speaker Clarity",
-    subtitle: "Cuts sub-60 Hz rumble and brings forward built-in speaker vocals and detail",
+    subtitle: "Full-chain compact speaker lift: 70 Hz sub-cut, crisp Bass warmth, +2.5 dB Makeup Gain, Spatial & Studio MBC",
     category: "Speaker",
     isBuiltIn: true,
-    bands: makeBands([-10.0, -8.0, 3.0, 1.0, 0.0, 0.5, 4.0, 3.5, 1.0, 0.0]),
-    preampDb: 0,
+    bands: makeBands([-10.0, -8.0, 3.0, 0.0, 0.5, 1.0, 4.0, 3.5, 1.5, 1.0]),
+    preampDb: 0.0,
     autoPreamp: true,
-    autoPreampTrimDb: -2.0,
-    highPassHz: 60,
-    bassBoostPercent: 0,
-    virtualizerPercent: 18,
+    autoPreampTrimDb: 0,
+    highPassHz: 70,
+    bassBoostPercent: 15,
+    virtualizerPercent: 22,
+    volumeBoostPercent: 133,
+    mbcEnabled: true,
+    subBassPunchPercent: 10,
+    fidelityEnhancerPercent: 22,
     limiterEnabled: true,
     stageMode: "DUAL_PRE_POST"
+  },
+  {
+    id: "gaming_immersive_rpg",
+    name: "Immersive RPG & Open-World",
+    subtitle: "Cinematic orchestra depth, rumbling sub-bass atmosphere & wide environmental soundstage",
+    category: "Cinema & Spatial",
+    isBuiltIn: true,
+    bands: makeBands(
+      [4.2, 3.6, 1.2, -1.0, 0.4, 1.4, 2.4, 2.8, 2.6, 3.0],
+      [0.90, 1.08, 1.35, 1.55, 1.40, 1.25, 1.25, 1.25, 1.30, 0.95]
+    ),
+    preampDb: 0.0,
+    autoPreamp: true,
+    autoPreampTrimDb: 0,
+    highPassHz: 20,
+    bassBoostPercent: 22,
+    virtualizerPercent: 54,
+    volumeBoostPercent: 100,
+    mbcEnabled: true,
+    subBassPunchPercent: 15,
+    fidelityEnhancerPercent: 12,
+    limiterEnabled: true,
+    stageMode: "DUAL_PRE_POST"
+  },
+  {
+    id: "audiobook_warm_voice",
+    name: "Audiobook Warm Voice",
+    subtitle: "Fatigue-free narration warmth with gentle rumble cut, intimate chest tone & smooth sibilance control",
+    category: "Voice & Calls",
+    isBuiltIn: true,
+    bands: makeBands(
+      [-5.5, -3.5, 0.6, 1.4, 1.8, 2.6, 3.0, 1.6, -1.8, -2.5],
+      [0.88, 1.08, 1.35, 1.40, 1.30, 1.22, 1.20, 1.35, 1.85, 1.10]
+    ),
+    preampDb: 0.0,
+    autoPreamp: true,
+    autoPreampTrimDb: 0,
+    highPassHz: 60,
+    bassBoostPercent: 0,
+    virtualizerPercent: 0,
+    volumeBoostPercent: 100,
+    mbcEnabled: true,
+    subBassPunchPercent: 0,
+    fidelityEnhancerPercent: 0,
+    limiterEnabled: true,
+    stageMode: "POST_EQ_ONLY"
   }
 ];
 
@@ -743,6 +833,10 @@ export function sanitizePresetObject(raw, fallbackName = "Custom Preset") {
     highPassHz: Math.max(20, Math.min(200, Number(src.highPassHz) || 20)),
     bassBoostPercent: Math.max(0, Math.min(100, Number(src.bassBoostPercent) || 0)),
     virtualizerPercent: Math.max(0, Math.min(100, Number(src.virtualizerPercent) || 0)),
+    volumeBoostPercent: Math.max(100, Math.min(200, Math.round(Number(src.volumeBoostPercent) || 100))),
+    mbcEnabled: src.mbcEnabled !== false,
+    subBassPunchPercent: Math.max(0, Math.min(100, Number(src.subBassPunchPercent) || 0)),
+    fidelityEnhancerPercent: Math.max(0, Math.min(100, Number(src.fidelityEnhancerPercent) || 0)),
     limiterEnabled: src.limiterEnabled !== false,
     stageMode: validStages.has(src.stageMode) ? src.stageMode : "DUAL_PRE_POST"
   };
@@ -816,7 +910,7 @@ export function defaultConfig() {
     ratingPromptDismissed: false,
     ratingSubmitted: false,
     devicePresetMap: {
-      SPEAKER: "m4_air_speakers_master",
+      SPEAKER: "speaker_unified",
       WIRED_HEADPHONES: "harman_over_ear_2018",
       BLUETOOTH: "airpods_pro_2_adaptive",
       USB_DAC: "crinacle_ief_sub"
@@ -1334,14 +1428,38 @@ export function maxPositivePeakDb(bands, bassBoostPercent = 0, autoEqProfileId =
   return maxDb;
 }
 
+export function perceptualMidbandGainDb(bands, bassBoostPercent = 0, autoEqProfileId = null) {
+  const curve = compositeResponseCurve(bands, bassBoostPercent, 140, 48000, autoEqProfileId);
+  let weightedSum = 0;
+  let weightTotal = 0;
+  for (const pt of curve) {
+    const f = pt.freqHz;
+    const w = f >= 200 && f <= 4000 ? 2.0 : (f >= 80 && f <= 8000 ? 1.0 : 0.4);
+    weightedSum += pt.gainDb * w;
+    weightTotal += w;
+  }
+  return weightTotal > 0 ? weightedSum / weightTotal : 0;
+}
+
 export function effectivePreampDb(manualPreampDb, autoPreamp, bands, bassBoostPercent = 0, autoEqProfileId = null, autoPreampTrimDb = 0) {
   const clamped = Math.max(-15, Math.min(15, Number(manualPreampDb) || 0));
-  const requested = clamped + (autoPreamp ? Math.max(-12, Math.min(0, Number(autoPreampTrimDb) || 0)) : 0);
-  if (!autoPreamp) return clamped;
+  if (!autoPreamp) return Math.round(clamped * 10) / 10;
+
   const peak = maxPositivePeakDb(bands, bassBoostPercent, autoEqProfileId);
-  const headroomCeiling = peak > 0.05 ? -(peak + 0.2) : 0;
-  const safe = Math.min(requested - (peak > 0.05 ? peak + 0.2 : 0), headroomCeiling);
-  return Math.max(-24, Math.min(15, Math.round(safe * 10) / 10));
+  const avgMidDb = perceptualMidbandGainDb(bands, bassBoostPercent, autoEqProfileId);
+
+  // Unity-gain loudness preservation: prevent earphone volume drops while trimming only extreme peaks (> +6 dB)
+  // so the downstream -0.5 dBFS soft-limiter handles transient crests cleanly without squashing perceived volume.
+  const rmsCompDb = Math.max(-2.5, Math.min(3.5, -avgMidDb * 0.5));
+  const peakHeadroomDb = peak > 6.0 ? -Math.min(3.5, (peak - 6.0) * 0.45) : 0.0;
+  const trimDb = Math.max(-2.0, Math.min(0.0, Number(autoPreampTrimDb) || 0));
+  const autoProfile = getAutoEqProfile(autoEqProfileId);
+  const autoEqTrimDb = autoProfile && Number.isFinite(autoProfile.preampDb)
+    ? Math.max(-2.0, Math.min(0.0, autoProfile.preampDb * 0.35))
+    : 0.0;
+
+  const safe = clamped + rmsCompDb + peakHeadroomDb + trimDb + autoEqTrimDb;
+  return Math.max(-18, Math.min(15, Math.round(safe * 10) / 10));
 }
 
 export function parseAutoEqText(rawText, suggestedName = "AutoEQ Import") {

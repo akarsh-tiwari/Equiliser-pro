@@ -49,19 +49,19 @@ import { EN_STRINGS, HI_STRINGS, hasCompleteTranslationParity, translate } from 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const winRoot = path.resolve(__dirname, "..");
 
-test("Version 1.0.1 metadata, installer artifact names, and zero '1.0.3' strings in Windows app", () => {
+test("Version 1.0.2 metadata, installer artifact names, and zero '1.0.3' strings in Windows app", () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(winRoot, "package.json"), "utf8"));
-  assert.equal(pkg.version, "1.0.1");
-  assert.equal(pkg.buildVersion, "4");
-  assert.equal(pkg.build.nsis.artifactName, "Equiliser-Setup-v1.0.1.exe");
-  assert.equal(pkg.build.msi.artifactName, "Equiliser-v1.0.1.msi");
+  assert.equal(pkg.version, "1.0.2");
+  assert.equal(pkg.buildVersion, "5");
+  assert.equal(pkg.build.nsis.artifactName, "Equiliser-Setup-v1.0.2.exe");
+  assert.equal(pkg.build.msi.artifactName, "Equiliser-v1.0.2.msi");
   assert.equal(pkg.build.portable.artifactName, "Equiliser.exe");
 
-  assert.equal(APP_VERSION_SEMVER, "1.0.1");
-  assert.equal(APP_BUILD_VERSION, 4);
-  assert.equal(APP_VERSION_LABEL, "Version 1.0.1");
-  assert.equal(translate("version_label", "en"), "Version 1.0.1");
-  assert.equal(translate("version_label", "hi"), "Version 1.0.1");
+  assert.equal(APP_VERSION_SEMVER, "1.0.2");
+  assert.equal(APP_BUILD_VERSION, 5);
+  assert.equal(APP_VERSION_LABEL, "Version 1.0.2");
+  assert.equal(translate("version_label", "en"), "Version 1.0.2");
+  assert.equal(translate("version_label", "hi"), "Version 1.0.2");
 
   const checkFiles = [
     "package.json",
@@ -78,29 +78,42 @@ test("Version 1.0.1 metadata, installer artifact names, and zero '1.0.3' strings
   }
 });
 
-test("Windows Version 3 includes 26 built-in presets (all 18 Safari IDs + 8 signature genres) & Custom CRUD", () => {
-  assert.equal(BUILT_IN_PRESETS.length, 26);
+test("Windows v1.0.2 includes 27 built-in presets (100% parity with Safari + unified Speaker) & Custom CRUD", () => {
+  assert.equal(BUILT_IN_PRESETS.length, 27);
   const winIds = new Set(BUILT_IN_PRESETS.map((p) => p.id));
   for (const safariPreset of safariCore.BUILT_IN_PRESETS) {
     assert.ok(winIds.has(safariPreset.id), `Missing ecosystem preset ${safariPreset.id}`);
   }
 
-  for (const alias of ["bollywood", "rock", "pop", "classical", "hip_hop", "edm", "gaming", "podcast"]) {
+  for (const alias of ["bollywood", "rock", "pop", "classical", "hip_hop", "edm", "gaming", "podcast", "speaker", "speaker_party_large_dj"]) {
     const resolved = resolvePresetId(alias);
     assert.ok(winIds.has(resolved), `Alias ${alias} resolved to missing preset ${resolved}`);
   }
 
-  const baseCfg = createDefaultWindowsConfig();
+  const baseCfg = sanitizeWindowsConfig({
+    ...createDefaultWindowsConfig(),
+    volumeBoostWarningAccepted: true,
+    volumeBoostPercent: 126,
+    mbcEnabled: true,
+    subBassPunchPercent: 20,
+    fidelityEnhancerPercent: 15
+  });
   const created = createCustomPresetFromConfig(baseCfg, "My Gaming Bass", "Custom VALORANT mix");
   assert.equal(created.name, "My Gaming Bass");
   assert.equal(created.isBuiltIn, false);
   assert.equal(created.bands.length, 10);
+  assert.equal(created.volumeBoostPercent, 126);
+  assert.equal(created.mbcEnabled, true);
+  assert.equal(created.subBassPunchPercent, 20);
+  assert.equal(created.fidelityEnhancerPercent, 15);
 
   const updatedList = updateCustomPresetInList([created], created.id, {
     name: "My Pro Curve",
-    subtitle: "Updated"
+    subtitle: "Updated",
+    volumeBoostPercent: 133
   });
   assert.equal(updatedList[0].name, "My Pro Curve");
+  assert.equal(updatedList[0].volumeBoostPercent, 133);
 
   const afterDelete = deleteCustomPresetFromList(updatedList, created.id);
   assert.equal(afterDelete.length, 0);
@@ -269,7 +282,8 @@ test("Sleep Timer (15/30/60/custom + 15s fade), Volume Booster safety gate, .eqp
   });
   const curve = computeFrequencyResponseCurve(cfg, 48000, 48);
   assert.equal(curve.length, 48);
-  assert.ok(computeEffectivePreampDb(cfg) <= 0);
+  const effPreamp = computeEffectivePreampDb(cfg);
+  assert.ok(effPreamp >= -3.5 && effPreamp <= 3.5, `Expected unity-gain earphone preamp in [-3.5, 3.5] dB, got ${effPreamp}`);
 
   const backupJson = JSON.stringify(createBackupPayload(cfg));
   const restored = sanitizeWindowsConfig(mergeBackupPayload(createDefaultWindowsConfig(), backupJson));

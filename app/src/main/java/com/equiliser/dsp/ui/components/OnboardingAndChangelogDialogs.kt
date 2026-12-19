@@ -546,7 +546,7 @@ private fun PermissionRowCard(
 }
 
 /**
- * Animated "What's New in Equiliser Pro v1.0.3 (Update 3)" ModalBottomSheet.
+ * Animated "What's New in Equiliser Pro v1.0.2" ModalBottomSheet.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -556,6 +556,10 @@ fun WhatsNewUpdate3Sheet(
     val tokens = LocalEquiliserTokens.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val highlights = listOf(
+        Triple("v1.0.2", stringResource(R.string.wn_v102_item1_title), stringResource(R.string.wn_v102_item1_desc)),
+        Triple("v1.0.2", stringResource(R.string.wn_v102_item2_title), stringResource(R.string.wn_v102_item2_desc)),
+        Triple("v1.0.2", stringResource(R.string.wn_v102_item3_title), stringResource(R.string.wn_v102_item3_desc)),
+        Triple("v1.0.2", stringResource(R.string.wn_v102_item4_title), stringResource(R.string.wn_v102_item4_desc)),
         Triple("01", stringResource(R.string.wn_item1_title), stringResource(R.string.wn_item1_desc)),
         Triple("02", stringResource(R.string.wn_item2_title), stringResource(R.string.wn_item2_desc)),
         Triple("03", stringResource(R.string.wn_item3_title), stringResource(R.string.wn_item3_desc)),

@@ -528,9 +528,11 @@ public final class AccelerateDspKernel {
                 } else {
                     compressorEnvelope = compRelease * compressorEnvelope + (1.0 - compRelease) * det
                 }
-                if compressorEnvelope > 0.22 {
-                    let overRatio = compressorEnvelope / 0.22
-                    let compGain = 1.04 / (1.0 + 0.24 * (overRatio - 1.0))
+                // Engage transparent glue compression only above -4.15 dBFS (0.62) so normal earphone
+                // listening maintains full unity-gain punch without premature attenuation.
+                if compressorEnvelope > 0.62 {
+                    let overRatio = compressorEnvelope / 0.62
+                    let compGain = 1.06 / (1.0 + 0.18 * (overRatio - 1.0))
                     l *= compGain
                     r *= compGain
                 }

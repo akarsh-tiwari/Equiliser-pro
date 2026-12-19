@@ -24,6 +24,34 @@ object DspTuning {
         val softKneeOutput = kneeStart + overKneeStart - kneeReduction
         return min(ceiling, max(kneeStart, softKneeOutput))
     }
+
+    /**
+     * Computes RMS-balanced unity-gain preamp adjustment so enabling DSP never drops
+     * perceived earphone loudness below bypass (0 dB), while gently trimming only extreme
+     * peaks (> 6 dB) before the -0.5 dBFS soft-knee true-peak limiter.
+     */
+    fun computeUnityGainPreampAdjustmentDb(
+        perceptualMidGainDb: Float,
+        peakBoostDb: Float
+    ): Float {
+        val safeMid = if (perceptualMidGainDb.isFinite()) perceptualMidGainDb else 0f
+        val safePeak = if (peakBoostDb.isFinite()) max(0f, peakBoostDb) else 0f
+        if (safePeak < 0.05f && kotlin.math.abs(safeMid) < 0.05f) {
+            return 0f
+        }
+        // Compensate dips in the vocal/midrange band so cuts never reduce perceived loudness
+        val midMakeupDb = if (safeMid < 0f) {
+            min(3.0f, -safeMid * 0.65f)
+        } else {
+            -min(1.0f, safeMid * 0.22f)
+        }
+        // Only trim excessive peaks above +6.0 dB; the -0.5 dBFS limiter handles transients cleanly
+        val extremePeakTrimDb = min(2.0f, max(0f, safePeak - 6.0f) * 0.22f)
+        val rawAdjustment = midMakeupDb - extremePeakTrimDb
+        // Guarantee perceived midband loudness stays >= 0 dB vs bypass
+        val minForUnity = -safeMid
+        return max(rawAdjustment, min(2.5f, minForUnity)).coerceIn(-2.0f, 3.0f)
+    }
 }
 
 class AutoPresetStabilityDebouncer(

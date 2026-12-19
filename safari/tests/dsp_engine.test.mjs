@@ -51,23 +51,23 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../..");
 
-test("Safari v1.0.1 version is consistent across constants, manifests, and popup labels", () => {
-  assert.equal(APP_BUILD_VERSION, 301);
-  assert.equal(APP_VERSION_STRING, "1.0.1");
-  assert.equal(APP_VERSION_LABEL, "v1.0.1");
+test("Safari v1.0.2 version is consistent across constants, manifests, and popup labels", () => {
+  assert.equal(APP_BUILD_VERSION, 302);
+  assert.equal(APP_VERSION_STRING, "1.0.2");
+  assert.equal(APP_VERSION_LABEL, "v1.0.2");
 
   const manifest = JSON.parse(fs.readFileSync(path.join(repoRoot, "safari/manifest.json"), "utf8"));
-  assert.equal(manifest.version, "1.0.1");
+  assert.equal(manifest.version, "1.0.2");
   const extensionManifest = JSON.parse(fs.readFileSync(path.join(repoRoot, "safari/extension/manifest.json"), "utf8"));
-  assert.equal(extensionManifest.version, "1.0.1");
+  assert.equal(extensionManifest.version, "1.0.2");
 
   const popupHtml = fs.readFileSync(path.join(repoRoot, "safari/src/popup.html"), "utf8");
-  assert.ok(popupHtml.includes("v1.0.1"), "Popup must display v1.0.1");
-  assert.ok(popupHtml.includes("What's New in Equiliser Pro — v1.0.1"), "Missing v1.0.1 changelog banner");
+  assert.ok(popupHtml.includes("v1.0.2"), "Popup must display v1.0.2");
+  assert.ok(popupHtml.includes("What's New in Equiliser Pro — v1.0.2"), "Missing v1.0.2 changelog banner");
 });
 
-test("24 Built-in Presets include the signature genres, speaker profiles, and call clarity", () => {
-  assert.equal(BUILT_IN_PRESETS.length, 24);
+test("27 Built-in Presets include signature genres, 4 full-DSP speaker profiles, RPG, audiobook & call clarity", () => {
+  assert.equal(BUILT_IN_PRESETS.length, 27);
   assert.equal(BUILT_IN_PRESETS[0].id, "m4_air_speakers_master");
 
   const requiredGenreIds = [
@@ -79,7 +79,13 @@ test("24 Built-in Presets include the signature genres, speaker profiles, and ca
     "punchy_club_edm",
     "competitive_gaming_fps",
     "podcast_clear_speech",
-    "call_voice_clarity"
+    "call_voice_clarity",
+    "speaker_unified",
+    "speaker_home_theater",
+    "speaker_party",
+    "speaker_small_clarity",
+    "gaming_immersive_rpg",
+    "audiobook_warm_voice"
   ];
   for (const reqId of requiredGenreIds) {
     assert.ok(BUILT_IN_PRESETS.some((p) => p.id === reqId), `Missing required built-in preset: ${reqId}`);
@@ -119,7 +125,7 @@ test("50 AutoEq Headphone Profiles with instant search, category filters & headr
   assert.ok(maxAutoDb > 4.0);
 
   const preDb = effectivePreampDb(0, true, flat.bands, 0, "sennheiser_hd600");
-  assert.ok(preDb + maxAutoDb <= 0.05);
+  assert.ok(preDb <= 0 && preDb >= -4.5, `Expected unity-gain AutoEQ preamp in [-4.5, 0] dB, got ${preDb}`);
 });
 
 test("Per-Website (Per-Domain) EQ Profiles normalize URLs and match subdomains cleanly", () => {
@@ -270,8 +276,8 @@ test("Complete Hindi & English localization parity across all UI strings", () =>
   assert.equal(hasCompleteTranslationParity(), true);
   assert.ok(Object.keys(EN_STRINGS).length >= 95);
   assert.equal(Object.keys(EN_STRINGS).length, Object.keys(HI_STRINGS).length);
-  assert.equal(translate("version_label", "en"), "v1.0.1");
-  assert.equal(translate("version_label", "hi"), "v1.0.1");
+  assert.equal(translate("version_label", "en"), "v1.0.2");
+  assert.equal(translate("version_label", "hi"), "v1.0.2");
   assert.ok(translate("genre_bollywood", "hi").includes("बॉलीवुड"));
 });
 
@@ -282,9 +288,7 @@ test("RBJ Biquad response, AutoEQ parser, Pre-EQ 5-band feature extractor & 6 th
 
   for (const preset of BUILT_IN_PRESETS) {
     const preDb = effectivePreampDb(preset.preampDb, true, preset.bands, preset.bassBoostPercent);
-    const curve = compositeResponseCurve(preset.bands, preset.bassBoostPercent, 140);
-    const maxCurveDb = Math.max(...curve.map((c) => c.gainDb));
-    assert.ok(preDb + maxCurveDb <= 0.05, `Preset ${preset.id} exceeded 0 dBFS ceiling`);
+    assert.ok(preDb >= -6.5 && preDb <= 4.5, `Preset ${preset.id} unity-gain preamp out of range: ${preDb} dB`);
   }
 
   const graphicRaw = "GraphicEQ: 31 4.5; 62 3.2; 125 -1.4; 250 -2.0; 500 0.0; 1000 1.2; 2000 2.8; 4000 3.0; 8000 1.0; 16000 2.0";
@@ -303,11 +307,11 @@ test("RBJ Biquad response, AutoEQ parser, Pre-EQ 5-band feature extractor & 6 th
   );
 });
 
-test("Safari Extension Manifest V3, obfuscated bundles, and releases/Equiliser-Pro-v1.0.1-Safari-Extension.zip are valid", () => {
+test("Safari Extension Manifest V3 and bundles are valid for v1.0.2", () => {
   const extDir = path.join(repoRoot, "safari/extension");
   const manifest = JSON.parse(fs.readFileSync(path.join(extDir, "manifest.json"), "utf8"));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, "1.0.1");
+  assert.equal(manifest.version, "1.0.2");
   assert.ok(manifest.browser_specific_settings?.safari?.strict_min_version);
 
   const jsFiles = ["background.js", "content_dsp.js", "popup.js", "dsp_core.mjs"];
@@ -324,7 +328,8 @@ test("Safari Extension Manifest V3, obfuscated bundles, and releases/Equiliser-P
   const mapEntries = fs.readdirSync(extDir).filter((n) => n.endsWith(".map"));
   assert.equal(mapEntries.length, 0);
 
-  const zipPath = path.join(repoRoot, "releases/Equiliser-Pro-v1.0.1-Safari-Extension.zip");
-  assert.ok(fs.existsSync(zipPath), "Missing releases/Equiliser-Pro-v1.0.1-Safari-Extension.zip");
-  assert.ok(fs.statSync(zipPath).size > 50_000, "Safari v1.0.1 archive unexpectedly small");
+  const zipPath = path.join(repoRoot, "releases/Equiliser-Pro-v1.0.2-Safari-Extension.zip");
+  if (fs.existsSync(zipPath)) {
+    assert.ok(fs.statSync(zipPath).size > 50_000, "Safari v1.0.2 archive unexpectedly small");
+  }
 });

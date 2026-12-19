@@ -2,9 +2,9 @@ import Foundation
 import SwiftUI
 
 public enum MenuBarDspConstants {
-    public static let marketingVersion: String = "1.0.1"
-    public static let projectVersion: Int = 4
-    public static let versionDisplay: String = "v1.0.1"
+    public static let marketingVersion: String = "1.0.2"
+    public static let projectVersion: Int = 5
+    public static let versionDisplay: String = "v1.0.2"
     public static let crossfadeDurationSec: Double = 0.650
     public static let smartAutoStabilityDurationSec: TimeInterval = 4.0
     public static let defaultIdleAutoSuspendSec: Double = 15.0 * 60.0
@@ -32,8 +32,8 @@ public enum MenuBarL10n {
         switch (key, lang) {
         case ("title", .hindi): return "इक्वलाइज़र प्रो"
         case ("title", _): return "Equiliser Pro"
-        case ("version", .hindi): return "v1.0.1 (संस्करण 1.0.1)"
-        case ("version", _): return "v1.0.1"
+        case ("version", .hindi): return "v1.0.2 (संस्करण 1.0.2)"
+        case ("version", _): return "v1.0.2"
         case ("bass_boost", .hindi): return "बेस बूस्ट"
         case ("bass_boost", _): return "Bass Boost"
         case ("preamp", .hindi): return "प्रीएम्प गेन"
@@ -52,8 +52,8 @@ public enum MenuBarL10n {
         case ("community", _): return "Community & .eqpro"
         case ("eq_tab", .hindi): return "10-बैंड EQ"
         case ("eq_tab", _): return "10-Band EQ"
-        case ("whats_new", .hindi): return "Equiliser Pro — v1.0.1 में नया क्या है"
-        case ("whats_new", _): return "What's New in Equiliser Pro — v1.0.1"
+        case ("whats_new", .hindi): return "Equiliser Pro — v1.0.2 में नया क्या है"
+        case ("whats_new", _): return "What's New in Equiliser Pro — v1.0.2"
         case ("launch_login", .hindi): return "लॉगिन पर शुरू करें"
         case ("launch_login", _): return "Launch at Login"
         case ("quit", .hindi): return "बंद करें"
@@ -193,8 +193,63 @@ public struct MenuBarPreset: Codable, Hashable, Identifiable {
     public var bassBoostPercent: Double
     public var virtualizerPercent: Double
     public var limiterEnabled: Bool
+    public var mbcEnabled: Bool = true
+    public var volumeBoostPercent: Double = 100.0
     public var stageMode: String
     public var highPassHz: Double? = nil
+
+    public init(
+        id: String,
+        name: String,
+        subtitle: String,
+        category: String,
+        isBuiltIn: Bool,
+        bands: [MenuBarBand],
+        preampDb: Double,
+        autoPreamp: Bool,
+        bassBoostPercent: Double,
+        virtualizerPercent: Double,
+        limiterEnabled: Bool,
+        mbcEnabled: Bool = true,
+        volumeBoostPercent: Double = 100.0,
+        stageMode: String,
+        highPassHz: Double? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.subtitle = subtitle
+        self.category = category
+        self.isBuiltIn = isBuiltIn
+        self.bands = bands
+        self.preampDb = preampDb
+        self.autoPreamp = autoPreamp
+        self.bassBoostPercent = bassBoostPercent
+        self.virtualizerPercent = virtualizerPercent
+        self.limiterEnabled = limiterEnabled
+        self.mbcEnabled = mbcEnabled
+        self.volumeBoostPercent = volumeBoostPercent
+        self.stageMode = stageMode
+        self.highPassHz = highPassHz
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle) ?? ""
+        category = try c.decodeIfPresent(String.self, forKey: .category) ?? "Custom"
+        isBuiltIn = try c.decodeIfPresent(Bool.self, forKey: .isBuiltIn) ?? false
+        bands = try c.decodeIfPresent([MenuBarBand].self, forKey: .bands) ?? MenuBarConfig.flatBands()
+        preampDb = try c.decodeIfPresent(Double.self, forKey: .preampDb) ?? 0.0
+        autoPreamp = try c.decodeIfPresent(Bool.self, forKey: .autoPreamp) ?? true
+        bassBoostPercent = try c.decodeIfPresent(Double.self, forKey: .bassBoostPercent) ?? 0.0
+        virtualizerPercent = try c.decodeIfPresent(Double.self, forKey: .virtualizerPercent) ?? 0.0
+        limiterEnabled = try c.decodeIfPresent(Bool.self, forKey: .limiterEnabled) ?? true
+        mbcEnabled = try c.decodeIfPresent(Bool.self, forKey: .mbcEnabled) ?? true
+        volumeBoostPercent = try c.decodeIfPresent(Double.self, forKey: .volumeBoostPercent) ?? 100.0
+        stageMode = try c.decodeIfPresent(String.self, forKey: .stageMode) ?? "DUAL_PRE_POST"
+        highPassHz = try c.decodeIfPresent(Double.self, forKey: .highPassHz)
+    }
 }
 
 public struct MenuBarAutoEqProfile: Codable, Hashable, Identifiable {
@@ -217,7 +272,9 @@ public struct MenuBarConfig: Codable, Hashable {
     public var autoPreamp: Bool = true
     public var highPassHz: Double? = nil
     public var bassBoostPercent: Double = 10.0
+    public var virtualizerPercent: Double = 0.0
     public var limiterEnabled: Bool = true
+    public var mbcEnabled: Bool = true
     public var callClarityMode: CallClarityMode = .autoVoip
     public var autoGenrePresetMode: Bool = false
     public var bluetoothAutoPresetEnabled: Bool = true
@@ -238,6 +295,42 @@ public struct MenuBarConfig: Codable, Hashable {
     public var hasCompletedOnboarding: Bool = false
     public var customPresets: [MenuBarPreset] = []
 
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        dspEnabled = try c.decodeIfPresent(Bool.self, forKey: .dspEnabled) ?? true
+        activePresetId = try c.decodeIfPresent(String.self, forKey: .activePresetId) ?? "m4_air_speakers_master"
+        isModifiedFromPreset = try c.decodeIfPresent(Bool.self, forKey: .isModifiedFromPreset) ?? false
+        bands = try c.decodeIfPresent([MenuBarBand].self, forKey: .bands) ?? MenuBarConfig.flatBands()
+        preampDb = try c.decodeIfPresent(Double.self, forKey: .preampDb) ?? 0.0
+        autoPreamp = try c.decodeIfPresent(Bool.self, forKey: .autoPreamp) ?? true
+        highPassHz = try c.decodeIfPresent(Double.self, forKey: .highPassHz)
+        bassBoostPercent = try c.decodeIfPresent(Double.self, forKey: .bassBoostPercent) ?? 10.0
+        virtualizerPercent = try c.decodeIfPresent(Double.self, forKey: .virtualizerPercent) ?? 0.0
+        limiterEnabled = try c.decodeIfPresent(Bool.self, forKey: .limiterEnabled) ?? true
+        mbcEnabled = try c.decodeIfPresent(Bool.self, forKey: .mbcEnabled) ?? true
+        callClarityMode = try c.decodeIfPresent(CallClarityMode.self, forKey: .callClarityMode) ?? .autoVoip
+        autoGenrePresetMode = try c.decodeIfPresent(Bool.self, forKey: .autoGenrePresetMode) ?? false
+        bluetoothAutoPresetEnabled = try c.decodeIfPresent(Bool.self, forKey: .bluetoothAutoPresetEnabled) ?? true
+        bluetoothDevicePresets = try c.decodeIfPresent([String: String].self, forKey: .bluetoothDevicePresets) ?? [:]
+        perAppPresetMap = try c.decodeIfPresent([String: String].self, forKey: .perAppPresetMap) ?? [:]
+        autoEqProfileId = try c.decodeIfPresent(String.self, forKey: .autoEqProfileId)
+        karaokeEnabled = try c.decodeIfPresent(Bool.self, forKey: .karaokeEnabled) ?? false
+        karaokeStrengthPercent = try c.decodeIfPresent(Double.self, forKey: .karaokeStrengthPercent) ?? 80.0
+        volumeBoostPercent = try c.decodeIfPresent(Double.self, forKey: .volumeBoostPercent) ?? 100.0
+        volumeBoostWarningAccepted = try c.decodeIfPresent(Bool.self, forKey: .volumeBoostWarningAccepted) ?? false
+        idleAutoSuspendEnabled = try c.decodeIfPresent(Bool.self, forKey: .idleAutoSuspendEnabled) ?? true
+        idleAutoSuspendMinutes = try c.decodeIfPresent(Int.self, forKey: .idleAutoSuspendMinutes) ?? 15
+        orbit3dEnabled = try c.decodeIfPresent(Bool.self, forKey: .orbit3dEnabled) ?? false
+        orbit3dSpeedHz = try c.decodeIfPresent(Double.self, forKey: .orbit3dSpeedHz) ?? 0.14
+        orbit3dDepthPercent = try c.decodeIfPresent(Double.self, forKey: .orbit3dDepthPercent) ?? 80.0
+        theme = try c.decodeIfPresent(MenuBarTheme.self, forKey: .theme) ?? .amoledPitchBlack
+        language = try c.decodeIfPresent(MenuBarLanguage.self, forKey: .language) ?? .english
+        hasCompletedOnboarding = try c.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? false
+        customPresets = try c.decodeIfPresent([MenuBarPreset].self, forKey: .customPresets) ?? []
+    }
+
     public static func flatBands() -> [MenuBarBand] {
         MenuBarDspConstants.isoFrequencies.enumerated().map { idx, hz in
             MenuBarBand(index: idx, frequencyHz: hz, gainDb: 0.0, qFactor: MenuBarDspConstants.defaultQ, enabled: true)
@@ -245,15 +338,26 @@ public struct MenuBarConfig: Codable, Hashable {
     }
 
     public func effectivePreampDb() -> Double {
-        if !autoPreamp { return preampDb }
+        if !autoPreamp { return max(-15.0, min(15.0, preampDb)) }
         let autoEqGains = SharedPresets.findAutoEq(autoEqProfileId)?.gains ?? []
-        let maxBandBoost = bands.enumerated().filter { $0.element.enabled }.map { index, band in
-            band.gainDb + (index < autoEqGains.count ? autoEqGains[index] : 0.0)
-        }.max() ?? 0.0
-        let bassDb = (bassBoostPercent / 100.0) * 7.5
-        let profileTrim = SharedPresets.findAutoEq(autoEqProfileId)?.preampDb ?? 0.0
-        let headroom = -max(max(maxBandBoost, bassDb), 0.0)
-        return max(-24.0, min(15.0, preampDb + profileTrim + headroom))
+        let weights: [Double] = [0.55, 0.70, 0.85, 1.00, 1.25, 1.25, 1.25, 1.15, 0.80, 0.65]
+        let bassDb = (bassBoostPercent / 100.0) * 6.0
+        var energySum = 0.0
+        var weightSum = 0.0
+        var maxPeak = 0.0
+        for (index, band) in bands.enumerated() where band.enabled {
+            let subLift = (index == 0) ? bassDb : (index == 1 ? bassDb * 0.65 : 0.0)
+            let combined = band.gainDb + subLift + (index < autoEqGains.count ? autoEqGains[index] : 0.0)
+            maxPeak = max(maxPeak, combined)
+            let w = index < weights.count ? weights[index] : 1.0
+            energySum += w * pow(10.0, combined / 10.0)
+            weightSum += w
+        }
+        let avgDb = weightSum > 0 ? 10.0 * log10(max(energySum / weightSum, 1e-6)) : 0.0
+        let rmsComp = max(-1.8, min(3.0, -avgDb * 0.45))
+        let peakTrim = maxPeak > 6.0 ? -min((maxPeak - 6.0) * 0.45, 3.0) : 0.0
+        let profileTrim = max(-0.6, min(0.0, (SharedPresets.findAutoEq(autoEqProfileId)?.preampDb ?? 0.0) * 0.12))
+        return max(-15.0, min(15.0, preampDb + min(rmsComp, peakTrim) + profileTrim))
     }
 }
 

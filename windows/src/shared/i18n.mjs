@@ -5,7 +5,7 @@ export const SUPPORTED_LANGUAGES = [
 
 export const EN_STRINGS = {
   app_title: "EQUILISER PRO",
-  version_label: "Version 1.0.1",
+  version_label: "Version 1.0.2",
   about_subtitle: "Equiliser Pro for Windows 10 & 11 • Version 3 • Native WASAPI 64-Bit C++ DSP",
   wasapi_live: "WASAPI 64-BIT LIVE",
   wasapi_preview: "DSP PREVIEW MODE",
@@ -36,7 +36,7 @@ export const EN_STRINGS = {
   wasapi_engine_ready: "WASAPI 64-Bit Engine • 450ms Smooth Ramping",
   wasapi_apo_synced: "WASAPI 64-Bit + Equalizer APO Synced",
 
-  sidebar_presets_title: "Presets (23 + Custom)",
+  sidebar_presets_title: "Presets (27 + Custom)",
   btn_new_preset: "+ Custom",
   smart_auto_mode: "Smart Auto Mode (3.0s stability)",
   smart_auto_hint: "Adapts EQ to active song, VoIP calls & endpoints",
@@ -208,7 +208,7 @@ export const EN_STRINGS = {
 
 export const HI_STRINGS = {
   app_title: "इक्वलाइज़र प्रो",
-  version_label: "Version 1.0.1",
+  version_label: "Version 1.0.2",
   about_subtitle: "Windows 10 और 11 के लिए Equiliser Pro • Version 3 • नेटिव WASAPI 64-बिट C++ DSP",
   wasapi_live: "WASAPI 64-बिट लाइव",
   wasapi_preview: "DSP प्रीव्यू मोड",
@@ -239,7 +239,7 @@ export const HI_STRINGS = {
   wasapi_engine_ready: "WASAPI 64-बिट इंजन • 450ms स्मूद रैंपिंग",
   wasapi_apo_synced: "WASAPI 64-बिट + Equalizer APO सिंक",
 
-  sidebar_presets_title: "प्रीसेट (23 + कस्टम)",
+  sidebar_presets_title: "प्रीसेट (27 + कस्टम)",
   btn_new_preset: "+ कस्टम",
   smart_auto_mode: "स्मार्ट ऑटो मोड (3.0 सेकंड स्थिरता)",
   smart_auto_hint: "गाने, VoIP कॉल और हेडफ़ोन के अनुसार स्वतः EQ बदलता है",

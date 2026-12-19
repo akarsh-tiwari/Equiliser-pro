@@ -25,24 +25,31 @@ jobs:
         with:
           node-version: '20'
 
+      - name: Resolve version
+        id: meta
+        run: |
+          $ver = node -p "require('./package.json').version"
+          echo "version=$ver" >> $env:GITHUB_OUTPUT
+
       - name: Install latest node-gyp & dependencies
         run: |
           npm install -g node-gyp@latest
           npm config set node_gyp "$(npm root -g)/node-gyp/bin/node-gyp.js"
           npm install --no-audit --no-fund
 
+      - name: Run Windows DSP tests
+        run: npm test
+
       - name: Build Windows Setup, Portable EXE & MSI
         run: npm run dist:win
 
-      - name: Upload All Installers to GitHub Release v1.0.1
+      - name: Upload Windows Installers to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.1
-          name: Equiliser Pro v1.0.1
+          tag_name: v${{ steps.meta.outputs.version }}
+          name: Equiliser Pro v${{ steps.meta.outputs.version }}
           files: |
-            windows/dist/Equiliser-Setup-v1.0.1.exe
+            windows/dist/Equiliser-Setup-v${{ steps.meta.outputs.version }}.exe
             windows/dist/Equiliser.exe
-            windows/dist/Equiliser-v1.0.1.msi
-            releases/Equiliser-Pro-v1.0.1-macOS.dmg
-            releases/Equiliser-Pro-v1.0.1-release.apk
-            releases/Equiliser-Pro-v1.0.1-Safari-Extension.zip
+            windows/dist/Equiliser-v${{ steps.meta.outputs.version }}.msi

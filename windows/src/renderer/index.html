@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none';" />
-  <title>Equiliser Pro v1.0.1 (Windows)</title>
+  <title>Equiliser Pro v1.0.2 (Windows)</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body data-theme="AMOLED_PITCH_BLACK">
@@ -11,8 +11,8 @@
     <header class="titlebar">
       <div class="titlebar-left">
         <img src="../../assets/icon.png" alt="Equiliser Pro" />
-        <span class="brand-title">Equiliser Pro v1.0.1</span>
-        <span class="badge accent-2" id="versionBadge">Version 1.0.1</span>
+        <span class="brand-title">Equiliser Pro v1.0.2</span>
+        <span class="badge accent-2" id="versionBadge">Version 1.0.2</span>
         <span class="badge dsp-active" id="dspActiveBadge">• DSP ACTIVE</span>
         <span class="badge volume-guard">Volume Guard [SAFE]</span>
         <span class="badge" id="wasapiBadge">WASAPI 64-BIT LIVE</span>
@@ -60,7 +60,7 @@
 
         <div class="card">
           <div class="card-header">
-            <span class="card-title" data-i18n="sidebar_presets_title">Presets (23 + Custom)</span>
+            <span class="card-title" data-i18n="sidebar_presets_title">Presets (27 + Custom)</span>
             <button class="btn sm primary" id="newCustomPresetBtn" data-i18n="btn_new_preset">+ Custom</button>
           </div>
           <label class="switch-row" style="margin-bottom:6px; padding:6px 8px; border-radius:8px; background:var(--bg-elevated); border:1px solid var(--border-color);">
@@ -109,6 +109,7 @@
           <div class="output-presets-wrap">
             <span class="output-presets-label">OUTPUT PRESETS</span>
             <div class="output-preset-row">
+              <button class="output-preset-btn" data-output-preset="speaker_unified">Speaker</button>
               <button class="output-preset-btn" data-output-preset="speaker_home_theater">Home Theater</button>
               <button class="output-preset-btn" data-output-preset="speaker_party">Party Speaker</button>
               <button class="output-preset-btn" data-output-preset="speaker_small_clarity">Small Speaker Clarity</button>
@@ -511,7 +512,7 @@
         <h2 style="font-size:18px; font-weight:800; margin-bottom:6px;" data-i18n="ob_s1_title">Studio-Grade Audio Across Every Windows App</h2>
         <p class="muted" style="line-height:1.5; margin-bottom:8px;" data-i18n="ob_s1_desc">Driverless Windows 10/11 WASAPI 64-Bit DSP with 450ms smooth EQ ramping, 50 AutoEq headphone profiles, Per-App EQ, Auto Call Clarity, Karaoke &amp; instant English/Hindi UI.</p>
         <div class="ob-feature-grid">
-          <div class="guide-step"><span class="guide-step-num">1</span><div><strong>450ms Zero-Click Crossfade</strong><p class="muted">Dual-cascade 64-bit biquad transitions across 26 built-in &amp; custom presets.</p></div></div>
+          <div class="guide-step"><span class="guide-step-num">1</span><div><strong>450ms Zero-Click Crossfade</strong><p class="muted">Dual-cascade 64-bit biquad transitions across 27 built-in &amp; custom presets.</p></div></div>
           <div class="guide-step"><span class="guide-step-num">2</span><div><strong>50 AutoEq + BT Auto-Preset</strong><p class="muted">Sony XM5, AirPods Pro 2, Buds2 Pro, HD 560S, HyperX Cloud II, boAt &amp; OnePlus.</p></div></div>
           <div class="guide-step"><span class="guide-step-num">3</span><div><strong>Per-App EQ &amp; Call Clarity</strong><p class="muted">Bind presets to Spotify/Chrome/VALORANT &amp; auto-boost speech on Zoom/Teams/Discord.</p></div></div>
           <div class="guide-step"><span class="guide-step-num">4</span><div><strong>Karaoke, Sleep &amp; .eqpro</strong><p class="muted">Mid-channel Vocal Remover, 15s fade Sleep Timer, Safe Booster &amp; Community Hub.</p></div></div>

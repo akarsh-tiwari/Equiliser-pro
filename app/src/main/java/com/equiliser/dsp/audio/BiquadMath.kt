@@ -217,6 +217,22 @@ object BiquadMath {
         return evaluateFilters(sampleFrequencies, filters)
     }
 
+    private fun highPassCoeffs(freqHz: Double, qFactor: Double = 0.707): BiquadCoeffs? {
+        if (freqHz <= 20.5) return null
+        val w0 = 2.0 * PI * freqHz.coerceIn(20.0, 400.0) / SAMPLE_RATE
+        val cosW0 = cos(w0)
+        val alpha = sin(w0) / (2.0 * qFactor.coerceIn(0.5, 2.0))
+        val onePlusCos = 1.0 + cosW0
+        return BiquadCoeffs(
+            b0 = onePlusCos / 2.0,
+            b1 = -onePlusCos,
+            b2 = onePlusCos / 2.0,
+            a0 = 1.0 + alpha,
+            a1 = -2.0 * cosW0,
+            a2 = 1.0 - alpha
+        )
+    }
+
     fun evaluateCompositeResponse(
         sampleFrequencies: FloatArray,
         bands: List<EqBandConfig>,
@@ -226,9 +242,11 @@ object BiquadMath {
         fidelityEnhancerPercent: Float = 0f,
         nightModeEnabled: Boolean = false,
         karaokeVocalRemoverEnabled: Boolean = false,
-        karaokeStrengthPercent: Float = 85f
+        karaokeStrengthPercent: Float = 85f,
+        highPassHz: Float = 0f
     ): FloatArray {
-        val activeFilters = ArrayList<BiquadCoeffs>(bands.size + 22)
+        val activeFilters = ArrayList<BiquadCoeffs>(bands.size + 24)
+        highPassCoeffs(highPassHz.toDouble())?.let { activeFilters.add(it) }
         collectAutoEqFilters(autoEqProfileId, activeFilters)
         for (band in bands) {
             if (!band.enabled) continue
@@ -276,9 +294,11 @@ object BiquadMath {
         fidelityEnhancerPercent: Float = 0f,
         nightModeEnabled: Boolean = false,
         karaokeVocalRemoverEnabled: Boolean = false,
-        karaokeStrengthPercent: Float = 85f
+        karaokeStrengthPercent: Float = 85f,
+        highPassHz: Float = 0f
     ): Pair<FloatArray, FloatArray> {
-        val preFixedFilters = ArrayList<BiquadCoeffs>(16)
+        val preFixedFilters = ArrayList<BiquadCoeffs>(18)
+        highPassCoeffs(highPassHz.toDouble())?.let { preFixedFilters.add(it) }
         collectAutoEqFilters(autoEqProfileId, preFixedFilters)
         collectPreStageContourFilters(bassBoostPercent, subBassPunchPercent, nightModeEnabled, preFixedFilters)
         val preFixed = evaluateFilters(preCenters, preFixedFilters)
@@ -326,13 +346,18 @@ object BiquadMath {
         logSpacedFrequencies(count = 160, minHz = 20f, maxHz = 20000f)
     }
 
+    private val perceptualReferenceGrid: FloatArray by lazy {
+        floatArrayOf(125f, 250f, 400f, 630f, 1000f, 1600f, 2500f, 4000f, 6300f)
+    }
+
     fun maxPositivePeakDb(
         bands: List<EqBandConfig>,
         bassBoostPercent: Float,
         autoEqProfileId: String? = null,
         subBassPunchPercent: Float = 0f,
         fidelityEnhancerPercent: Float = 0f,
-        nightModeEnabled: Boolean = false
+        nightModeEnabled: Boolean = false,
+        highPassHz: Float = 0f
     ): Float {
         val response = evaluateCompositeResponse(
             sampleFrequencies = peakScanGrid,
@@ -341,7 +366,8 @@ object BiquadMath {
             autoEqProfileId = autoEqProfileId,
             subBassPunchPercent = subBassPunchPercent,
             fidelityEnhancerPercent = fidelityEnhancerPercent,
-            nightModeEnabled = nightModeEnabled
+            nightModeEnabled = nightModeEnabled,
+            highPassHz = highPassHz
         )
         var maxBoost = 0f
         for (v in response) {
@@ -355,6 +381,37 @@ object BiquadMath {
         return maxBoost
     }
 
+    /**
+     * Evaluates perceptual midrange loudness delta (125 Hz - 6.3 kHz) so unity-gain staging
+     * preserves >= 0 dB perceived loudness when DSP is enabled on earphones and headphones.
+     */
+    fun perceptualMidbandGainDb(
+        bands: List<EqBandConfig>,
+        bassBoostPercent: Float,
+        autoEqProfileId: String? = null,
+        subBassPunchPercent: Float = 0f,
+        fidelityEnhancerPercent: Float = 0f,
+        nightModeEnabled: Boolean = false,
+        highPassHz: Float = 0f
+    ): Float {
+        val response = evaluateCompositeResponse(
+            sampleFrequencies = perceptualReferenceGrid,
+            bands = bands,
+            bassBoostPercent = bassBoostPercent,
+            autoEqProfileId = autoEqProfileId,
+            subBassPunchPercent = subBassPunchPercent,
+            fidelityEnhancerPercent = fidelityEnhancerPercent,
+            nightModeEnabled = nightModeEnabled,
+            highPassHz = highPassHz
+        )
+        var linearPowerSum = 0.0
+        for (db in response) {
+            linearPowerSum += 10.0.pow(db.toDouble() / 10.0)
+        }
+        val avgPower = (linearPowerSum / response.size.coerceAtLeast(1)).coerceAtLeast(1e-6)
+        return (10.0 * log10(avgPower)).toFloat()
+    }
+
     fun effectivePreampDb(
         manualPreampDb: Float,
         autoPreamp: Boolean,
@@ -363,25 +420,36 @@ object BiquadMath {
         autoEqProfileId: String? = null,
         subBassPunchPercent: Float = 0f,
         fidelityEnhancerPercent: Float = 0f,
-        nightModeEnabled: Boolean = false
+        nightModeEnabled: Boolean = false,
+        highPassHz: Float = 0f
     ): Float {
         val finiteManual = if (manualPreampDb.isFinite()) manualPreampDb else 0f
         val clampedManual = finiteManual.coerceIn(DspConstants.MIN_PREAMP_DB, DspConstants.MAX_PREAMP_DB)
-        val autoEqPreamp = AutoEqDatabase.profileForId(autoEqProfileId)?.preampDb ?: 0f
         if (!autoPreamp) {
-            return (clampedManual + autoEqPreamp).coerceIn(-24f, 15f)
+            return clampedManual.coerceIn(-24f, 15f)
         }
-        val autoCut = maxPositivePeakDb(
+        val peakBoostDb = maxPositivePeakDb(
             bands = bands,
             bassBoostPercent = bassBoostPercent,
             autoEqProfileId = autoEqProfileId,
             subBassPunchPercent = subBassPunchPercent,
             fidelityEnhancerPercent = fidelityEnhancerPercent,
-            nightModeEnabled = nightModeEnabled
+            nightModeEnabled = nightModeEnabled,
+            highPassHz = highPassHz
         )
-        // DynamicsProcessing runs in 32-bit float internally with soft-knee MBC + lookahead brickwall Limiter,
-        // so apply a gentle perceptual headroom trim instead of crushing overall loudness by -10 to -12 dB.
-        val gentleTrim = kotlin.math.min(3.0f, max(0f, autoCut - 3.2f) * 0.28f)
-        return (clampedManual - gentleTrim).coerceIn(-24f, 15f)
+        val midbandDeltaDb = perceptualMidbandGainDb(
+            bands = bands,
+            bassBoostPercent = bassBoostPercent,
+            autoEqProfileId = autoEqProfileId,
+            subBassPunchPercent = subBassPunchPercent,
+            fidelityEnhancerPercent = fidelityEnhancerPercent,
+            nightModeEnabled = nightModeEnabled,
+            highPassHz = highPassHz
+        )
+        val unityGainAdjustment = DspTuning.computeUnityGainPreampAdjustmentDb(
+            perceptualMidGainDb = midbandDeltaDb,
+            peakBoostDb = peakBoostDb
+        )
+        return (clampedManual + unityGainAdjustment).coerceIn(-12f, 15f)
     }
 }

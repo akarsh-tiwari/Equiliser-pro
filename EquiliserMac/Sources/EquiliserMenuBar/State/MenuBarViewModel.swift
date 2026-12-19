@@ -168,7 +168,7 @@ public final class MenuBarViewModel: ObservableObject {
     }
 
     public func selectPreset(id: String) {
-        guard let preset = allPresets.first(where: { $0.id == id }) else { return }
+        guard let preset = SharedPresets.findById(id) ?? config.customPresets.first(where: { $0.id == id }) else { return }
         withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
             config.autoGenrePresetMode = false
             config.activePresetId = preset.id
@@ -177,6 +177,9 @@ public final class MenuBarViewModel: ObservableObject {
             config.autoPreamp = preset.autoPreamp
             config.highPassHz = preset.highPassHz
             config.bassBoostPercent = preset.bassBoostPercent
+            config.virtualizerPercent = preset.virtualizerPercent
+            config.mbcEnabled = preset.mbcEnabled
+            config.volumeBoostPercent = min(max(preset.volumeBoostPercent, 100.0), 200.0)
             config.limiterEnabled = preset.limiterEnabled || config.volumeBoostPercent > 100.5
             config.isModifiedFromPreset = false
             statusBanner = "Preset: \(preset.name) (650ms smooth transition)"
@@ -239,15 +242,17 @@ public final class MenuBarViewModel: ObservableObject {
         let preset = MenuBarPreset(
             id: "custom_" + String(UUID().uuidString.prefix(8)).lowercased(),
             name: title,
-            subtitle: "Saved in Equiliser Pro v1.0.1",
+            subtitle: "Saved in Equiliser Pro v1.0.2",
             category: "Custom",
             isBuiltIn: false,
             bands: config.bands,
             preampDb: config.preampDb,
             autoPreamp: config.autoPreamp,
             bassBoostPercent: config.bassBoostPercent,
-            virtualizerPercent: 0,
+            virtualizerPercent: config.virtualizerPercent,
             limiterEnabled: config.limiterEnabled,
+            mbcEnabled: config.mbcEnabled,
+            volumeBoostPercent: config.volumeBoostPercent,
             stageMode: "DUAL_PRE_POST",
             highPassHz: config.highPassHz
         )
@@ -265,7 +270,12 @@ public final class MenuBarViewModel: ObservableObject {
         }
         config.customPresets[idx].bands = config.bands
         config.customPresets[idx].preampDb = config.preampDb
+        config.customPresets[idx].autoPreamp = config.autoPreamp
         config.customPresets[idx].bassBoostPercent = config.bassBoostPercent
+        config.customPresets[idx].virtualizerPercent = config.virtualizerPercent
+        config.customPresets[idx].mbcEnabled = config.mbcEnabled
+        config.customPresets[idx].volumeBoostPercent = config.volumeBoostPercent
+        config.customPresets[idx].highPassHz = config.highPassHz
         config.isModifiedFromPreset = false
         statusBanner = "Updated custom preset"
     }
@@ -476,15 +486,17 @@ public final class MenuBarViewModel: ObservableObject {
         let current = activePreset ?? MenuBarPreset(
             id: "custom_live",
             name: "Equiliser Pro Curve",
-            subtitle: "Exported from Equiliser Pro v1.0.1",
+            subtitle: "Exported from Equiliser Pro v1.0.2",
             category: "Custom",
             isBuiltIn: false,
             bands: config.bands,
             preampDb: config.preampDb,
             autoPreamp: config.autoPreamp,
             bassBoostPercent: config.bassBoostPercent,
-            virtualizerPercent: 0,
+            virtualizerPercent: config.virtualizerPercent,
             limiterEnabled: config.limiterEnabled,
+            mbcEnabled: config.mbcEnabled,
+            volumeBoostPercent: config.volumeBoostPercent,
             stageMode: "DUAL_PRE_POST",
             highPassHz: config.highPassHz
         )
@@ -523,7 +535,7 @@ public final class MenuBarViewModel: ObservableObject {
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             if let encoded = try? encoder.encode(payload) {
                 try? encoded.write(to: url, options: .atomic)
-                statusBanner = "Exported v1.0.1 JSON backup"
+                statusBanner = "Exported v1.0.2 JSON backup"
             }
         }
     }

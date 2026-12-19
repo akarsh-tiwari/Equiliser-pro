@@ -207,6 +207,9 @@ function snapshotDeviceMemory(cfg) {
     autoPreamp: cfg.autoPreamp,
     bassBoostPercent: cfg.bassBoostPercent,
     virtualizerPercent: cfg.virtualizerPercent,
+    volumeBoostPercent: cfg.volumeBoostPercent,
+    mbcEnabled: cfg.mbcEnabled,
+    lowCutHz: cfg.lowCutHz,
     autoEqProfileId: cfg.autoEqProfileId,
     binaural3dEnabled: cfg.binaural3dEnabled,
     binauralRoomSizePercent: cfg.binauralRoomSizePercent,
@@ -250,6 +253,7 @@ function applyPresetToConfig(presetId, { keepAutoMode = false, extraOverrides = 
   const resolved = resolvePresetId(presetId);
   const preset = allPresets().find((p) => p.id === resolved) || BUILT_IN_PRESETS[0];
   if (!preset) return;
+  const presetBoost = Math.max(100, Math.min(200, Math.round(Number(preset.volumeBoostPercent) || 100)));
   config = sanitizeWindowsConfig({
     ...config,
     activePresetId: preset.id,
@@ -260,7 +264,12 @@ function applyPresetToConfig(presetId, { keepAutoMode = false, extraOverrides = 
     lowCutHz: preset.lowCutHz ?? 0,
     bassBoostPercent: preset.bassBoostPercent ?? 0,
     virtualizerPercent: preset.virtualizerPercent ?? 0,
-    limiterEnabled: preset.limiterEnabled ?? true,
+    volumeBoostPercent: presetBoost,
+    volumeBoostWarningAccepted: presetBoost > 100 ? true : config.volumeBoostWarningAccepted,
+    mbcEnabled: preset.mbcEnabled !== false,
+    subBassPunchPercent: preset.subBassPunchPercent ?? 0,
+    fidelityEnhancerPercent: preset.fidelityEnhancerPercent ?? 0,
+    limiterEnabled: presetBoost > 100 ? true : (preset.limiterEnabled ?? true),
     stageMode: preset.stageMode ?? "DUAL_PRE_POST",
     ...extraOverrides
   });
@@ -979,8 +988,14 @@ function registerIpcHandlers() {
       bands: config.bands,
       preampDb: config.preampDb,
       autoPreamp: config.autoPreamp,
+      lowCutHz: config.lowCutHz,
       bassBoostPercent: config.bassBoostPercent,
-      virtualizerPercent: config.virtualizerPercent
+      virtualizerPercent: config.virtualizerPercent,
+      volumeBoostPercent: config.volumeBoostPercent,
+      mbcEnabled: config.mbcEnabled,
+      limiterEnabled: config.limiterEnabled,
+      subBassPunchPercent: config.subBassPunchPercent,
+      fidelityEnhancerPercent: config.fidelityEnhancerPercent
     };
     const safeBase = String(snapshot.name || "Equiliser_Preset")
       .replace(/[^A-Za-z0-9._ -]/g, "")

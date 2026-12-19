@@ -102,7 +102,7 @@
     <string name="label_version_format">v%1$s (बिल्ड %2$d)</string>
     <string name="label_compat_badge">Android 9 – 17+ समर्थित • 16 KB पेज अलाइन्ड</string>
     <string name="label_wear_bridge">Wear OS वॉच कंट्रोल ब्रिज सक्रिय (/eq/toggle, /eq/preset)</string>
-    <string name="btn_whats_new">नया क्या है (अपडेट 3)</string>
+    <string name="btn_whats_new">नया क्या है (v1.0.2)</string>
     <string name="btn_rate_app">ऐप रेट करें</string>
     <string name="btn_replay_onboarding">सेटअप गाइड</string>
 
@@ -153,11 +153,19 @@
     <string name="btn_grant">अनुमति दें</string>
     <string name="btn_granted">स्वीकृत ✓</string>
 
-    <!-- What's New (Update #3) -->
-    <string name="whats_new_badge">अपडेट #3 • रिलीज़ नोट्स</string>
-    <string name="whats_new_title">Equiliser Pro v3.0 में नया क्या है</string>
-    <string name="whats_new_subtitle">अब तक का सबसे बड़ा अपडेट — 20 नए फ़ीचर, स्मूद 120 FPS एनीमेशन, हिंदी UI और Android 9–17+ सपोर्ट।</string>
-    <string name="whats_new_cta">अपडेट 3 एक्सप्लोर करें</string>
+    <!-- What's New (v1.0.2) -->
+    <string name="whats_new_badge">v1.0.2 • रिलीज़ नोट्स</string>
+    <string name="whats_new_title">Equiliser Pro v1.0.2 में नया क्या है</string>
+    <string name="whats_new_subtitle">हाई-प्रायोरिटी कॉल क्लैरिटी DSP, ईयरफ़ोन वॉल्यूम ड्रॉप का समाधान, पूर्ण-DSP स्पीकर प्रीसेट और मज़बूत सुरक्षा।</string>
+    <string name="whats_new_cta">v1.0.2 एक्सप्लोर करें</string>
+    <string name="wn_v102_item1_title">हाई-प्रायोरिटी कॉल क्लैरिटी सर्विस</string>
+    <string name="wn_v102_item1_desc">फ़ोन और VoIP कॉल के दौरान DSP सक्रिय रहता है, HD वॉयस क्लैरिटी (100 Hz लो-कट + 1–4 kHz स्पष्टता) लागू करता है और कॉल के बाद आपका संगीत प्रीसेट वापस लाता है।</string>
+    <string name="wn_v102_item2_title">यूनिटी-गेन ईयरफ़ोन लाउडनेस और मेकअप गेन</string>
+    <string name="wn_v102_item2_desc">DSP चालू करने पर आवाज़ कम होने की समस्या समाप्त — RMS-संतुलित गेन स्टेजिंग और -0.5 dBFS सॉफ्ट-लिमिटर सुरक्षा।</string>
+    <string name="wn_v102_item3_title">पूर्ण-DSP स्पीकर प्रीसेट और यूनिफ़ाइड स्पीकर मोड</string>
+    <string name="wn_v102_item3_desc">नया स्पीकर प्रीसेट और होम थिएटर, पार्टी तथा स्मॉल स्पीकर प्रीसेट में बेस बूस्ट, मेकअप गेन, स्पेसियल और MBC सपोर्ट।</string>
+    <string name="wn_v102_item4_title">सुरक्षित साइनिंग और क्रॉस-प्लेटफ़ॉर्म v1.0.2 सिंक</string>
+    <string name="wn_v102_item4_desc">कठोर रिलीज़ साइनिंग सुरक्षा तथा Android, macOS, Windows और Safari में एकसमान v1.0.2 DSP ट्यूनिंग।</string>
     <string name="wn_item1_title">मज़बूत बैकग्राउंड DSP और स्मार्ट आइडल</string>
     <string name="wn_item1_desc">लगातार चलने वाला mediaPlayback DSP और 0.0% आइडल बैटरी खर्च के लिए स्मार्ट ऑटो-ऑफ़।</string>
     <string name="wn_item2_title">उन्नत स्मार्ट ऑटो मोड और प्रति-ऐप EQ</string>

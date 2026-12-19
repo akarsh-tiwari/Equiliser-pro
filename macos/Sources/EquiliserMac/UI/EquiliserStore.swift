@@ -473,13 +473,17 @@ public final class EquiliserStore: ObservableObject {
         var effective = base
         let selectedPreset = MacBuiltInPresets.findById(base.activePresetId)
             ?? base.customPresets.first(where: { $0.id == base.activePresetId })
-        effective.speakerHighPassHz = selectedPreset?.highPassHz ?? 0.0
+        effective.speakerHighPassHz = base.speakerHighPassHz > 0.0 ? base.speakerHighPassHz : (selectedPreset?.highPassHz ?? 0.0)
         if isCallClarityActive, let callPreset = MacBuiltInPresets.findById("call_voice_clarity") {
             effective.bands = callPreset.bands
+            effective.preampDb = callPreset.preampDb
             effective.bassBoostPercent = 0.0
             effective.virtualizerPercent = 0.0
+            effective.speakerHighPassHz = callPreset.highPassHz
             effective.karaokeEnabled = false
             effective.orbit3dEnabled = false
+            effective.mbcEnabled = true
+            effective.volumeBoostPercent = 100.0
             effective.nightModeEnabled = true
             effective.limiterEnabled = true
             effective.stageMode = .PRE_EQ_ONLY
@@ -672,6 +676,10 @@ public final class EquiliserStore: ObservableObject {
                 cfg.bassBoostPercent = preset.bassBoostPercent
                 cfg.virtualizerPercent = preset.virtualizerPercent
                 cfg.speakerHighPassHz = preset.highPassHz
+                cfg.mbcEnabled = preset.mbcEnabled
+                cfg.volumeBoostPercent = min(max(preset.volumeBoostPercent, 100.0), 200.0)
+                cfg.subBassPunchPercent = preset.subBassPunchPercent
+                cfg.fidelityEnhancerPercent = preset.fidelityEnhancerPercent
                 cfg.limiterEnabled = preset.limiterEnabled || cfg.volumeBoostPercent > 100.5
                 cfg.stageMode = preset.stageMode
             }
@@ -718,6 +726,10 @@ public final class EquiliserStore: ObservableObject {
                             cfg.bassBoostPercent = preset.bassBoostPercent
                             cfg.virtualizerPercent = preset.virtualizerPercent
                             cfg.speakerHighPassHz = preset.highPassHz
+                            cfg.mbcEnabled = preset.mbcEnabled
+                            cfg.volumeBoostPercent = min(max(preset.volumeBoostPercent, 100.0), 200.0)
+                            cfg.subBassPunchPercent = preset.subBassPunchPercent
+                            cfg.fidelityEnhancerPercent = preset.fidelityEnhancerPercent
                             cfg.autoEqProfileId = binding.autoEqProfileId
                             cfg.isModifiedFromPreset = false
                         }
@@ -740,6 +752,10 @@ public final class EquiliserStore: ObservableObject {
                         cfg.bassBoostPercent = btPreset.bassBoostPercent
                         cfg.virtualizerPercent = btPreset.virtualizerPercent
                         cfg.speakerHighPassHz = btPreset.highPassHz
+                        cfg.mbcEnabled = btPreset.mbcEnabled
+                        cfg.volumeBoostPercent = min(max(btPreset.volumeBoostPercent, 100.0), 200.0)
+                        cfg.subBassPunchPercent = btPreset.subBassPunchPercent
+                        cfg.fidelityEnhancerPercent = btPreset.fidelityEnhancerPercent
                         cfg.isModifiedFromPreset = false
                     }
                 }
@@ -1525,6 +1541,10 @@ public final class EquiliserStore: ObservableObject {
                 cfg.bassBoostPercent = preset.bassBoostPercent
                 cfg.virtualizerPercent = preset.virtualizerPercent
                 cfg.speakerHighPassHz = preset.highPassHz
+                cfg.mbcEnabled = preset.mbcEnabled
+                cfg.volumeBoostPercent = min(max(preset.volumeBoostPercent, 100.0), 200.0)
+                cfg.subBassPunchPercent = preset.subBassPunchPercent
+                cfg.fidelityEnhancerPercent = preset.fidelityEnhancerPercent
                 cfg.limiterEnabled = preset.limiterEnabled || cfg.volumeBoostPercent > 100.5
                 cfg.stageMode = preset.stageMode
                 cfg.devicePresetMap[connectedOutput.profile.rawValue] = preset.id
@@ -1720,7 +1740,12 @@ public final class EquiliserStore: ObservableObject {
             bassBoostPercent: config.bassBoostPercent,
             virtualizerPercent: config.virtualizerPercent,
             limiterEnabled: config.limiterEnabled,
-            stageMode: config.stageMode
+            mbcEnabled: config.mbcEnabled,
+            volumeBoostPercent: config.volumeBoostPercent,
+            subBassPunchPercent: config.subBassPunchPercent,
+            fidelityEnhancerPercent: config.fidelityEnhancerPercent,
+            stageMode: config.stageMode,
+            highPassHz: config.speakerHighPassHz
         )
         persistAndSync { cfg in
             cfg.customPresets.append(preset)
@@ -1754,6 +1779,11 @@ public final class EquiliserStore: ObservableObject {
                 cfg.customPresets[idx].bassBoostPercent = cfg.bassBoostPercent
                 cfg.customPresets[idx].virtualizerPercent = cfg.virtualizerPercent
                 cfg.customPresets[idx].limiterEnabled = cfg.limiterEnabled
+                cfg.customPresets[idx].mbcEnabled = cfg.mbcEnabled
+                cfg.customPresets[idx].volumeBoostPercent = cfg.volumeBoostPercent
+                cfg.customPresets[idx].subBassPunchPercent = cfg.subBassPunchPercent
+                cfg.customPresets[idx].fidelityEnhancerPercent = cfg.fidelityEnhancerPercent
+                cfg.customPresets[idx].highPassHz = cfg.speakerHighPassHz
                 cfg.customPresets[idx].stageMode = cfg.stageMode
                 if cfg.activePresetId == id {
                     cfg.isModifiedFromPreset = false
@@ -1830,7 +1860,7 @@ public final class EquiliserStore: ObservableObject {
         return EqPreset(
             id: "custom_live",
             name: (activePreset?.name ?? "Studio Curve") + " (Custom)",
-            subtitle: "Exported from Equiliser Pro for macOS — v1.0.1",
+            subtitle: "Exported from Equiliser Pro for macOS — v1.0.2",
             category: "Custom",
             isBuiltIn: false,
             bands: config.bands,
@@ -1839,7 +1869,12 @@ public final class EquiliserStore: ObservableObject {
             bassBoostPercent: config.bassBoostPercent,
             virtualizerPercent: config.virtualizerPercent,
             limiterEnabled: config.limiterEnabled,
-            stageMode: config.stageMode
+            mbcEnabled: config.mbcEnabled,
+            volumeBoostPercent: config.volumeBoostPercent,
+            subBassPunchPercent: config.subBassPunchPercent,
+            fidelityEnhancerPercent: config.fidelityEnhancerPercent,
+            stageMode: config.stageMode,
+            highPassHz: config.speakerHighPassHz
         )
     }
 
@@ -1953,7 +1988,7 @@ public final class EquiliserStore: ObservableObject {
 
     public func exportCrossPlatformBackupPanel() {
         let panel = NSSavePanel()
-        panel.title = "Export Full Equiliser Pro JSON Backup (v1.0.1)"
+        panel.title = "Export Full Equiliser Pro JSON Backup (v1.0.2)"
         panel.nameFieldStringValue = "equiliser_pro_v3_full_backup.json"
         panel.allowedContentTypes = [.json]
         if panel.runModal() == .OK, let url = panel.url {
@@ -2031,7 +2066,7 @@ public final class EquiliserStore: ObservableObject {
         if let url = URL(string: "https://github.com/akarsh-tiwari/Equiliser/releases") {
             NSWorkspace.shared.open(url)
         }
-        bannerMessage = "Thank you for supporting Equiliser Pro v1.0.1!"
+        bannerMessage = "Thank you for supporting Equiliser Pro v1.0.2!"
     }
 
     public func snoozeRatingBanner() {

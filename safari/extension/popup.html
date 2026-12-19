@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none';" />
-  <title>Equiliser Pro v1.0.1 (Safari)</title>
+  <title>Equiliser Pro v1.0.2 (Safari)</title>
   <link rel="stylesheet" href="popup.css" />
 </head>
 <body>
@@ -13,7 +13,7 @@
     <header class="topbar">
       <div class="brand-wrap">
         <div class="brand-row">
-          <span class="brand">Equiliser Pro v1.0.1</span>
+          <span class="brand">Equiliser Pro v1.0.2</span>
           <span id="statusPill" class="pill active">• DSP ACTIVE</span>
           <span class="pill guard-pill">Volume Guard [SAFE]</span>
           <span id="contextBadge" class="pill subtle" hidden>AUTO CALL CLARITY</span>
@@ -22,19 +22,19 @@
       </div>
       <div class="topbar-actions">
         <button id="langToggleBtn" class="ghost-btn tiny micro-btn" title="Switch Language (English / हिंदी)">हिंदी</button>
-        <button id="whatsNewBtn" class="ghost-btn tiny micro-btn" data-i18n="btn_whats_new" title="What's New in v1.0.1">★ What's New</button>
+        <button id="whatsNewBtn" class="ghost-btn tiny micro-btn" data-i18n="btn_whats_new" title="What's New in v1.0.2">★ What's New</button>
         <button id="quickGuideBtn" class="ghost-btn tiny micro-btn" data-i18n="btn_tour" title="Open 3-Step Onboarding Tour">? Tour</button>
         <button id="powerBtn" class="power-btn active" title="Toggle Safari DSP">⏻</button>
       </div>
     </header>
 
-    <!-- What's New in Equiliser Pro v1.0.1 -->
+    <!-- What's New in Equiliser Pro v1.0.2 -->
     <section id="whatsNewBanner" class="changelog-banner">
       <div class="banner-left">
         <span class="banner-badge" data-i18n="whats_new_banner_badge">NEW</span>
         <div class="banner-copy">
-          <strong data-i18n="whats_new_banner_title">What's New in Equiliser Pro — v1.0.1</strong>
-          <span data-i18n="whats_new_banner_sub">50 AutoEq headphones, Per-Website EQ, Auto Call Clarity, Karaoke, Sleep Timer, Safe Booster &amp; हिंदी UI</span>
+          <strong data-i18n="whats_new_banner_title">What's New in Equiliser Pro — v1.0.2</strong>
+          <span data-i18n="whats_new_banner_sub">Unity-gain earphone loudness, full-DSP Speaker presets, 50 AutoEq headphones, Per-Website EQ, Auto Call Clarity &amp; हिंदी UI</span>
         </div>
       </div>
       <div class="banner-actions">
@@ -46,7 +46,7 @@
     <!-- 3-Day / 5-Session Non-Intrusive Rating Prompt -->
     <section id="ratingBanner" class="rating-banner" hidden>
       <div class="rating-copy">
-        <strong data-i18n="rate_title">Enjoying Equiliser Pro — v1.0.1?</strong>
+        <strong data-i18n="rate_title">Enjoying Equiliser Pro — v1.0.2?</strong>
         <span id="ratingBodyText" data-i18n="rate_body">You've used Equiliser Pro across multiple listening sessions! Would you like to rate Equiliser Pro?</span>
       </div>
       <div class="rating-actions">
@@ -69,6 +69,9 @@
     <section class="output-presets-card">
       <div class="card-head"><span data-i18n="output_presets_title">OUTPUT PRESETS</span><span class="mono">450MS SMOOTH</span></div>
       <div id="outputPresetCards" class="output-presets-grid">
+        <button class="output-preset-card" type="button" data-preset-id="speaker_unified">
+          <span class="output-preset-icon">◈</span><span data-i18n="preset_speaker">Speaker</span>
+        </button>
         <button class="output-preset-card" type="button" data-preset-id="speaker_home_theater">
           <span class="output-preset-icon">◖</span><span data-i18n="preset_home_theater">Home Theater</span>
         </button>
@@ -345,8 +348,8 @@
 
     <!-- Popup Footer -->
     <footer class="popup-footer">
-      <span id="footerVersionLabel" data-i18n="footer_version">Equiliser Pro for Safari • v1.0.1</span>
-      <span class="footer-privacy">100% Local RAM • Zero Mic • v1.0.1</span>
+      <span id="footerVersionLabel" data-i18n="footer_version">Equiliser Pro for Safari • v1.0.2</span>
+      <span class="footer-privacy">100% Local RAM • Zero Mic • v1.0.2</span>
     </footer>
   </div>
 
@@ -366,20 +369,20 @@
     </div>
   </div>
 
-  <!-- What's New in Equiliser Pro v1.0.1 -->
+  <!-- What's New in Equiliser Pro v1.0.2 -->
   <div id="whatsNewModal" class="guide-modal" hidden role="dialog" aria-modal="true" aria-labelledby="whatsNewModalTitle">
     <div class="guide-dialog">
       <div class="guide-header">
         <div>
-          <span class="pill active" data-i18n="wn_modal_badge">EQUILISER PRO • v1.0.1</span>
-          <h2 id="whatsNewModalTitle" data-i18n="wn_modal_title" style="margin-top:4px;">What's New in Equiliser Pro — v1.0.1</h2>
+          <span class="pill active" data-i18n="wn_modal_badge">EQUILISER PRO • v1.0.2</span>
+          <h2 id="whatsNewModalTitle" data-i18n="wn_modal_title" style="margin-top:4px;">What's New in Equiliser Pro — v1.0.2</h2>
         </div>
         <button id="closeWhatsNewModalBtn" class="ghost-btn tiny" aria-label="Close What's New">✕</button>
       </div>
       <div class="guide-body">
-        <div class="guide-step"><strong data-i18n="wn_item_1_t">1. Persistent Web Audio DSP &amp; Smart Auto Call Clarity</strong><span data-i18n="wn_item_1_d">Reliable attachment across YouTube, Spotify Web, Netflix, Prime Video &amp; Hotstar with 450ms parameter ramping, idle pause bypass, and automatic Call Clarity on Google Meet, Zoom Web &amp; Teams Web.</span></div>
-        <div class="guide-step"><strong data-i18n="wn_item_2_t">2. 50 AutoEq Headphone Profiles + Per-Website EQ</strong><span data-i18n="wn_item_2_d">50 calibrated headphone profiles with instant search &amp; category chips, plus automatic Per-Domain EQ rules.</span></div>
-        <div class="guide-step"><strong data-i18n="wn_item_3_t">3. Main Quick Sliders, 8 Signature Genres &amp; Custom CRUD</strong><span data-i18n="wn_item_3_d">Direct Bass Boost &amp; Preamp Gain sliders, Bollywood/Rock/Pop/Classical/Hip-Hop/EDM/Gaming/Podcast presets, and custom preset save/edit/delete.</span></div>
+        <div class="guide-step"><strong data-i18n="wn_item_1_t">1. Unity-Gain Earphone Staging &amp; Persistent Web Audio DSP</strong><span data-i18n="wn_item_1_d">RMS-weighted unity-gain headroom eliminates earphone volume drops with -0.5 dBFS soft-limiter protection, 450ms ramping, and automatic Call Clarity on Meet, Zoom &amp; Teams.</span></div>
+        <div class="guide-step"><strong data-i18n="wn_item_2_t">2. Full-DSP Speaker Presets + Unified Speaker Profile</strong><span data-i18n="wn_item_2_d">Unified Speaker plus upgraded Home Theater, Party Speaker &amp; Small Speaker presets now apply EQ, Bass Boost, Makeup Gain, Spatial Width, Studio MBC &amp; Rumble Protection.</span></div>
+        <div class="guide-step"><strong data-i18n="wn_item_3_t">3. 50 AutoEq Headphone Profiles + Per-Website EQ</strong><span data-i18n="wn_item_3_d">50 calibrated headphone profiles with instant search &amp; category chips, plus automatic Per-Domain EQ rules.</span></div>
         <div class="guide-step"><strong data-i18n="wn_item_4_t">4. Sleep Timer, Mid-Side Karaoke, Safe Booster &amp; .eqpro</strong><span data-i18n="wn_item_4_d">15/30/60/custom Sleep Timer with 15s fade-out, Mid-Side Karaoke Vocal Remover, 200% Safe Volume Booster, Community Presets, and .eqpro + Full JSON Backup/Restore.</span></div>
         <div class="guide-step"><strong data-i18n="wn_item_5_t">5. 60fps Animated Spline UI &amp; Complete हिंदी / English Toggle</strong><span data-i18n="wn_item_5_d">Smooth 60fps animated EQ curve transitions, 3-step onboarding tour, and instant Hindi/English localization.</span></div>
       </div>
@@ -394,7 +397,7 @@
     <div class="guide-dialog">
       <div class="guide-header">
         <div>
-          <h2 id="guideTitle">Equiliser Pro v1.0.1 Onboarding Tour</h2>
+          <h2 id="guideTitle">Equiliser Pro v1.0.2 Onboarding Tour</h2>
           <p class="guide-sub">100% Local Privacy • Zero Mic • Zero Disk Recording • Zero Network</p>
         </div>
         <button id="closeQuickGuideBtn" class="ghost-btn tiny" aria-label="Close Quick Guide">✕</button>
@@ -440,7 +443,7 @@
         <div style="display:flex;gap:6px;">
           <button id="obBackBtn" class="ghost-btn tiny micro-btn" data-i18n="ob_back" type="button" hidden>Back</button>
           <button id="obNextBtn" class="ghost-btn accent micro-btn" data-i18n="ob_next" type="button">Next →</button>
-          <button id="completeQuickGuideBtn" class="ghost-btn accent micro-btn" data-i18n="ob_finish" type="button" hidden>Start Listening — v1.0.1</button>
+          <button id="completeQuickGuideBtn" class="ghost-btn accent micro-btn" data-i18n="ob_finish" type="button" hidden>Start Listening — v1.0.2</button>
         </div>
       </div>
     </div>

@@ -1,9 +1,9 @@
-name: Equiliser Pro v1.0.1 Release
+name: Equiliser Pro Cross-Platform Release
 
 on:
   push:
     branches: [main]
-    tags: ["v1.0.1"]
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -12,6 +12,8 @@ permissions:
 jobs:
   source-verification:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -20,10 +22,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - name: Verify cross-platform source and Node tests
-        run: python3 scripts/verify_v101_all.py
+      - name: Resolve release version
+        id: meta
+        run: |
+          VER="$(node -p "require('./windows/package.json').version")"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+      - name: Verify cross-platform sources and Node tests
+        run: python3 scripts/verify_all.py
 
   android:
+    needs: [source-verification]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,37 +40,49 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
-      - name: Prepare Android release signing keystore
+      - name: Decode Android release keystore from GitHub Secrets
+        id: signing
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release-keystore.jks
-          elif [ ! -f release-keystore.jks ]; then
-            keytool -genkeypair -v \
-              -keystore release-keystore.jks \
-              -storetype PKCS12 \
-              -alias "${{ secrets.EQUILISER_KEY_ALIAS || 'equiliser_pro_key' }}" \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -storepass "${{ secrets.EQUILISER_STORE_PASS || 'EquiliserPro2026!' }}" \
-              -keypass "${{ secrets.EQUILISER_KEY_PASS || 'EquiliserPro2026!' }}" \
-              -dname "CN=Equiliser Audio Labs, OU=Mobile DSP, O=Equiliser, L=Bengaluru, ST=KA, C=IN"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            KEYSTORE_FILE="${RUNNER_TEMP}/equiliser-release.p12"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+            echo "keystore_path=${KEYSTORE_FILE}" >> "$GITHUB_OUTPUT"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "::error::Missing required Android release signing secrets (ANDROID_KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD)."
+            exit 1
+          else
+            echo "::notice::Android release signing secrets not configured on non-tag build; assembling unsigned release APK."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
       - name: Run Android JUnit tests and assemble release APK
+        env:
+          KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          REQUIRE_RELEASE_SIGNING: ${{ steps.signing.outputs.signed }}
         run: ./gradlew --no-daemon testDebugUnitTest assembleRelease
       - name: Verify Android APK signature
+        if: steps.signing.outputs.signed == 'true'
+        env:
+          APP_VER: ${{ needs.source-verification.outputs.version }}
         run: |
           APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -n 1)"
-          "$APKSIGNER" verify --verbose app/build/outputs/apk/release/Equiliser-Pro-v1.0.1-release.apk
+          "$APKSIGNER" verify --verbose "app/build/outputs/apk/release/Equiliser-Pro-v${APP_VER}-release.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: release-android
-          path: app/build/outputs/apk/release/Equiliser-Pro-v1.0.1-release.apk
+          path: app/build/outputs/apk/release/Equiliser-Pro-v${{ needs.source-verification.outputs.version }}-release.apk
           if-no-files-found: error
 
   macos:
+    needs: [source-verification]
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -77,10 +97,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: release-macos
-          path: releases/Equiliser-Pro-v1.0.1-macOS.dmg
+          path: releases/Equiliser-Pro-v${{ needs.source-verification.outputs.version }}-macOS.dmg
           if-no-files-found: error
 
   windows:
+    needs: [source-verification]
     runs-on: windows-2022
     defaults:
       run:
@@ -90,10 +111,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-          cache: npm
-          cache-dependency-path: windows/package-lock.json
       - name: Install Windows dependencies
-        run: npm ci
+        run: npm install --no-audit --no-fund
       - name: Run Windows Node tests
         run: npm test
       - name: Build Windows installers
@@ -105,6 +124,7 @@ jobs:
           if-no-files-found: error
 
   safari:
+    needs: [source-verification]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -115,20 +135,22 @@ jobs:
         run: node --test
         working-directory: safari
       - name: Install Safari build dependencies
-        run: npm ci --prefix windows --ignore-scripts
+        run: npm install --prefix windows --ignore-scripts --no-audit --no-fund
       - name: Build Safari extension and release archive
+        env:
+          APP_VER: ${{ needs.source-verification.outputs.version }}
         run: |
           node safari/scripts/build_safari.mjs
           mkdir -p "$RUNNER_TEMP/safari-release"
-          cp releases/Equiliser-Pro-v1.0.1-Safari-Extension.zip "$RUNNER_TEMP/safari-release/Equiliser-Pro-v1.0.1-Safari-Extension.zip"
+          cp "releases/Equiliser-Pro-v${APP_VER}-Safari-Extension.zip" "$RUNNER_TEMP/safari-release/Equiliser-Pro-v${APP_VER}-Safari-Extension.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: release-safari
-          path: ${{ runner.temp }}/safari-release/Equiliser-Pro-v1.0.1-Safari-Extension.zip
+          path: ${{ runner.temp }}/safari-release/Equiliser-Pro-v${{ needs.source-verification.outputs.version }}-Safari-Extension.zip
           if-no-files-found: error
 
   publish-release:
-    if: github.ref == 'refs/tags/v1.0.1'
+    if: startsWith(github.ref, 'refs/tags/v')
     needs: [source-verification, android, macos, windows, safari]
     runs-on: ubuntu-latest
     steps:
@@ -138,10 +160,10 @@ jobs:
           pattern: release-*
           path: release-artifacts
           merge-multiple: true
-      - name: Publish v1.0.1 GitHub release
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.1
-          name: Equiliser Pro v1.0.1
-          body_path: releases/v1.0.1.md
+          tag_name: v${{ needs.source-verification.outputs.version }}
+          name: Equiliser Pro v${{ needs.source-verification.outputs.version }}
+          generate_release_notes: true
           files: release-artifacts/*

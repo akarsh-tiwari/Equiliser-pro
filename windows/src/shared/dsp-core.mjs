@@ -314,7 +314,11 @@ export function createCustomPresetFromConfig(cfg, name, subtitle = "") {
     lowCutHz: cfg?.lowCutHz ?? 0,
     bassBoostPercent: cfg?.bassBoostPercent ?? 0,
     virtualizerPercent: cfg?.virtualizerPercent ?? 0,
+    volumeBoostPercent: cfg?.volumeBoostPercent ?? 100,
+    mbcEnabled: cfg?.mbcEnabled !== false,
     limiterEnabled: cfg?.limiterEnabled !== false,
+    subBassPunchPercent: cfg?.subBassPunchPercent ?? 0,
+    fidelityEnhancerPercent: cfg?.fidelityEnhancerPercent ?? 0,
     stageMode: cfg?.stageMode || "DUAL_PRE_POST"
   });
 }
@@ -332,7 +336,12 @@ export function updateCustomPresetInList(customPresets, presetId, updates, curre
       autoPreamp: updates?.captureCurrentCurve && currentCfg ? currentCfg.autoPreamp : (updates?.autoPreamp ?? p.autoPreamp),
       lowCutHz: updates?.captureCurrentCurve && currentCfg ? currentCfg.lowCutHz : (updates?.lowCutHz ?? p.lowCutHz),
       bassBoostPercent: updates?.captureCurrentCurve && currentCfg ? currentCfg.bassBoostPercent : (updates?.bassBoostPercent ?? p.bassBoostPercent),
-      virtualizerPercent: updates?.captureCurrentCurve && currentCfg ? currentCfg.virtualizerPercent : (updates?.virtualizerPercent ?? p.virtualizerPercent)
+      virtualizerPercent: updates?.captureCurrentCurve && currentCfg ? currentCfg.virtualizerPercent : (updates?.virtualizerPercent ?? p.virtualizerPercent),
+      volumeBoostPercent: updates?.captureCurrentCurve && currentCfg ? currentCfg.volumeBoostPercent : (updates?.volumeBoostPercent ?? p.volumeBoostPercent ?? 100),
+      mbcEnabled: updates?.captureCurrentCurve && currentCfg ? currentCfg.mbcEnabled : (updates?.mbcEnabled ?? p.mbcEnabled ?? true),
+      limiterEnabled: updates?.captureCurrentCurve && currentCfg ? currentCfg.limiterEnabled : (updates?.limiterEnabled ?? p.limiterEnabled ?? true),
+      subBassPunchPercent: updates?.captureCurrentCurve && currentCfg ? currentCfg.subBassPunchPercent : (updates?.subBassPunchPercent ?? p.subBassPunchPercent ?? 0),
+      fidelityEnhancerPercent: updates?.captureCurrentCurve && currentCfg ? currentCfg.fidelityEnhancerPercent : (updates?.fidelityEnhancerPercent ?? p.fidelityEnhancerPercent ?? 0)
     }, p.name);
   });
 }

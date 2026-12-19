@@ -197,7 +197,8 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
             autoEqProfileId = cfg.autoEqProfileId,
             subBassPunchPercent = cfg.subBassPunchPercent,
             fidelityEnhancerPercent = cfg.fidelityEnhancerPercent,
-            nightModeEnabled = cfg.nightModeEnabled
+            nightModeEnabled = cfg.nightModeEnabled,
+            highPassHz = cfg.speakerHighPassHz
         )
         val effPreamp = BiquadMath.effectivePreampDb(
             manualPreampDb = cfg.preampDb,
@@ -207,7 +208,8 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
             autoEqProfileId = cfg.autoEqProfileId,
             subBassPunchPercent = cfg.subBassPunchPercent,
             fidelityEnhancerPercent = cfg.fidelityEnhancerPercent,
-            nightModeEnabled = cfg.nightModeEnabled
+            nightModeEnabled = cfg.nightModeEnabled,
+            highPassHz = cfg.speakerHighPassHz
         )
         val netPeak = effPreamp + cfg.volumeBoostDb + maxBoost
         EquiliserUiState(

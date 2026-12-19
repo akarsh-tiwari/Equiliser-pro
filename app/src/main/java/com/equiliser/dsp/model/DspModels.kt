@@ -226,7 +226,7 @@ enum class OutputDeviceProfile(
     SPEAKER(
         key = "SPEAKER",
         displayName = "Phone Speaker",
-        defaultPresetId = "dolby_cinema_pro"
+        defaultPresetId = "speaker_unified"
     ),
 
     @SerializedName("WIRED_HEADPHONES")
@@ -338,6 +338,9 @@ data class EqPreset(
     @SerializedName("subBassPunchPercent") val subBassPunchPercent: Float = 0.0f,
     @SerializedName("fidelityEnhancerPercent") val fidelityEnhancerPercent: Float = 0.0f,
     @SerializedName("nightModeEnabled") val nightModeEnabled: Boolean = false,
+    @SerializedName("mbcEnabled") val mbcEnabled: Boolean = true,
+    @SerializedName("volumeBoostDb") val volumeBoostDb: Float = 0.0f,
+    @SerializedName("highPassHz") val highPassHz: Float = 0.0f,
     @SerializedName("limiterEnabled") val limiterEnabled: Boolean = true,
     @SerializedName("stageMode") val stageMode: EqStageMode = EqStageMode.DUAL_PRE_POST
 )
@@ -447,8 +450,9 @@ data class PersistedDspConfig(
     @SerializedName("karaokeStrengthPercent") val karaokeStrengthPercent: Float = 85.0f,
     @SerializedName("autoEqProfileId") val autoEqProfileId: String? = null,
     @SerializedName("hasCompletedOnboarding") val hasCompletedOnboarding: Boolean = false,
-    @SerializedName("schemaVersion") val schemaVersion: Int = 6,
+    @SerializedName("schemaVersion") val schemaVersion: Int = 7,
     @SerializedName("volumeBoostDb") val volumeBoostDb: Float = 0.0f,
+    @SerializedName("speakerHighPassHz") val speakerHighPassHz: Float = 0.0f,
     @SerializedName("smartIdleAutoOffEnabled") val smartIdleAutoOffEnabled: Boolean = true,
     @SerializedName("smartIdleTimeoutMinutes") val smartIdleTimeoutMinutes: Int = DspConstants.DEFAULT_IDLE_TIMEOUT_MINUTES,
     @SerializedName("bluetoothAutoPresetEnabled") val bluetoothAutoPresetEnabled: Boolean = true,

@@ -227,8 +227,12 @@ class DspEngineManager(context: Context) {
     private var gainRampJob: Job? = null
     private var idleAutoOffJob: Job? = null
     private var perAppMonitorJob: Job? = null
+    private var callModeWatcherJob: Job? = null
     private var orbitPhaseRad: Double = 0.0
     private var lastOrbitTickMs: Long = 0L
+
+    @Volatile
+    private var preCallMusicSnapshot: PersistedDspConfig? = null
 
     private var playbackCallbackRegistered = false
     private var modeListenerRegistered = false
@@ -388,13 +392,24 @@ class DspEngineManager(context: Context) {
         val callChanged = _isCallActiveFlow.value != inCallNow
         val activeChanged = _isAudioPlayingFlow.value != activeNow
         if (callChanged) {
+            if (inCallNow) {
+                // Capture the active music/preset configuration before switching to HD Call Clarity
+                if (preCallMusicSnapshot == null) {
+                    preCallMusicSnapshot = latestConfig
+                }
+                idleAutoOffJob?.cancel()
+                idleAutoOffJob = null
+                if (_isIdleAutoSuspendedFlow.value) {
+                    _isIdleAutoSuspendedFlow.value = false
+                }
+            }
             _isCallActiveFlow.value = inCallNow
         }
         if (activeChanged) {
             _isAudioPlayingFlow.value = activeNow
         }
 
-        if (activeNow) {
+        if (activeNow || inCallNow) {
             idleAutoOffJob?.cancel()
             idleAutoOffJob = null
             if (_isIdleAutoSuspendedFlow.value) {
@@ -405,6 +420,7 @@ class DspEngineManager(context: Context) {
         }
 
         reconcilePerAppMonitorLoop()
+        reconcileCallModeWatcherLoop()
 
         val hasRealChange = callChanged || activeChanged || perAppChanged || (activeNow && activeBundles.isEmpty())
         if (!hasRealChange) {
@@ -415,10 +431,48 @@ class DspEngineManager(context: Context) {
             if (!sessionSuspended && !_isIdleAutoSuspendedFlow.value) {
                 reconcileSessionsInternal()
                 if (latestConfig.dspEnabled) {
-                    applyParametersToAllBundles(latestConfig)
+                    val targetConfig = if (!inCallNow && callChanged) {
+                        val restored = preCallMusicSnapshot ?: latestConfig
+                        preCallMusicSnapshot = null
+                        latestConfig = restored
+                        restored
+                    } else {
+                        latestConfig
+                    }
+                    applyParametersToAllBundles(targetConfig)
                 }
                 reconcileOrbitLoop()
                 publishSessionSnapshot()
+            }
+        }
+    }
+
+    fun reconcileAudioModeNow() {
+        if (sessionSuspended || !latestConfig.dspEnabled) return
+        val inCallNow = detectVoiceCallActive(null)
+        if (inCallNow && _isIdleAutoSuspendedFlow.value) {
+            wakeFromIdleIfNeeded()
+        }
+        updatePlaybackState(null)
+    }
+
+    private fun reconcileCallModeWatcherLoop() {
+        val cfg = latestConfig
+        val needWatcher = !sessionSuspended && cfg.dspEnabled && cfg.callClarityEnabled
+        if (!needWatcher) {
+            callModeWatcherJob?.cancel()
+            callModeWatcherJob = null
+            return
+        }
+        if (callModeWatcherJob?.isActive == true) return
+        val pollIntervalMs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 1200L else 450L
+        callModeWatcherJob = dspScope.launch {
+            while (isActive && !sessionSuspended && latestConfig.dspEnabled && latestConfig.callClarityEnabled) {
+                delay(pollIntervalMs)
+                val inCallNow = detectVoiceCallActive(null)
+                if (inCallNow != _isCallActiveFlow.value) {
+                    updatePlaybackState(null)
+                }
             }
         }
     }
@@ -596,10 +650,11 @@ class DspEngineManager(context: Context) {
         val playingNow = runCatching { audioManager.isMusicActive }.getOrDefault(false) ||
             (inCallNow && latestConfig.callClarityEnabled)
         _isAudioPlayingFlow.value = playingNow
-        if (!playingNow) {
+        if (!playingNow && !inCallNow) {
             scheduleIdleAutoOffIfNeeded()
         }
         reconcilePerAppMonitorLoop()
+        reconcileCallModeWatcherLoop()
     }
 
     fun resumeSession(config: PersistedDspConfig) {
@@ -622,6 +677,9 @@ class DspEngineManager(context: Context) {
         idleAutoOffJob = null
         perAppMonitorJob?.cancel()
         perAppMonitorJob = null
+        callModeWatcherJob?.cancel()
+        callModeWatcherJob = null
+        preCallMusicSnapshot = null
         _isIdleAutoSuspendedFlow.value = false
         _activePerAppOverrideFlow.value = null
         _stereoVolumesFlow.value = 1.0f to 1.0f
@@ -683,6 +741,9 @@ class DspEngineManager(context: Context) {
         idleAutoOffJob = null
         perAppMonitorJob?.cancel()
         perAppMonitorJob = null
+        callModeWatcherJob?.cancel()
+        callModeWatcherJob = null
+        preCallMusicSnapshot = null
         _isIdleAutoSuspendedFlow.value = false
         _stereoVolumesFlow.value = 1.0f to 1.0f
         val snapshot = activeBundles.values.toList()
@@ -750,6 +811,7 @@ class DspEngineManager(context: Context) {
             }
             reconcileOrbitLoop()
             reconcilePerAppMonitorLoop()
+            reconcileCallModeWatcherLoop()
             if (!_isAudioPlayingFlow.value && !_isCallActiveFlow.value) {
                 scheduleIdleAutoOffIfNeeded()
             }
@@ -809,7 +871,8 @@ class DspEngineManager(context: Context) {
                 autoEqProfileId = runtimeCfg.autoEqProfileId,
                 subBassPunchPercent = runtimeCfg.subBassPunchPercent,
                 fidelityEnhancerPercent = runtimeCfg.fidelityEnhancerPercent,
-                nightModeEnabled = runtimeCfg.nightModeEnabled
+                nightModeEnabled = runtimeCfg.nightModeEnabled,
+                highPassHz = runtimeCfg.speakerHighPassHz
             ) + boostInputDb + sleepFadeAttenuationDb
             val (leftOffDb, rightOffDb, _) = computeChannelSpatialOffsets(runtimeCfg, orbitPhaseRad, isCallVoice)
             for (bundle in activeBundles.values) {
@@ -973,7 +1036,8 @@ class DspEngineManager(context: Context) {
                     autoEqProfileId = runtimeCfg.autoEqProfileId,
                     subBassPunchPercent = runtimeCfg.subBassPunchPercent,
                     fidelityEnhancerPercent = runtimeCfg.fidelityEnhancerPercent,
-                    nightModeEnabled = runtimeCfg.nightModeEnabled
+                    nightModeEnabled = runtimeCfg.nightModeEnabled,
+                    highPassHz = runtimeCfg.speakerHighPassHz
                 ) + boostInputDb + sleepFadeAttenuationDb
                 val (leftOffDb, rightOffDb, pan) = computeChannelSpatialOffsets(runtimeCfg, orbitPhaseRad, false)
                 val frontBack = cos(orbitPhaseRad).toFloat()
@@ -988,7 +1052,8 @@ class DspEngineManager(context: Context) {
                     fidelityEnhancerPercent = runtimeCfg.fidelityEnhancerPercent,
                     nightModeEnabled = runtimeCfg.nightModeEnabled,
                     karaokeVocalRemoverEnabled = runtimeCfg.karaokeVocalRemoverEnabled,
-                    karaokeStrengthPercent = runtimeCfg.karaokeStrengthPercent
+                    karaokeStrengthPercent = runtimeCfg.karaokeStrengthPercent,
+                    highPassHz = runtimeCfg.speakerHighPassHz
                 )
 
                 for (bundle in activeBundles.values) {
@@ -1090,6 +1155,7 @@ class DspEngineManager(context: Context) {
                     bassBoostPercent = 0f,
                     virtualizerPercent = 0f,
                     binaural3dEnabled = false,
+                    orbit3dEnabled = false,
                     subBassPunchPercent = 0f,
                     fidelityEnhancerPercent = 0f,
                     nightModeEnabled = false,
@@ -1097,7 +1163,8 @@ class DspEngineManager(context: Context) {
                     mbcEnabled = true,
                     limiterEnabled = true,
                     stageMode = EqStageMode.PRE_EQ_ONLY,
-                    volumeBoostDb = 0f
+                    volumeBoostDb = 0f,
+                    speakerHighPassHz = if (callPreset.highPassHz > 0f) callPreset.highPassHz else 100f
                 )
             }
         }
@@ -1121,6 +1188,9 @@ class DspEngineManager(context: Context) {
                     subBassPunchPercent = preset.subBassPunchPercent,
                     fidelityEnhancerPercent = preset.fidelityEnhancerPercent,
                     nightModeEnabled = preset.nightModeEnabled,
+                    mbcEnabled = preset.mbcEnabled,
+                    volumeBoostDb = preset.volumeBoostDb,
+                    speakerHighPassHz = preset.highPassHz,
                     limiterEnabled = preset.limiterEnabled,
                     stageMode = preset.stageMode
                 )
@@ -1147,34 +1217,42 @@ class DspEngineManager(context: Context) {
         val punchNorm = (config.subBassPunchPercent.coerceIn(0f, 100f) / 100f)
         val fidelityNorm = (config.fidelityEnhancerPercent.coerceIn(0f, 100f) / 100f)
         val nightActive = config.nightModeEnabled && !isCallVoice
-        val guardActive = true
-        val mbcActive = guardActive || config.mbcEnabled || nightActive || punchNorm > 0.01f || fidelityNorm > 0.01f || mbcBoostDb > 0.05f
+        val mbcActive = isCallVoice || config.mbcEnabled || nightActive ||
+            punchNorm > 0.01f || fidelityNorm > 0.01f || mbcBoostDb > 0.05f
 
         val mbc = DynamicsProcessing.Mbc(true, mbcActive, DspConstants.MBC_BAND_COUNT)
         val attacksMs = when {
+            isCallVoice -> floatArrayOf(6.0f, 4.0f, 4.0f, 5.0f)
             nightActive -> floatArrayOf(5.0f, 7.0f, 6.0f, 4.0f)
             else -> floatArrayOf(8.0f - punchNorm * 2.5f, 12.0f, 10.0f, 6.0f)
         }
         val releasesMs = when {
+            isCallVoice -> floatArrayOf(90.0f, 80.0f, 75.0f, 85.0f)
             nightActive -> floatArrayOf(120.0f, 140.0f, 125.0f, 95.0f)
             else -> floatArrayOf(95.0f - punchNorm * 20.0f, 110.0f, 90.0f, 75.0f)
         }
         val ratios = when {
-            isCallVoice -> floatArrayOf(2.4f, 1.85f, 1.75f, 2.0f)
-            nightActive -> floatArrayOf(4.2f, 3.8f, 4.0f, 3.6f)
+            isCallVoice -> floatArrayOf(2.4f, 2.2f, 2.2f, 2.0f)
+            nightActive -> floatArrayOf(4.0f, 3.6f, 3.8f, 3.4f)
             else -> floatArrayOf(
-                max(2.0f, 1.25f + punchNorm * 0.35f),
-                2.0f,
-                2.0f,
-                max(2.0f, 1.22f + fidelityNorm * 0.22f)
+                1.50f + punchNorm * 0.30f,
+                1.50f,
+                1.50f,
+                1.45f + fidelityNorm * 0.25f
             )
         }
-        val thresholdsDb = FloatArray(DspConstants.MBC_BAND_COUNT) {
-            DspConstants.LIMITER_SOFT_KNEE_START_DBFS
+        val thresholdsDb = when {
+            isCallVoice -> floatArrayOf(-16.0f, -14.0f, -14.0f, -18.0f)
+            nightActive -> floatArrayOf(-22.0f, -20.0f, -20.0f, -22.0f)
+            else -> floatArrayOf(-1.5f, -1.5f, -1.5f, -1.5f)
         }
-        val kneesDb = floatArrayOf(6.0f, 6.0f, 6.0f, 6.0f)
+        val kneesDb = when {
+            isCallVoice -> floatArrayOf(3.5f, 4.0f, 4.0f, 3.5f)
+            nightActive -> floatArrayOf(5.0f, 5.0f, 5.0f, 5.0f)
+            else -> floatArrayOf(3.0f, 3.0f, 3.0f, 3.0f)
+        }
         val postGainsDb = when {
-            isCallVoice -> floatArrayOf(-1.5f, 1.2f, 1.8f, 0.2f)
+            isCallVoice -> floatArrayOf(-2.0f, 1.8f, 2.4f, 0.4f)
             nightActive -> floatArrayOf(
                 2.2f + punchNorm * 1.4f + mbcBoostDb,
                 5.4f + mbcBoostDb,
@@ -1182,10 +1260,10 @@ class DspEngineManager(context: Context) {
                 2.8f + fidelityNorm * 1.5f + mbcBoostDb
             )
             else -> floatArrayOf(
-                0.6f + punchNorm * 2.6f + mbcBoostDb,
-                0.2f + mbcBoostDb,
-                0.3f + mbcBoostDb,
-                0.3f + fidelityNorm * 2.1f + mbcBoostDb
+                0.8f + punchNorm * 2.2f + mbcBoostDb,
+                0.6f + mbcBoostDb,
+                0.7f + mbcBoostDb,
+                0.6f + fidelityNorm * 1.8f + mbcBoostDb
             )
         }
 
@@ -1495,7 +1573,8 @@ class DspEngineManager(context: Context) {
             fidelityEnhancerPercent = config.fidelityEnhancerPercent,
             nightModeEnabled = config.nightModeEnabled,
             karaokeVocalRemoverEnabled = config.karaokeVocalRemoverEnabled && !isCallVoice,
-            karaokeStrengthPercent = config.karaokeStrengthPercent
+            karaokeStrengthPercent = config.karaokeStrengthPercent,
+            highPassHz = config.speakerHighPassHz
         )
 
         // Speaker hardware excursion guard when Volume Booster is active on built-in micro-speakers
@@ -1516,13 +1595,14 @@ class DspEngineManager(context: Context) {
             autoEqProfileId = config.autoEqProfileId,
             subBassPunchPercent = config.subBassPunchPercent,
             fidelityEnhancerPercent = config.fidelityEnhancerPercent,
-            nightModeEnabled = config.nightModeEnabled
+            nightModeEnabled = config.nightModeEnabled,
+            highPassHz = config.speakerHighPassHz
         ) + boostInputDb + sleepFadeAttenuationDb
 
         val mbc = buildStudioMbc(config, isCallVoice, boostMbcDb)
         val limiter = DynamicsProcessing.Limiter(
             true,
-            true,
+            config.limiterEnabled || isCallVoice || safeBoostDb > 0.05f,
             0,
             DspConstants.LIMITER_ATTACK_MS,
             DspConstants.LIMITER_RELEASE_MS,
@@ -1577,7 +1657,8 @@ class DspEngineManager(context: Context) {
                     fidelityEnhancerPercent = config.fidelityEnhancerPercent,
                     nightModeEnabled = config.nightModeEnabled,
                     karaokeVocalRemoverEnabled = config.karaokeVocalRemoverEnabled && !isCallVoice,
-                    karaokeStrengthPercent = config.karaokeStrengthPercent
+                    karaokeStrengthPercent = config.karaokeStrengthPercent,
+                    highPassHz = config.speakerHighPassHz
                 )
                 fallbackMb = IntArray(bandCount) { idx ->
                     ((sampledDb[idx] + sleepFadeAttenuationDb) * 100f).roundToInt().coerceIn(fallbackMinMb, fallbackMaxMb)

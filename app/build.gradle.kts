@@ -15,8 +15,8 @@ android {
         applicationId = "com.equiliser.dsp"
         minSdk = 28
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.0.1"
+        versionCode = 9
+        versionName = "1.0.2"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -27,14 +27,39 @@ android {
         archivesName.set("Equiliser-Pro-v${defaultConfig.versionName}")
     }
 
+    val resolveSigningSecret: (String) -> String? = { key ->
+        System.getenv(key)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: (project.findProperty(key) as? String)?.trim()?.takeIf { it.isNotEmpty() }
+    }
+    val keystorePath = resolveSigningSecret("KEYSTORE_PATH")
+    val keystorePassword = resolveSigningSecret("KEYSTORE_PASSWORD")
+    val keyAliasValue = resolveSigningSecret("KEY_ALIAS")
+    val keyPasswordValue = resolveSigningSecret("KEY_PASSWORD")
+    val keystoreFile = keystorePath?.let { path ->
+        val candidate = File(path)
+        if (candidate.isAbsolute) candidate else rootProject.file(path)
+    }
+    val hasCompleteReleaseSigning = keystoreFile != null &&
+        keystoreFile.isFile &&
+        keystorePassword != null &&
+        keyAliasValue != null &&
+        keyPasswordValue != null
+
+    val requireReleaseSigning = resolveSigningSecret("REQUIRE_RELEASE_SIGNING")
+        ?.equals("true", ignoreCase = true) == true
+    if (requireReleaseSigning && !hasCompleteReleaseSigning) {
+        throw org.gradle.api.GradleException(
+            "Release signing credentials are incomplete. Set KEYSTORE_PATH (existing file), KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD via environment variables or CI secrets."
+        )
+    }
+
     signingConfigs {
         create("release") {
-            val ksFile = rootProject.file("release-keystore.jks")
-            if (ksFile.exists()) {
-                storeFile = ksFile
-                storePassword = System.getenv("EQUILISER_STORE_PASS") ?: "EquiliserPro2026!"
-                keyAlias = System.getenv("EQUILISER_KEY_ALIAS") ?: "equiliser_pro_key"
-                keyPassword = System.getenv("EQUILISER_KEY_PASS") ?: "EquiliserPro2026!"
+            if (hasCompleteReleaseSigning) {
+                storeFile = keystoreFile
+                storePassword = keystorePassword
+                keyAlias = keyAliasValue
+                keyPassword = keyPasswordValue
                 enableV1Signing = true
                 enableV2Signing = true
                 enableV3Signing = true
@@ -47,11 +72,10 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             isDebuggable = false
-            val relSigning = signingConfigs.findByName("release")
-            signingConfig = if (relSigning?.storeFile != null) {
-                relSigning
+            signingConfig = if (hasCompleteReleaseSigning) {
+                signingConfigs.getByName("release")
             } else {
-                signingConfigs.getByName("debug")
+                null
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -65,7 +89,7 @@ android {
     }
 
     applicationVariants.all {
-        val ver = versionName ?: "1.0.0"
+        val ver = versionName ?: "1.0.2"
         val bt = buildType.name
         outputs.all {
             (this as? BaseVariantOutputImpl)?.outputFileName = "Equiliser-Pro-v${ver}-${bt}.apk"
@@ -98,10 +122,11 @@ android {
 
 tasks.matching { it.name == "assembleRelease" }.configureEach {
     doLast {
-        val ver = android.defaultConfig.versionName ?: "3.0"
+        val ver = android.defaultConfig.versionName ?: "1.0.2"
         val relApk = layout.buildDirectory.file("outputs/apk/release/Equiliser-Pro-v${ver}-release.apk").get().asFile
-        val signedCopy = File(relApk.parentFile, "Equiliser-Pro-v${ver}-signed.apk")
-        if (relApk.exists()) {
+        val isSigned = android.signingConfigs.findByName("release")?.storeFile != null
+        if (relApk.exists() && isSigned) {
+            val signedCopy = File(relApk.parentFile, "Equiliser-Pro-v${ver}-signed.apk")
             relApk.copyTo(signedCopy, overwrite = true)
         }
     }

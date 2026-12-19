@@ -262,7 +262,7 @@ public enum BiquadTransferMath {
         }
         let avgEnergy = max(energySum / max(weightSum, 1e-6), 1e-6)
         let rmsDeltaDb = 10.0 * log10(avgEnergy)
-        return min(max(-rmsDeltaDb * 0.65, -4.5), 3.0)
+        return min(max(-rmsDeltaDb * 0.45, -1.8), 3.0)
     }
 
     public static func effectivePreampDb(
@@ -280,9 +280,12 @@ public enum BiquadTransferMath {
             bassBoostPercent: bassBoostPercent,
             autoEqProfileId: autoEqProfileId
         )
-        let peakHeadroom = peak > 0.05 ? -(peak * 0.65 + 0.3) : 0.0
-        let balancedDb = min(clampedManual + rmsComp, peakHeadroom)
-        let autoEqTrim = AutoEqDatabase.profile(forId: autoEqProfileId)?.preampDb ?? 0.0
-        return min(max(balancedDb + autoEqTrim, -24.0), DspConstants.maxPreampDb)
+        // Preserve unity-gain perceived loudness (>= 0 dB vs bypass); rely on the -0.5 dBFS true-peak
+        // Volume Guard for transient peaks and only apply gentle trim when peak boosts exceed +6 dB.
+        let peakHeadroom = peak > 6.0 ? -min((peak - 6.0) * 0.45, 3.0) : 0.0
+        let autoEqTrim = max(min((AutoEqDatabase.profile(forId: autoEqProfileId)?.preampDb ?? 0.0) * 0.12, 0.0), -0.6)
+        let unityAdjust = min(rmsComp, peakHeadroom)
+        let balancedDb = clampedManual + unityAdjust + autoEqTrim
+        return min(max(balancedDb, -15.0), DspConstants.maxPreampDb)
     }
 }

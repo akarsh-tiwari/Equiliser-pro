@@ -51,7 +51,7 @@ struct EquiliserMenuBarApp: App {
 
     var body: some Scene {
         MenuBarExtra(
-            "Equiliser Pro v1.0.1",
+            "Equiliser Pro v1.0.2",
             systemImage: viewModel.isAutoCallActive
                 ? "phone.wave.2.fill"
                 : (viewModel.config.dspEnabled ? "slider.vertical.3" : "slider.horizontal.2.square")

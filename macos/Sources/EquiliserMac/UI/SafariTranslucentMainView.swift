@@ -615,6 +615,12 @@ public struct SafariTranslucentMainView: View {
                 .padding(.trailing, 3)
 
             outputPresetChip(
+                title: "Speaker",
+                icon: "hifispeaker.2.fill",
+                selected: store.config.activePresetId == "speaker_unified",
+                tokens: tokens
+            ) { store.selectPreset("speaker_unified") }
+            outputPresetChip(
                 title: "Home Theater",
                 icon: "tv",
                 selected: store.config.activePresetId == "speaker_home_theater",
@@ -1733,7 +1739,7 @@ public struct SafariTranslucentMainView: View {
         .background(cardContainer(tokens: tokens))
     }
 
-    // MARK: - Language Switcher & About Equiliser Pro v1.0.1 Card
+    // MARK: - Language Switcher & About Equiliser Pro v1.0.2 Card
 
     private func languageAndAboutVersion3Card(tokens: MacThemeTokens) -> some View {
         HStack(spacing: 14) {
@@ -2172,7 +2178,7 @@ private struct MacSetupGuidelinesSheet: View {
 
             Picker("Quick Guide Tab", selection: $tabState.selectedTab) {
                 Text("Start System DSP & Privacy").tag(0)
-                Text("v1.0.1 Feature Tour").tag(1)
+                Text("v1.0.2 Feature Tour").tag(1)
             }
             .pickerStyle(.segmented)
 

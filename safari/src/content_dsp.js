@@ -190,10 +190,15 @@ import {
               bands: linkedPreset.bands.map((b) => ({ ...b })),
               preampDb: linkedPreset.preampDb,
               autoPreamp: linkedPreset.autoPreamp,
-              autoPreampTrimDb: linkedPreset.autoPreampTrimDb,
-              highPassHz: linkedPreset.highPassHz,
+              autoPreampTrimDb: linkedPreset.autoPreampTrimDb ?? 0,
+              highPassHz: linkedPreset.highPassHz ?? 20,
               bassBoostPercent: linkedPreset.bassBoostPercent,
               virtualizerPercent: linkedPreset.virtualizerPercent,
+              volumeBoostPercent: linkedPreset.volumeBoostPercent ?? 100,
+              volumeBoostWarningAccepted: (linkedPreset.volumeBoostPercent ?? 100) > 100 ? true : clean.volumeBoostWarningAccepted,
+              mbcEnabled: linkedPreset.mbcEnabled !== false,
+              subBassPunchPercent: linkedPreset.subBassPunchPercent ?? 0,
+              fidelityEnhancerPercent: linkedPreset.fidelityEnhancerPercent ?? 0,
               limiterEnabled: linkedPreset.limiterEnabled,
               stageMode: linkedPreset.stageMode
             }
@@ -213,10 +218,15 @@ import {
           bands: callPreset.bands.map((b) => ({ ...b })),
           preampDb: callPreset.preampDb,
           autoPreamp: true,
-          autoPreampTrimDb: callPreset.autoPreampTrimDb,
-          highPassHz: callPreset.highPassHz,
+          autoPreampTrimDb: callPreset.autoPreampTrimDb ?? 0,
+          highPassHz: callPreset.highPassHz ?? 100,
           bassBoostPercent: 0,
           virtualizerPercent: 0,
+          volumeBoostPercent: callPreset.volumeBoostPercent ?? 106,
+          volumeBoostWarningAccepted: true,
+          mbcEnabled: true,
+          subBassPunchPercent: 0,
+          fidelityEnhancerPercent: callPreset.fidelityEnhancerPercent ?? 10,
           karaokeEnabled: false,
           binaural3dEnabled: false,
           orbit3dEnabled: false,
@@ -238,10 +248,15 @@ import {
             bands: autoPreset.bands.map((b) => ({ ...b })),
             preampDb: autoPreset.preampDb,
             autoPreamp: autoPreset.autoPreamp,
-            autoPreampTrimDb: autoPreset.autoPreampTrimDb,
-            highPassHz: autoPreset.highPassHz,
+            autoPreampTrimDb: autoPreset.autoPreampTrimDb ?? 0,
+            highPassHz: autoPreset.highPassHz ?? 20,
             bassBoostPercent: autoPreset.bassBoostPercent,
             virtualizerPercent: autoPreset.virtualizerPercent,
+            volumeBoostPercent: autoPreset.volumeBoostPercent ?? 100,
+            volumeBoostWarningAccepted: (autoPreset.volumeBoostPercent ?? 100) > 100 ? true : clean.volumeBoostWarningAccepted,
+            mbcEnabled: autoPreset.mbcEnabled !== false,
+            subBassPunchPercent: autoPreset.subBassPunchPercent ?? 0,
+            fidelityEnhancerPercent: autoPreset.fidelityEnhancerPercent ?? 0,
             limiterEnabled: autoPreset.limiterEnabled,
             stageMode: autoPreset.stageMode
           });
@@ -420,11 +435,11 @@ import {
       limiter.release.value = 0.060;
 
       const volumeGuard = ctx.createDynamicsCompressor();
-      volumeGuard.threshold.value = -3.0;
-      volumeGuard.knee.value = 6.0;
+      volumeGuard.threshold.value = -1.0;
+      volumeGuard.knee.value = 2.0;
       volumeGuard.ratio.value = 20.0;
-      volumeGuard.attack.value = 0.005;
-      volumeGuard.release.value = 0.120;
+      volumeGuard.attack.value = 0.002;
+      volumeGuard.release.value = 0.080;
 
       const ceilingClipper = ctx.createWaveShaper();
       ceilingClipper.curve = CEILING_CURVE;
@@ -699,10 +714,17 @@ import {
 
     if (cfg.nightModeEnabled) {
       chain.nightCompressor.threshold.setTargetAtTime(-24.0, now, tau);
+      chain.nightCompressor.knee.setTargetAtTime(12.0, now, tau);
       chain.nightCompressor.ratio.setTargetAtTime(4.0, now, tau);
       chain.nightMakeup.gain.setTargetAtTime(1.95, now, tau);
+    } else if (cfg.mbcEnabled !== false) {
+      chain.nightCompressor.threshold.setTargetAtTime(-4.0, now, tau);
+      chain.nightCompressor.knee.setTargetAtTime(6.0, now, tau);
+      chain.nightCompressor.ratio.setTargetAtTime(1.6, now, tau);
+      chain.nightMakeup.gain.setTargetAtTime(1.06, now, tau);
     } else {
       chain.nightCompressor.threshold.setTargetAtTime(0.0, now, tau);
+      chain.nightCompressor.knee.setTargetAtTime(0.0, now, tau);
       chain.nightCompressor.ratio.setTargetAtTime(1.0, now, tau);
       chain.nightMakeup.gain.setTargetAtTime(1.0, now, tau);
     }

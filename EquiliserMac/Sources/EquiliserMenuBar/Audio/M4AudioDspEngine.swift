@@ -105,9 +105,10 @@ public final class M4AudioDspEngine: NSObject, ObservableObject, CBCentralManage
             : config.bands
 
         let autoEqGains = SharedPresets.findAutoEq(config.autoEqProfileId)?.gains ?? Array(repeating: 0.0, count: 10)
-        let speakerHighPassHz = config.highPassHz ?? SharedPresets.findById(config.activePresetId)?.highPassHz
-        let boostDb = config.volumeBoostPercent > 100.5 ? (20.0 * log10(config.volumeBoostPercent / 100.0)) : 0.0
-        let targetPreamp = config.dspEnabled ? Float(config.effectivePreampDb() + boostDb) : 0.0
+        let callHighPassHz = isCallMode ? (SharedPresets.findById("call_voice_clarity")?.highPassHz ?? 100.0) : nil
+        let speakerHighPassHz = callHighPassHz ?? config.highPassHz ?? SharedPresets.findById(config.activePresetId)?.highPassHz
+        let boostDb = (!isCallMode && config.volumeBoostPercent > 100.5) ? (20.0 * log10(config.volumeBoostPercent / 100.0)) : 0.0
+        let targetPreamp = config.dspEnabled ? Float((isCallMode ? 0.5 : config.effectivePreampDb()) + boostDb) : 0.0
         eqNode.bypass = !config.dspEnabled
 
         let bassBoostExtraDb = (config.bassBoostPercent / 100.0) * 6.0
@@ -135,7 +136,7 @@ public final class M4AudioDspEngine: NSObject, ObservableObject, CBCentralManage
         // Smooth 650ms click-free EQ curve crossfade.
         crossfadeEqParameters(toGains: targetGains, toPreamp: targetPreamp)
 
-        configureDynamicsUnit(limiterEnabled: config.dspEnabled, callClarityActive: isCallMode)
+        configureDynamicsUnit(limiterEnabled: config.dspEnabled && (config.limiterEnabled || config.mbcEnabled), callClarityActive: isCallMode)
 
         if config.dspEnabled && !isIdleSuspended {
             startEngineIfNeeded()
@@ -306,8 +307,8 @@ public final class M4AudioDspEngine: NSObject, ObservableObject, CBCentralManage
 
     private func configureDynamicsUnit(limiterEnabled: Bool, callClarityActive: Bool) {
         let au = dynamicsNode.audioUnit
-        let threshold: Float32 = callClarityActive ? -14.0 : -3.0
-        let headroom: Float32 = callClarityActive ? 6.0 : 2.5
+        let threshold: Float32 = callClarityActive ? -14.0 : -1.5
+        let headroom: Float32 = callClarityActive ? 6.0 : 1.0
         let attackSec: Float32 = 0.005
         let releaseSec: Float32 = 0.120
 

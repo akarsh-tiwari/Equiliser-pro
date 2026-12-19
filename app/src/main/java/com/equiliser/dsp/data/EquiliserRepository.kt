@@ -84,15 +84,16 @@ class EquiliserRepository(private val appContext: Context) {
             fidelityEnhancerPercent = harman.fidelityEnhancerPercent,
             nightModeEnabled = harman.nightModeEnabled,
             limiterEnabled = harman.limiterEnabled,
-            mbcEnabled = true,
+            mbcEnabled = harman.mbcEnabled,
             stageMode = harman.stageMode,
             permanentBackgroundMode = true,
             ultraLowBatteryMode = true,
             callClarityEnabled = true,
             autoPreviewOnPresetTap = false,
             stealthNotificationMode = true,
-            schemaVersion = 6,
-            volumeBoostDb = 0.0f,
+            schemaVersion = 7,
+            volumeBoostDb = harman.volumeBoostDb,
+            speakerHighPassHz = harman.highPassHz,
             smartIdleAutoOffEnabled = true,
             smartIdleTimeoutMinutes = DspConstants.DEFAULT_IDLE_TIMEOUT_MINUTES,
             bluetoothAutoPresetEnabled = true,
@@ -309,6 +310,9 @@ class EquiliserRepository(private val appContext: Context) {
                     binauralSurroundIntensityPercent = cp.binauralSurroundIntensityPercent.finiteOr(60f).coerceIn(0f, 100f),
                     subBassPunchPercent = cp.subBassPunchPercent.finiteOr(0f).coerceIn(0f, 100f),
                     fidelityEnhancerPercent = cp.fidelityEnhancerPercent.finiteOr(0f).coerceIn(0f, 100f),
+                    mbcEnabled = cp.mbcEnabled,
+                    volumeBoostDb = cp.volumeBoostDb.finiteOr(0f).coerceIn(0f, DspConstants.MAX_VOLUME_BOOST_DB),
+                    highPassHz = cp.highPassHz.finiteOr(0f).coerceIn(0f, 200f),
                     stageMode = cp.stageMode ?: EqStageMode.DUAL_PRE_POST
                 )
             }
@@ -325,8 +329,10 @@ class EquiliserRepository(private val appContext: Context) {
                 .filter { it in validPresetIds }
         }
 
+        val cleanSpeakerHighPass = cfg.speakerHighPassHz.finiteOr(0f).coerceIn(0f, 200f)
+
         return cfg.copy(
-            schemaVersion = 6,
+            schemaVersion = 7,
             activePresetId = canonicalActiveId,
             bands = cleanBands,
             preampDb = cfg.preampDb.finiteOr(0f).coerceIn(DspConstants.MIN_PREAMP_DB, DspConstants.MAX_PREAMP_DB),
@@ -343,6 +349,7 @@ class EquiliserRepository(private val appContext: Context) {
             autoEqProfileId = cleanAutoEq,
             callClarityEnabled = cleanCallClarity,
             volumeBoostDb = cleanVolumeBoost,
+            speakerHighPassHz = cleanSpeakerHighPass,
             smartIdleAutoOffEnabled = cleanSmartIdleEnabled,
             smartIdleTimeoutMinutes = cleanSmartIdleMinutes,
             bluetoothAutoPresetEnabled = cleanBtAuto,
@@ -501,6 +508,9 @@ class EquiliserRepository(private val appContext: Context) {
                 subBassPunchPercent = preset.subBassPunchPercent,
                 fidelityEnhancerPercent = preset.fidelityEnhancerPercent,
                 nightModeEnabled = preset.nightModeEnabled,
+                mbcEnabled = preset.mbcEnabled,
+                volumeBoostDb = preset.volumeBoostDb,
+                speakerHighPassHz = preset.highPassHz,
                 limiterEnabled = preset.limiterEnabled,
                 stageMode = preset.stageMode
             )
@@ -532,6 +542,9 @@ class EquiliserRepository(private val appContext: Context) {
                 subBassPunchPercent = preset.subBassPunchPercent,
                 fidelityEnhancerPercent = preset.fidelityEnhancerPercent,
                 nightModeEnabled = preset.nightModeEnabled,
+                mbcEnabled = preset.mbcEnabled,
+                volumeBoostDb = preset.volumeBoostDb,
+                speakerHighPassHz = preset.highPassHz,
                 limiterEnabled = preset.limiterEnabled,
                 stageMode = preset.stageMode
             )
@@ -607,6 +620,9 @@ class EquiliserRepository(private val appContext: Context) {
                 subBassPunchPercent = savedMemory?.subBassPunchPercent ?: preset.subBassPunchPercent,
                 fidelityEnhancerPercent = savedMemory?.fidelityEnhancerPercent ?: preset.fidelityEnhancerPercent,
                 nightModeEnabled = savedMemory?.nightModeEnabled ?: preset.nightModeEnabled,
+                mbcEnabled = preset.mbcEnabled,
+                volumeBoostDb = preset.volumeBoostDb,
+                speakerHighPassHz = preset.highPassHz,
                 limiterEnabled = preset.limiterEnabled,
                 stageMode = preset.stageMode
             )
@@ -640,6 +656,9 @@ class EquiliserRepository(private val appContext: Context) {
                 subBassPunchPercent = targetPreset.subBassPunchPercent,
                 fidelityEnhancerPercent = targetPreset.fidelityEnhancerPercent,
                 nightModeEnabled = targetPreset.nightModeEnabled,
+                mbcEnabled = targetPreset.mbcEnabled,
+                volumeBoostDb = targetPreset.volumeBoostDb,
+                speakerHighPassHz = targetPreset.highPassHz,
                 limiterEnabled = targetPreset.limiterEnabled,
                 stageMode = targetPreset.stageMode,
                 autoEqProfileId = resolvedAutoEq,
@@ -679,6 +698,9 @@ class EquiliserRepository(private val appContext: Context) {
                 subBassPunchPercent = preset.subBassPunchPercent,
                 fidelityEnhancerPercent = preset.fidelityEnhancerPercent,
                 nightModeEnabled = preset.nightModeEnabled,
+                mbcEnabled = preset.mbcEnabled,
+                volumeBoostDb = preset.volumeBoostDb,
+                speakerHighPassHz = preset.highPassHz,
                 limiterEnabled = preset.limiterEnabled,
                 stageMode = preset.stageMode,
                 autoEqProfileId = restoredAutoEq,
@@ -847,6 +869,9 @@ class EquiliserRepository(private val appContext: Context) {
                 subBassPunchPercent = current.subBassPunchPercent,
                 fidelityEnhancerPercent = current.fidelityEnhancerPercent,
                 nightModeEnabled = current.nightModeEnabled,
+                mbcEnabled = current.mbcEnabled,
+                volumeBoostDb = current.volumeBoostDb,
+                highPassHz = current.speakerHighPassHz,
                 limiterEnabled = current.limiterEnabled,
                 stageMode = current.stageMode
             )
@@ -903,6 +928,9 @@ class EquiliserRepository(private val appContext: Context) {
                             subBassPunchPercent = current.subBassPunchPercent,
                             fidelityEnhancerPercent = current.fidelityEnhancerPercent,
                             nightModeEnabled = current.nightModeEnabled,
+                            mbcEnabled = current.mbcEnabled,
+                            volumeBoostDb = current.volumeBoostDb,
+                            highPassHz = current.speakerHighPassHz,
                             limiterEnabled = current.limiterEnabled,
                             stageMode = current.stageMode
                         )
@@ -934,7 +962,10 @@ class EquiliserRepository(private val appContext: Context) {
                     preampDb = tgt.preampDb,
                     autoPreamp = tgt.autoPreamp,
                     bassBoostPercent = tgt.bassBoostPercent,
-                    virtualizerPercent = tgt.virtualizerPercent
+                    virtualizerPercent = tgt.virtualizerPercent,
+                    mbcEnabled = tgt.mbcEnabled,
+                    volumeBoostDb = tgt.volumeBoostDb,
+                    speakerHighPassHz = tgt.highPassHz
                 )
             } else {
                 current.copy(
@@ -968,6 +999,9 @@ class EquiliserRepository(private val appContext: Context) {
                 subBassPunchPercent = clean.subBassPunchPercent,
                 fidelityEnhancerPercent = clean.fidelityEnhancerPercent,
                 nightModeEnabled = clean.nightModeEnabled,
+                mbcEnabled = clean.mbcEnabled,
+                volumeBoostDb = clean.volumeBoostDb,
+                speakerHighPassHz = clean.highPassHz,
                 limiterEnabled = clean.limiterEnabled,
                 stageMode = clean.stageMode,
                 customPresets = current.customPresets + clean

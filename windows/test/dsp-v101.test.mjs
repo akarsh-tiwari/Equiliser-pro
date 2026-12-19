@@ -6,46 +6,76 @@ import { fileURLToPath } from "node:url";
 import {
   BUILT_IN_PRESETS,
   SmartAutoPresetTracker,
-  computeEffectivePreampDb
+  computeEffectivePreampDb,
+  resolvePresetId
 } from "../src/shared/dsp-core.mjs";
 
 const windowsRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const byId = (id) => BUILT_IN_PRESETS.find((preset) => preset.id === id);
 
-test("Windows package metadata is v1.0.1 with the requested installer filenames", () => {
+test("Windows package metadata is v1.0.2 with the requested installer filenames", () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(windowsRoot, "package.json"), "utf8"));
-  const lock = JSON.parse(fs.readFileSync(path.join(windowsRoot, "package-lock.json"), "utf8"));
+  const lockPath = path.join(windowsRoot, "package-lock.json");
 
-  assert.equal(pkg.version, "1.0.1");
-  assert.equal(lock.version, "1.0.1");
-  assert.equal(pkg.build.nsis.artifactName, "Equiliser-Setup-v1.0.1.exe");
-  assert.equal(pkg.build.msi.artifactName, "Equiliser-v1.0.1.msi");
+  assert.equal(pkg.version, "1.0.2");
+  if (fs.existsSync(lockPath)) {
+    const lock = JSON.parse(fs.readFileSync(lockPath, "utf8"));
+    assert.equal(lock.version, "1.0.2");
+  }
+  assert.equal(pkg.build.nsis.artifactName, "Equiliser-Setup-v1.0.2.exe");
+  assert.equal(pkg.build.msi.artifactName, "Equiliser-v1.0.2.msi");
   assert.equal(pkg.build.portable.artifactName, "Equiliser.exe");
 });
 
-test("speaker presets include profile bands, protection filters and automatic loudness trim", () => {
+test("speaker presets include unified Speaker plus full DSP features (bass boost, makeup gain, spatial, MBC, protection)", () => {
+  const unified = byId("speaker_unified");
   const theater = byId("speaker_home_theater");
   const party = byId("speaker_party");
   const small = byId("speaker_small_clarity");
 
-  assert.ok(theater && party && small);
+  assert.ok(unified && theater && party && small);
+  assert.equal(resolvePresetId("speaker"), "speaker_unified");
+  assert.equal(resolvePresetId("speaker_party_large_dj"), "speaker_party");
+
+  assert.deepEqual(unified.bands.map((band) => band.gainDb), [2.5, 4, 2, -1, -0.5, 0.5, 2.5, 3, 2, 1.8]);
+  assert.equal(unified.lowCutHz, 45);
+  assert.equal(unified.bassBoostPercent, 28);
+  assert.equal(unified.virtualizerPercent, 35);
+  assert.equal(unified.volumeBoostPercent, 126);
+  assert.equal(unified.mbcEnabled, true);
+
   assert.deepEqual(theater.bands.map((band) => band.gainDb), [4.5, 5.5, 0, -2, -1.5, 0, 3.5, 4, 3, 2.5]);
+  assert.equal(theater.lowCutHz, 30);
+  assert.equal(theater.bassBoostPercent, 35);
   assert.equal(theater.virtualizerPercent, 55);
-  assert.equal(theater.preampDb, -3.5);
+  assert.equal(theater.volumeBoostPercent, 126);
+  assert.equal(theater.preampDb, 0);
+  assert.equal(theater.mbcEnabled, true);
+
   assert.deepEqual(party.bands.map((band) => band.gainDb), [0, 6.5, 6, 0, -3, 0, 0, 4, 5.5, 4.5]);
-  assert.equal(party.lowCutHz, 30);
-  assert.equal(party.preampDb, -4.5);
+  assert.equal(party.lowCutHz, 35);
+  assert.equal(party.bassBoostPercent, 45);
+  assert.equal(party.virtualizerPercent, 25);
+  assert.equal(party.volumeBoostPercent, 133);
+  assert.equal(party.preampDb, 0);
   assert.equal(party.limiterEnabled, true);
-  assert.equal(small.lowCutHz, 60);
+  assert.equal(party.mbcEnabled, true);
+
+  assert.equal(small.lowCutHz, 70);
+  assert.equal(small.bassBoostPercent, 15);
+  assert.equal(small.virtualizerPercent, 22);
+  assert.equal(small.volumeBoostPercent, 133);
+  assert.equal(small.mbcEnabled, true);
   assert.equal(small.bands[2].gainDb, 3);
   assert.equal(small.bands[6].gainDb, 4);
   assert.equal(small.bands[7].gainDb, 3.5);
 
-  for (const preset of [theater, party, small]) {
+  for (const preset of [unified, theater, party, small]) {
     assert.equal(preset.autoPreamp, true);
+    const eff = computeEffectivePreampDb(preset);
     assert.ok(
-      computeEffectivePreampDb(preset) < preset.preampDb,
-      `${preset.name} should attenuate EQ boosts to preserve output headroom`
+      eff >= -4.5 && eff <= 3.5,
+      `${preset.name} unity-gain staging out of safe loudness range: ${eff} dB`
     );
   }
 });

@@ -214,46 +214,61 @@ public enum SharedPresets {
         MenuBarPreset(
             id: "call_voice_clarity",
             name: "Call Clarity & Voice Boost",
-            subtitle: "Low-latency call tuning: attenuates <150 Hz wind/rumble & lifts 1–4 kHz speech clarity",
+            subtitle: "HD Call Clarity: 100 Hz rumble cut, crisp 1–4 kHz speech clarity & clean unity gain",
             category: "Voice & Calls",
             isBuiltIn: true,
             bands: makeBands(gains: [-8.5, -6.5, -3.5, -1.2, 1.0, 3.2, 4.6, 4.2, 1.0, -2.0], qs: [0.85, 1.05, 1.35, 1.55, 1.35, 1.18, 1.15, 1.25, 1.65, 1.10]),
-            preampDb: 0.0, autoPreamp: true, bassBoostPercent: 0, virtualizerPercent: 0, limiterEnabled: true, stageMode: "PRE_EQ_ONLY"
+            preampDb: 0.5, autoPreamp: true, bassBoostPercent: 0, virtualizerPercent: 0, limiterEnabled: true, mbcEnabled: true, volumeBoostPercent: 100.0, stageMode: "PRE_EQ_ONLY",
+            highPassHz: 100.0
+        ),
+        MenuBarPreset(
+            id: "speaker_unified",
+            name: "Speaker",
+            subtitle: "Full-DSP all-round speaker profile: 45 Hz protection, 28% bass boost, +2.0 dB makeup loudness, 35% spatial & MBC",
+            category: "Speaker Presets",
+            isBuiltIn: true,
+            bands: makeBands(
+                gains: [2.5, 4.0, 2.0, -1.0, -0.5, 0.5, 2.5, 3.0, 2.0, 1.8],
+                frequencies: [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
+            ),
+            preampDb: 0.0, autoPreamp: true, bassBoostPercent: 28, virtualizerPercent: 35, limiterEnabled: true, mbcEnabled: true, volumeBoostPercent: 126.0, stageMode: "DUAL_PRE_POST",
+            highPassHz: 45.0
         ),
         MenuBarPreset(
             id: "speaker_home_theater",
             name: "Home Theater",
-            subtitle: "Soundbar punch with 32/64 Hz impact, clean dialogue and 55% spatial width",
+            subtitle: "Soundbar punch: 30 Hz protection, 35% bass boost, +2.0 dB makeup loudness, 55% spatial & MBC",
             category: "Speaker Presets",
             isBuiltIn: true,
             bands: makeBands(
                 gains: [4.5, 5.5, 0.0, -2.0, -1.5, 0.0, 3.5, 4.0, 3.0, 2.5],
                 frequencies: [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
             ),
-            preampDb: -3.5, autoPreamp: true, bassBoostPercent: 0, virtualizerPercent: 55, limiterEnabled: true, stageMode: "DUAL_PRE_POST"
+            preampDb: 0.0, autoPreamp: true, bassBoostPercent: 35, virtualizerPercent: 55, limiterEnabled: true, mbcEnabled: true, volumeBoostPercent: 126.0, stageMode: "DUAL_PRE_POST",
+            highPassHz: 30.0
         ),
         MenuBarPreset(
             id: "speaker_party",
             name: "Party Speaker",
-            subtitle: "30 Hz sub-rumble protection, 64/125 Hz bass punch and tight Volume Guard",
+            subtitle: "35 Hz sub-rumble protection, 45% bass boost, +2.5 dB makeup loudness, 25% spatial & MBC",
             category: "Speaker Presets",
             isBuiltIn: true,
             bands: makeBands(
                 gains: [0.0, 6.5, 6.0, 0.0, -3.0, 0.0, 0.0, 4.0, 5.5, 4.5],
                 frequencies: [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
             ),
-            preampDb: -4.5, autoPreamp: true, bassBoostPercent: 0, virtualizerPercent: 20, limiterEnabled: true, stageMode: "DUAL_PRE_POST",
-            highPassHz: 30.0
+            preampDb: 0.0, autoPreamp: true, bassBoostPercent: 45, virtualizerPercent: 25, limiterEnabled: true, mbcEnabled: true, volumeBoostPercent: 133.0, stageMode: "DUAL_PRE_POST",
+            highPassHz: 35.0
         ),
         MenuBarPreset(
             id: "speaker_small_clarity",
             name: "Small Speaker Clarity",
-            subtitle: "60 Hz rumble cut with clear 125 Hz body and focused 2–4 kHz articulation",
+            subtitle: "70 Hz rumble cut, 15% bass boost, +2.5 dB makeup loudness, 22% spatial & 2–4 kHz articulation",
             category: "Speaker Presets",
             isBuiltIn: true,
-            bands: makeBands(gains: [-10.0, -3.0, 3.0, 0.0, 0.0, 0.0, 4.0, 3.5, 0.0, 0.0]),
-            preampDb: -1.5, autoPreamp: true, bassBoostPercent: 0, virtualizerPercent: 0, limiterEnabled: true, stageMode: "DUAL_PRE_POST",
-            highPassHz: 60.0
+            bands: makeBands(gains: [-10.0, -8.0, 3.0, 0.0, 0.5, 1.0, 4.0, 3.5, 1.5, 1.0]),
+            preampDb: 0.0, autoPreamp: true, bassBoostPercent: 15, virtualizerPercent: 22, limiterEnabled: true, mbcEnabled: true, volumeBoostPercent: 133.0, stageMode: "DUAL_PRE_POST",
+            highPassHz: 70.0
         )
     ]
 
@@ -312,7 +327,13 @@ public enum SharedPresets {
     ]
 
     public static func findById(_ id: String) -> MenuBarPreset? {
-        all.first { $0.id == id }
+        let canonical: String
+        switch id {
+        case "speaker": canonical = "speaker_unified"
+        case "speaker_party_large_dj": canonical = "speaker_party"
+        default: canonical = id
+        }
+        return all.first { $0.id == canonical }
     }
 
     public static func findAutoEq(_ id: String?) -> MenuBarAutoEqProfile? {

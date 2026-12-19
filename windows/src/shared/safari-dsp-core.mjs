@@ -1,6 +1,6 @@
-export const APP_VERSION_SEMVER = "1.0.1";
-export const APP_BUILD_VERSION = 4;
-export const APP_VERSION_LABEL = "Version 1.0.1";
+export const APP_VERSION_SEMVER = "1.0.2";
+export const APP_BUILD_VERSION = 5;
+export const APP_VERSION_LABEL = "Version 1.0.2";
 
 export const CROSSFADE_DURATION_MS = 450;
 export const AUTO_MODE_STABILITY_DEBOUNCE_MS = 3000;
@@ -34,8 +34,11 @@ export const LEGACY_PRESET_ALIASES = {
   acoustic_soundstage: "acoustic_ghazal_unplugged",
   cinema_gaming: "dolby_cinema_pro",
   night_loudness: "lofi_chill_fletcher",
+  speaker: "speaker_unified",
+  speaker_default: "speaker_unified",
   home_theater_soundbar: "speaker_home_theater",
   party_speaker_large_dj: "speaker_party",
+  speaker_party_large_dj: "speaker_party",
   small_speaker_clarity: "speaker_small_clarity",
   bollywood: "bollywood_hindi_vocals",
   rock: "rock_metal_clarity",
@@ -79,48 +82,82 @@ export const BUILT_IN_PRESETS = [
     stageMode: "DUAL_PRE_POST"
   },
   {
+    id: "speaker_unified",
+    name: "Speaker",
+    subtitle: "Full-DSP all-round speaker profile: punchy bass boost, wide spatial soundstage, studio MBC dynamics & +2.0 dB safe makeup gain",
+    category: "Speaker",
+    isBuiltIn: true,
+    bands: makeBands(
+      [2.5, 4.0, 2.0, -1.0, -0.5, 0.5, 2.5, 3.0, 2.0, 1.8],
+      [0.95, 1.08, 1.30, 1.65, 1.45, 1.30, 1.22, 1.28, 1.40, 0.95]
+    ),
+    preampDb: 0.0,
+    autoPreamp: true,
+    bassBoostPercent: 28,
+    virtualizerPercent: 35,
+    volumeBoostPercent: 126,
+    mbcEnabled: true,
+    limiterEnabled: true,
+    subBassPunchPercent: 20,
+    fidelityEnhancerPercent: 15,
+    lowCutHz: 45,
+    stageMode: "DUAL_PRE_POST"
+  },
+  {
     id: "speaker_home_theater",
     name: "Home Theater",
-    subtitle: "Soundbar tuning with cinematic bass, clear dialogue and 55% spatial width",
+    subtitle: "Cinematic soundbar DSP: deep bass boost, 55% spatial width, studio MBC dynamics & +2.0 dB safe makeup gain",
     category: "Speaker",
     isBuiltIn: true,
     bands: makeBands([4.5, 5.5, 0, -2, -1.5, 0, 3.5, 4, 3, 2.5]),
-    preampDb: -3.5,
+    preampDb: 0.0,
     autoPreamp: true,
-    bassBoostPercent: 0,
+    bassBoostPercent: 35,
     virtualizerPercent: 55,
+    volumeBoostPercent: 126,
+    mbcEnabled: true,
     limiterEnabled: true,
-    lowCutHz: 0,
+    subBassPunchPercent: 25,
+    fidelityEnhancerPercent: 18,
+    lowCutHz: 30,
     stageMode: "DUAL_PRE_POST"
   },
   {
     id: "speaker_party",
     name: "Party Speaker",
-    subtitle: "DJ system curve with 30 Hz sub-rumble protection and tight Volume Guard",
+    subtitle: "High-impact DJ speaker DSP: 45% bass boost, 35 Hz rumble guard, studio MBC punch & +2.5 dB safe makeup gain",
     category: "Speaker",
     isBuiltIn: true,
     bands: makeBands([0, 6.5, 6, 0, -3, 0, 0, 4, 5.5, 4.5]),
-    preampDb: -4.5,
+    preampDb: 0.0,
     autoPreamp: true,
-    bassBoostPercent: 0,
-    virtualizerPercent: 0,
+    bassBoostPercent: 45,
+    virtualizerPercent: 25,
+    volumeBoostPercent: 133,
+    mbcEnabled: true,
     limiterEnabled: true,
-    lowCutHz: 30,
+    subBassPunchPercent: 30,
+    fidelityEnhancerPercent: 20,
+    lowCutHz: 35,
     stageMode: "DUAL_PRE_POST"
   },
   {
     id: "speaker_small_clarity",
     name: "Small Speaker Clarity",
-    subtitle: "Cuts sub-60 Hz rumble and brings speech and detail forward on built-in speakers",
+    subtitle: "70 Hz excursion guard with bass warmth, crisp speech presence, studio MBC & +2.5 dB loudness makeup",
     category: "Speaker",
     isBuiltIn: true,
-    bands: makeBands([-12, -12, 3, 0, 0, 0, 4, 3.5, 0, 0]),
-    preampDb: 0,
+    bands: makeBands([-10, -8, 3, 0, 0.5, 1, 4, 3.5, 1.5, 1]),
+    preampDb: 0.0,
     autoPreamp: true,
-    bassBoostPercent: 0,
-    virtualizerPercent: 0,
+    bassBoostPercent: 15,
+    virtualizerPercent: 22,
+    volumeBoostPercent: 133,
+    mbcEnabled: true,
     limiterEnabled: true,
-    lowCutHz: 60,
+    subBassPunchPercent: 10,
+    fidelityEnhancerPercent: 22,
+    lowCutHz: 70,
     stageMode: "DUAL_PRE_POST"
   },
   {
@@ -480,18 +517,23 @@ export const BUILT_IN_PRESETS = [
   {
     id: "call_voice_clarity",
     name: "Call Clarity & Voice Boost",
-    subtitle: "Low-latency VoIP call tuning: attenuates <150 Hz rumble & lifts 1–4 kHz speech articulation",
+    subtitle: "HD Voice call tuning: 100 Hz low-cut rumble removal, crisp 1–4 kHz speech presence & zero heavy bass/reverb",
     category: "Voice & Calls",
     isBuiltIn: true,
     bands: makeBands(
       [-8.5, -6.5, -3.5, -1.2, 1.0, 3.2, 4.6, 4.2, 1.0, -2.0],
       [0.85, 1.05, 1.35, 1.55, 1.35, 1.18, 1.15, 1.25, 1.65, 1.10]
     ),
-    preampDb: 0.0,
+    preampDb: 0.5,
     autoPreamp: true,
     bassBoostPercent: 0,
     virtualizerPercent: 0,
+    volumeBoostPercent: 100,
+    mbcEnabled: true,
     limiterEnabled: true,
+    subBassPunchPercent: 0,
+    fidelityEnhancerPercent: 0,
+    lowCutHz: 100,
     stageMode: "PRE_EQ_ONLY"
   }
 ];
@@ -553,7 +595,7 @@ export function resolveCanonicalPresetId(id) {
 }
 
 export function defaultConfig() {
-  const defPreset = BUILT_IN_PRESETS[1]; // harman_over_ear_2018
+  const defPreset = BUILT_IN_PRESETS.find((p) => p.id === "harman_over_ear_2018") || BUILT_IN_PRESETS[0];
   return {
     dspEnabled: true,
     attachGlobalMix: true,
@@ -572,16 +614,16 @@ export function defaultConfig() {
     binaural3dEnabled: false,
     binauralRoomSizePercent: 40,
     binauralSurroundIntensityPercent: 60,
-    subBassPunchPercent: 0,
-    fidelityEnhancerPercent: 0,
+    subBassPunchPercent: defPreset.subBassPunchPercent ?? 0,
+    fidelityEnhancerPercent: defPreset.fidelityEnhancerPercent ?? 0,
     nightModeEnabled: false,
     karaokeEnabled: false,
     karaokeVocalCutPercent: 75,
-    volumeBoostPercent: 100,
+    volumeBoostPercent: defPreset.volumeBoostPercent ?? 100,
     volumeBoostWarningAccepted: false,
     autoEqProfileId: null,
     limiterEnabled: true,
-    mbcEnabled: true,
+    mbcEnabled: defPreset.mbcEnabled !== false,
     stageMode: defPreset.stageMode,
     permanentBackgroundMode: true,
     ultraLowBatteryMode: true,
@@ -608,7 +650,7 @@ export function defaultConfig() {
     autoDeviceSwitch: true,
     autoGenrePresetMode: false,
     devicePresetMap: {
-      SPEAKER: "m4_air_speakers_master",
+      SPEAKER: "speaker_unified",
       WIRED_HEADPHONES: "harman_over_ear_2018",
       BLUETOOTH: "airpods_pro_2_adaptive",
       USB_DAC: "crinacle_ief_sub"
@@ -652,7 +694,11 @@ export function sanitizePresetObject(raw, fallbackName = "Custom Preset") {
     autoPreamp: src.autoPreamp !== false,
     bassBoostPercent: Math.max(0, Math.min(100, Number(src.bassBoostPercent) || 0)),
     virtualizerPercent: Math.max(0, Math.min(100, Number(src.virtualizerPercent) || 0)),
+    volumeBoostPercent: Math.max(100, Math.min(200, Math.round(Number(src.volumeBoostPercent) || 100))),
+    mbcEnabled: src.mbcEnabled !== false,
     limiterEnabled: src.limiterEnabled !== false,
+    subBassPunchPercent: Math.max(0, Math.min(100, Number(src.subBassPunchPercent) || 0)),
+    fidelityEnhancerPercent: Math.max(0, Math.min(100, Number(src.fidelityEnhancerPercent) || 0)),
     lowCutHz: Math.max(0, Math.min(200, Number(src.lowCutHz) || 0)),
     stageMode: validStages.has(src.stageMode) ? src.stageMode : "DUAL_PRE_POST"
   };
@@ -988,13 +1034,36 @@ export function maxPositivePeakDb(bands, bassBoostPercent = 0, autoEqProfileId =
   return maxDb;
 }
 
+export function perceptualMidbandGainDb(bands, bassBoostPercent = 0, autoEqProfileId = null) {
+  const curve = compositeResponseCurve(bands, bassBoostPercent, 140, 48000, autoEqProfileId);
+  let weightedSum = 0;
+  let weightTotal = 0;
+  for (const pt of curve) {
+    const w = (pt.freqHz >= 200 && pt.freqHz <= 4000)
+      ? 2.5
+      : (pt.freqHz >= 80 && pt.freqHz <= 8000)
+        ? 1.2
+        : 0.4;
+    weightedSum += Math.pow(10, pt.gainDb / 20) * w;
+    weightTotal += w;
+  }
+  const avgLin = weightTotal > 0 ? weightedSum / weightTotal : 1;
+  return 20 * Math.log10(Math.max(avgLin, 0.1));
+}
+
 export function effectivePreampDb(manualPreampDb, autoPreamp, bands, bassBoostPercent = 0, autoEqProfileId = null) {
   const clamped = Math.max(-15, Math.min(15, Number(manualPreampDb) || 0));
   if (!autoPreamp) return clamped;
   const peak = maxPositivePeakDb(bands, bassBoostPercent, autoEqProfileId);
-  const headroomCeiling = peak > 0.05 ? -(peak + 0.2) : 0;
-  const safe = Math.min(clamped - (peak > 0.05 ? peak + 0.2 : 0), headroomCeiling);
-  return Math.max(-24, Math.min(15, Math.round(safe * 10) / 10));
+  const rmsDeltaDb = perceptualMidbandGainDb(bands, bassBoostPercent, autoEqProfileId);
+  // Unity-gain loudness staging: preserve >= 0 dB perceived loudness on earphones
+  // while gently trimming only extreme boosts (> +6 dB) before the -0.5 dBFS Volume Guard limiter.
+  const rmsCompDb = Math.max(-1.8, Math.min(3.0, -rmsDeltaDb * 0.45));
+  const peakHeadroomDb = peak > 6.0 ? -Math.min((peak - 6.0) * 0.45, 3.0) : 0.0;
+  const autoProfile = getAutoEqProfile(autoEqProfileId);
+  const autoEqTrimDb = autoProfile ? Math.max(-0.6, Math.min(0.0, autoProfile.preampDb * 0.12)) : 0.0;
+  const safe = clamped + rmsCompDb + peakHeadroomDb + autoEqTrimDb;
+  return Math.max(-6.0, Math.min(15.0, Math.round(safe * 10) / 10));
 }
 
 export function parseAutoEqText(rawText, suggestedName = "AutoEQ Import") {

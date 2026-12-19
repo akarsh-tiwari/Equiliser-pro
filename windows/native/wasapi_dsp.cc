@@ -148,6 +148,7 @@ struct DspState {
   double orbit3dDepthPercent = 80.0;
   double stereoBalance = 0.0;
   bool limiterEnabled = true;
+  bool mbcEnabled = true;
   double bandGains[kNumBands] = {0};
   double bandQs[kNumBands] = {1.41, 1.41, 1.41, 1.41, 1.41, 1.41, 1.41, 1.41, 1.41, 1.41};
   bool bandEnabled[kNumBands] = {true, true, true, true, true, true, true, true, true, true};
@@ -197,6 +198,8 @@ struct EqCascadeBank {
     double effPreampDb = std::clamp(cfg.preampDb, -15.0, 15.0);
     if (cfg.autoPreamp) {
       double maxBoostDb = 0.0;
+      double weightedLinearSum = 0.0;
+      double weightSum = 0.0;
       const double lnMin = std::log(20.0);
       const double lnMax = std::log(20000.0);
       for (int p = 0; p < 96; ++p) {
@@ -207,9 +210,15 @@ struct EqCascadeBank {
           g += eqFilters[i].magnitudeDbAt(f, fs);
         }
         if (g > maxBoostDb) maxBoostDb = g;
+        const double weight = (f >= 200.0 && f <= 4000.0) ? 2.5 : ((f >= 80.0 && f <= 8000.0) ? 1.2 : 0.4);
+        weightedLinearSum += std::pow(10.0, g / 20.0) * weight;
+        weightSum += weight;
       }
-      const double atten = maxBoostDb > 0.05 ? (maxBoostDb + 0.2) : 0.0;
-      effPreampDb = std::clamp(std::min(effPreampDb - atten, -atten), -24.0, 15.0);
+      const double avgLinear = weightSum > 0.0 ? (weightedLinearSum / weightSum) : 1.0;
+      const double rmsDeltaDb = 20.0 * std::log10(std::max(avgLinear, 0.1));
+      const double rmsCompDb = std::clamp(-rmsDeltaDb * 0.45, -1.8, 3.0);
+      const double peakHeadroomDb = maxBoostDb > 6.0 ? -std::min((maxBoostDb - 6.0) * 0.45, 3.0) : 0.0;
+      effPreampDb = std::clamp(effPreampDb + rmsCompDb + peakHeadroomDb, -6.0, 15.0);
     }
     preampLin = std::pow(10.0, effPreampDb / 20.0);
   }
@@ -381,7 +390,7 @@ class RealTimeDspProcessor {
       r += (hiR + 0.35 * hiR * std::abs(hiR)) * fidelityMix;
     }
 
-    // 5. Night Mode Dialogue Compressor
+    // 5. Night Mode Dialogue Compressor or Transparent Studio MBC Glue
     if (cfg_.nightModeEnabled) {
       const double det = std::max(std::abs(l), std::abs(r));
       if (det > nightEnv_) {
@@ -396,6 +405,21 @@ class RealTimeDspProcessor {
       }
       l *= nightGain;
       r *= nightGain;
+    } else if (cfg_.mbcEnabled) {
+      const double det = std::max(std::abs(l), std::abs(r));
+      if (det > mbcEnv_) {
+        mbcEnv_ = nightAttack_ * mbcEnv_ + (1.0 - nightAttack_) * det;
+      } else {
+        mbcEnv_ = nightRelease_ * mbcEnv_ + (1.0 - nightRelease_) * det;
+      }
+      constexpr double kMbcThresh = 0.62; // -4.15 dBFS transparent glue threshold
+      double mbcGain = 1.06; // +0.5 dB unity makeup
+      if (mbcEnv_ > kMbcThresh) {
+        const double over = mbcEnv_ / kMbcThresh;
+        mbcGain /= std::pow(over, 0.35);
+      }
+      l *= mbcGain;
+      r *= mbcGain;
     }
 
     // 6. M/S Soundstage Width & 3D Binaural Virtual Surround
@@ -569,6 +593,7 @@ class RealTimeDspProcessor {
   double truePeakPrev2L_ = 0.0, truePeakPrevL_ = 0.0;
   double truePeakPrev2R_ = 0.0, truePeakPrevR_ = 0.0;
   double nightEnv_ = 0.0;
+  double mbcEnv_ = 0.0;
   double orbitPhaseRad_ = 0.0;
   double subLpL_ = 0.0, subLpR_ = 0.0;
   double subHpPrevInL_ = 0.0, subHpPrevOutL_ = 0.0;
@@ -1114,6 +1139,7 @@ Napi::Value UpdateDspConfig(const Napi::CallbackInfo& info) {
   if (obj.Has("orbit3dDepthPercent")) next.orbit3dDepthPercent = obj.Get("orbit3dDepthPercent").ToNumber().DoubleValue();
   if (obj.Has("stereoBalance")) next.stereoBalance = obj.Get("stereoBalance").ToNumber().DoubleValue();
   if (obj.Has("limiterEnabled")) next.limiterEnabled = obj.Get("limiterEnabled").ToBoolean().Value();
+  if (obj.Has("mbcEnabled")) next.mbcEnabled = obj.Get("mbcEnabled").ToBoolean().Value();
   if (obj.Has("apoIntegration")) next.apoIntegration = obj.Get("apoIntegration").ToBoolean().Value();
   if (obj.Has("binaural3dEnabled")) next.binaural3dEnabled = obj.Get("binaural3dEnabled").ToBoolean().Value();
   if (obj.Has("binauralRoomSizePercent")) next.binauralRoomSizePercent = obj.Get("binauralRoomSizePercent").ToNumber().DoubleValue();

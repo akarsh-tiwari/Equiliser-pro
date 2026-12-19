@@ -33,7 +33,9 @@ public enum MacBuiltInPresets {
         "hip_hop": "hip_hop_808_boom",
         "edm": "punchy_club_edm",
         "gaming": "competitive_gaming_fps",
-        "podcast": "podcast_clear_speech"
+        "podcast": "podcast_clear_speech",
+        "speaker": "speaker_unified",
+        "speaker_party_large_dj": "speaker_party"
     ]
 
     public static let all: [EqPreset] = [
@@ -396,68 +398,112 @@ public enum MacBuiltInPresets {
         EqPreset(
             id: "call_voice_clarity",
             name: "Call Clarity & Voice Boost",
-            subtitle: "Low-latency call tuning: attenuates <150 Hz wind/rumble & lifts 1–4 kHz speech articulation",
+            subtitle: "HD Call Clarity: 100 Hz rumble cut, crisp 1–4 kHz speech articulation & clean unity gain",
             category: "Voice & Calls",
             isBuiltIn: true,
             bands: bands(
                 gains: [-8.5, -6.5, -3.5, -1.2, 1.0, 3.2, 4.6, 4.2, 1.0, -2.0],
                 qs: [0.85, 1.05, 1.35, 1.55, 1.35, 1.18, 1.15, 1.25, 1.65, 1.10]
             ),
-            preampDb: 0.0,
+            preampDb: 0.5,
+            autoPreamp: true,
             bassBoostPercent: 0,
             virtualizerPercent: 0,
-            stageMode: .PRE_EQ_ONLY
+            limiterEnabled: true,
+            mbcEnabled: true,
+            volumeBoostPercent: 100.0,
+            stageMode: .PRE_EQ_ONLY,
+            highPassHz: 100.0
         ),
 
+        // 24. Unified Speaker (Full-Feature Everyday Speaker Master)
+        EqPreset(
+            id: "speaker_unified",
+            name: "Speaker",
+            subtitle: "Full-DSP all-round speaker profile: 45 Hz protection, punchy bass boost, +2.0 dB makeup loudness, 35% spatial width & MBC dynamics",
+            category: "Speaker Presets",
+            isBuiltIn: true,
+            bands: bands(
+                gains: [2.5, 4.0, 2.0, -1.0, -0.5, 0.5, 2.5, 3.0, 2.0, 1.8],
+                frequencies: [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
+            ),
+            preampDb: 0.0,
+            autoPreamp: true,
+            bassBoostPercent: 28,
+            virtualizerPercent: 35,
+            limiterEnabled: true,
+            mbcEnabled: true,
+            volumeBoostPercent: 126.0,
+            subBassPunchPercent: 20.0,
+            fidelityEnhancerPercent: 15.0,
+            stageMode: .DUAL_PRE_POST,
+            highPassHz: 45.0
+        ),
+        // 25. Home Theater / Soundbar
         EqPreset(
             id: "speaker_home_theater",
             name: "Home Theater",
-            subtitle: "Soundbar punch: +4.5 dB at 32 Hz, +5.5 dB at 64 Hz, clean dialogue presence and 55% spatial width",
+            subtitle: "Soundbar punch: 30 Hz protection, 35% bass boost, +2.0 dB makeup loudness, 55% spatial width & MBC dynamics",
             category: "Speaker Presets",
             isBuiltIn: true,
             bands: bands(
                 gains: [4.5, 5.5, 0.0, -2.0, -1.5, 0.0, 3.5, 4.0, 3.0, 2.5],
                 frequencies: [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
             ),
-            preampDb: -3.5,
+            preampDb: 0.0,
             autoPreamp: true,
-            bassBoostPercent: 0,
+            bassBoostPercent: 35,
             virtualizerPercent: 55,
             limiterEnabled: true,
-            stageMode: .DUAL_PRE_POST
+            mbcEnabled: true,
+            volumeBoostPercent: 126.0,
+            subBassPunchPercent: 25.0,
+            fidelityEnhancerPercent: 18.0,
+            stageMode: .DUAL_PRE_POST,
+            highPassHz: 30.0
         ),
+        // 26. Party Speaker / Large DJ System
         EqPreset(
             id: "speaker_party",
             name: "Party Speaker",
-            subtitle: "30 Hz sub-rumble protection, chest-thumping 64/125 Hz bass and a tight true-peak guard",
+            subtitle: "35 Hz sub-rumble protection, 45% bass boost, +2.5 dB makeup loudness, 25% spatial width & MBC dynamics",
             category: "Speaker Presets",
             isBuiltIn: true,
             bands: bands(
                 gains: [0.0, 6.5, 6.0, 0.0, -3.0, 0.0, 0.0, 4.0, 5.5, 4.5],
                 frequencies: [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
             ),
-            preampDb: -4.5,
+            preampDb: 0.0,
             autoPreamp: true,
-            bassBoostPercent: 0,
-            virtualizerPercent: 20,
+            bassBoostPercent: 45,
+            virtualizerPercent: 25,
             limiterEnabled: true,
+            mbcEnabled: true,
+            volumeBoostPercent: 133.0,
+            subBassPunchPercent: 30.0,
+            fidelityEnhancerPercent: 20.0,
             stageMode: .DUAL_PRE_POST,
-            highPassHz: 30.0
+            highPassHz: 35.0
         ),
+        // 27. Small / Built-in Speaker Clarity
         EqPreset(
             id: "speaker_small_clarity",
             name: "Small Speaker Clarity",
-            subtitle: "60 Hz rumble cut with intelligible 125 Hz body and focused 2–4 kHz clarity",
+            subtitle: "70 Hz rumble cut, 15% bass boost, +2.5 dB makeup loudness, 22% spatial width & focused 2–4 kHz clarity",
             category: "Speaker Presets",
             isBuiltIn: true,
-            bands: bands(gains: [-10.0, -3.0, 3.0, 0.0, 0.0, 0.0, 4.0, 3.5, 0.0, 0.0]),
-            preampDb: -1.5,
+            bands: bands(gains: [-10.0, -8.0, 3.0, 0.0, 0.5, 1.0, 4.0, 3.5, 1.5, 1.0]),
+            preampDb: 0.0,
             autoPreamp: true,
-            bassBoostPercent: 0,
-            virtualizerPercent: 0,
+            bassBoostPercent: 15,
+            virtualizerPercent: 22,
             limiterEnabled: true,
+            mbcEnabled: true,
+            volumeBoostPercent: 133.0,
+            subBassPunchPercent: 10.0,
+            fidelityEnhancerPercent: 22.0,
             stageMode: .DUAL_PRE_POST,
-            highPassHz: 60.0
+            highPassHz: 70.0
         )
     ]
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic static, architectural & cross-platform parity verifier for Equiliser Pro macOS v1.0.1."""
+"""Deterministic static, architectural & cross-platform parity verifier for Equiliser Pro macOS v1.0.2."""
 from __future__ import annotations
 
 import json
@@ -140,7 +140,7 @@ def main() -> int:
         assert "@Observable" not in content, f"Avoid @Observable macro in {sf} for CLT compatibility"
         assert not re.search(r"@State\s+", content), f"Use @StateObject instead of @State in {sf}"
 
-    # 2. Requirement 1: Version Bump (v1.0.1, build 4, stable bundle identifiers)
+    # 2. Requirement 1: Version Bump (v1.0.2, build 5, stable bundle identifiers)
     for plist_path, expected_bundle_id in [
         (macos_dir / "Resources" / "Info.plist", "com.equiliser.dsp.mac"),
         (menubar_dir / "Resources" / "Info.plist", "com.equiliser.pro.menubar"),
@@ -148,10 +148,10 @@ def main() -> int:
         with plist_path.open("rb") as fp:
             pl = plistlib.load(fp)
         assert pl["CFBundleIdentifier"] == expected_bundle_id
-        assert pl["CFBundleShortVersionString"] == "1.0.1", f"Expected CFBundleShortVersionString='1.0.1' in {plist_path}"
-        assert pl["CFBundleVersion"] == "4", f"Expected CFBundleVersion='4' in {plist_path}"
-        assert pl["MARKETING_VERSION"] == "1.0.1", f"Expected MARKETING_VERSION='1.0.1' in {plist_path}"
-        assert pl["CURRENT_PROJECT_VERSION"] == "4", f"Expected CURRENT_PROJECT_VERSION='4' in {plist_path}"
+        assert pl["CFBundleShortVersionString"] == "1.0.2", f"Expected CFBundleShortVersionString='1.0.2' in {plist_path}"
+        assert pl["CFBundleVersion"] == "5", f"Expected CFBundleVersion='5' in {plist_path}"
+        assert pl["MARKETING_VERSION"] == "1.0.2", f"Expected MARKETING_VERSION='1.0.2' in {plist_path}"
+        assert pl["CURRENT_PROJECT_VERSION"] == "5", f"Expected CURRENT_PROJECT_VERSION='5' in {plist_path}"
         assert "1.0.3" not in plist_path.read_text(encoding="utf-8"), f"Forbidden 1.0.3 found in {plist_path}"
         assert "NSMicrophoneUsageDescription" not in pl, f"NSMicrophoneUsageDescription must not exist in {plist_path}"
         assert pl.get("CFBundleLocalizations") == ["en", "hi"], f"Expected ['en', 'hi'] localizations in {plist_path}"
@@ -161,15 +161,15 @@ def main() -> int:
         menubar_dir / "Resources" / "Version.xcconfig",
     ]:
         xc_txt = xcconfig.read_text(encoding="utf-8")
-        assert "MARKETING_VERSION = 1.0.1" in xc_txt
-        assert "CURRENT_PROJECT_VERSION = 4" in xc_txt
+        assert "MARKETING_VERSION = 1.0.2" in xc_txt
+        assert "CURRENT_PROJECT_VERSION = 5" in xc_txt
 
     with (menubar_dir / "Resources" / "Info.plist").open("rb") as mfp:
         assert plistlib.load(mfp).get("LSUIElement") is True
 
     models_txt = (macos_dir / "Sources/EquiliserMac/Models/MacDspModels.swift").read_text(encoding="utf-8")
     main_ui_txt = (macos_dir / "Sources/EquiliserMac/UI/SafariTranslucentMainView.swift").read_text(encoding="utf-8")
-    assert 'aboutVersionDisplay: String = "v1.0.1"' in models_txt
+    assert 'aboutVersionDisplay: String = "v1.0.2"' in models_txt
     assert "Equiliser Pro" in main_ui_txt and "DspConstants.aboutVersionDisplay" in main_ui_txt
 
     # 3. Requirement 2: Menu Bar Persistence, Launch at Login, 15-min Idle Auto-Suspend & 650ms Ramps
@@ -262,8 +262,8 @@ def main() -> int:
     menubar_builtin_section = menubar_shared_txt.split("autoEqCatalog")[0]
     menubar_presets = set(extract_preset_ids(menubar_builtin_section))
 
-    speaker_ids = {"speaker_home_theater", "speaker_party", "speaker_small_clarity"}
-    assert len(swift_presets) == 26, f"Expected 26 macOS built-in presets, got {len(swift_presets)}"
+    speaker_ids = {"speaker_unified", "speaker_home_theater", "speaker_party", "speaker_small_clarity"}
+    assert len(swift_presets) == 27, f"Expected 27 macOS built-in presets, got {len(swift_presets)}"
     normalized_kt_presets = {
         "speaker_party" if preset_id == "speaker_party_large_dj" else preset_id
         for preset_id in kt_presets
@@ -272,26 +272,34 @@ def main() -> int:
     assert menubar_presets == swift_presets, f"EquiliserMac vs macos preset mismatch: {menubar_presets ^ swift_presets}"
     assert speaker_ids <= swift_presets
 
-    home_gains, home_freqs, home_block = parse_preset_values(
-        (macos_dir / "Sources/EquiliserMac/Presets/MacBuiltInPresets.swift").read_text(encoding="utf-8"),
-        "speaker_home_theater",
-    )
-    party_gains, party_freqs, party_block = parse_preset_values(
-        (macos_dir / "Sources/EquiliserMac/Presets/MacBuiltInPresets.swift").read_text(encoding="utf-8"),
-        "speaker_party",
-    )
-    small_gains, _, small_block = parse_preset_values(
-        (macos_dir / "Sources/EquiliserMac/Presets/MacBuiltInPresets.swift").read_text(encoding="utf-8"),
-        "speaker_small_clarity",
-    )
+    mac_presets_src = (macos_dir / "Sources/EquiliserMac/Presets/MacBuiltInPresets.swift").read_text(encoding="utf-8")
+    unified_gains, unified_freqs, unified_block = parse_preset_values(mac_presets_src, "speaker_unified")
+    home_gains, home_freqs, home_block = parse_preset_values(mac_presets_src, "speaker_home_theater")
+    party_gains, party_freqs, party_block = parse_preset_values(mac_presets_src, "speaker_party")
+    small_gains, _, small_block = parse_preset_values(mac_presets_src, "speaker_small_clarity")
+
+    assert unified_gains == [2.5, 4.0, 2.0, -1.0, -0.5, 0.5, 2.5, 3.0, 2.0, 1.8]
+    assert unified_freqs[:2] == [32.0, 64.0]
+    assert "bassBoostPercent: 28" in unified_block and "virtualizerPercent: 35" in unified_block
+    assert "volumeBoostPercent: 126.0" in unified_block and "mbcEnabled: true" in unified_block
+    assert "highPassHz: 45.0" in unified_block
+
     assert home_gains == [4.5, 5.5, 0.0, -2.0, -1.5, 0.0, 3.5, 4.0, 3.0, 2.5]
     assert home_freqs[:2] == [32.0, 64.0]
-    assert "preampDb: -3.5" in home_block and "virtualizerPercent: 55" in home_block
+    assert "preampDb: 0.0" in home_block and "bassBoostPercent: 35" in home_block and "virtualizerPercent: 55" in home_block
+    assert "volumeBoostPercent: 126.0" in home_block and "mbcEnabled: true" in home_block
+    assert "highPassHz: 30.0" in home_block
+
     assert party_gains == [0.0, 6.5, 6.0, 0.0, -3.0, 0.0, 0.0, 4.0, 5.5, 4.5]
     assert party_freqs[:3] == [32.0, 64.0, 125.0]
-    assert "preampDb: -4.5" in party_block and "highPassHz: 30.0" in party_block
+    assert "preampDb: 0.0" in party_block and "bassBoostPercent: 45" in party_block and "virtualizerPercent: 25" in party_block
+    assert "volumeBoostPercent: 133.0" in party_block and "mbcEnabled: true" in party_block
+    assert "highPassHz: 35.0" in party_block
+
     assert small_gains[2] == 3.0 and small_gains[6:8] == [4.0, 3.5]
-    assert "highPassHz: 60.0" in small_block
+    assert "bassBoostPercent: 15" in small_block and "virtualizerPercent: 22" in small_block
+    assert "volumeBoostPercent: 133.0" in small_block and "mbcEnabled: true" in small_block
+    assert "highPassHz: 70.0" in small_block
 
     for genre_id in [
         "bollywood_hindi_vocals",
@@ -321,10 +329,12 @@ def main() -> int:
     assert "limiterReleaseSec: Double = 0.120" in models_txt
     assert "outputCeiling" in kernel_txt and "DspConstants.limiterCeilingDbfs" in kernel_txt
     assert "crossfadeDurationSec: Double = 0.650" in models_txt
-    assert "preampDb: -3.5" in home_block and "autoPreamp: true" in home_block
-    assert "preampDb: -4.5" in party_block and "autoPreamp: true" in party_block
+    assert "preampDb: 0.0" in home_block and "autoPreamp: true" in home_block
+    assert "preampDb: 0.0" in party_block and "autoPreamp: true" in party_block
     assert "autoPreamp: true" in small_block
+    assert "autoPreamp: true" in unified_block
     assert "effectivePreampDb(" in biquad_txt and "autoEqTrim" in biquad_txt
+    assert "compressorEnvelope > 0.62" in kernel_txt, "Expected unity-gain MBC threshold 0.62 in AccelerateDspKernel.swift"
     assert "Smooth 650ms click-free EQ curve crossfade" in (
         menubar_dir / "Sources/EquiliserMenuBar/Audio/M4AudioDspEngine.swift"
     ).read_text(encoding="utf-8")
@@ -360,7 +370,7 @@ def main() -> int:
     assert set(en_keys.keys()) == set(hi_keys.keys()), f"EN vs HI key mismatch: {set(en_keys.keys()) ^ set(hi_keys.keys())}"
     devanagari_count = sum(1 for val in hi_keys.values() if re.search(r"[\u0900-\u097F]", val))
     assert devanagari_count >= 90, f"Expected Devanagari Hindi translations across catalog, found {devanagari_count}"
-    assert en_keys["wn_title"] == "What's New in Equiliser Pro — v1.0.1"
+    assert en_keys["wn_title"] == "What's New in Equiliser Pro — v1.0.2"
 
     assert (macos_dir / "Resources/en.lproj/Localizable.strings").is_file()
     assert (macos_dir / "Resources/hi.lproj/Localizable.strings").is_file()
@@ -382,7 +392,7 @@ def main() -> int:
 
     build_dmg_txt = (macos_dir / "scripts" / "build_dmg.sh").read_text(encoding="utf-8")
     gatekeeper_txt = (macos_dir / "Resources" / "GATEKEEPER_INSTRUCTIONS.txt").read_text(encoding="utf-8")
-    assert 'DMG_OUT="${RELEASES_DIR}/Equiliser-Pro-v1.0.1-macOS.dmg"' in build_dmg_txt
+    assert 'DMG_OUT="${RELEASES_DIR}/Equiliser-Pro-v1.0.2-macOS.dmg"' in build_dmg_txt
     assert "GATEKEEPER_INSTRUCTIONS.txt" in build_dmg_txt
     assert "xattr -cr" in gatekeeper_txt and "Gatekeeper" in gatekeeper_txt
 
@@ -390,15 +400,15 @@ def main() -> int:
         json.dumps(
             {
                 "status": "PASS",
-                "marketing_version": "1.0.1",
-                "current_project_version": "4",
+                "marketing_version": "1.0.2",
+                "current_project_version": "5",
                 "macos_swift_files_verified": len(swift_files) + 1,
                 "menubar_swift_files_verified": len(menubar_swift) + 1,
                 "builtin_presets_synced": len(swift_presets),
                 "autoeq_profiles_verified": len(autoeq_ids),
                 "community_presets_bundled": len(comm_json["presets"]),
                 "bilingual_en_hi_keys": len(en_keys),
-                "dmg_target": "releases/Equiliser-Pro-v1.0.1-macOS.dmg",
+                "dmg_target": "releases/Equiliser-Pro-v1.0.2-macOS.dmg",
             }
         )
     )

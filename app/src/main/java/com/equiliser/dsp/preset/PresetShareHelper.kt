@@ -274,6 +274,9 @@ object PresetShareHelper {
             subBassPunchPercent = raw.subBassPunchPercent.coerceIn(0f, 100f),
             fidelityEnhancerPercent = raw.fidelityEnhancerPercent.coerceIn(0f, 100f),
             nightModeEnabled = raw.nightModeEnabled,
+            mbcEnabled = raw.mbcEnabled,
+            volumeBoostDb = raw.volumeBoostDb.coerceIn(0f, DspConstants.MAX_VOLUME_BOOST_DB),
+            highPassHz = raw.highPassHz.coerceIn(0f, 200f),
             limiterEnabled = raw.limiterEnabled,
             stageMode = raw.stageMode ?: EqStageMode.DUAL_PRE_POST
         )

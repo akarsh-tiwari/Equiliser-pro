@@ -102,7 +102,7 @@
     <string name="label_version_format">v%1$s (Build %2$d)</string>
     <string name="label_compat_badge">Android 9 – 17+ Ready • 16 KB Aligned</string>
     <string name="label_wear_bridge">Wear OS Control Bridge Active (/eq/toggle, /eq/preset)</string>
-    <string name="btn_whats_new">What\'s New (Update 3)</string>
+    <string name="btn_whats_new">What\'s New (v1.0.2)</string>
     <string name="btn_rate_app">Rate App</string>
     <string name="btn_replay_onboarding">Setup Wizard</string>
 
@@ -153,11 +153,19 @@
     <string name="btn_grant">Allow</string>
     <string name="btn_granted">Granted ✓</string>
 
-    <!-- What's New (Update #3) -->
-    <string name="whats_new_badge">UPDATE #3 • RELEASE NOTES</string>
-    <string name="whats_new_title">What\'s New in Equiliser Pro v3.0</string>
-    <string name="whats_new_subtitle">Our biggest upgrade yet — 20 new audiophile features, silky 120 FPS animations, Hindi UI &amp; full Android 9–17+ readiness.</string>
-    <string name="whats_new_cta">Explore Update 3</string>
+    <!-- What's New (v1.0.2) -->
+    <string name="whats_new_badge">v1.0.2 • RELEASE NOTES</string>
+    <string name="whats_new_title">What\'s New in Equiliser Pro v1.0.2</string>
+    <string name="whats_new_subtitle">High-priority Call Clarity DSP, unity-gain earphone loudness without volume drops, full-DSP Speaker presets, and hardened release security.</string>
+    <string name="whats_new_cta">Explore v1.0.2</string>
+    <string name="wn_v102_item1_title">High-Priority Call Clarity Service</string>
+    <string name="wn_v102_item1_desc">Stays active during cellular and VoIP calls, auto-switching to HD Voice Clarity (100 Hz low-cut + 1–4 kHz presence) and restoring your music preset afterward.</string>
+    <string name="wn_v102_item2_title">Unity-Gain Earphone Loudness &amp; Makeup Gain</string>
+    <string name="wn_v102_item2_desc">Eliminates perceived volume drops when DSP is enabled with RMS-balanced gain staging, adjustable Makeup Gain, and transparent -0.5 dBFS soft-limiter protection.</string>
+    <string name="wn_v102_item3_title">Full-DSP Speaker Presets + Unified Speaker Mode</string>
+    <string name="wn_v102_item3_desc">Added a unified Speaker preset and upgraded Home Theater, Party Speaker, and Small Speaker presets with Bass Boost, Makeup Gain, Spatial Width, MBC, and excursion filtering.</string>
+    <string name="wn_v102_item4_title">Hardened Signing &amp; Cross-Platform v1.0.2 Parity</string>
+    <string name="wn_v102_item4_desc">Zero-fallback release signing security plus synchronized v1.0.2 DSP presets and gain staging across Android, macOS, Windows, and Safari.</string>
     <string name="wn_item1_title">Resilient Background DSP &amp; Smart Idle</string>
     <string name="wn_item1_desc">Persistent mediaPlayback DSP service with Smart Auto-Off standby for 0.0% idle battery drain.</string>
     <string name="wn_item2_title">Enhanced Smart Auto Mode &amp; Per-App EQ</string>
