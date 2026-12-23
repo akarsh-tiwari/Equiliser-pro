@@ -34,11 +34,14 @@
     <string name="btn_presets">Presets</string>
     <string name="btn_community">Community</string>
     <string name="chip_smart_auto">Smart Auto-Adaptive</string>
+    <string name="chip_ai_adaptive_short">AI Adaptive</string>
     <string name="btn_preview_sound">Preview Sound (2.5s)</string>
     <string name="btn_stop_preview">Stop Preview</string>
     <string name="label_auto_preview">Auto-Preview</string>
-    <string name="title_auto_genre">Auto-Select Preset by Song / Audio</string>
-    <string name="subtitle_auto_genre">Analyzes de-biased pre-EQ spectrum to balance bass, vocals &amp; highs</string>
+    <string name="title_auto_genre">Smart Auto (DSP Feature Engine)</string>
+    <string name="subtitle_auto_genre">Mel/MFCC, centroid, ZCR &amp; dynamic range matching with smooth curve morphing</string>
+    <string name="title_ai_adaptive">AI Adaptive (On-Device LiteRT Neural EQ)</string>
+    <string name="subtitle_ai_adaptive">100% offline &amp; free quantized audio model • Personalized EMA learning &amp; blending</string>
     <string name="title_auto_device">Auto-Switch Profile by Output (%1$s)</string>
 
     <!-- Quick Sliders & Sleep Timer -->
@@ -102,7 +105,7 @@
     <string name="label_version_format">v%1$s (Build %2$d)</string>
     <string name="label_compat_badge">Android 9 – 17+ Ready • 16 KB Aligned</string>
     <string name="label_wear_bridge">Wear OS Control Bridge Active (/eq/toggle, /eq/preset)</string>
-    <string name="btn_whats_new">What\'s New (v1.0.2)</string>
+    <string name="btn_whats_new">What\'s New (v1.0.3)</string>
     <string name="btn_rate_app">Rate App</string>
     <string name="btn_replay_onboarding">Setup Wizard</string>
 
@@ -153,11 +156,11 @@
     <string name="btn_grant">Allow</string>
     <string name="btn_granted">Granted ✓</string>
 
-    <!-- What's New (v1.0.2) -->
-    <string name="whats_new_badge">v1.0.2 • RELEASE NOTES</string>
-    <string name="whats_new_title">What\'s New in Equiliser Pro v1.0.2</string>
-    <string name="whats_new_subtitle">High-priority Call Clarity DSP, unity-gain earphone loudness without volume drops, full-DSP Speaker presets, and hardened release security.</string>
-    <string name="whats_new_cta">Explore v1.0.2</string>
+    <!-- What's New (v1.0.3) -->
+    <string name="whats_new_badge">v1.0.3 • RELEASE NOTES</string>
+    <string name="whats_new_title">What\'s New in Equiliser Pro v1.0.3</string>
+    <string name="whats_new_subtitle">Offline LiteRT AI Adaptive Audio Engine, upgraded Mel/MFCC + ZCR Smart Auto, personalized EMA learning, smooth curve morphing, and true zero-wakeup sleep mode.</string>
+    <string name="whats_new_cta">Explore v1.0.3</string>
     <string name="wn_v102_item1_title">High-Priority Call Clarity Service</string>
     <string name="wn_v102_item1_desc">Stays active during cellular and VoIP calls, auto-switching to HD Voice Clarity (100 Hz low-cut + 1–4 kHz presence) and restoring your music preset afterward.</string>
     <string name="wn_v102_item2_title">Unity-Gain Earphone Loudness &amp; Makeup Gain</string>

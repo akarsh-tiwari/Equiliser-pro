@@ -381,6 +381,101 @@ class VisualizerFrame(
     val frameTimestampNs: Long = 0L
 )
 
+enum class AudioContentCategory(
+    val index: Int,
+    val displayLabel: String,
+    val defaultPresetId: String
+) {
+    @SerializedName("VOCALS_PODCAST")
+    VOCALS_PODCAST(0, "Vocals / Podcast", "podcast_clear_speech"),
+
+    @SerializedName("HEAVY_BASS")
+    HEAVY_BASS(1, "Heavy Bass", "sub_bass_cannon_808"),
+
+    @SerializedName("EDM_CLUB")
+    EDM_CLUB(2, "EDM / Club", "punchy_club_edm"),
+
+    @SerializedName("HIP_HOP")
+    HIP_HOP(3, "Hip-Hop", "hip_hop_808_boom"),
+
+    @SerializedName("BOLLYWOOD_POP")
+    BOLLYWOOD_POP(4, "Bollywood / Pop", "bollywood_hindi_vocals"),
+
+    @SerializedName("ROCK_METAL")
+    ROCK_METAL(5, "Rock / Metal", "rock_metal_clarity"),
+
+    @SerializedName("LOFI_CHILL")
+    LOFI_CHILL(6, "Lo-Fi / Chill", "lofi_chill_fletcher"),
+
+    @SerializedName("ACOUSTIC_CLASSICAL")
+    ACOUSTIC_CLASSICAL(7, "Acoustic / Classical", "acoustic_ghazal_unplugged"),
+
+    @SerializedName("CINEMA")
+    CINEMA(8, "Cinema", "dolby_cinema_pro"),
+
+    @SerializedName("GAMING")
+    GAMING(9, "Gaming", "competitive_gaming_fps");
+
+    companion object {
+        fun fromIndex(index: Int): AudioContentCategory =
+            entries.firstOrNull { it.index == index } ?: BOLLYWOOD_POP
+
+        fun fromPresetId(presetId: String): AudioContentCategory = when (presetId) {
+            "podcast_clear_speech", "audiobook_warm_voice", "call_voice_clarity" -> VOCALS_PODCAST
+            "sub_bass_cannon_808" -> HEAVY_BASS
+            "punchy_club_edm" -> EDM_CLUB
+            "hip_hop_808_boom" -> HIP_HOP
+            "bollywood_hindi_vocals", "pop_modern_radio" -> BOLLYWOOD_POP
+            "rock_metal_clarity" -> ROCK_METAL
+            "lofi_chill_fletcher" -> LOFI_CHILL
+            "acoustic_ghazal_unplugged", "classical_orchestral_hall" -> ACOUSTIC_CLASSICAL
+            "dolby_cinema_pro", "speaker_home_theater" -> CINEMA
+            "competitive_gaming_fps", "gaming_immersive_rpg" -> GAMING
+            else -> BOLLYWOOD_POP
+        }
+    }
+}
+
+enum class ListeningTimeBucket(val key: String) {
+    @SerializedName("MORNING")
+    MORNING("MORNING"),
+
+    @SerializedName("AFTERNOON")
+    AFTERNOON("AFTERNOON"),
+
+    @SerializedName("EVENING")
+    EVENING("EVENING"),
+
+    @SerializedName("LATE_NIGHT")
+    LATE_NIGHT("LATE_NIGHT");
+
+    companion object {
+        fun fromHour(hour: Int): ListeningTimeBucket = when (hour.coerceIn(0, 23)) {
+            in 5..11 -> MORNING
+            in 12..16 -> AFTERNOON
+            in 17..21 -> EVENING
+            else -> LATE_NIGHT
+        }
+    }
+}
+
+data class LearnedEqTasteProfile(
+    @SerializedName("key") val key: String = "",
+    @SerializedName("bandOffsetsDb") val bandOffsetsDb: List<Float> = List(10) { 0f },
+    @SerializedName("bassBoostDelta") val bassBoostDelta: Float = 0f,
+    @SerializedName("virtualizerDelta") val virtualizerDelta: Float = 0f,
+    @SerializedName("sampleCount") val sampleCount: Int = 0,
+    @SerializedName("updatedAtMs") val updatedAtMs: Long = 0L
+)
+
+data class PersistedPersonalizationState(
+    @SerializedName("version") val version: Int = 1,
+    @SerializedName("deviceProfiles") val deviceProfiles: Map<String, LearnedEqTasteProfile> = emptyMap(),
+    @SerializedName("appProfiles") val appProfiles: Map<String, LearnedEqTasteProfile> = emptyMap(),
+    @SerializedName("categoryProfiles") val categoryProfiles: Map<String, LearnedEqTasteProfile> = emptyMap(),
+    @SerializedName("timeProfiles") val timeProfiles: Map<String, LearnedEqTasteProfile> = emptyMap()
+)
+
 data class PersistedDspConfig(
     @SerializedName("dspEnabled") val dspEnabled: Boolean = true,
     @SerializedName("attachGlobalMix") val attachGlobalMix: Boolean = true,
@@ -414,6 +509,7 @@ data class PersistedDspConfig(
     @SerializedName("visualizerPalette") val visualizerPalette: VisualizerPalette = VisualizerPalette.MATCH_THEME,
     @SerializedName("visualizerSensitivity") val visualizerSensitivity: Float = 1.15f,
     @SerializedName("visualizerSmoothing") val visualizerSmoothing: Float = 0.55f,
+    @SerializedName("visualizerSyntheticFallback") val visualizerSyntheticFallback: Boolean = false,
     @SerializedName("edgeLightingEnabled") val edgeLightingEnabled: Boolean = false,
     @SerializedName("edgeOverlayOverOtherApps") val edgeOverlayOverOtherApps: Boolean = false,
     @SerializedName("edgeTriggerMode") val edgeTriggerMode: EdgeTriggerMode = EdgeTriggerMode.FULL_SPECTRUM,
@@ -432,6 +528,7 @@ data class PersistedDspConfig(
     @SerializedName("edgeVocalColorArgb") val edgeVocalColorArgb: Long = 0xFF00E5FFL,
     @SerializedName("autoDeviceSwitch") val autoDeviceSwitch: Boolean = true,
     @SerializedName("autoGenrePresetMode") val autoGenrePresetMode: Boolean = false,
+    @SerializedName("aiAdaptivePresetMode") val aiAdaptivePresetMode: Boolean = false,
     @SerializedName("devicePresetMap") val devicePresetMap: Map<String, String> = mapOf(
         OutputDeviceProfile.SPEAKER.key to OutputDeviceProfile.SPEAKER.defaultPresetId,
         OutputDeviceProfile.WIRED_HEADPHONES.key to OutputDeviceProfile.WIRED_HEADPHONES.defaultPresetId,
@@ -450,7 +547,7 @@ data class PersistedDspConfig(
     @SerializedName("karaokeStrengthPercent") val karaokeStrengthPercent: Float = 85.0f,
     @SerializedName("autoEqProfileId") val autoEqProfileId: String? = null,
     @SerializedName("hasCompletedOnboarding") val hasCompletedOnboarding: Boolean = false,
-    @SerializedName("schemaVersion") val schemaVersion: Int = 7,
+    @SerializedName("schemaVersion") val schemaVersion: Int = 8,
     @SerializedName("volumeBoostDb") val volumeBoostDb: Float = 0.0f,
     @SerializedName("speakerHighPassHz") val speakerHighPassHz: Float = 0.0f,
     @SerializedName("smartIdleAutoOffEnabled") val smartIdleAutoOffEnabled: Boolean = true,
@@ -465,6 +562,9 @@ data class PersistedDspConfig(
     @SerializedName("favoritePresetIds") val favoritePresetIds: List<String> = DspConstants.DEFAULT_FAVORITE_PRESET_IDS,
     @SerializedName("quickTileTapMode") val quickTileTapMode: QuickTileTapMode = QuickTileTapMode.CYCLE_FAVORITES_AND_OFF
 ) {
+    val isAutoOrAiActive: Boolean
+        get() = autoGenrePresetMode || aiAdaptivePresetMode
+
     companion object {
         fun defaultFlatBands(): List<EqBandConfig> =
             DspConstants.ISO_FREQUENCIES.mapIndexed { idx, freq ->

@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.equiliser.dsp.audio.BlendedAdaptiveCurve
 import com.equiliser.dsp.audio.BluetoothPresetController
 import com.equiliser.dsp.audio.memoryKey
 import com.equiliser.dsp.model.AppBackgroundTheme
@@ -33,15 +34,19 @@ import com.equiliser.dsp.preset.PresetShareHelper
 import com.equiliser.dsp.security.EncryptedPreferenceVault
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 private val Context.equiliserDataStore: DataStore<Preferences> by androidx.datastore.preferences.preferencesDataStore(
@@ -91,7 +96,7 @@ class EquiliserRepository(private val appContext: Context) {
             callClarityEnabled = true,
             autoPreviewOnPresetTap = false,
             stealthNotificationMode = true,
-            schemaVersion = 7,
+            schemaVersion = 8,
             volumeBoostDb = harman.volumeBoostDb,
             speakerHighPassHz = harman.highPassHz,
             smartIdleAutoOffEnabled = true,
@@ -119,36 +124,62 @@ class EquiliserRepository(private val appContext: Context) {
         )
     }
 
-    val configFlow: StateFlow<PersistedDspConfig> = appContext.equiliserDataStore.data
-        .catch { emit(emptyPreferences()) }
-        .map { prefs ->
+    private fun parsePreferences(prefs: Preferences): PersistedDspConfig {
+        val v5Decrypted = EncryptedPreferenceVault.decrypt(prefs[Keys.ENCRYPTED_CONFIG_V5])
+        val v4Decrypted = EncryptedPreferenceVault.decrypt(prefs[Keys.ENCRYPTED_CONFIG_V4])
+        val v3Raw = prefs[Keys.CONFIG_V3_JSON]
+        val raw = v5Decrypted ?: v4Decrypted ?: v3Raw ?: prefs[Keys.CONFIG_JSON] ?: prefs[Keys.LEGACY_CONFIG_JSON]
+        return if (raw.isNullOrBlank()) {
+            defaultInitialConfig()
+        } else {
             runCatching {
-                val v5Decrypted = EncryptedPreferenceVault.decrypt(prefs[Keys.ENCRYPTED_CONFIG_V5])
-                val v4Decrypted = EncryptedPreferenceVault.decrypt(prefs[Keys.ENCRYPTED_CONFIG_V4])
-                val v3Raw = prefs[Keys.CONFIG_V3_JSON]
-                val raw = v5Decrypted ?: v4Decrypted ?: v3Raw ?: prefs[Keys.CONFIG_JSON] ?: prefs[Keys.LEGACY_CONFIG_JSON]
-                if (raw.isNullOrBlank()) {
-                    defaultInitialConfig()
-                } else {
-                    val parsed = sanitizeConfig(gson.fromJson(raw, PersistedDspConfig::class.java))
-                    when {
-                        v5Decrypted != null -> parsed
-                        v4Decrypted != null || v3Raw != null -> parsed.copy(autoPreviewOnPresetTap = false)
-                        else -> parsed.copy(
-                            permanentBackgroundMode = true,
-                            ultraLowBatteryMode = true,
-                            autoPreviewOnPresetTap = false
-                        )
-                    }
+                val parsed = sanitizeConfig(gson.fromJson(raw, PersistedDspConfig::class.java))
+                when {
+                    v5Decrypted != null -> parsed
+                    v4Decrypted != null || v3Raw != null -> parsed.copy(autoPreviewOnPresetTap = false)
+                    else -> parsed.copy(
+                        permanentBackgroundMode = true,
+                        ultraLowBatteryMode = true,
+                        autoPreviewOnPresetTap = false
+                    )
                 }
             }.getOrElse { defaultInitialConfig() }
         }
-        .catch { emit(defaultInitialConfig()) }
-        .stateIn(
-            scope = scope,
-            started = SharingStarted.Eagerly,
-            initialValue = defaultInitialConfig()
-        )
+    }
+
+    private val editMutex = Mutex()
+    private val _configFlow = MutableStateFlow(defaultInitialConfig())
+    val configFlow: StateFlow<PersistedDspConfig> = _configFlow.asStateFlow()
+    private val initialLoadComplete = CompletableDeferred<PersistedDspConfig>()
+
+    @Volatile
+    private var hasLocalMutation = false
+
+    init {
+        scope.launch {
+            val loaded = runCatching {
+                val prefs = appContext.equiliserDataStore.data
+                    .catch { emit(emptyPreferences()) }
+                    .first()
+                parsePreferences(prefs)
+            }.getOrElse { defaultInitialConfig() }
+            editMutex.withLock {
+                if (!hasLocalMutation) {
+                    _configFlow.value = loaded
+                }
+                if (!initialLoadComplete.isCompleted) {
+                    initialLoadComplete.complete(_configFlow.value)
+                }
+            }
+        }
+    }
+
+    suspend fun awaitLoadedConfig(): PersistedDspConfig {
+        if (!initialLoadComplete.isCompleted) {
+            initialLoadComplete.await()
+        }
+        return _configFlow.value
+    }
 
     private fun Float.finiteOr(fallback: Float): Float = if (isFinite()) this else fallback
 
@@ -330,9 +361,13 @@ class EquiliserRepository(private val appContext: Context) {
         }
 
         val cleanSpeakerHighPass = cfg.speakerHighPassHz.finiteOr(0f).coerceIn(0f, 200f)
+        val cleanAiAdaptive = cfg.aiAdaptivePresetMode
+        val cleanSmartAuto = if (cleanAiAdaptive) false else cfg.autoGenrePresetMode
 
         return cfg.copy(
-            schemaVersion = 7,
+            schemaVersion = 8,
+            autoGenrePresetMode = cleanSmartAuto,
+            aiAdaptivePresetMode = cleanAiAdaptive,
             activePresetId = canonicalActiveId,
             bands = cleanBands,
             preampDb = cfg.preampDb.finiteOr(0f).coerceIn(DspConstants.MIN_PREAMP_DB, DspConstants.MAX_PREAMP_DB),
@@ -407,35 +442,26 @@ class EquiliserRepository(private val appContext: Context) {
         )
     }
 
-    suspend fun updateConfig(transform: (PersistedDspConfig) -> PersistedDspConfig) {
-        appContext.equiliserDataStore.edit { prefs ->
-            val v5Decrypted = EncryptedPreferenceVault.decrypt(prefs[Keys.ENCRYPTED_CONFIG_V5])
-            val v4Decrypted = EncryptedPreferenceVault.decrypt(prefs[Keys.ENCRYPTED_CONFIG_V4])
-            val v3Raw = prefs[Keys.CONFIG_V3_JSON]
-            val currentRaw = v5Decrypted ?: v4Decrypted ?: v3Raw ?: prefs[Keys.CONFIG_JSON] ?: prefs[Keys.LEGACY_CONFIG_JSON]
-            val current = if (currentRaw.isNullOrBlank()) {
-                defaultInitialConfig()
-            } else {
-                runCatching {
-                    val parsed = sanitizeConfig(gson.fromJson(currentRaw, PersistedDspConfig::class.java))
-                    when {
-                        v5Decrypted != null -> parsed
-                        v4Decrypted != null || v3Raw != null -> parsed.copy(autoPreviewOnPresetTap = false)
-                        else -> parsed.copy(
-                            permanentBackgroundMode = true,
-                            ultraLowBatteryMode = true,
-                            autoPreviewOnPresetTap = false
-                        )
-                    }
-                }.getOrElse { defaultInitialConfig() }
+    suspend fun updateConfig(transform: (PersistedDspConfig) -> PersistedDspConfig): PersistedDspConfig {
+        return editMutex.withLock {
+            var committed = _configFlow.value
+            appContext.equiliserDataStore.edit { prefs ->
+                val current = parsePreferences(prefs)
+                val updated = sanitizeConfig(transform(current))
+                committed = updated
+                val encoded = gson.toJson(updated)
+                prefs[Keys.ENCRYPTED_CONFIG_V5] = EncryptedPreferenceVault.encrypt(encoded)
+                prefs.remove(Keys.ENCRYPTED_CONFIG_V4)
+                prefs.remove(Keys.CONFIG_V3_JSON)
+                prefs.remove(Keys.CONFIG_JSON)
+                prefs.remove(Keys.LEGACY_CONFIG_JSON)
             }
-            val updated = sanitizeConfig(transform(current))
-            val encoded = gson.toJson(updated)
-            prefs[Keys.ENCRYPTED_CONFIG_V5] = EncryptedPreferenceVault.encrypt(encoded)
-            prefs.remove(Keys.ENCRYPTED_CONFIG_V4)
-            prefs.remove(Keys.CONFIG_V3_JSON)
-            prefs.remove(Keys.CONFIG_JSON)
-            prefs.remove(Keys.LEGACY_CONFIG_JSON)
+            hasLocalMutation = true
+            _configFlow.value = committed
+            if (!initialLoadComplete.isCompleted) {
+                initialLoadComplete.complete(committed)
+            }
+            committed
         }
     }
 
@@ -492,6 +518,7 @@ class EquiliserRepository(private val appContext: Context) {
                 dspEnabled = true,
                 activePresetId = preset.id,
                 autoGenrePresetMode = false,
+                aiAdaptivePresetMode = false,
                 isModifiedFromPreset = false,
                 bands = preset.bands.map { it.clamped() },
                 preampDb = preset.preampDb,
@@ -518,12 +545,32 @@ class EquiliserRepository(private val appContext: Context) {
         }
     }
 
+    suspend fun setSmartAutoMode(enabled: Boolean) {
+        updateConfig {
+            it.copy(
+                dspEnabled = if (enabled) true else it.dspEnabled,
+                autoGenrePresetMode = enabled,
+                aiAdaptivePresetMode = if (enabled) false else it.aiAdaptivePresetMode
+            )
+        }
+    }
+
+    suspend fun setAiAdaptiveMode(enabled: Boolean) {
+        updateConfig {
+            it.copy(
+                dspEnabled = if (enabled) true else it.dspEnabled,
+                aiAdaptivePresetMode = enabled,
+                autoGenrePresetMode = if (enabled) false else it.autoGenrePresetMode
+            )
+        }
+    }
+
     suspend fun applyAutoDetectedPreset(presetId: String) {
         val snapshot = configFlow.value
-        if (!snapshot.autoGenrePresetMode || !snapshot.dspEnabled) return
+        if (!snapshot.isAutoOrAiActive || !snapshot.dspEnabled) return
         if (snapshot.activePresetId == presetId && !snapshot.isModifiedFromPreset) return
         updateConfig { current ->
-            if (!current.autoGenrePresetMode || !current.dspEnabled) return@updateConfig current
+            if (!current.isAutoOrAiActive || !current.dspEnabled) return@updateConfig current
             val preset = findPreset(presetId, current.customPresets) ?: return@updateConfig current
             if (current.activePresetId == preset.id && !current.isModifiedFromPreset) {
                 return@updateConfig current
@@ -541,6 +588,36 @@ class EquiliserRepository(private val appContext: Context) {
                 binauralSurroundIntensityPercent = preset.binauralSurroundIntensityPercent,
                 subBassPunchPercent = preset.subBassPunchPercent,
                 fidelityEnhancerPercent = preset.fidelityEnhancerPercent,
+                nightModeEnabled = preset.nightModeEnabled,
+                mbcEnabled = preset.mbcEnabled,
+                volumeBoostDb = preset.volumeBoostDb,
+                speakerHighPassHz = preset.highPassHz,
+                limiterEnabled = preset.limiterEnabled,
+                stageMode = preset.stageMode
+            )
+        }
+    }
+
+    suspend fun applyAutoBlendedCurve(dominantPresetId: String, blended: BlendedAdaptiveCurve) {
+        val snapshot = configFlow.value
+        if (!snapshot.isAutoOrAiActive || !snapshot.dspEnabled) return
+        updateConfig { current ->
+            if (!current.isAutoOrAiActive || !current.dspEnabled) return@updateConfig current
+            val preset = findPreset(dominantPresetId, current.customPresets) ?: return@updateConfig current
+            current.copy(
+                activePresetId = preset.id,
+                isModifiedFromPreset = false,
+                bands = blended.bands.map { it.clamped() },
+                preampDb = (preset.preampDb + blended.headroomPreampCompensationDb)
+                    .coerceIn(DspConstants.MIN_PREAMP_DB, DspConstants.MAX_PREAMP_DB),
+                autoPreamp = preset.autoPreamp,
+                bassBoostPercent = blended.bassBoostPercent.coerceIn(0f, 100f),
+                virtualizerPercent = blended.virtualizerPercent.coerceIn(0f, 100f),
+                binaural3dEnabled = preset.binaural3dEnabled,
+                binauralRoomSizePercent = preset.binauralRoomSizePercent,
+                binauralSurroundIntensityPercent = preset.binauralSurroundIntensityPercent,
+                subBassPunchPercent = blended.subBassPunchPercent.coerceIn(0f, 100f),
+                fidelityEnhancerPercent = blended.fidelityEnhancerPercent.coerceIn(0f, 100f),
                 nightModeEnabled = preset.nightModeEnabled,
                 mbcEnabled = preset.mbcEnabled,
                 volumeBoostDb = preset.volumeBoostDb,
@@ -582,12 +659,12 @@ class EquiliserRepository(private val appContext: Context) {
             var baseAfterBtRevert = current
             if (newOutput.profile != OutputDeviceProfile.BLUETOOTH && current.activeBoundBluetoothKey != null) {
                 baseAfterBtRevert = revertBluetoothBindingInternal(current)
-                if (!baseAfterBtRevert.autoDeviceSwitch || baseAfterBtRevert.autoGenrePresetMode) {
+                if (!baseAfterBtRevert.autoDeviceSwitch || baseAfterBtRevert.isAutoOrAiActive) {
                     return@updateConfig baseAfterBtRevert
                 }
             }
 
-            if (!baseAfterBtRevert.autoDeviceSwitch || baseAfterBtRevert.autoGenrePresetMode) {
+            if (!baseAfterBtRevert.autoDeviceSwitch || baseAfterBtRevert.isAutoOrAiActive) {
                 return@updateConfig baseAfterBtRevert
             }
 
@@ -645,6 +722,7 @@ class EquiliserRepository(private val appContext: Context) {
                 activePresetId = targetPreset.id,
                 isModifiedFromPreset = false,
                 autoGenrePresetMode = false,
+                aiAdaptivePresetMode = false,
                 bands = targetPreset.bands.map { it.clamped() },
                 preampDb = targetPreset.preampDb,
                 autoPreamp = targetPreset.autoPreamp,
@@ -814,7 +892,10 @@ class EquiliserRepository(private val appContext: Context) {
             }
             current.copy(
                 bands = updatedBands,
-                autoGenrePresetMode = false,
+                // Keep Smart Auto / AI Adaptive ON during manual band tweaks so Adaptive Learning
+                // can learn user taste in real time via EMA.
+                autoGenrePresetMode = current.autoGenrePresetMode,
+                aiAdaptivePresetMode = current.aiAdaptivePresetMode,
                 isModifiedFromPreset = true
             )
         }
@@ -825,6 +906,7 @@ class EquiliserRepository(private val appContext: Context) {
             current.copy(
                 bands = PersistedDspConfig.defaultFlatBands(),
                 autoGenrePresetMode = false,
+                aiAdaptivePresetMode = false,
                 isModifiedFromPreset = true
             )
         }

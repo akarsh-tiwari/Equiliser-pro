@@ -2,11 +2,14 @@ package com.equiliser.dsp.audio
 
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
+import com.equiliser.dsp.model.AudioContentCategory
 import com.equiliser.dsp.model.EqBandConfig
 import com.equiliser.dsp.model.OutputDeviceProfile
 import com.equiliser.dsp.model.VisualizerFrame
 import com.equiliser.dsp.preset.AutoEqDatabase
+import com.equiliser.dsp.preset.BuiltInPresets
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.sqrt
@@ -20,21 +23,35 @@ data class PlaybackContextSnapshot(
     val outputProfile: OutputDeviceProfile = OutputDeviceProfile.SPEAKER
 )
 
+data class PresetBlendWeight(
+    val presetId: String,
+    val weight: Float
+)
+
+data class AutoClassificationDecision(
+    val dominantPresetId: String,
+    val dominantConfidence: Float,
+    val blendWeights: List<PresetBlendWeight>,
+    val category: AudioContentCategory,
+    val modeLabel: String,
+    val shouldSwitchDominant: Boolean
+)
+
 /**
- * De-biased 8-genre Euclidean prototype-distance classifier for Smart Auto Preset Mode.
- * Subtracts active EQ, AutoEQ calibration, and bass/fidelity contours prior to feature extraction
- * so the active preset cannot create a self-reinforcing feedback loop.
+ * Enhanced offline acoustic feature classifier for Smart Auto Mode:
+ * - De-biased 16-band Mel / 8-MFCC approximation, Spectral Centroid, Bass-to-Mid/High Ratio,
+ *   Zero-Crossing Rate + speech modulation, Dynamic Range, Crest Factor, and RMS energy.
+ * - Temperature-scaled Softmax confidence weights for smooth multi-preset curve morphing.
+ * - 3-window consecutive hysteresis + debouncing so EQ never flickers during intros or ads.
  */
 class SmartAutoPresetClassifier(
     private val evalIntervalMs: Long = 350L
 ) {
-    private var emaSub = 0.22f
-    private var emaMidBass = 0.22f
-    private var emaVocal = 0.24f
-    private var emaPresence = 0.17f
-    private var emaAir = 0.15f
-    private var emaRms = 0.25f
-    private var emaCrest = 0.42f
+    private val featureExtractor = AudioFeatureExtractor()
+    private val rawFeatureVec = FloatArray(AudioFeatureExtractor.FEATURE_VECTOR_SIZE)
+    private val emaFeatures = FloatArray(AudioFeatureExtractor.FEATURE_VECTOR_SIZE)
+    private val probBuffer = FloatArray(PROTOTYPES.size)
+
     private var initialized = false
     private var hasLockedIn = false
 
@@ -44,26 +61,34 @@ class SmartAutoPresetClassifier(
     private var lastEvalTimeMs: Long = 0L
 
     @Synchronized
-    fun reset() {
-        initialized = false
-        hasLockedIn = false
+    fun onSleep() {
         candidatePresetId = null
         candidateVotes = 0
         stabilityDebouncer.reset()
         lastEvalTimeMs = 0L
+        featureExtractor.reset()
+    }
+
+    @Synchronized
+    fun reset() {
+        initialized = false
+        hasLockedIn = false
+        emaFeatures.fill(0f)
+        onSleep()
     }
 
     /**
      * Evaluates non-FFT playback metadata (`AudioPlaybackConfiguration` usage/contentType,
      * `MediaSession` genre hints, foreground package hints, and connected output device type).
      * Returns `Pair(targetPresetIdOrNullToHold, displayModeLabel)` when context forces or hints a profile,
-     * or `null` to let real-time FFT spectral classification drive genre matching.
+     * or `null` to let real-time spectral classification drive genre matching.
      */
     @Synchronized
     fun evaluateContextDirect(
         ctx: PlaybackContextSnapshot,
         currentPresetId: String,
-        nowMs: Long
+        nowMs: Long,
+        modePrefix: String = "Smart Auto"
     ): Pair<String?, String>? {
         val outTag = outputLabel(ctx)
         val pkg = ctx.activePackageHint?.lowercase().orEmpty()
@@ -75,38 +100,38 @@ class SmartAutoPresetClassifier(
             usage == AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
         ) {
             stabilityDebouncer.reset()
-            return null to "Smart Auto • Holding (System Sound • $outTag)"
+            return null to "$modePrefix • Holding ($outTag)"
         }
 
         if (usage == AudioAttributes.USAGE_VOICE_COMMUNICATION ||
             usage == AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING
         ) {
-            return contextPreset("podcast_clear_speech", "Smart Auto • Voice Call ($outTag)", currentPresetId, nowMs)
+            return contextPreset("podcast_clear_speech", "$modePrefix • Voice Call ($outTag)", currentPresetId, nowMs, modePrefix)
         }
 
         val isGamePkg = pkg.contains("pubg") || pkg.contains("tencent.ig") ||
             pkg.contains("callofduty") || pkg.contains("freefire") ||
             pkg.contains("genshin") || pkg.contains("bgmi") || pkg.contains("roblox")
         if (usage == AudioAttributes.USAGE_GAME || isGamePkg) {
-            return contextPreset("competitive_gaming_fps", "Smart Auto • Gaming ($outTag)", currentPresetId, nowMs)
+            return contextPreset("competitive_gaming_fps", "$modePrefix • Gaming ($outTag)", currentPresetId, nowMs, modePrefix)
         }
 
         if (contentType == AudioAttributes.CONTENT_TYPE_SPEECH) {
-            return contextPreset("podcast_clear_speech", "Smart Auto • Speech / Dialogue ($outTag)", currentPresetId, nowMs)
+            return contextPreset("podcast_clear_speech", "$modePrefix • Speech ($outTag)", currentPresetId, nowMs, modePrefix)
         }
 
         val isVideoPkg = pkg.contains("youtube") && !pkg.contains("music") ||
             pkg.contains("netflix") || pkg.contains("avod") ||
             pkg.contains("hotstar") || pkg.contains("vlc") || pkg.contains("mxtech")
         if (contentType == AudioAttributes.CONTENT_TYPE_MOVIE || isVideoPkg) {
-            return contextPreset("dolby_cinema_pro", "Smart Auto • Video / Cinema ($outTag)", currentPresetId, nowMs)
+            return contextPreset("dolby_cinema_pro", "$modePrefix • Cinema ($outTag)", currentPresetId, nowMs, modePrefix)
         }
 
         val genreHint = ctx.mediaGenreHint?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         if (genreHint != null) {
             val mapped = mapGenreHintToPreset(genreHint)
             if (mapped != null) {
-                return contextPreset(mapped, "Smart Auto • Metadata ($outTag)", currentPresetId, nowMs)
+                return contextPreset(mapped, "$modePrefix • Metadata ($outTag)", currentPresetId, nowMs, modePrefix)
             }
         }
 
@@ -118,7 +143,8 @@ class SmartAutoPresetClassifier(
         candidate: String,
         label: String,
         currentPresetId: String,
-        nowMs: Long
+        nowMs: Long,
+        modePrefix: String
     ): Pair<String?, String> {
         if (candidate == currentPresetId) {
             stabilityDebouncer.reset()
@@ -128,7 +154,204 @@ class SmartAutoPresetClassifier(
         if (stablePreset != null) {
             return stablePreset to label
         }
-        return null to "Smart Auto • Stabilizing ($label)"
+        return null to "$modePrefix • Stabilizing"
+    }
+
+    @Synchronized
+    fun evaluateDetailed(
+        frame: VisualizerFrame,
+        currentPresetId: String,
+        activeBands: List<EqBandConfig>,
+        bassBoostPercent: Float,
+        dspEnabled: Boolean,
+        nowMs: Long,
+        autoEqProfileId: String? = null,
+        subBassPunchPercent: Float = 0f,
+        fidelityEnhancerPercent: Float = 0f
+    ): AutoClassificationDecision? {
+        if (!frame.isAudioActive || frame.isUsingFallbackSynthesis) {
+            candidatePresetId = null
+            candidateVotes = 0
+            stabilityDebouncer.reset()
+            return null
+        }
+        if (lastEvalTimeMs > 0L && (nowMs - lastEvalTimeMs) < evalIntervalMs) return null
+
+        val snap = featureExtractor.extract(
+            frame = frame,
+            activeBands = activeBands,
+            bassBoostPercent = bassBoostPercent,
+            dspEnabled = dspEnabled,
+            autoEqProfileId = autoEqProfileId,
+            subBassPunchPercent = subBassPunchPercent,
+            fidelityEnhancerPercent = fidelityEnhancerPercent,
+            outVector32 = rawFeatureVec
+        ) ?: run {
+            candidatePresetId = null
+            candidateVotes = 0
+            stabilityDebouncer.reset()
+            return null
+        }
+
+        // Hold current preset during quiet intros, ads, or silence dips
+        if (snap.rmsEnergy < 0.04f) {
+            candidatePresetId = null
+            candidateVotes = 0
+            return null
+        }
+        lastEvalTimeMs = nowMs
+
+        if (!initialized) {
+            rawFeatureVec.copyInto(emaFeatures)
+            initialized = true
+        } else {
+            val alpha = 0.24f
+            for (i in emaFeatures.indices) {
+                emaFeatures[i] += alpha * (rawFeatureVec[i] - emaFeatures[i])
+            }
+        }
+
+        // Compute weighted prototype distances across Mel energy summary, MFCC1-4,
+        // Spectral Centroid, Bass-to-Mid/High Ratio, ZCR, ZCR modulation, RMS, Crest, Dynamic Range & Flux
+        val sub = (emaFeatures[0] + emaFeatures[1] + emaFeatures[2]) / 3f
+        val midBass = (emaFeatures[3] + emaFeatures[4]) * 0.5f
+        val vocal = (emaFeatures[5] + emaFeatures[6] + emaFeatures[7] + emaFeatures[8]) * 0.25f
+        val presence = (emaFeatures[9] + emaFeatures[10] + emaFeatures[11]) / 3f
+        val air = (emaFeatures[12] + emaFeatures[13] + emaFeatures[14] + emaFeatures[15]) * 0.25f
+
+        val mfcc1 = emaFeatures[17]
+        val mfcc2 = emaFeatures[18]
+        val mfcc3 = emaFeatures[19]
+        val centroid = emaFeatures[24]
+        val bassRatio = emaFeatures[25]
+        val zcr = emaFeatures[26]
+        val zcrMod = emaFeatures[27]
+        val rms = emaFeatures[28]
+        val crest = emaFeatures[29]
+        val dynRange = emaFeatures[30]
+        val flux = emaFeatures[31]
+
+        val temperature = 0.14f
+        var minDist = Float.MAX_VALUE
+        var activeProtoIdx = -1
+        for (idx in PROTOTYPES.indices) {
+            val p = PROTOTYPES[idx]
+            val dSub = (sub - p.sub) * 2.1f
+            val dMid = (midBass - p.midBass) * 1.4f
+            val dVoc = (vocal - p.vocal) * 2.1f
+            val dPres = (presence - p.presence) * 1.7f
+            val dAir = (air - p.air) * 1.7f
+            val dCent = (centroid - p.centroid) * 2.0f
+            val dBr = (bassRatio - p.bassRatio) * 2.3f
+            val dZcr = (zcr - p.zcr) * 2.1f
+            val dZcrMod = (zcrMod - p.zcrMod) * 2.2f
+            val dRms = (rms - p.rms) * 0.9f
+            val dCrest = (crest - p.crest) * 1.2f
+            val dDyn = (dynRange - p.dynRange) * 1.4f
+            val dFlux = (flux - p.flux) * 1.2f
+            val dMfcc = (mfcc1 - p.mfcc1) * 0.8f + (mfcc2 - p.mfcc2) * 0.6f + (mfcc3 - p.mfcc3) * 0.5f
+
+            val dist = dSub * dSub + dMid * dMid + dVoc * dVoc + dPres * dPres + dAir * dAir +
+                dCent * dCent + dBr * dBr + dZcr * dZcr + dZcrMod * dZcrMod +
+                dRms * dRms + dCrest * dCrest + dDyn * dDyn + dFlux * dFlux + dMfcc * dMfcc * 0.35f
+            probBuffer[idx] = dist
+            if (dist < minDist) minDist = dist
+            if (p.presetId == currentPresetId) activeProtoIdx = idx
+        }
+
+        // Convert distances to Softmax probabilities
+        var expSum = 0.0
+        for (idx in PROTOTYPES.indices) {
+            val e = exp(-((probBuffer[idx] - minDist) / temperature).toDouble())
+            probBuffer[idx] = e.toFloat()
+            expSum += e
+        }
+        val invExp = if (expSum > 1e-8) (1.0 / expSum).toFloat() else 0f
+        var bestIdx = 0
+        var bestProb = -1f
+        var secondIdx = -1
+        var secondProb = -1f
+        for (idx in PROTOTYPES.indices) {
+            val prob = probBuffer[idx] * invExp
+            probBuffer[idx] = prob
+            if (prob > bestProb) {
+                secondProb = bestProb
+                secondIdx = bestIdx
+                bestProb = prob
+                bestIdx = idx
+            } else if (prob > secondProb) {
+                secondProb = prob
+                secondIdx = idx
+            }
+        }
+
+        // Sticky +0.07 hysteresis confidence bonus prevents rapid oscillation
+        if (activeProtoIdx >= 0 && activeProtoIdx != bestIdx && hasLockedIn) {
+            val activeProb = probBuffer[activeProtoIdx]
+            if ((bestProb - activeProb) < 0.07f) {
+                bestIdx = activeProtoIdx
+                bestProb = activeProb
+            }
+        }
+
+        val dominantProto = PROTOTYPES[bestIdx]
+        val blendWeights = ArrayList<PresetBlendWeight>(3)
+        if (bestProb >= 0.80f || secondIdx < 0 || secondProb < 0.16f) {
+            blendWeights.add(PresetBlendWeight(dominantProto.presetId, 1.0f))
+        } else {
+            val sumTop = (bestProb + secondProb).coerceAtLeast(0.001f)
+            blendWeights.add(PresetBlendWeight(dominantProto.presetId, bestProb / sumTop))
+            blendWeights.add(PresetBlendWeight(PROTOTYPES[secondIdx].presetId, secondProb / sumTop))
+        }
+
+        var shouldSwitch = false
+        if (dominantProto.presetId == currentPresetId) {
+            hasLockedIn = true
+            candidatePresetId = null
+            candidateVotes = 0
+            stabilityDebouncer.reset()
+        } else {
+            // Require 3 consecutive consistent windows (2 on initial lock) + debouncer before switching
+            val requiredVotes = if (!hasLockedIn || activeProtoIdx < 0) 2 else 3
+            if (dominantProto.presetId == candidatePresetId) {
+                candidateVotes++
+            } else {
+                candidatePresetId = dominantProto.presetId
+                candidateVotes = 1
+            }
+
+            if (candidateVotes >= requiredVotes) {
+                val stablePreset = stabilityDebouncer.update(dominantProto.presetId, currentPresetId, nowMs)
+                if (stablePreset != null) {
+                    shouldSwitch = true
+                    hasLockedIn = true
+                    candidatePresetId = null
+                    candidateVotes = 0
+                }
+            }
+        }
+
+        val shortName = BuiltInPresets.findById(dominantProto.presetId)
+            ?.let { BuiltInPresets.shortDisplayName(it, 16) }
+            ?: dominantProto.category.displayLabel
+        val modeLabel = if (blendWeights.size >= 2) {
+            val p1 = (blendWeights[0].weight * 100f).toInt()
+            val s1 = BuiltInPresets.findById(blendWeights[0].presetId)?.let { BuiltInPresets.shortDisplayName(it, 9) } ?: shortName
+            val p2 = (blendWeights[1].weight * 100f).toInt()
+            val s2 = BuiltInPresets.findById(blendWeights[1].presetId)?.let { BuiltInPresets.shortDisplayName(it, 9) } ?: ""
+            "Smart Auto • $p1% $s1 + $p2% $s2"
+        } else {
+            "Smart Auto • $shortName"
+        }
+
+        return AutoClassificationDecision(
+            dominantPresetId = dominantProto.presetId,
+            dominantConfidence = bestProb,
+            blendWeights = blendWeights,
+            category = dominantProto.category,
+            modeLabel = modeLabel,
+            shouldSwitchDominant = shouldSwitch
+        )
     }
 
     @Synchronized
@@ -143,156 +366,113 @@ class SmartAutoPresetClassifier(
         subBassPunchPercent: Float = 0f,
         fidelityEnhancerPercent: Float = 0f
     ): String? {
-        if (!frame.isAudioActive || frame.isUsingFallbackSynthesis) {
-            candidatePresetId = null
-            candidateVotes = 0
-            stabilityDebouncer.reset()
-            return null
-        }
-        if (lastEvalTimeMs > 0L && (nowMs - lastEvalTimeMs) < evalIntervalMs) return null
-        val bins = frame.spectrum
-        if (bins.size < 32) {
-            stabilityDebouncer.reset()
-            return null
-        }
-
-        val linearBins = FloatArray(32)
-        var rawPeak = 0f
-        for (b in 0 until 32) {
-            val v = bins[b].coerceIn(0f, 1f)
-            if (v > rawPeak) rawPeak = v
-            val tilt = 1.0f + (b.toFloat() / 32f) * 0.85f
-            val lin = ((10.0.pow((v * 2.1f).toDouble()).toFloat() - 1.0f).coerceAtLeast(0f)) / tilt
-            linearBins[b] = lin
-        }
-        if (rawPeak < 0.05f) {
-            candidatePresetId = null
-            candidateVotes = 0
-            stabilityDebouncer.reset()
-            return null
-        }
-        lastEvalTimeMs = nowMs
-
-        val autoEqGains = AutoEqDatabase.profileForId(autoEqProfileId)?.bandGainsDb
-        val appliedSubDb = if (dspEnabled) {
-            avgBandGain(activeBands, autoEqGains, 0, 1) +
-                (bassBoostPercent.coerceIn(0f, 100f) / 100f) * 6.0f +
-                (subBassPunchPercent.coerceIn(0f, 100f) / 100f) * 3.4f
-        } else 0f
-        val appliedMidBassDb = if (dspEnabled) avgBandGain(activeBands, autoEqGains, 2, 3) else 0f
-        val appliedVocalDb = if (dspEnabled) avgBandGain(activeBands, autoEqGains, 4, 6) else 0f
-        val appliedPresDb = if (dspEnabled) {
-            avgBandGain(activeBands, autoEqGains, 7, 7) +
-                (fidelityEnhancerPercent.coerceIn(0f, 100f) / 100f) * 2.2f
-        } else 0f
-        val appliedAirDb = if (dspEnabled) {
-            avgBandGain(activeBands, autoEqGains, 8, 9) +
-                (fidelityEnhancerPercent.coerceIn(0f, 100f) / 100f) * 3.5f
-        } else 0f
-
-        // Bins 0..6 cover 24 Hz - 101 Hz (<105 Hz) with proper sub-bass weighting so sub is never zeroed out
-        val subRaw = avgRange(linearBins, 0, 6) / dbToLin(appliedSubDb * 0.75f)
-        val subFloor = (linearBins[0] * 0.35f + linearBins[1] * 0.35f + linearBins[2] * 0.30f) / dbToLin(appliedSubDb * 0.75f)
-        val subLin = max(subRaw, subFloor) * 1.12f
-        val midBassLin = avgRange(linearBins, 7, 11) / dbToLin(appliedMidBassDb * 0.75f)
-        val vocalLin = avgRange(linearBins, 12, 21) / dbToLin(appliedVocalDb * 0.75f)
-        val presLin = avgRange(linearBins, 22, 26) / dbToLin(appliedPresDb * 0.75f)
-        val airLin = avgRange(linearBins, 27, 31) / dbToLin(appliedAirDb * 0.75f)
-
-        val pSub = sqrt(subLin.coerceAtLeast(0f))
-        val pMid = sqrt(midBassLin.coerceAtLeast(0f))
-        val pVoc = sqrt(vocalLin.coerceAtLeast(0f))
-        val pPres = sqrt(presLin.coerceAtLeast(0f))
-        val pAir = sqrt(airLin.coerceAtLeast(0f))
-
-        val sum = pSub + pMid + pVoc + pPres + pAir
-        if (sum < 0.05f) return null
-
-        val rSub = pSub / sum
-        val rMid = pMid / sum
-        val rVoc = pVoc / sum
-        val rPres = pPres / sum
-        val rAir = pAir / sum
-        val rms = max(frame.overallRms, rawPeak * 0.55f).coerceIn(0f, 1f)
-        val crest = computeNormalizedCrest(frame, rawPeak, rms)
-
-        if (!initialized) {
-            emaSub = rSub
-            emaMidBass = rMid
-            emaVocal = rVoc
-            emaPresence = rPres
-            emaAir = rAir
-            emaRms = rms
-            emaCrest = crest
-            initialized = true
-        } else {
-            val a = 0.24f
-            emaSub += a * (rSub - emaSub)
-            emaMidBass += a * (rMid - emaMidBass)
-            emaVocal += a * (rVoc - emaVocal)
-            emaPresence += a * (rPres - emaPresence)
-            emaAir += a * (rAir - emaAir)
-            emaRms += a * (rms - emaRms)
-            emaCrest += a * (crest - emaCrest)
-        }
-
-        val activeSmartId = if (PROTOTYPES.any { it.presetId == currentPresetId }) currentPresetId else null
-        val detected = classifyProfile(
-            sub = emaSub,
-            midBass = emaMidBass,
-            vocal = emaVocal,
-            presence = emaPresence,
-            air = emaAir,
-            rms = emaRms,
-            crest = emaCrest,
-            currentPresetId = activeSmartId
-        )
-
-        if (detected == currentPresetId) {
-            hasLockedIn = true
-            candidatePresetId = null
-            candidateVotes = 0
-            stabilityDebouncer.reset()
-            return null
-        }
-
-        val requiredVotes = if (!hasLockedIn || activeSmartId == null) 1 else 2
-        if (detected == candidatePresetId) {
-            candidateVotes++
-        } else {
-            candidatePresetId = detected
-            candidateVotes = 1
-        }
-
-        if (candidateVotes < requiredVotes) return null
-        val stablePreset = stabilityDebouncer.update(detected, currentPresetId, nowMs) ?: return null
-        hasLockedIn = true
-        candidatePresetId = null
-        candidateVotes = 0
-        return stablePreset
+        val decision = evaluateDetailed(
+            frame = frame,
+            currentPresetId = currentPresetId,
+            activeBands = activeBands,
+            bassBoostPercent = bassBoostPercent,
+            dspEnabled = dspEnabled,
+            nowMs = nowMs,
+            autoEqProfileId = autoEqProfileId,
+            subBassPunchPercent = subBassPunchPercent,
+            fidelityEnhancerPercent = fidelityEnhancerPercent
+        ) ?: return null
+        return if (decision.shouldSwitchDominant) decision.dominantPresetId else null
     }
 
     companion object {
         private data class GenrePrototype(
             val presetId: String,
+            val category: AudioContentCategory,
             val sub: Float,
             val midBass: Float,
             val vocal: Float,
             val presence: Float,
             val air: Float,
+            val centroid: Float,
+            val bassRatio: Float,
+            val zcr: Float,
+            val zcrMod: Float,
             val rms: Float,
-            val crest: Float
+            val crest: Float,
+            val dynRange: Float,
+            val flux: Float,
+            val mfcc1: Float,
+            val mfcc2: Float,
+            val mfcc3: Float
         )
 
         private val PROTOTYPES = listOf(
-            GenrePrototype("sub_bass_cannon_808",       sub = 0.36f, midBass = 0.24f, vocal = 0.17f, presence = 0.12f, air = 0.11f, rms = 0.34f, crest = 0.56f),
-            GenrePrototype("punchy_club_edm",           sub = 0.29f, midBass = 0.23f, vocal = 0.16f, presence = 0.14f, air = 0.18f, rms = 0.36f, crest = 0.52f),
-            GenrePrototype("rock_metal_clarity",        sub = 0.17f, midBass = 0.23f, vocal = 0.21f, presence = 0.23f, air = 0.16f, rms = 0.34f, crest = 0.34f),
-            GenrePrototype("podcast_clear_speech",      sub = 0.09f, midBass = 0.15f, vocal = 0.43f, presence = 0.22f, air = 0.11f, rms = 0.22f, crest = 0.62f),
-            GenrePrototype("acoustic_ghazal_unplugged", sub = 0.12f, midBass = 0.18f, vocal = 0.30f, presence = 0.19f, air = 0.21f, rms = 0.23f, crest = 0.58f),
-            GenrePrototype("bollywood_hindi_vocals",    sub = 0.21f, midBass = 0.22f, vocal = 0.30f, presence = 0.15f, air = 0.12f, rms = 0.29f, crest = 0.45f),
-            GenrePrototype("lofi_chill_fletcher",       sub = 0.26f, midBass = 0.28f, vocal = 0.23f, presence = 0.13f, air = 0.10f, rms = 0.16f, crest = 0.38f),
-            GenrePrototype("dolby_cinema_pro",          sub = 0.25f, midBass = 0.19f, vocal = 0.25f, presence = 0.17f, air = 0.14f, rms = 0.28f, crest = 0.60f)
+            GenrePrototype(
+                "podcast_clear_speech", AudioContentCategory.VOCALS_PODCAST,
+                sub = 0.11f, midBass = 0.38f, vocal = 0.65f, presence = 0.31f, air = 0.11f,
+                centroid = 0.38f, bassRatio = 0.17f, zcr = 0.30f, zcrMod = 0.72f,
+                rms = 0.28f, crest = 0.64f, dynRange = 0.56f, flux = 0.36f,
+                mfcc1 = 0.10f, mfcc2 = -0.35f, mfcc3 = -0.10f
+            ),
+            GenrePrototype(
+                "sub_bass_cannon_808", AudioContentCategory.HEAVY_BASS,
+                sub = 0.90f, midBass = 0.51f, vocal = 0.26f, presence = 0.18f, air = 0.11f,
+                centroid = 0.18f, bassRatio = 0.76f, zcr = 0.09f, zcrMod = 0.14f,
+                rms = 0.56f, crest = 0.54f, dynRange = 0.34f, flux = 0.44f,
+                mfcc1 = 0.68f, mfcc2 = 0.18f, mfcc3 = 0.12f
+            ),
+            GenrePrototype(
+                "punchy_club_edm", AudioContentCategory.EDM_CLUB,
+                sub = 0.78f, midBass = 0.44f, vocal = 0.30f, presence = 0.53f, air = 0.58f,
+                centroid = 0.54f, bassRatio = 0.56f, zcr = 0.24f, zcrMod = 0.22f,
+                rms = 0.68f, crest = 0.44f, dynRange = 0.28f, flux = 0.68f,
+                mfcc1 = 0.15f, mfcc2 = 0.38f, mfcc3 = 0.05f
+            ),
+            GenrePrototype(
+                "hip_hop_808_boom", AudioContentCategory.HIP_HOP,
+                sub = 0.81f, midBass = 0.43f, vocal = 0.42f, presence = 0.40f, air = 0.25f,
+                centroid = 0.34f, bassRatio = 0.60f, zcr = 0.18f, zcrMod = 0.38f,
+                rms = 0.52f, crest = 0.62f, dynRange = 0.46f, flux = 0.54f,
+                mfcc1 = 0.42f, mfcc2 = 0.08f, mfcc3 = 0.10f
+            ),
+            GenrePrototype(
+                "bollywood_hindi_vocals", AudioContentCategory.BOLLYWOOD_POP,
+                sub = 0.51f, midBass = 0.53f, vocal = 0.57f, presence = 0.44f, air = 0.31f,
+                centroid = 0.44f, bassRatio = 0.38f, zcr = 0.20f, zcrMod = 0.32f,
+                rms = 0.48f, crest = 0.46f, dynRange = 0.34f, flux = 0.42f,
+                mfcc1 = 0.18f, mfcc2 = -0.10f, mfcc3 = -0.05f
+            ),
+            GenrePrototype(
+                "rock_metal_clarity", AudioContentCategory.ROCK_METAL,
+                sub = 0.51f, midBass = 0.62f, vocal = 0.65f, presence = 0.69f, air = 0.44f,
+                centroid = 0.58f, bassRatio = 0.32f, zcr = 0.34f, zcrMod = 0.18f,
+                rms = 0.66f, crest = 0.28f, dynRange = 0.22f, flux = 0.62f,
+                mfcc1 = -0.08f, mfcc2 = -0.22f, mfcc3 = 0.08f
+            ),
+            GenrePrototype(
+                "lofi_chill_fletcher", AudioContentCategory.LOFI_CHILL,
+                sub = 0.56f, midBass = 0.52f, vocal = 0.31f, presence = 0.12f, air = 0.04f,
+                centroid = 0.22f, bassRatio = 0.52f, zcr = 0.10f, zcrMod = 0.12f,
+                rms = 0.24f, crest = 0.36f, dynRange = 0.20f, flux = 0.18f,
+                mfcc1 = 0.54f, mfcc2 = -0.04f, mfcc3 = -0.08f
+            ),
+            GenrePrototype(
+                "acoustic_ghazal_unplugged", AudioContentCategory.ACOUSTIC_CLASSICAL,
+                sub = 0.25f, midBass = 0.46f, vocal = 0.57f, presence = 0.52f, air = 0.38f,
+                centroid = 0.52f, bassRatio = 0.22f, zcr = 0.22f, zcrMod = 0.26f,
+                rms = 0.34f, crest = 0.66f, dynRange = 0.68f, flux = 0.28f,
+                mfcc1 = -0.14f, mfcc2 = -0.18f, mfcc3 = 0.02f
+            ),
+            GenrePrototype(
+                "dolby_cinema_pro", AudioContentCategory.CINEMA,
+                sub = 0.61f, midBass = 0.39f, vocal = 0.52f, presence = 0.41f, air = 0.24f,
+                centroid = 0.40f, bassRatio = 0.48f, zcr = 0.19f, zcrMod = 0.48f,
+                rms = 0.40f, crest = 0.78f, dynRange = 0.84f, flux = 0.48f,
+                mfcc1 = 0.24f, mfcc2 = -0.04f, mfcc3 = 0.14f
+            ),
+            GenrePrototype(
+                "competitive_gaming_fps", AudioContentCategory.GAMING,
+                sub = 0.18f, midBass = 0.27f, vocal = 0.58f, presence = 0.73f, air = 0.36f,
+                centroid = 0.66f, bassRatio = 0.16f, zcr = 0.42f, zcrMod = 0.36f,
+                rms = 0.44f, crest = 0.58f, dynRange = 0.52f, flux = 0.74f,
+                mfcc1 = -0.35f, mfcc2 = -0.26f, mfcc3 = -0.12f
+            )
         )
 
         fun classifyProfile(
@@ -315,7 +495,6 @@ class SmartAutoPresetClassifier(
                 val dAir = (air - proto.air) * 2.1f
                 val dRms = (rms - proto.rms) * 0.85f
                 val dCrest = (crest - proto.crest) * 1.15f
-                // Tiny +0.004 sticky bonus for the active preset (added as penalty to other candidates)
                 val stickyPenalty = if (currentPresetId != null && proto.presetId != currentPresetId) 0.004f else 0f
                 val dist = dSub * dSub + dMid * dMid + dVoc * dVoc + dPres * dPres + dAir * dAir + dRms * dRms + dCrest * dCrest + stickyPenalty
                 if (dist < bestDist) {
@@ -324,58 +503,6 @@ class SmartAutoPresetClassifier(
                 }
             }
             return bestId
-        }
-
-        private fun computeNormalizedCrest(frame: VisualizerFrame, rawPeak: Float, rms: Float): Float {
-            val wave = frame.waveform
-            if (wave.isNotEmpty()) {
-                var wPeak = 0f
-                var wSq = 0f
-                for (sample in wave) {
-                    val a = abs(sample)
-                    if (a > wPeak) wPeak = a
-                    wSq += sample * sample
-                }
-                val wRms = sqrt(wSq / wave.size.toFloat())
-                if (wPeak > 0.02f && wRms > 0.005f) {
-                    val ratio = wPeak / wRms
-                    return ((ratio - 1.2f) / 2.8f).coerceIn(0f, 1f)
-                }
-            }
-            val specRatio = rawPeak / (rms + 0.08f)
-            return ((specRatio - 1.0f) / 2.0f).coerceIn(0f, 1f)
-        }
-
-        private fun dbToLin(db: Float): Float {
-            return 10.0.pow((db.coerceIn(-12f, 15f) / 20f).toDouble()).toFloat().coerceAtLeast(0.25f)
-        }
-
-        private fun avgBandGain(
-            bands: List<EqBandConfig>,
-            autoEqGains: List<Float>?,
-            startIdx: Int,
-            endIdx: Int
-        ): Float {
-            if (bands.isEmpty() && autoEqGains.isNullOrEmpty()) return 0f
-            var sum = 0f
-            var count = 0
-            for (i in startIdx..endIdx) {
-                val b = bands.getOrNull(i)
-                if (b != null && b.enabled) sum += b.gainDb
-                sum += autoEqGains?.getOrNull(i) ?: 0f
-                count++
-            }
-            return if (count > 0) sum / count else 0f
-        }
-
-        private fun avgRange(arr: FloatArray, start: Int, endInclusive: Int): Float {
-            var sum = 0f
-            var count = 0
-            for (i in start..endInclusive.coerceAtMost(arr.lastIndex)) {
-                sum += arr[i].coerceAtLeast(0f)
-                count++
-            }
-            return if (count > 0) sum / count else 0f
         }
 
         private fun outputLabel(ctx: PlaybackContextSnapshot): String {
@@ -406,7 +533,7 @@ class SmartAutoPresetClassifier(
         }
 
         /**
-         * Output-aware acoustic compensation applied when Smart Auto Mode is active:
+         * Output-aware acoustic compensation applied when Smart Auto / AI Adaptive Mode is active:
          * protects tiny phone speakers from 31 Hz excursion rattle, tightens wireless A2DP mid-bass,
          * and preserves bit-neutral response on wired/USB DAC outputs.
          */
@@ -572,7 +699,6 @@ class AutoAdaptiveEqController(
             ((0.24f - emaRms) / 0.20f).coerceIn(0f, 1f)
         } else 0f
 
-        // Vocal clarity contour
         if (vocalStrength > 0.05f) {
             targetOffsets[2] -= 0.45f * vocalStrength
             targetOffsets[3] -= 0.95f * vocalStrength
@@ -581,7 +707,6 @@ class AutoAdaptiveEqController(
             targetOffsets[7] += 1.20f * vocalStrength
         }
 
-        // Low-frequency transient contour
         if (bassDropStrength > 0.05f) {
             targetOffsets[0] += 0.85f * bassDropStrength
             targetOffsets[1] += 1.35f * bassDropStrength
@@ -590,14 +715,12 @@ class AutoAdaptiveEqController(
             targetOffsets[6] += 0.45f * bassDropStrength
         }
 
-        // Sibilance attenuation on bright passages
         if (harshStrength > 0.05f) {
             targetOffsets[7] -= 0.95f * harshStrength
             targetOffsets[8] -= 0.85f * harshStrength
             targetOffsets[9] += 0.25f * harshStrength
         }
 
-        // Equal-loudness detail lift on quiet passages
         if (quietStrength > 0.05f) {
             targetOffsets[1] += 0.85f * quietStrength
             targetOffsets[8] += 0.55f * quietStrength

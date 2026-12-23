@@ -3,13 +3,13 @@
 ![Equiliser Pro Banner](docs/assets/hero-banner.png)
 <img src="docs/assets/app-icon.png" alt="Equiliser Pro Icon" width="84" />
 
-# Equiliser Pro v1.0.2 — 4-Platform Audiophile DSP Suite
+# Equiliser Pro — 4-Platform Audiophile DSP Suite (Android v1.0.3)
 
-**Equiliser Pro v1.0.2 for Android 9+, macOS, Windows, and Safari.**
+**Equiliser Pro v1.0.3 for Android 9+, and v1.0.2 for macOS, Windows, and Safari.**
 
 [![macOS Silicon](https://img.shields.io/badge/macOS%2014.2%2B-CoreAudio%20Process%20Tap%20vDSP-7C4DFF?style=flat-square&logo=apple&logoColor=white)](https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.2/Equiliser-Pro-v1.0.2-macOS.dmg)
 [![Windows 10/11](https://img.shields.io/badge/Windows%2010%2F11-WASAPI%2064--Bit%20DSP%20%2B%20Tray-0078D4?style=flat-square&logo=windows&logoColor=white)](windows/package.json)
-[![Android](https://img.shields.io/badge/Android-9%2B-00E676?style=flat-square&logo=android&logoColor=white)](https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.2/Equiliser-Pro-v1.0.2-release.apk)
+[![Android](https://img.shields.io/badge/Android-v1.0.3%20(9%2B)-00E676?style=flat-square&logo=android&logoColor=white)](https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.3/Equiliser-Pro-v1.0.3-release.apk)
 [![Safari](https://img.shields.io/badge/Safari-MV3%20WebAudio%20DSP-00E5FF?style=flat-square&logo=safari&logoColor=white)](https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.2/Equiliser-Pro-v1.0.2-Safari-Extension.zip)
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Offline%20%7C%20Zero%20Mic-00E676?style=flat-square)](PRIVACY_POLICY.md)
 
@@ -17,7 +17,14 @@
 
 ---
 
-## Equiliser Pro v1.0.2 Highlights
+## Android v1.0.3 Highlights (Latest)
+
+- **AI Adaptive (On-Device LiteRT Neural EQ):** 100% offline & free quantized audio scene classifier (`equiliser_audio_ai_v103.tflite`, ~1.14 MB) with zero-copy memory mapping and low-duty-cycle background inference.
+- **Upgraded Smart Auto (DSP Feature Engine):** De-biased Mel/MFCC, spectral centroid, ZCR & dynamic range matching with confidence-weighted smooth curve morphing (`AdaptiveCurveBlender`).
+- **Personalized EMA Learning:** Adapts to your preferred EQ balance over time using exponential moving average profiles persisted locally (`AdaptivePersonalizationEngine`).
+- **Strict Real-PCM Visualizer & True Zero-Wakeup Sleep:** Visualizer and 4-Sided Edge Glow now animate strictly on real audible PCM by default (`IDLE • ZERO BATTERY` when silent). Includes an optional **DRM / Offload Pulse Fallback** toggle in the Visualizer **Tune** panel, automatic fallback to Global Session `0` if a stale player session is silent, and 4s background silence release even when Edge Overlay is enabled.
+
+## Equiliser Pro v1.0.2 Highlights (All 4 Platforms)
 
 - **Unity-Gain Earphone Loudness & Makeup Gain (All 4 Platforms):** Re-calibrated RMS-aware gain staging maintains `>= 0 dB` perceived loudness vs. bypass on earphones and headphones, paired with a safe Makeup Gain / Loudness Boost and transparent **-0.5 dBFS** true-peak soft-limiter protection.
 - **Android Call Priority Service + HD Voice Clarity:** High-priority foreground DSP stays continuously active during cellular and VoIP calls (`MODE_IN_CALL` / `MODE_IN_COMMUNICATION`), automatically switching to a dedicated **HD Call Clarity** profile (1–4 kHz vocal presence lift, gentle low-cut, zero heavy bass/reverb) and seamlessly restoring your music preset when the call ends.
@@ -57,7 +64,7 @@
 
 ### Android (Android 9 through 17+ and future Android versions)
 
-- **Download:** [Equiliser-Pro-v1.0.2-release.apk](https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.2/Equiliser-Pro-v1.0.2-release.apk)
+- **Download:** [Equiliser-Pro-v1.0.3-release.apk](https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.3/Equiliser-Pro-v1.0.3-release.apk)
 - Open the APK on your device and allow installation from your browser or file manager when prompted.
 
 ### Safari (Safari 17+)

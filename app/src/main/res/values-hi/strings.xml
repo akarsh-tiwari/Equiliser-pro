@@ -34,11 +34,14 @@
     <string name="btn_presets">प्रीसेट</string>
     <string name="btn_community">कम्युनिटी</string>
     <string name="chip_smart_auto">स्मार्ट ऑटो-अडैप्टिव</string>
+    <string name="chip_ai_adaptive_short">AI अडैप्टिव</string>
     <string name="btn_preview_sound">साउंड प्रीव्यू (2.5s)</string>
     <string name="btn_stop_preview">प्रीव्यू रोकें</string>
     <string name="label_auto_preview">ऑटो-प्रीव्यू</string>
-    <string name="title_auto_genre">गाने के अनुसार स्वतः प्रीसेट चुनें</string>
-    <string name="subtitle_auto_genre">बेस, वोकल्स और ट्रेबल संतुलित करने के लिए रियल-टाइम स्पेक्ट्रम का विश्लेषण करता है</string>
+    <string name="title_auto_genre">स्मार्ट ऑटो (DSP फ़ीचर इंजन)</string>
+    <string name="subtitle_auto_genre">Mel/MFCC, सेंट्रोइड, ZCR और स्मूद कर्व ब्लेंडिंग के साथ रियल-टाइम ट्यूनिंग</string>
+    <string name="title_ai_adaptive">AI अडैप्टिव (ऑफ़लाइन LiteRT न्यूरल EQ)</string>
+    <string name="subtitle_ai_adaptive">100% ऑफ़लाइन और निःशुल्क क्वांटाइज़्ड ऑडियो मॉडल • व्यक्तिगत EMA लर्निंग और ब्लेंडिंग</string>
     <string name="title_auto_device">आउटपुट के अनुसार प्रोफ़ाइल बदलें (%1$s)</string>
 
     <!-- Quick Sliders & Sleep Timer -->
@@ -102,7 +105,7 @@
     <string name="label_version_format">v%1$s (बिल्ड %2$d)</string>
     <string name="label_compat_badge">Android 9 – 17+ समर्थित • 16 KB पेज अलाइन्ड</string>
     <string name="label_wear_bridge">Wear OS वॉच कंट्रोल ब्रिज सक्रिय (/eq/toggle, /eq/preset)</string>
-    <string name="btn_whats_new">नया क्या है (v1.0.2)</string>
+    <string name="btn_whats_new">नया क्या है (v1.0.3)</string>
     <string name="btn_rate_app">ऐप रेट करें</string>
     <string name="btn_replay_onboarding">सेटअप गाइड</string>
 
@@ -153,11 +156,11 @@
     <string name="btn_grant">अनुमति दें</string>
     <string name="btn_granted">स्वीकृत ✓</string>
 
-    <!-- What's New (v1.0.2) -->
-    <string name="whats_new_badge">v1.0.2 • रिलीज़ नोट्स</string>
-    <string name="whats_new_title">Equiliser Pro v1.0.2 में नया क्या है</string>
-    <string name="whats_new_subtitle">हाई-प्रायोरिटी कॉल क्लैरिटी DSP, ईयरफ़ोन वॉल्यूम ड्रॉप का समाधान, पूर्ण-DSP स्पीकर प्रीसेट और मज़बूत सुरक्षा।</string>
-    <string name="whats_new_cta">v1.0.2 एक्सप्लोर करें</string>
+    <!-- What's New (v1.0.3) -->
+    <string name="whats_new_badge">v1.0.3 • रिलीज़ नोट्स</string>
+    <string name="whats_new_title">Equiliser Pro v1.0.3 में नया क्या है</string>
+    <string name="whats_new_subtitle">ऑफ़लाइन LiteRT AI अडैप्टिव ऑडियो इंजन, उन्नत Mel/MFCC + ZCR स्मार्ट ऑटो, व्यक्तिगत EMA लर्निंग, स्मूद कर्व ब्लेंडिंग और ट्रू स्लीप मोड।</string>
+    <string name="whats_new_cta">v1.0.3 एक्सप्लोर करें</string>
     <string name="wn_v102_item1_title">हाई-प्रायोरिटी कॉल क्लैरिटी सर्विस</string>
     <string name="wn_v102_item1_desc">फ़ोन और VoIP कॉल के दौरान DSP सक्रिय रहता है, HD वॉयस क्लैरिटी (100 Hz लो-कट + 1–4 kHz स्पष्टता) लागू करता है और कॉल के बाद आपका संगीत प्रीसेट वापस लाता है।</string>
     <string name="wn_v102_item2_title">यूनिटी-गेन ईयरफ़ोन लाउडनेस और मेकअप गेन</string>

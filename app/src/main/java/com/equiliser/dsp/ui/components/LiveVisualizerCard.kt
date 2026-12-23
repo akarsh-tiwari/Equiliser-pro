@@ -128,6 +128,8 @@ fun LiveVisualizerCard(
     sensitivity: Float,
     smoothing: Float,
     hasRecordAudioPermission: Boolean,
+    syntheticFallback: Boolean = false,
+    onSyntheticFallbackChange: (Boolean) -> Unit = {},
     onToggleEnabled: (Boolean) -> Unit,
     onSelectStyle: (VisualizerStyle) -> Unit,
     onSelectPalette: (VisualizerPalette) -> Unit,
@@ -250,7 +252,8 @@ fun LiveVisualizerCard(
                 VisualizerCanvasViewport(
                     frameFlow = frameFlow,
                     style = style,
-                    palette = palette
+                    palette = palette,
+                    hasRecordAudioPermission = hasRecordAudioPermission
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))
@@ -379,6 +382,41 @@ fun LiveVisualizerCard(
                                     )
                                 }
                             }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(
+                                        text = "DRM / Offload Pulse Fallback",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tokens.textPrimary,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "OFF: Animates strictly on real audible sound",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tokens.textMuted
+                                    )
+                                }
+                                Switch(
+                                    checked = syntheticFallback,
+                                    onCheckedChange = {
+                                        onUiTap(view)
+                                        onSyntheticFallbackChange(it)
+                                    },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = if (tokens.isLight) Color.White else Color.Black,
+                                        checkedTrackColor = tokens.accentPrimary,
+                                        uncheckedThumbColor = tokens.textSecondary,
+                                        uncheckedTrackColor = tokens.elevatedSurface,
+                                        uncheckedBorderColor = tokens.borderSubtle
+                                    )
+                                )
+                            }
                         }
                     }
                 }
@@ -391,7 +429,8 @@ fun LiveVisualizerCard(
 private fun VisualizerCanvasViewport(
     frameFlow: StateFlow<VisualizerFrame>,
     style: VisualizerStyle,
-    palette: VisualizerPalette
+    palette: VisualizerPalette,
+    hasRecordAudioPermission: Boolean
 ) {
     val frame by frameFlow.collectAsStateWithLifecycle()
     val tokens = LocalEquiliserTokens.current
@@ -430,6 +469,7 @@ private fun VisualizerCanvasViewport(
         ) {
             Text(
                 text = when {
+                    !frame.isAudioActive && !hasRecordAudioPermission -> "TAP DIRECT FFT FOR LIVE AUDIO"
                     !frame.isAudioActive -> "IDLE • ZERO BATTERY"
                     frame.isUsingFallbackSynthesis -> "REACTIVE PULSE"
                     else -> "LIVE FFT 60FPS"

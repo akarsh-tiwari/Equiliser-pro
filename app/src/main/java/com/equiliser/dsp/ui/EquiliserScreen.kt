@@ -276,6 +276,7 @@ fun EquiliserScreen(
                     isCallActive = state.isCallActive && state.config.callClarityEnabled,
                     karaokeActive = state.config.dspEnabled && state.config.karaokeVocalRemoverEnabled,
                     smartAutoEnabled = state.config.autoGenrePresetMode,
+                    aiAdaptiveEnabled = state.config.aiAdaptivePresetMode,
                     uiSoundsEnabled = !isMediaMuted,
                     outputProfile = state.connectedOutput.profile,
                     outputDeviceName = state.connectedOutput.deviceName,
@@ -297,6 +298,13 @@ fun EquiliserScreen(
                             showRecordAudioRationale = true
                         }
                         viewModel.setAutoGenrePresetMode(it)
+                    },
+                    onToggleAiAdaptive = {
+                        viewModel.playUiTap(view)
+                        if (it && !state.permissions.hasRecordAudio) {
+                            showRecordAudioRationale = true
+                        }
+                        viewModel.setAiAdaptivePresetMode(it)
                     },
                     onToggleDsp = {
                         viewModel.playUiTap(view)
@@ -336,6 +344,7 @@ fun EquiliserScreen(
                     activeAutoEqLabel = state.activeAutoEqProfile?.let { "${it.brand} ${it.model}" },
                     isModified = state.config.isModifiedFromPreset,
                     autoGenrePresetMode = state.config.autoGenrePresetMode,
+                    aiAdaptivePresetMode = state.config.aiAdaptivePresetMode,
                     adaptiveModeLabel = state.adaptiveModeLabel,
                     autoDeviceSwitch = state.config.autoDeviceSwitch,
                     autoPreviewOnTap = state.config.autoPreviewOnPresetTap,
@@ -365,6 +374,13 @@ fun EquiliserScreen(
                             showRecordAudioRationale = true
                         }
                         viewModel.setAutoGenrePresetMode(enabled)
+                    },
+                    onToggleAiAdaptiveMode = { enabled ->
+                        viewModel.playUiTap(view)
+                        if (enabled && !state.permissions.hasRecordAudio) {
+                            showRecordAudioRationale = true
+                        }
+                        viewModel.setAiAdaptivePresetMode(enabled)
                     },
                     onTriggerOrStopPreview = {
                         viewModel.playUiTap(view)
@@ -446,6 +462,8 @@ fun EquiliserScreen(
                     sensitivity = state.config.visualizerSensitivity,
                     smoothing = state.config.visualizerSmoothing,
                     hasRecordAudioPermission = state.permissions.hasRecordAudio,
+                    syntheticFallback = state.config.visualizerSyntheticFallback,
+                    onSyntheticFallbackChange = { viewModel.setVisualizerSyntheticFallback(it) },
                     onToggleEnabled = { enabled ->
                         if (enabled && !state.permissions.hasRecordAudio) {
                             showRecordAudioRationale = true
@@ -1013,6 +1031,7 @@ private fun HeaderBar(
     isCallActive: Boolean,
     karaokeActive: Boolean = false,
     smartAutoEnabled: Boolean,
+    aiAdaptiveEnabled: Boolean,
     uiSoundsEnabled: Boolean,
     outputProfile: OutputDeviceProfile,
     outputDeviceName: String,
@@ -1020,6 +1039,7 @@ private fun HeaderBar(
     onOpenPrivacySheet: () -> Unit,
     onOpenQuickGuide: () -> Unit,
     onToggleSmartAuto: (Boolean) -> Unit,
+    onToggleAiAdaptive: (Boolean) -> Unit,
     onToggleDsp: () -> Unit
 ) {
     val tokens = LocalEquiliserTokens.current
@@ -1033,7 +1053,7 @@ private fun HeaderBar(
         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "Equiliser Pro v1.0.1",
+                    text = "Equiliser Pro v${com.equiliser.dsp.BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.titleMedium,
                     color = tokens.textPrimary
                 )
@@ -1156,6 +1176,57 @@ private fun HeaderBar(
                             style = MaterialTheme.typography.labelSmall,
                             color = tokens.accentPrimary,
                             fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = aiAdaptiveEnabled,
+                    onClick = { onToggleAiAdaptive(!aiAdaptiveEnabled) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = AppIcons.AutoAwesome,
+                            contentDescription = null,
+                            tint = if (aiAdaptiveEnabled) tokens.accentSecondary else tokens.textSecondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.chip_ai_adaptive_short),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = tokens.accentSecondary.copy(alpha = 0.20f),
+                        selectedLabelColor = tokens.accentSecondary,
+                        containerColor = tokens.elevatedSurface,
+                        labelColor = tokens.textSecondary
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = aiAdaptiveEnabled,
+                        borderColor = tokens.borderSubtle,
+                        selectedBorderColor = tokens.accentSecondary
+                    )
+                )
+                if (aiAdaptiveEnabled) {
+                    Surface(
+                        color = tokens.accentSecondary.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, tokens.accentSecondary.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = "100% OFFLINE AI",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.accentSecondary,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
                 }
@@ -1324,6 +1395,7 @@ private fun PresetAndOutputCard(
     activeAutoEqLabel: String?,
     isModified: Boolean,
     autoGenrePresetMode: Boolean,
+    aiAdaptivePresetMode: Boolean,
     adaptiveModeLabel: String,
     autoDeviceSwitch: Boolean,
     autoPreviewOnTap: Boolean,
@@ -1336,6 +1408,7 @@ private fun PresetAndOutputCard(
     onShareActivePreset: (EqPreset) -> Unit,
     onEditActiveCustomPreset: (EqPreset) -> Unit,
     onToggleAutoGenreMode: (Boolean) -> Unit,
+    onToggleAiAdaptiveMode: (Boolean) -> Unit,
     onTriggerOrStopPreview: () -> Unit,
     onToggleAutoPreview: (Boolean) -> Unit,
     onOpenManager: () -> Unit,
@@ -1367,15 +1440,16 @@ private fun PresetAndOutputCard(
                         .weight(1f)
                         .clickable(onClick = onOpenManager)
                 ) {
+                    val isAutoOrAi = autoGenrePresetMode || aiAdaptivePresetMode
                     Text(
                         text = when {
                             activePerAppName != null -> stringResource(R.string.label_per_app_auto, activePerAppName)
                             hasActiveBtBinding -> stringResource(R.string.label_bt_auto_active)
-                            autoGenrePresetMode -> adaptiveModeLabel.uppercase()
+                            isAutoOrAi -> adaptiveModeLabel.uppercase()
                             else -> stringResource(R.string.label_pro_presets, allPresets.size)
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (activePerAppName != null || hasActiveBtBinding || autoGenrePresetMode) {
+                        color = if (activePerAppName != null || hasActiveBtBinding || isAutoOrAi) {
                             tokens.accentSecondary
                         } else {
                             tokens.textMuted
@@ -1383,7 +1457,7 @@ private fun PresetAndOutputCard(
                     )
                     val baseTitle = activePreset?.name ?: "Custom Profile"
                     val title = when {
-                        autoGenrePresetMode -> baseTitle
+                        isAutoOrAi -> baseTitle
                         isModified -> "$baseTitle • Edited"
                         else -> baseTitle
                     }
@@ -1430,7 +1504,8 @@ private fun PresetAndOutputCard(
                     }
                     val subtitleText = when {
                         activeAutoEqLabel != null -> "AutoEQ: $activeAutoEqLabel"
-                        autoGenrePresetMode -> activePreset?.subtitle ?: "Listening to spectral balance • 2-tick dwell + sticky lock"
+                        aiAdaptivePresetMode -> activePreset?.subtitle ?: "Offline LiteRT neural engine • Smooth curve blending"
+                        autoGenrePresetMode -> activePreset?.subtitle ?: "Mel/MFCC + ZCR DSP matching • 3-window stability lock"
                         else -> activePreset?.subtitle
                     }
                     subtitleText?.takeIf { it.isNotBlank() }?.let { sub ->
@@ -1538,6 +1613,30 @@ private fun PresetAndOutputCard(
                         selected = autoGenrePresetMode,
                         borderColor = tokens.accentPrimary.copy(alpha = 0.4f),
                         selectedBorderColor = tokens.accentPrimary
+                    )
+                )
+
+                FilterChip(
+                    selected = aiAdaptivePresetMode,
+                    onClick = { onToggleAiAdaptiveMode(!aiAdaptivePresetMode) },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.chip_ai_adaptive_short),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = tokens.accentSecondary.copy(alpha = 0.22f),
+                        selectedLabelColor = tokens.accentSecondary,
+                        containerColor = tokens.elevatedSurface,
+                        labelColor = tokens.textPrimary
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = aiAdaptivePresetMode,
+                        borderColor = tokens.accentSecondary.copy(alpha = 0.45f),
+                        selectedBorderColor = tokens.accentSecondary
                     )
                 )
 
@@ -1693,6 +1792,39 @@ private fun PresetAndOutputCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = stringResource(R.string.title_ai_adaptive),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (aiAdaptivePresetMode) tokens.accentSecondary else tokens.textPrimary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = stringResource(R.string.subtitle_ai_adaptive),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.textSecondary
+                    )
+                }
+                Switch(
+                    checked = aiAdaptivePresetMode,
+                    onCheckedChange = onToggleAiAdaptiveMode,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = if (tokens.isLight) Color.White else Color.Black,
+                        checkedTrackColor = tokens.accentSecondary,
+                        uncheckedThumbColor = tokens.textSecondary,
+                        uncheckedTrackColor = tokens.elevatedSurface,
+                        uncheckedBorderColor = tokens.borderSubtle
+                    )
+                )
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
                     text = stringResource(R.string.title_auto_device, outputDeviceName),
                     style = MaterialTheme.typography.labelSmall,
@@ -1754,7 +1886,7 @@ private fun LaunchLoadingOverlay(
                 color = Color(0xFFF2F7FA)
             )
             Text(
-                text = "v1.0.1 • 64-Bit Audiophile DSP",
+                text = "v${com.equiliser.dsp.BuildConfig.VERSION_NAME} • Offline Adaptive DSP",
                 style = MaterialTheme.typography.labelMedium,
                 color = Color(0xFF8EA0B2)
             )

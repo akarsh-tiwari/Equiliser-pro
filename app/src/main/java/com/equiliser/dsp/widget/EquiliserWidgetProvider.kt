@@ -87,6 +87,7 @@ class EquiliserWidgetProvider : AppWidgetProvider() {
             val statusLabel = when {
                 !cfg.dspEnabled -> "EQUILISER PRO • BYPASSED"
                 sleepState.isActive -> "DSP ON • SLEEP ${sleepState.formattedRemaining()}"
+                cfg.aiAdaptivePresetMode -> "DSP ON • AI ADAPTIVE"
                 cfg.autoGenrePresetMode -> "DSP ON • SMART AUTO"
                 else -> "EQUILISER PRO • ACTIVE"
             }
@@ -105,7 +106,7 @@ class EquiliserWidgetProvider : AppWidgetProvider() {
 
             val presetTitle = buildString {
                 append(activePreset?.name ?: "Custom 10-Band Curve")
-                if (cfg.dspEnabled && cfg.isModifiedFromPreset && !cfg.autoGenrePresetMode) {
+                if (cfg.dspEnabled && cfg.isModifiedFromPreset && !cfg.isAutoOrAiActive) {
                     append(" • Edited")
                 }
             }
@@ -180,7 +181,8 @@ class EquiliserWidgetProvider : AppWidgetProvider() {
                 val pending = goAsync()
                 widgetScope.launch {
                     try {
-                        val nextEnabled = !app.repository.configFlow.value.dspEnabled
+                        val currentCfg = app.repository.awaitLoadedConfig()
+                        val nextEnabled = !currentCfg.dspEnabled
                         app.setDspEnabledFromExternalControl(nextEnabled)
                     } finally {
                         refreshAllWidgets(context)
@@ -193,6 +195,7 @@ class EquiliserWidgetProvider : AppWidgetProvider() {
                 val pending = goAsync()
                 widgetScope.launch {
                     try {
+                        app.repository.awaitLoadedConfig()
                         app.selectPresetFromExternalControl(presetId)
                     } finally {
                         refreshAllWidgets(context)

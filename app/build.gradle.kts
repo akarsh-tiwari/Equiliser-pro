@@ -15,8 +15,8 @@ android {
         applicationId = "com.equiliser.dsp"
         minSdk = 28
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.0.2"
+        versionCode = 10
+        versionName = "1.0.3"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -89,7 +89,7 @@ android {
     }
 
     applicationVariants.all {
-        val ver = versionName ?: "1.0.2"
+        val ver = versionName ?: "1.0.3"
         val bt = buildType.name
         outputs.all {
             (this as? BaseVariantOutputImpl)?.outputFileName = "Equiliser-Pro-v${ver}-${bt}.apk"
@@ -110,6 +110,10 @@ android {
         buildConfig = true
     }
 
+    androidResources {
+        noCompress += "tflite"
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = false
@@ -122,7 +126,7 @@ android {
 
 tasks.matching { it.name == "assembleRelease" }.configureEach {
     doLast {
-        val ver = android.defaultConfig.versionName ?: "1.0.2"
+        val ver = android.defaultConfig.versionName ?: "1.0.3"
         val relApk = layout.buildDirectory.file("outputs/apk/release/Equiliser-Pro-v${ver}-release.apk").get().asFile
         val isSigned = android.signingConfigs.findByName("release")?.storeFile != null
         if (relApk.exists() && isSigned) {
@@ -148,6 +152,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.google.gson)
+    implementation(libs.google.ai.edge.litert)
     implementation("com.google.android.play:review-ktx:2.0.2")
     implementation("com.google.android.gms:play-services-wearable:18.2.0")
 

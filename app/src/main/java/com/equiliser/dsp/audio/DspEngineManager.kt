@@ -215,6 +215,12 @@ class DspEngineManager(context: Context) {
     private var adaptiveBandOffsetsDb: FloatArray = FloatArray(10)
 
     @Volatile
+    private var adaptivePreampOffsetDb: Float = 0.0f
+
+    @Volatile
+    var onPlaybackEventWakeCallback: (() -> Unit)? = null
+
+    @Volatile
     private var sleepFadeAttenuationDb: Float = 0.0f
 
     private val _adaptiveBandOffsetsFlow = MutableStateFlow(FloatArray(10))
@@ -360,11 +366,9 @@ class DspEngineManager(context: Context) {
 
     private fun updatePlaybackStateInternal(configs: List<AudioPlaybackConfiguration>?) {
         val activeConfigs = configs ?: runCatching { audioManager.activePlaybackConfigurations }.getOrNull()
-        val musicActive = runCatching { audioManager.isMusicActive }.getOrDefault(false) ||
-            (activeConfigs?.any {
-                val u = it.audioAttributes.usage
-                u == AudioAttributes.USAGE_MEDIA || u == AudioAttributes.USAGE_GAME
-            } == true)
+        // Rely on AudioManager.isMusicActive rather than raw activePlaybackConfigurations for media/game,
+        // because paused or idle players/browsers often retain USAGE_MEDIA/USAGE_GAME tracks without audio.
+        val musicActive = runCatching { audioManager.isMusicActive }.getOrDefault(false)
         val inCallNow = detectVoiceCallActive(activeConfigs)
         val activeNow = musicActive || (inCallNow && latestConfig.callClarityEnabled)
 
@@ -374,7 +378,7 @@ class DspEngineManager(context: Context) {
         } else {
             null
         }
-        val fgPkgForContext = matchedApp?.packageName ?: if (cfg.autoGenrePresetMode && activeNow) {
+        val fgPkgForContext = matchedApp?.packageName ?: if (cfg.isAutoOrAiActive && activeNow) {
             PerAppAudioDetector.detectForegroundPackage(appContext)
         } else {
             null
@@ -415,6 +419,7 @@ class DspEngineManager(context: Context) {
             if (_isIdleAutoSuspendedFlow.value) {
                 _isIdleAutoSuspendedFlow.value = false
             }
+            onPlaybackEventWakeCallback?.invoke()
         } else {
             scheduleIdleAutoOffIfNeeded()
         }
@@ -458,7 +463,13 @@ class DspEngineManager(context: Context) {
 
     private fun reconcileCallModeWatcherLoop() {
         val cfg = latestConfig
-        val needWatcher = !sessionSuspended && cfg.dspEnabled && cfg.callClarityEnabled
+        val hasEventDrivenCallDetection = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || telephonyCallbackRegistered
+        // Avoid idle CPU wakeups: poll only while a call is active (hangup safety check)
+        // or on legacy API < 31 without READ_PHONE_STATE during active media playback.
+        val needWatcher = !sessionSuspended &&
+            cfg.dspEnabled &&
+            cfg.callClarityEnabled &&
+            (_isCallActiveFlow.value || (!hasEventDrivenCallDetection && _isAudioPlayingFlow.value))
         if (!needWatcher) {
             callModeWatcherJob?.cancel()
             callModeWatcherJob = null
@@ -473,6 +484,9 @@ class DspEngineManager(context: Context) {
                 if (inCallNow != _isCallActiveFlow.value) {
                     updatePlaybackState(null)
                 }
+                val stillNeed = _isCallActiveFlow.value ||
+                    (!(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || telephonyCallbackRegistered) && _isAudioPlayingFlow.value)
+                if (!stillNeed) break
             }
         }
     }
@@ -483,7 +497,7 @@ class DspEngineManager(context: Context) {
             cfg.dspEnabled &&
             _isAudioPlayingFlow.value &&
             !_isCallActiveFlow.value &&
-            ((cfg.perAppEqEnabled && cfg.perAppProfiles.isNotEmpty()) || cfg.autoGenrePresetMode)
+            ((cfg.perAppEqEnabled && cfg.perAppProfiles.isNotEmpty()) || cfg.isAutoOrAiActive)
         if (!needMonitor) {
             perAppMonitorJob?.cancel()
             perAppMonitorJob = null
@@ -509,7 +523,7 @@ class DspEngineManager(context: Context) {
                         }
                     }
                 }
-                if (curCfg.autoGenrePresetMode) {
+                if (curCfg.isAutoOrAiActive) {
                     val fgPkg = PerAppAudioDetector.detectForegroundPackage(appContext)
                     val nextCtx = buildPlaybackContext(null, fgPkg)
                     if (nextCtx != _playbackContextFlow.value) {
@@ -788,8 +802,9 @@ class DspEngineManager(context: Context) {
 
     fun applyConfig(config: PersistedDspConfig) {
         latestConfig = config
-        if (!config.autoGenrePresetMode) {
+        if (!config.isAutoOrAiActive) {
             adaptiveBandOffsetsDb = FloatArray(10)
+            adaptivePreampOffsetDb = 0.0f
             _adaptiveBandOffsetsFlow.value = FloatArray(10)
             _adaptiveModeLabelFlow.value = "Studio Reference Baseline"
         }
@@ -819,18 +834,24 @@ class DspEngineManager(context: Context) {
         }
     }
 
-    fun applyAdaptiveBandOffsets(offsetsDb: FloatArray, modeLabel: String, commitToDsp: Boolean) {
+    fun applyAdaptiveBandOffsets(
+        offsetsDb: FloatArray,
+        modeLabel: String,
+        commitToDsp: Boolean,
+        preampOffsetDb: Float = 0.0f
+    ) {
         val copy = if (offsetsDb.size >= 10) offsetsDb.copyOf(10) else FloatArray(10)
         adaptiveBandOffsetsDb = copy
+        adaptivePreampOffsetDb = preampOffsetDb.coerceIn(-4.0f, 2.0f)
         _adaptiveBandOffsetsFlow.value = copy
         if (_adaptiveModeLabelFlow.value != modeLabel) {
             _adaptiveModeLabelFlow.value = modeLabel
         }
         if (!commitToDsp || sessionSuspended) return
         val cfg = latestConfig
-        if (!cfg.dspEnabled || !cfg.autoGenrePresetMode) return
+        if (!cfg.dspEnabled || !cfg.isAutoOrAiActive) return
         dspScope.launch {
-            if (!sessionSuspended && latestConfig.dspEnabled && latestConfig.autoGenrePresetMode) {
+            if (!sessionSuspended && latestConfig.dspEnabled && latestConfig.isAutoOrAiActive) {
                 applyParametersToAllBundles(latestConfig)
             }
         }
@@ -839,6 +860,7 @@ class DspEngineManager(context: Context) {
     fun clearAdaptiveBandOffsets() {
         val zeros = FloatArray(10)
         adaptiveBandOffsetsDb = zeros
+        adaptivePreampOffsetDb = 0.0f
         _adaptiveBandOffsetsFlow.value = zeros
         _adaptiveModeLabelFlow.value = "Studio Reference Baseline"
     }
@@ -1197,13 +1219,17 @@ class DspEngineManager(context: Context) {
             }
         }
 
-        if (working.autoGenrePresetMode && perApp == null) {
+        if (working.isAutoOrAiActive && perApp == null) {
             val out = currentConnectedOutput
             val trim = SmartAutoPresetClassifier.computeOutputDeviceBandTrimDb(out.rawDeviceType, out.profile)
+            val adaptive = adaptiveBandOffsetsDb
             val trimmedBands = working.bands.mapIndexed { idx, band ->
-                band.copy(gainDb = band.gainDb + trim.getOrElse(idx) { 0f }).clamped()
+                val extra = trim.getOrElse(idx) { 0f } + adaptive.getOrElse(idx) { 0f }
+                band.copy(gainDb = band.gainDb + extra).clamped()
             }
-            working = working.copy(bands = trimmedBands)
+            val adjustedPreamp = (working.preampDb + adaptivePreampOffsetDb)
+                .coerceIn(DspConstants.MIN_PREAMP_DB, DspConstants.MAX_PREAMP_DB)
+            working = working.copy(bands = trimmedBands, preampDb = adjustedPreamp)
         }
 
         return working

@@ -35,6 +35,30 @@ class EquiliserTileService : TileService() {
                 )
             }
         }
+
+        internal fun formatQuickTileSubtitle(
+            cfg: PersistedDspConfig,
+            shortActivePreset: String,
+            favIndex: Int,
+            favCount: Int,
+            nextFavShort: String?
+        ): String {
+            return when {
+                !cfg.dspEnabled -> {
+                    if (cfg.quickTileTapMode == QuickTileTapMode.CYCLE_FAVORITES_AND_OFF && nextFavShort != null) {
+                        "Off • Tap: $nextFavShort"
+                    } else {
+                        "Off"
+                    }
+                }
+                cfg.aiAdaptivePresetMode -> "AI Adaptive • $shortActivePreset"
+                cfg.autoGenrePresetMode -> "Smart Auto • $shortActivePreset"
+                favIndex >= 0 && favCount > 1 && cfg.quickTileTapMode == QuickTileTapMode.CYCLE_FAVORITES_AND_OFF -> {
+                    "$shortActivePreset (${favIndex + 1}/$favCount)"
+                }
+                else -> shortActivePreset
+            }
+        }
     }
 
     private val tileScope = CoroutineScope(
@@ -85,28 +109,24 @@ class EquiliserTileService : TileService() {
         tile.icon = Icon.createWithResource(this, R.drawable.ic_equalizer_notif)
         tile.state = if (cfg.dspEnabled) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
 
+        val nextFav = favorites.firstOrNull()?.let { BuiltInPresets.shortDisplayName(it, maxChars = 12) }
+        val formattedSubtitle = formatQuickTileSubtitle(
+            cfg = cfg,
+            shortActivePreset = shortActive,
+            favIndex = favIndex,
+            favCount = favorites.size,
+            nextFavShort = nextFav
+        )
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             tile.label = getString(R.string.qs_tile_label)
-            tile.subtitle = when {
-                !cfg.dspEnabled -> {
-                    val nextFav = favorites.firstOrNull()?.let { BuiltInPresets.shortDisplayName(it, maxChars = 12) }
-                    if (cfg.quickTileTapMode == QuickTileTapMode.CYCLE_FAVORITES_AND_OFF && nextFav != null) {
-                        "Off • Tap: $nextFav"
-                    } else {
-                        "Off"
-                    }
-                }
-                favIndex >= 0 && favorites.size > 1 && cfg.quickTileTapMode == QuickTileTapMode.CYCLE_FAVORITES_AND_OFF -> {
-                    "$shortActive (${favIndex + 1}/${favorites.size})"
-                }
-                else -> shortActive
-            }
+            tile.subtitle = formattedSubtitle
         } else {
-            tile.label = if (cfg.dspEnabled) "EQ: $shortActive" else getString(R.string.qs_tile_label)
+            tile.label = if (cfg.dspEnabled) formattedSubtitle else getString(R.string.qs_tile_label)
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            tile.stateDescription = if (cfg.dspEnabled) shortActive else "Bypassed"
+            tile.stateDescription = if (cfg.dspEnabled) formattedSubtitle else "Bypassed"
         }
 
         runCatching { tile.updateTile() }

@@ -3,14 +3,21 @@ package com.equiliser.dsp
 import android.app.Application
 import android.content.Intent
 import android.os.SystemClock
+import com.equiliser.dsp.audio.AdaptiveCurveBlender
+import com.equiliser.dsp.audio.AdaptivePersonalizationEngine
 import com.equiliser.dsp.audio.AudioDeviceMonitor
 import com.equiliser.dsp.audio.AudioVisualizerEngine
 import com.equiliser.dsp.audio.AutoAdaptiveEqController
+import com.equiliser.dsp.audio.AutoClassificationDecision
 import com.equiliser.dsp.audio.BluetoothPresetController
 import com.equiliser.dsp.audio.DspEngineManager
+import com.equiliser.dsp.audio.LiteRtAudioClassifier
 import com.equiliser.dsp.audio.SleepTimerController
 import com.equiliser.dsp.audio.SmartAutoPresetClassifier
 import com.equiliser.dsp.audio.UiSoundAndPreviewController
+import com.equiliser.dsp.model.AudioContentCategory
+import com.equiliser.dsp.model.EqBandConfig
+import com.equiliser.dsp.preset.BuiltInPresets
 import com.equiliser.dsp.community.CommunityPresetRepository
 import com.equiliser.dsp.crash.CrashReporter
 import com.equiliser.dsp.data.EngagementPrefsManager
@@ -24,15 +31,30 @@ import com.equiliser.dsp.widget.EquiliserWidgetProvider
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlin.math.abs
+import kotlin.math.max
 
 class EquiliserApp : Application() {
 
     private val appScope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, _ -> }
     )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val adaptiveDispatcher = Dispatchers.Default.limitedParallelism(1)
+    private val adaptiveScope = CoroutineScope(
+        SupervisorJob() + adaptiveDispatcher + CoroutineExceptionHandler { _, _ -> }
+    )
+    private val externalControlMutex = Mutex()
+    private val tasteOffsetsScratch = FloatArray(10)
+    private val lastMorphedDeltaScratch = FloatArray(10)
+    private var lastAdaptiveCommitDelta = FloatArray(10)
 
     lateinit var repository: EquiliserRepository
         private set
@@ -58,8 +80,15 @@ class EquiliserApp : Application() {
     lateinit var communityRepository: CommunityPresetRepository
         private set
 
+    lateinit var personalizationEngine: AdaptivePersonalizationEngine
+        private set
+
+    lateinit var liteRtClassifier: LiteRtAudioClassifier
+        private set
+
     val autoPresetClassifier = SmartAutoPresetClassifier()
     val autoAdaptiveController = AutoAdaptiveEqController()
+    val adaptiveCurveBlender = AdaptiveCurveBlender()
 
     lateinit var integrityReport: IntegrityReport
         private set
@@ -91,6 +120,8 @@ class EquiliserApp : Application() {
         repository = EquiliserRepository(this)
         engagementPrefs = EngagementPrefsManager(this)
         communityRepository = CommunityPresetRepository(this)
+        personalizationEngine = AdaptivePersonalizationEngine(this)
+        liteRtClassifier = LiteRtAudioClassifier(this)
         dspEngine = DspEngineManager(this)
         visualizerEngine = AudioVisualizerEngine(this, dspEngine)
         uiSoundController = UiSoundAndPreviewController(this)
@@ -110,8 +141,9 @@ class EquiliserApp : Application() {
             if (isSessionActive) {
                 appScope.launch {
                     val cfg = repository.configFlow.value
-                    if (cfg.autoGenrePresetMode) {
+                    if (cfg.isAutoOrAiActive) {
                         autoPresetClassifier.reset()
+                        liteRtClassifier.onSleep()
                     }
                     repository.onOutputDeviceChanged(previousOutput, newOutput)
                 }
@@ -127,8 +159,13 @@ class EquiliserApp : Application() {
             repository.configFlow.collect { cfg ->
                 runCatching { EquiliserWidgetProvider.refreshAllWidgets(this@EquiliserApp) }
                 runCatching { EquiliserTileService.requestTileSync(this@EquiliserApp) }
-                if (!cfg.autoGenrePresetMode) {
+                if (!cfg.isAutoOrAiActive) {
                     autoPresetClassifier.reset()
+                    liteRtClassifier.release()
+                    lastAdaptiveCommitDelta.fill(0f)
+                } else if (!cfg.aiAdaptivePresetMode) {
+                    // Strict mode separation: free LiteRT native memory when Smart Auto DSP is selected
+                    liteRtClassifier.release()
                 }
                 if (!cfg.dspEnabled) {
                     if (sleepTimerController.stateFlow.value.isActive) {
@@ -137,8 +174,7 @@ class EquiliserApp : Application() {
                     uiSoundController.stopPreview(dspEngine)
                     dspEngine.bypassAndReleaseAllImmediate()
                     visualizerEngine.onConfigChanged(cfg)
-                    EquiliserDspService.clearAllNotifications(this@EquiliserApp)
-                    runCatching { stopService(Intent(this@EquiliserApp, EquiliserDspService::class.java)) }
+                    EquiliserDspService.requestStop(this@EquiliserApp)
                     return@collect
                 }
                 if (cfg.permanentBackgroundMode && !isSessionActive) {
@@ -163,12 +199,17 @@ class EquiliserApp : Application() {
         }
 
         appScope.launch {
-            dspEngine.isAudioPlayingFlow.collect { playing ->
-                val cfg = repository.configFlow.value
-                if (isSessionActive && cfg.dspEnabled && cfg.autoGenrePresetMode && !playing) {
-                    autoPresetClassifier.reset()
+            combine(
+                dspEngine.isAudioPlayingFlow,
+                visualizerEngine.isSleepingFlow
+            ) { playing, sleeping -> playing && !sleeping }
+                .collect { activelyProcessing ->
+                    val cfg = repository.configFlow.value
+                    if (isSessionActive && cfg.dspEnabled && cfg.isAutoOrAiActive && !activelyProcessing) {
+                        autoPresetClassifier.onSleep()
+                        liteRtClassifier.onSleep()
+                    }
                 }
-            }
         }
 
         appScope.launch {
@@ -177,7 +218,7 @@ class EquiliserApp : Application() {
             }
         }
 
-        appScope.launch {
+        adaptiveScope.launch {
             combine(
                 dspEngine.playbackContextFlow,
                 dspEngine.isAudioPlayingFlow,
@@ -186,11 +227,13 @@ class EquiliserApp : Application() {
                 Triple(ctx, playing, inCall)
             }.collect { (ctx, playing, inCall) ->
                 val cfg = repository.configFlow.value
-                if (isSessionActive && cfg.dspEnabled && cfg.autoGenrePresetMode && playing && !inCall) {
+                if (isSessionActive && cfg.dspEnabled && cfg.isAutoOrAiActive && playing && !inCall) {
+                    val modePrefix = if (cfg.aiAdaptivePresetMode) "AI Adaptive" else "Smart Auto"
                     val direct = autoPresetClassifier.evaluateContextDirect(
                         ctx = ctx,
                         currentPresetId = cfg.activePresetId,
-                        nowMs = SystemClock.elapsedRealtime()
+                        nowMs = SystemClock.elapsedRealtime(),
+                        modePrefix = modePrefix
                     )
                     if (direct != null) {
                         val (matchedId, modeLabel) = direct
@@ -203,46 +246,149 @@ class EquiliserApp : Application() {
             }
         }
 
-        appScope.launch {
+        adaptiveScope.launch {
             visualizerEngine.frameFlow.collect { frame ->
                 val cfg = repository.configFlow.value
-                if (isSessionActive &&
-                    cfg.dspEnabled &&
-                    cfg.autoGenrePresetMode &&
-                    !dspEngine.isCallActiveFlow.value &&
-                    frame.isAudioActive &&
-                    !frame.isUsingFallbackSynthesis
+                if (!isSessionActive ||
+                    !cfg.dspEnabled ||
+                    !cfg.isAutoOrAiActive ||
+                    dspEngine.isCallActiveFlow.value ||
+                    !frame.isAudioActive ||
+                    frame.isUsingFallbackSynthesis
                 ) {
-                    val direct = autoPresetClassifier.evaluateContextDirect(
-                        ctx = dspEngine.playbackContextFlow.value,
-                        currentPresetId = cfg.activePresetId,
-                        nowMs = SystemClock.elapsedRealtime()
-                    )
-                    if (direct != null) {
-                        dspEngine.setSmartAutoModeLabel(direct.second)
-                        val directId = direct.first
-                        if (directId != null && directId != cfg.activePresetId) {
-                            repository.applyAutoDetectedPreset(directId)
-                        }
-                        return@collect
+                    return@collect
+                }
+                val nowMs = SystemClock.elapsedRealtime()
+                val ctx = dspEngine.playbackContextFlow.value
+                val modePrefix = if (cfg.aiAdaptivePresetMode) "AI Adaptive" else "Smart Auto"
+                val direct = autoPresetClassifier.evaluateContextDirect(
+                    ctx = ctx,
+                    currentPresetId = cfg.activePresetId,
+                    nowMs = nowMs,
+                    modePrefix = modePrefix
+                )
+                if (direct != null) {
+                    dspEngine.setSmartAutoModeLabel(direct.second)
+                    val directId = direct.first
+                    if (directId != null && directId != cfg.activePresetId) {
+                        repository.applyAutoDetectedPreset(directId)
                     }
+                    return@collect
+                }
 
-                    val matchedId = autoPresetClassifier.evaluate(
+                val decision: AutoClassificationDecision? = if (cfg.aiAdaptivePresetMode) {
+                    liteRtClassifier.ingestFrame(
+                        frame = frame,
+                        activeBands = cfg.bands,
+                        bassBoostPercent = cfg.bassBoostPercent,
+                        dspEnabled = cfg.dspEnabled,
+                        autoEqProfileId = cfg.autoEqProfileId,
+                        subBassPunchPercent = cfg.subBassPunchPercent,
+                        fidelityEnhancerPercent = cfg.fidelityEnhancerPercent,
+                        nowMs = nowMs
+                    )
+                    liteRtClassifier.runDutyCycledInferenceIfDue(
+                        nowMs = nowMs,
+                        currentPresetId = cfg.activePresetId,
+                        frame = frame,
+                        activeBands = cfg.bands,
+                        bassBoostPercent = cfg.bassBoostPercent,
+                        dspEnabled = cfg.dspEnabled,
+                        autoEqProfileId = cfg.autoEqProfileId,
+                        subBassPunchPercent = cfg.subBassPunchPercent,
+                        fidelityEnhancerPercent = cfg.fidelityEnhancerPercent,
+                        fallbackClassifier = autoPresetClassifier
+                    )
+                } else {
+                    autoPresetClassifier.evaluateDetailed(
                         frame = frame,
                         currentPresetId = cfg.activePresetId,
                         activeBands = cfg.bands,
                         bassBoostPercent = cfg.bassBoostPercent,
                         dspEnabled = cfg.dspEnabled,
-                        nowMs = SystemClock.elapsedRealtime(),
+                        nowMs = nowMs,
                         autoEqProfileId = cfg.autoEqProfileId,
                         subBassPunchPercent = cfg.subBassPunchPercent,
                         fidelityEnhancerPercent = cfg.fidelityEnhancerPercent
                     )
-                    if (matchedId != null && matchedId != cfg.activePresetId) {
-                        repository.applyAutoDetectedPreset(matchedId)
+                }
+
+                if (decision != null) {
+                    val microResult = autoAdaptiveController.process(frame, nowMs, cfg.autoEqProfileId)
+                    val (persBassDelta, persVirtDelta) = personalizationEngine.resolveTasteOffsets(
+                        appPackage = ctx.activePackageHint,
+                        output = deviceMonitor.currentOutput.value,
+                        category = decision.category,
+                        outBandOffsets10 = tasteOffsetsScratch
+                    )
+                    val allPresets = BuiltInPresets.ALL + cfg.customPresets
+                    val blended = adaptiveCurveBlender.blend(
+                        blendWeights = decision.blendWeights,
+                        allPresets = allPresets,
+                        personalizationBandOffsets = tasteOffsetsScratch,
+                        personalizationBassDelta = persBassDelta,
+                        personalizationVirtDelta = persVirtDelta,
+                        realtimeMicroOffsets = microResult?.bandOffsetsDb
+                    )
+
+                    val blendedLabel = if (decision.blendWeights.size >= 2) {
+                        "$modePrefix • ${blended.blendSummaryLabel}"
+                    } else {
+                        decision.modeLabel
+                    }
+
+                    if (decision.shouldSwitchDominant && decision.dominantPresetId != cfg.activePresetId) {
+                        lastAdaptiveCommitDelta.fill(0f)
+                        repository.applyAutoBlendedCurve(decision.dominantPresetId, blended)
+                        dspEngine.applyAdaptiveBandOffsets(
+                            offsetsDb = FloatArray(10),
+                            modeLabel = blendedLabel,
+                            commitToDsp = false,
+                            preampOffsetDb = blended.headroomPreampCompensationDb
+                        )
+                    } else {
+                        var maxDelta = 0f
+                        for (i in 0 until 10) {
+                            val d = (blended.bands.getOrNull(i)?.gainDb ?: 0f) - (cfg.bands.getOrNull(i)?.gainDb ?: 0f)
+                            lastMorphedDeltaScratch[i] = d.coerceIn(-4.5f, 4.5f)
+                            maxDelta = max(maxDelta, abs(lastMorphedDeltaScratch[i] - lastAdaptiveCommitDelta[i]))
+                        }
+                        val shouldCommit = maxDelta >= 0.25f || (microResult?.shouldCommitToDsp == true)
+                        if (shouldCommit) {
+                            lastMorphedDeltaScratch.copyInto(lastAdaptiveCommitDelta)
+                        }
+                        dspEngine.applyAdaptiveBandOffsets(
+                            offsetsDb = lastMorphedDeltaScratch,
+                            modeLabel = blendedLabel,
+                            commitToDsp = shouldCommit,
+                            preampOffsetDb = blended.headroomPreampCompensationDb
+                        )
                     }
                 }
             }
+        }
+    }
+
+    fun recordUserManualEqTweak(
+        updatedBands: List<EqBandConfig>? = null,
+        updatedBassBoost: Float? = null,
+        updatedVirtualizer: Float? = null
+    ) {
+        appScope.launch {
+            val cfg = repository.configFlow.value
+            val refPreset = repository.findPreset(cfg.activePresetId, cfg.customPresets) ?: return@launch
+            val ctx = dspEngine.playbackContextFlow.value
+            personalizationEngine.recordManualTweak(
+                currentBands = updatedBands ?: cfg.bands,
+                referenceBands = refPreset.bands,
+                bassBoostPercent = updatedBassBoost ?: cfg.bassBoostPercent,
+                referenceBassBoost = refPreset.bassBoostPercent,
+                virtualizerPercent = updatedVirtualizer ?: cfg.virtualizerPercent,
+                referenceVirtualizer = refPreset.virtualizerPercent,
+                appPackage = ctx.activePackageHint,
+                output = deviceMonitor.currentOutput.value,
+                category = AudioContentCategory.fromPresetId(cfg.activePresetId)
+            )
         }
     }
 
@@ -314,42 +460,43 @@ class EquiliserApp : Application() {
     }
 
     suspend fun setDspEnabledFromExternalControl(enabled: Boolean) {
-        if (!enabled) {
-            sleepTimerController.cancel()
+        externalControlMutex.withLock {
+            if (!enabled) {
+                sleepTimerController.cancel()
+                uiSoundController.stopPreview(dspEngine)
+                dspEngine.bypassAndReleaseAllImmediate()
+                val offCfg = repository.updateConfig { it.copy(dspEnabled = false) }
+                visualizerEngine.onConfigChanged(offCfg)
+                EquiliserDspService.requestStop(this)
+            } else {
+                val cfg = repository.updateConfig { it.copy(dspEnabled = true) }
+                ensureSessionActive()
+                dspEngine.applyConfig(cfg)
+                visualizerEngine.onConfigChanged(cfg)
+                EquiliserDspService.ensureRunning(this, cfg.permanentBackgroundMode)
+            }
+            EquiliserWidgetProvider.refreshAllWidgets(this)
+            EquiliserTileService.requestTileSync(this)
+        }
+    }
+
+    suspend fun selectPresetFromExternalControl(presetId: String) {
+        externalControlMutex.withLock {
             uiSoundController.stopPreview(dspEngine)
-            dspEngine.bypassAndReleaseAllImmediate()
-            repository.updateConfig { it.copy(dspEnabled = false) }
-            val offCfg = repository.configFlow.value
-            visualizerEngine.onConfigChanged(offCfg)
-            EquiliserDspService.clearAllNotifications(this)
-            stopService(Intent(this, EquiliserDspService::class.java))
-        } else {
-            repository.updateConfig { it.copy(dspEnabled = true) }
+            val out = deviceMonitor.currentOutput.value
+            repository.applyPreset(presetId, out)
             ensureSessionActive()
             val cfg = repository.configFlow.value
             dspEngine.applyConfig(cfg)
             visualizerEngine.onConfigChanged(cfg)
             EquiliserDspService.ensureRunning(this, cfg.permanentBackgroundMode)
+            EquiliserWidgetProvider.refreshAllWidgets(this)
+            EquiliserTileService.requestTileSync(this)
         }
-        EquiliserWidgetProvider.refreshAllWidgets(this)
-        EquiliserTileService.requestTileSync(this)
-    }
-
-    suspend fun selectPresetFromExternalControl(presetId: String) {
-        uiSoundController.stopPreview(dspEngine)
-        val out = deviceMonitor.currentOutput.value
-        repository.applyPreset(presetId, out)
-        ensureSessionActive()
-        val cfg = repository.configFlow.value
-        dspEngine.applyConfig(cfg)
-        visualizerEngine.onConfigChanged(cfg)
-        EquiliserDspService.ensureRunning(this, cfg.permanentBackgroundMode)
-        EquiliserWidgetProvider.refreshAllWidgets(this)
-        EquiliserTileService.requestTileSync(this)
     }
 
     suspend fun handleQuickSettingsTileTap() {
-        val cfg = repository.configFlow.value
+        val cfg = repository.awaitLoadedConfig()
         if (cfg.quickTileTapMode == QuickTileTapMode.TOGGLE_ONLY) {
             setDspEnabledFromExternalControl(!cfg.dspEnabled)
             return
@@ -377,6 +524,8 @@ class EquiliserApp : Application() {
         sleepTimerController.cancel()
         uiSoundController.stopPreview(dspEngine)
         visualizerEngine.forceStopAll()
+        liteRtClassifier.release()
+        personalizationEngine.flushAsync()
         dspEngine.stopAndReleaseAllImmediate()
         deviceMonitor.stop()
     }

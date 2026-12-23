@@ -9,7 +9,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_VERSION = "1.0.2"
-EXPECTED_ANDROID_VERSION_CODE = 9
+EXPECTED_ANDROID_VERSION = "1.0.3"
+EXPECTED_ANDROID_VERSION_CODE = 10
 EXPECTED_MACOS_BUILD_NUMBER = 5
 
 FORBIDDEN_SIGNING_TOKENS = (
@@ -72,6 +73,7 @@ def verify_security_and_docs() -> None:
     readme = read("README.md")
     for forbidden in FORBIDDEN_README_TOKENS:
         require(forbidden not in readme, f"Non-commercial phrasing found in README.md: {forbidden}")
+    require(f"v{EXPECTED_ANDROID_VERSION}" in readme or EXPECTED_ANDROID_VERSION in readme, f"README.md does not reference Android {EXPECTED_ANDROID_VERSION}")
     require(f"v{EXPECTED_VERSION}" in readme or EXPECTED_VERSION in readme, f"README.md does not reference {EXPECTED_VERSION}")
 
     print("PASS Security audit, CI workflow & commercial README checks")
@@ -92,8 +94,8 @@ def verify_android() -> None:
         f"Android versionCode must be {EXPECTED_ANDROID_VERSION_CODE}",
     )
     require(
-        f'versionName = "{EXPECTED_VERSION}"' in gradle,
-        f'Android versionName must be "{EXPECTED_VERSION}"',
+        f'versionName = "{EXPECTED_ANDROID_VERSION}"' in gradle,
+        f'Android versionName must be "{EXPECTED_ANDROID_VERSION}"',
     )
     require("-optimizationpasses" in proguard and "-keep " in proguard, "Android R8 rules are missing")
     require(re.search(r"GAIN_RAMP_DURATION_MS\s*=\s*450L", models) is not None, "Android 450ms gain ramp is missing")
@@ -108,11 +110,16 @@ def verify_android() -> None:
         "preCallMusicSnapshot" in engine and "detectVoiceCallActive" in engine,
         "Android DspEngineManager call clarity activation/restoration is missing",
     )
+    require(
+        (ROOT / "app/src/main/assets/equiliser_audio_ai_v103.tflite").is_file(),
+        "Android LiteRT v1.0.3 offline model asset is missing",
+    )
+    require("LiteRtAudioClassifier" in read("app/src/main/java/com/equiliser/dsp/EquiliserApp.kt"), "Android LiteRT AI adaptive integration missing")
 
     for speaker_id in ("speaker_unified", "speaker_home_theater", "speaker_party", "speaker_small_clarity"):
         require(f'id = "{speaker_id}"' in presets, f"Android speaker preset {speaker_id} is missing")
 
-    print(f"PASS Android v{EXPECTED_VERSION} source checks")
+    print(f"PASS Android v{EXPECTED_ANDROID_VERSION} source checks")
 
 
 def verify_macos() -> None:

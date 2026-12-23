@@ -185,10 +185,14 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
     ) { (cfg, _, adaptiveLabel), (output, sessions), (statusMsg, callActive, previewPlaying), (selectedIdx, dolby, perms), autoSnap ->
         val allPresets = BuiltInPresets.ALL + cfg.customPresets
         val activePreset = repo.findPreset(cfg.activePresetId, cfg.customPresets)
-        val resolvedAdaptiveLabel = if (cfg.autoGenrePresetMode) {
-            if (adaptiveLabel.startsWith("Smart Auto")) adaptiveLabel else activePreset?.name ?: "Listening for audio…"
-        } else {
-            "Manual Preset"
+        val resolvedAdaptiveLabel = when {
+            cfg.aiAdaptivePresetMode -> {
+                if (adaptiveLabel.startsWith("AI Adaptive")) adaptiveLabel else "AI Adaptive • ${activePreset?.name ?: "Listening…"}"
+            }
+            cfg.autoGenrePresetMode -> {
+                if (adaptiveLabel.startsWith("Smart Auto")) adaptiveLabel else "Smart Auto • ${activePreset?.name ?: "Listening…"}"
+            }
+            else -> "Manual Preset"
         }
         val activeAutoEq = AutoEqDatabase.profileForId(cfg.autoEqProfileId)
         val maxBoost = BiquadMath.maxPositivePeakDb(
@@ -308,9 +312,8 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
                 .onFailure { CrashReporter.recordNonFatal(app, "refreshEnvironment.bypass", it) }
             runCatching { app.visualizerEngine.onConfigChanged(cfg) }
                 .onFailure { CrashReporter.recordNonFatal(app, "refreshEnvironment.visualizerOff", it) }
-            EquiliserDspService.clearAllNotifications(context)
-            runCatching { context.stopService(Intent(context, EquiliserDspService::class.java)) }
-                .onFailure { CrashReporter.recordNonFatal(app, "refreshEnvironment.stopService", it) }
+            runCatching { EquiliserDspService.requestStop(context) }
+                .onFailure { CrashReporter.recordNonFatal(app, "refreshEnvironment.requestStop", it) }
         }
     }
 
@@ -370,9 +373,13 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
             if (enabled) {
                 app.ensureSessionActive()
             }
-            repo.updateConfig { it.copy(permanentBackgroundMode = enabled) }
+            val updatedCfg = repo.updateConfig { it.copy(permanentBackgroundMode = enabled) }
             if (enabled) {
-                EquiliserDspService.ensureRunning(context, permanentBackground = true)
+                if (updatedCfg.dspEnabled) {
+                    EquiliserDspService.ensureRunning(context, permanentBackground = true)
+                } else {
+                    EquiliserDspService.requestStop(context)
+                }
                 val perms = inspectPermissions(context)
                 _permissions.value = perms
                 if (!perms.isBatteryUnrestricted) {
@@ -381,7 +388,11 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
                 _bannerMessage.value = "Silent Background Mode ON (keeps EQ active after Recents swipe with zero notifications)"
             } else {
                 EquiliserDspService.clearAllNotifications(context)
-                EquiliserDspService.ensureRunning(context, permanentBackground = false)
+                if (updatedCfg.dspEnabled) {
+                    EquiliserDspService.ensureRunning(context, permanentBackground = false)
+                } else {
+                    EquiliserDspService.requestStop(context)
+                }
                 _bannerMessage.value = "Auto-Stop on Recents Swipe ON • Zero notifications"
             }
         }
@@ -510,11 +521,19 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun setVisualizerSyntheticFallback(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.updateConfig { it.copy(visualizerSyntheticFallback = enabled) }
+        }
+    }
+
     fun setEdgeLightingEnabled(context: Context, enabled: Boolean) {
         viewModelScope.launch {
             app.ensureSessionActive()
-            repo.updateConfig { it.copy(edgeLightingEnabled = enabled) }
-            EquiliserDspService.ensureRunning(context, repo.configFlow.value.permanentBackgroundMode)
+            val updatedCfg = repo.updateConfig { it.copy(edgeLightingEnabled = enabled) }
+            if (updatedCfg.dspEnabled) {
+                EquiliserDspService.ensureRunning(context, updatedCfg.permanentBackgroundMode)
+            }
         }
     }
 
@@ -533,13 +552,15 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         viewModelScope.launch {
-            repo.updateConfig {
+            val updatedCfg = repo.updateConfig {
                 it.copy(
                     edgeLightingEnabled = if (enabled) true else it.edgeLightingEnabled,
                     edgeOverlayOverOtherApps = enabled
                 )
             }
-            EquiliserDspService.ensureRunning(context, repo.configFlow.value.permanentBackgroundMode)
+            if (updatedCfg.dspEnabled) {
+                EquiliserDspService.ensureRunning(context, updatedCfg.permanentBackgroundMode)
+            }
             _bannerMessage.value = if (enabled) {
                 "Outside-App Overlay ON (auto-detaches immediately when music pauses)"
             } else {
@@ -708,6 +729,7 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
         _selectedBandIndex.value = index.coerceIn(0, 9)
         viewModelScope.launch {
             repo.updateBand(index = index, gainDb = gainDb)
+            app.recordUserManualEqTweak(updatedBands = repo.configFlow.value.bands)
         }
     }
 
@@ -763,16 +785,29 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
                 app.dspEngine.wakeFromIdleIfNeeded()
             }
             repo.updateConfig {
-                it.copy(bassBoostPercent = clamped, autoGenrePresetMode = false, isModifiedFromPreset = true)
+                it.copy(
+                    bassBoostPercent = clamped,
+                    autoGenrePresetMode = it.autoGenrePresetMode,
+                    aiAdaptivePresetMode = it.aiAdaptivePresetMode,
+                    isModifiedFromPreset = true
+                )
             }
+            app.recordUserManualEqTweak(updatedBassBoost = clamped)
         }
     }
 
     fun setVirtualizerPercent(percent: Float) {
+        val clamped = percent.coerceIn(0f, 100f)
         viewModelScope.launch {
             repo.updateConfig {
-                it.copy(virtualizerPercent = percent.coerceIn(0f, 100f), autoGenrePresetMode = false, isModifiedFromPreset = true)
+                it.copy(
+                    virtualizerPercent = clamped,
+                    autoGenrePresetMode = it.autoGenrePresetMode,
+                    aiAdaptivePresetMode = it.aiAdaptivePresetMode,
+                    isModifiedFromPreset = true
+                )
             }
+            app.recordUserManualEqTweak(updatedVirtualizer = clamped)
         }
     }
 
@@ -904,12 +939,28 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             app.ensureSessionActive()
             app.autoPresetClassifier.reset()
+            app.liteRtClassifier.release()
             app.dspEngine.clearAdaptiveBandOffsets()
-            repo.updateConfig { it.copy(autoGenrePresetMode = enabled) }
+            repo.setSmartAutoMode(enabled)
             _bannerMessage.value = if (enabled) {
-                "Smart Auto Preset ON — matching 8 genres in real time"
+                "Smart Auto Preset ON — Mel/MFCC + ZCR DSP matching & smooth curve morphing"
             } else {
                 "Smart Auto Preset OFF — manual/preset profile active"
+            }
+        }
+    }
+
+    fun setAiAdaptivePresetMode(enabled: Boolean) {
+        viewModelScope.launch {
+            app.ensureSessionActive()
+            app.autoPresetClassifier.reset()
+            app.liteRtClassifier.reset()
+            app.dspEngine.clearAdaptiveBandOffsets()
+            repo.setAiAdaptiveMode(enabled)
+            _bannerMessage.value = if (enabled) {
+                "AI Adaptive ON — 100% offline LiteRT neural audio engine + personalized morphing"
+            } else {
+                "AI Adaptive OFF — manual/preset profile active"
             }
         }
     }

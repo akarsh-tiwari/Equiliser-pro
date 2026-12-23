@@ -72,12 +72,21 @@ class EquiliserDspService : Service() {
         const val EXTRA_FROM_BACKGROUND_START = "extra_from_background_start"
         const val EXTRA_STARTED_AS_FOREGROUND = "extra_started_as_foreground"
 
+        internal val startTracker = ForegroundStartTracker()
+
         fun ensureRunning(
             context: Context,
             permanentBackground: Boolean,
             fromBackgroundReceiver: Boolean = false
         ) {
             val appCtx = context.applicationContext
+            (appCtx as? EquiliserApp)?.let { app ->
+                val cfg = app.repository.configFlow.value
+                if (!cfg.dspEnabled && !app.dspEngine.isCallActiveFlow.value) {
+                    requestStop(appCtx)
+                    return
+                }
+            }
             val canStartBgFgs = !fromBackgroundReceiver ||
                 Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
                 runCatching {
@@ -91,20 +100,37 @@ class EquiliserDspService : Service() {
             }
             if (permanentBackground && canStartBgFgs) {
                 val fgIntent = Intent(intent).putExtra(EXTRA_STARTED_AS_FOREGROUND, true)
+                startTracker.onForegroundStartQueued()
                 val fgOk = runCatching {
                     ContextCompat.startForegroundService(appCtx, fgIntent)
                     true
                 }.getOrDefault(false)
                 if (!fgOk) {
+                    startTracker.onForegroundStartFailed()
+                    startTracker.onNonForegroundStartQueued()
                     runCatching {
                         appCtx.startService(intent.putExtra(EXTRA_STARTED_AS_FOREGROUND, false))
                     }
                 }
             } else if (!fromBackgroundReceiver || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                startTracker.onNonForegroundStartQueued()
                 runCatching {
                     appCtx.startService(intent.putExtra(EXTRA_STARTED_AS_FOREGROUND, false))
                 }
             }
+        }
+
+        fun requestStop(context: Context) {
+            val appCtx = context.applicationContext
+            val shouldStopNow = startTracker.onStopRequested()
+            if (!shouldStopNow) {
+                if (!startTracker.hasPendingForegroundStarts()) {
+                    clearAllNotifications(appCtx)
+                }
+                return
+            }
+            clearAllNotifications(appCtx)
+            runCatching { appCtx.stopService(Intent(appCtx, EquiliserDspService::class.java)) }
         }
 
         fun clearAllNotifications(context: Context) {
@@ -133,6 +159,7 @@ class EquiliserDspService : Service() {
     private var playbackCallbackRegistered = false
     private var modeListenerRegistered = false
     private var isForegroundPromoted = false
+    private var pendingStopRunnable: Runnable? = null
     private lateinit var edgeOverlayController: EdgeLightingOverlayController
 
     private val serviceModeChangedListener: Any? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -232,9 +259,10 @@ class EquiliserDspService : Service() {
             CrashReporter.recordNonFatal(this, "edgeOverlayController.init", it)
         }
 
+        val mustPromoteInOnCreate = startTracker.onServiceCreated()
         val initialCfg = app.repository.configFlow.value
         val initialCallActive = app.dspEngine.isCallActiveFlow.value
-        if (initialCfg.dspEnabled && (initialCfg.permanentBackgroundMode || initialCallActive)) {
+        if (initialCfg.dspEnabled && !startTracker.isStopRequested() && (initialCfg.permanentBackgroundMode || initialCallActive)) {
             ensureNotificationChannels()
             promoteForeground(
                 buildServiceNotification(
@@ -244,6 +272,9 @@ class EquiliserDspService : Service() {
                 )
             )
             app.ensureSessionActive()
+        } else if (mustPromoteInOnCreate) {
+            ensureNotificationChannels()
+            promoteForeground(buildFallbackNotification())
         } else {
             clearAllNotifications(this)
         }
@@ -262,9 +293,11 @@ class EquiliserDspService : Service() {
                     if (::edgeOverlayController.isInitialized) {
                         edgeOverlayController.detach()
                     }
-                    demoteForegroundAndClearNotifications()
-                    stopSelf()
-                } else if (cfg.permanentBackgroundMode || keepForegroundForCall) {
+                    if (startTracker.canStopFromConfigSync()) {
+                        scheduleSafeStop(startId = null, demoteBeforeStop = true)
+                    }
+                } else if (!startTracker.isStopRequested() && (cfg.permanentBackgroundMode || keepForegroundForCall)) {
+                    cancelPendingStop()
                     app.ensureSessionActive()
                     ensureNotificationChannels()
                     promoteForeground(
@@ -274,7 +307,7 @@ class EquiliserDspService : Service() {
                             isCallActive = st.isCallActive
                         )
                     )
-                } else {
+                } else if (startTracker.canStopFromConfigSync()) {
                     demoteForegroundAndClearNotifications()
                 }
             }
@@ -320,12 +353,14 @@ class EquiliserDspService : Service() {
     )
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        cancelPendingStop()
         val app = application as EquiliserApp
         val cfg = app.repository.configFlow.value
         val startedAsFg = intent?.getBooleanExtra(EXTRA_STARTED_AS_FOREGROUND, false) == true
+        val mustPromoteForContract = startTracker.onStartCommand(startedAsFg)
         val isCallActive = app.dspEngine.isCallActiveFlow.value
 
-        if (cfg.dspEnabled && (cfg.permanentBackgroundMode || isCallActive)) {
+        if (cfg.dspEnabled && !startTracker.isStopRequested() && (cfg.permanentBackgroundMode || isCallActive)) {
             ensureNotificationChannels()
             promoteForeground(
                 buildServiceNotification(
@@ -336,21 +371,21 @@ class EquiliserDspService : Service() {
             )
             app.ensureSessionActive()
             app.dspEngine.verifyAndReattachActiveSessions()
-        } else if (startedAsFg && !isForegroundPromoted) {
+        } else if (mustPromoteForContract) {
             ensureNotificationChannels()
             promoteForeground(buildFallbackNotification())
         }
 
-        if (!cfg.dspEnabled || (!app.isSessionActive && !cfg.permanentBackgroundMode && !isCallActive)) {
-            if (startedAsFg && !isForegroundPromoted) {
-                ensureNotificationChannels()
-                promoteForeground(buildFallbackNotification())
-            }
+        if (!cfg.dspEnabled || startTracker.isStopRequested() || (!app.isSessionActive && !cfg.permanentBackgroundMode && !isCallActive)) {
             if (::edgeOverlayController.isInitialized) {
                 edgeOverlayController.detach()
             }
-            demoteForegroundAndClearNotifications()
-            stopSelf()
+            if (mustPromoteForContract) {
+                scheduleSafeStop(startId = startId, demoteBeforeStop = false)
+            } else {
+                demoteForegroundAndClearNotifications()
+                stopSelf(startId)
+            }
             return START_NOT_STICKY
         }
 
@@ -371,11 +406,17 @@ class EquiliserDspService : Service() {
                 }
             }
             ACTION_STOP_SERVICE -> {
-                if (startedAsFg && !isForegroundPromoted) {
-                    ensureNotificationChannels()
-                    promoteForeground(buildFallbackNotification())
+                if (mustPromoteForContract) {
+                    configSyncJob?.cancel()
+                    overlayJob?.cancel()
+                    if (::edgeOverlayController.isInitialized) {
+                        edgeOverlayController.detach()
+                    }
+                    app.onSwipedFromRecents()
+                    scheduleSafeStop(startId = startId, demoteBeforeStop = false)
+                } else {
+                    shutdownCompletely()
                 }
-                shutdownCompletely()
                 return START_NOT_STICKY
             }
         }
@@ -411,6 +452,7 @@ class EquiliserDspService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        cancelPendingStop()
         configSyncJob?.cancel()
         overlayJob?.cancel()
         if (::edgeOverlayController.isInitialized) {
@@ -441,13 +483,57 @@ class EquiliserDspService : Service() {
                 runCatching { am?.removeOnModeChangedListener(listener) }
             }
         }
+        isForegroundPromoted = false
+        startTracker.onServiceDestroyed()
         val app = application as EquiliserApp
         val cfg = app.repository.configFlow.value
-        if ((!cfg.permanentBackgroundMode && !app.dspEngine.isCallActiveFlow.value) || !cfg.dspEnabled) {
+        if (!startTracker.hasPendingForegroundStarts() &&
+            ((!cfg.permanentBackgroundMode && !app.dspEngine.isCallActiveFlow.value) || !cfg.dspEnabled)
+        ) {
+            app.liteRtClassifier.release()
+            app.personalizationEngine.flushAsync()
+            app.visualizerEngine.forceStopAll()
             clearAllNotifications(this)
         }
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    private fun cancelPendingStop() {
+        pendingStopRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingStopRunnable = null
+    }
+
+    private fun scheduleSafeStop(startId: Int?, demoteBeforeStop: Boolean) {
+        cancelPendingStop()
+        val runnable = Runnable {
+            pendingStopRunnable = null
+            val app = application as EquiliserApp
+            val cfg = app.repository.configFlow.value
+            val isCallActive = app.dspEngine.isCallActiveFlow.value
+            if (startTracker.hasPendingForegroundStarts()) {
+                return@Runnable
+            }
+            val shouldStop = startTracker.isStopRequested() ||
+                !cfg.dspEnabled ||
+                (!app.isSessionActive && !cfg.permanentBackgroundMode && !isCallActive)
+            if (!shouldStop) {
+                return@Runnable
+            }
+            if (::edgeOverlayController.isInitialized) {
+                edgeOverlayController.detach()
+            }
+            if (demoteBeforeStop) {
+                demoteForegroundAndClearNotifications()
+            }
+            if (startId != null) {
+                stopSelfResult(startId)
+            } else {
+                stopSelf()
+            }
+        }
+        pendingStopRunnable = runnable
+        mainHandler.post(runnable)
     }
 
     private fun scheduleRestartGuardAlarm() {
@@ -477,8 +563,12 @@ class EquiliserDspService : Service() {
             edgeOverlayController.detach()
         }
         (application as EquiliserApp).onSwipedFromRecents()
-        demoteForegroundAndClearNotifications()
-        stopSelf()
+        if (startTracker.hasPendingForegroundStarts()) {
+            scheduleSafeStop(startId = null, demoteBeforeStop = false)
+        } else {
+            demoteForegroundAndClearNotifications()
+            stopSelf()
+        }
     }
 
     private fun registerAudioModeListener() {
@@ -707,10 +797,11 @@ class EquiliserDspService : Service() {
         val presetName = BuiltInPresets.findById(cfg.activePresetId)?.name
             ?: cfg.customPresets.firstOrNull { it.id == cfg.activePresetId }?.name
             ?: "System Audio DSP"
-        val contentText = if (idleSuspended) {
-            "Idle Standby (0.0% CPU • Instant Resume)"
-        } else {
-            presetName
+        val contentText = when {
+            idleSuspended -> "Idle Standby (0.0% CPU • Instant Resume)"
+            cfg.aiAdaptivePresetMode -> "AI Adaptive • $presetName"
+            cfg.autoGenrePresetMode -> "Smart Auto • $presetName"
+            else -> presetName
         }
 
         val strictApi33Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
