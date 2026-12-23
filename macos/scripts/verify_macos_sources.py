@@ -149,9 +149,9 @@ def main() -> int:
             pl = plistlib.load(fp)
         assert pl["CFBundleIdentifier"] == expected_bundle_id
         assert pl["CFBundleShortVersionString"] == "1.0.3", f"Expected CFBundleShortVersionString='1.0.3' in {plist_path}"
-        assert pl["CFBundleVersion"] == "5", f"Expected CFBundleVersion='5' in {plist_path}"
+        assert pl["CFBundleVersion"] == "6", f"Expected CFBundleVersion='5' in {plist_path}"
         assert pl["MARKETING_VERSION"] == "1.0.3", f"Expected MARKETING_VERSION='1.0.3' in {plist_path}"
-        assert pl["CURRENT_PROJECT_VERSION"] == "5", f"Expected CURRENT_PROJECT_VERSION='5' in {plist_path}"
+        assert pl["CURRENT_PROJECT_VERSION"] == "6", f"Expected CURRENT_PROJECT_VERSION='6' in {plist_path}"
         assert "1.0.2" not in plist_path.read_text(encoding="utf-8"), f"Legacy 1.0.2 found in {plist_path}"
         assert "NSMicrophoneUsageDescription" not in pl, f"NSMicrophoneUsageDescription must not exist in {plist_path}"
         assert pl.get("CFBundleLocalizations") == ["en", "hi"], f"Expected ['en', 'hi'] localizations in {plist_path}"
@@ -162,7 +162,7 @@ def main() -> int:
     ]:
         xc_txt = xcconfig.read_text(encoding="utf-8")
         assert "MARKETING_VERSION = 1.0.3" in xc_txt
-        assert "CURRENT_PROJECT_VERSION = 5" in xc_txt
+        assert "CURRENT_PROJECT_VERSION = 6" in xc_txt
 
     with (menubar_dir / "Resources" / "Info.plist").open("rb") as mfp:
         assert plistlib.load(mfp).get("LSUIElement") is True
@@ -401,7 +401,7 @@ def main() -> int:
             {
                 "status": "PASS",
                 "marketing_version": "1.0.3",
-                "current_project_version": "5",
+                "current_project_version": "6",
                 "macos_swift_files_verified": len(swift_files) + 1,
                 "menubar_swift_files_verified": len(menubar_swift) + 1,
                 "builtin_presets_synced": len(swift_presets),

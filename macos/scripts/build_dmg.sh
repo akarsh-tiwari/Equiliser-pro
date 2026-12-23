@@ -20,8 +20,8 @@ fi
 # Verify v1.0.3 metadata (build 5)
 SHORT_VER="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${BUNDLE_APP}/Contents/Info.plist")"
 BUILD_VER="$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "${BUNDLE_APP}/Contents/Info.plist")"
-if [[ "${SHORT_VER}" != "1.0.3" || "${BUILD_VER}" != "5" ]]; then
-  echo "ERROR: Expected CFBundleShortVersionString=1.0.3 and CFBundleVersion=5, got ${SHORT_VER} (${BUILD_VER})" >&2
+if [[ "${SHORT_VER}" != "1.0.3" || "${BUILD_VER}" != "6" ]]; then
+  echo "ERROR: Expected CFBundleShortVersionString=1.0.3 and CFBundleVersion=6, got ${SHORT_VER} (${BUILD_VER})" >&2
   exit 1
 fi
 

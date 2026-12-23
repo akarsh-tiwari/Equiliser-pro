@@ -2,7 +2,7 @@ import Foundation
 
 public enum DspConstants {
     public static let appMarketingVersion: String = "1.0.3"
-    public static let appBuildVersion: Int = 5
+    public static let appBuildVersion: Int = 6
     public static let aboutVersionDisplay: String = "v1.0.3"
 
     public static let isoFrequencies: [Double] = [
