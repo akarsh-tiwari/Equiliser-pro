@@ -11,9 +11,9 @@ CONTENTS_DIR="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RES_DIR="$CONTENTS_DIR/Resources"
 DMG_STAGING="$BUILD_ROOT/dmg_staging"
-DMG_OUT="$BUILD_ROOT/Equiliser-Pro-v1.0.2-macOS-MenuBar.dmg"
+DMG_OUT="$BUILD_ROOT/Equiliser-Pro-v1.0.3-macOS-MenuBar.dmg"
 
-echo "Building Equiliser Pro v1.0.2 Menu Bar companion for Apple Silicon (arm64)..."
+echo "Building Equiliser Pro v1.0.3 Menu Bar companion for Apple Silicon (arm64)..."
 cd "$SCRIPT_DIR"
 swift build -c release --arch arm64 -Xswiftc -O -Xswiftc -whole-module-optimization -Xswiftc -gnone -Xlinker -dead_strip
 
@@ -61,10 +61,10 @@ if [[ -f "$REPO_ROOT/macos/Resources/GATEKEEPER_INSTRUCTIONS.txt" ]]; then
     cp "$REPO_ROOT/macos/Resources/GATEKEEPER_INSTRUCTIONS.txt" "$DMG_STAGING/README - Gatekeeper & First Launch.txt"
 fi
 
-hdiutil create -volname "$APP_NAME v1.0.2" -srcfolder "$DMG_STAGING" -ov -format UDZO "$DMG_OUT"
+hdiutil create -volname "$APP_NAME v1.0.3" -srcfolder "$DMG_STAGING" -ov -format UDZO "$DMG_OUT"
 rm -rf "$DMG_STAGING"
 
-echo "Successfully built Equiliser Pro Menu Bar v1.0.2:"
+echo "Successfully built Equiliser Pro Menu Bar v1.0.3:"
 echo "  App Bundle: $APP_BUNDLE"
 echo "  Disk Image: $DMG_OUT"
 echo "  Gatekeeper Note: Control-click -> Open or run: xattr -cr \"/Applications/$APP_NAME.app\""

@@ -711,11 +711,11 @@ public struct MenuBarPopoverView: View {
     @ViewBuilder
     private func onboardingCard(theme: MenuBarTheme, textPrimary: Color, textMuted: Color, cardBg: Color) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("STEP \(local.onboardingStep + 1) OF 3 • EQUILISER PRO v1.0.2")
+            Text("STEP \(local.onboardingStep + 1) OF 3 • EQUILISER PRO v1.0.3")
                 .font(.system(size: 10, weight: .heavy))
                 .foregroundColor(theme.accentPrimary)
             if local.onboardingStep == 0 {
-                Text("Welcome to Equiliser Pro v1.0.2")
+                Text("Welcome to Equiliser Pro v1.0.3")
                     .font(.system(size: 14, weight: .bold))
                     .foregroundColor(textPrimary)
                 Text("10-band spline EQ with 650ms click-free ramps, 4.0-second Smart Auto stability, 50 AutoEq headphone profiles and True-Peak Volume Guard.")

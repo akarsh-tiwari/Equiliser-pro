@@ -267,7 +267,7 @@ public final class MacCommunityPresetService {
             id: "comm_mac_" + String(UUID().uuidString.prefix(8)).lowercased(),
             name: cleanName.isEmpty ? "My Mac Studio Curve" : cleanName,
             author: cleanAuthor.isEmpty ? "@MacAudiophile" : cleanAuthor,
-            description: "Submitted from Equiliser Pro for macOS — v1.0.2",
+            description: "Submitted from Equiliser Pro for macOS — v1.0.3",
             tags: ["macOS", "10-Band", "vDSP"],
             upvotes: 1,
             downloads: 1,
@@ -319,7 +319,7 @@ public final class MacCommunityPresetService {
     ]
 }
 
-/// Tracks first-install timestamp, launch session count, one-time v1.0.2 What's New modal state,
+/// Tracks first-install timestamp, launch session count, one-time v1.0.3 What's New modal state,
 /// and 3-day / 5+ session non-intrusive rating & feedback prompt eligibility.
 public final class MacEngagementManager {
 

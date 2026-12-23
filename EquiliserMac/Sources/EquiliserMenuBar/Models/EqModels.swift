@@ -2,9 +2,9 @@ import Foundation
 import SwiftUI
 
 public enum MenuBarDspConstants {
-    public static let marketingVersion: String = "1.0.2"
+    public static let marketingVersion: String = "1.0.3"
     public static let projectVersion: Int = 5
-    public static let versionDisplay: String = "v1.0.2"
+    public static let versionDisplay: String = "v1.0.3"
     public static let crossfadeDurationSec: Double = 0.650
     public static let smartAutoStabilityDurationSec: TimeInterval = 4.0
     public static let defaultIdleAutoSuspendSec: Double = 15.0 * 60.0
@@ -32,8 +32,8 @@ public enum MenuBarL10n {
         switch (key, lang) {
         case ("title", .hindi): return "इक्वलाइज़र प्रो"
         case ("title", _): return "Equiliser Pro"
-        case ("version", .hindi): return "v1.0.2 (संस्करण 1.0.2)"
-        case ("version", _): return "v1.0.2"
+        case ("version", .hindi): return "v1.0.3 (संस्करण 1.0.3)"
+        case ("version", _): return "v1.0.3"
         case ("bass_boost", .hindi): return "बेस बूस्ट"
         case ("bass_boost", _): return "Bass Boost"
         case ("preamp", .hindi): return "प्रीएम्प गेन"
@@ -52,8 +52,8 @@ public enum MenuBarL10n {
         case ("community", _): return "Community & .eqpro"
         case ("eq_tab", .hindi): return "10-बैंड EQ"
         case ("eq_tab", _): return "10-Band EQ"
-        case ("whats_new", .hindi): return "Equiliser Pro — v1.0.2 में नया क्या है"
-        case ("whats_new", _): return "What's New in Equiliser Pro — v1.0.2"
+        case ("whats_new", .hindi): return "Equiliser Pro — v1.0.3 में नया क्या है"
+        case ("whats_new", _): return "What's New in Equiliser Pro — v1.0.3"
         case ("launch_login", .hindi): return "लॉगिन पर शुरू करें"
         case ("launch_login", _): return "Launch at Login"
         case ("quit", .hindi): return "बंद करें"

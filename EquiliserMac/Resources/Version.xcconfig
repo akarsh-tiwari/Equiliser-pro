@@ -1,4 +1,4 @@
-// Equiliser Pro Menu Bar v1.0.2 Build Configuration
-MARKETING_VERSION = 1.0.2
+// Equiliser Pro Menu Bar v1.0.3 Build Configuration
+MARKETING_VERSION = 1.0.3
 CURRENT_PROJECT_VERSION = 5
 MACOSX_DEPLOYMENT_TARGET = 14.0

@@ -1739,7 +1739,7 @@ public struct SafariTranslucentMainView: View {
         .background(cardContainer(tokens: tokens))
     }
 
-    // MARK: - Language Switcher & About Equiliser Pro v1.0.2 Card
+    // MARK: - Language Switcher & About Equiliser Pro v1.0.3 Card
 
     private func languageAndAboutVersion3Card(tokens: MacThemeTokens) -> some View {
         HStack(spacing: 14) {
@@ -2178,7 +2178,7 @@ private struct MacSetupGuidelinesSheet: View {
 
             Picker("Quick Guide Tab", selection: $tabState.selectedTab) {
                 Text("Start System DSP & Privacy").tag(0)
-                Text("v1.0.2 Feature Tour").tag(1)
+                Text("v1.0.3 Feature Tour").tag(1)
             }
             .pickerStyle(.segmented)
 

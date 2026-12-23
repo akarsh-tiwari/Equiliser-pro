@@ -242,7 +242,7 @@ public final class MenuBarViewModel: ObservableObject {
         let preset = MenuBarPreset(
             id: "custom_" + String(UUID().uuidString.prefix(8)).lowercased(),
             name: title,
-            subtitle: "Saved in Equiliser Pro v1.0.2",
+            subtitle: "Saved in Equiliser Pro v1.0.3",
             category: "Custom",
             isBuiltIn: false,
             bands: config.bands,
@@ -486,7 +486,7 @@ public final class MenuBarViewModel: ObservableObject {
         let current = activePreset ?? MenuBarPreset(
             id: "custom_live",
             name: "Equiliser Pro Curve",
-            subtitle: "Exported from Equiliser Pro v1.0.2",
+            subtitle: "Exported from Equiliser Pro v1.0.3",
             category: "Custom",
             isBuiltIn: false,
             bands: config.bands,
@@ -535,7 +535,7 @@ public final class MenuBarViewModel: ObservableObject {
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             if let encoded = try? encoder.encode(payload) {
                 try? encoded.write(to: url, options: .atomic)
-                statusBanner = "Exported v1.0.2 JSON backup"
+                statusBanner = "Exported v1.0.3 JSON backup"
             }
         }
     }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic static, architectural & cross-platform parity verifier for Equiliser Pro macOS v1.0.2."""
+"""Deterministic static, architectural & cross-platform parity verifier for Equiliser Pro macOS v1.0.3."""
 from __future__ import annotations
 
 import json
@@ -140,7 +140,7 @@ def main() -> int:
         assert "@Observable" not in content, f"Avoid @Observable macro in {sf} for CLT compatibility"
         assert not re.search(r"@State\s+", content), f"Use @StateObject instead of @State in {sf}"
 
-    # 2. Requirement 1: Version Bump (v1.0.2, build 5, stable bundle identifiers)
+    # 2. Requirement 1: Version Bump (v1.0.3, build 5, stable bundle identifiers)
     for plist_path, expected_bundle_id in [
         (macos_dir / "Resources" / "Info.plist", "com.equiliser.dsp.mac"),
         (menubar_dir / "Resources" / "Info.plist", "com.equiliser.pro.menubar"),
@@ -148,11 +148,11 @@ def main() -> int:
         with plist_path.open("rb") as fp:
             pl = plistlib.load(fp)
         assert pl["CFBundleIdentifier"] == expected_bundle_id
-        assert pl["CFBundleShortVersionString"] == "1.0.2", f"Expected CFBundleShortVersionString='1.0.2' in {plist_path}"
+        assert pl["CFBundleShortVersionString"] == "1.0.3", f"Expected CFBundleShortVersionString='1.0.3' in {plist_path}"
         assert pl["CFBundleVersion"] == "5", f"Expected CFBundleVersion='5' in {plist_path}"
-        assert pl["MARKETING_VERSION"] == "1.0.2", f"Expected MARKETING_VERSION='1.0.2' in {plist_path}"
+        assert pl["MARKETING_VERSION"] == "1.0.3", f"Expected MARKETING_VERSION='1.0.3' in {plist_path}"
         assert pl["CURRENT_PROJECT_VERSION"] == "5", f"Expected CURRENT_PROJECT_VERSION='5' in {plist_path}"
-        assert "1.0.3" not in plist_path.read_text(encoding="utf-8"), f"Forbidden 1.0.3 found in {plist_path}"
+        assert "1.0.2" not in plist_path.read_text(encoding="utf-8"), f"Legacy 1.0.2 found in {plist_path}"
         assert "NSMicrophoneUsageDescription" not in pl, f"NSMicrophoneUsageDescription must not exist in {plist_path}"
         assert pl.get("CFBundleLocalizations") == ["en", "hi"], f"Expected ['en', 'hi'] localizations in {plist_path}"
 
@@ -161,7 +161,7 @@ def main() -> int:
         menubar_dir / "Resources" / "Version.xcconfig",
     ]:
         xc_txt = xcconfig.read_text(encoding="utf-8")
-        assert "MARKETING_VERSION = 1.0.2" in xc_txt
+        assert "MARKETING_VERSION = 1.0.3" in xc_txt
         assert "CURRENT_PROJECT_VERSION = 5" in xc_txt
 
     with (menubar_dir / "Resources" / "Info.plist").open("rb") as mfp:
@@ -169,7 +169,7 @@ def main() -> int:
 
     models_txt = (macos_dir / "Sources/EquiliserMac/Models/MacDspModels.swift").read_text(encoding="utf-8")
     main_ui_txt = (macos_dir / "Sources/EquiliserMac/UI/SafariTranslucentMainView.swift").read_text(encoding="utf-8")
-    assert 'aboutVersionDisplay: String = "v1.0.2"' in models_txt
+    assert 'aboutVersionDisplay: String = "v1.0.3"' in models_txt
     assert "Equiliser Pro" in main_ui_txt and "DspConstants.aboutVersionDisplay" in main_ui_txt
 
     # 3. Requirement 2: Menu Bar Persistence, Launch at Login, 15-min Idle Auto-Suspend & 650ms Ramps
@@ -370,7 +370,7 @@ def main() -> int:
     assert set(en_keys.keys()) == set(hi_keys.keys()), f"EN vs HI key mismatch: {set(en_keys.keys()) ^ set(hi_keys.keys())}"
     devanagari_count = sum(1 for val in hi_keys.values() if re.search(r"[\u0900-\u097F]", val))
     assert devanagari_count >= 90, f"Expected Devanagari Hindi translations across catalog, found {devanagari_count}"
-    assert en_keys["wn_title"] == "What's New in Equiliser Pro — v1.0.2"
+    assert en_keys["wn_title"] == "What's New in Equiliser Pro — v1.0.3"
 
     assert (macos_dir / "Resources/en.lproj/Localizable.strings").is_file()
     assert (macos_dir / "Resources/hi.lproj/Localizable.strings").is_file()
@@ -392,7 +392,7 @@ def main() -> int:
 
     build_dmg_txt = (macos_dir / "scripts" / "build_dmg.sh").read_text(encoding="utf-8")
     gatekeeper_txt = (macos_dir / "Resources" / "GATEKEEPER_INSTRUCTIONS.txt").read_text(encoding="utf-8")
-    assert 'DMG_OUT="${RELEASES_DIR}/Equiliser-Pro-v1.0.2-macOS.dmg"' in build_dmg_txt
+    assert 'DMG_OUT="${RELEASES_DIR}/Equiliser-Pro-v1.0.3-macOS.dmg"' in build_dmg_txt
     assert "GATEKEEPER_INSTRUCTIONS.txt" in build_dmg_txt
     assert "xattr -cr" in gatekeeper_txt and "Gatekeeper" in gatekeeper_txt
 
@@ -400,7 +400,7 @@ def main() -> int:
         json.dumps(
             {
                 "status": "PASS",
-                "marketing_version": "1.0.2",
+                "marketing_version": "1.0.3",
                 "current_project_version": "5",
                 "macos_swift_files_verified": len(swift_files) + 1,
                 "menubar_swift_files_verified": len(menubar_swift) + 1,
@@ -408,7 +408,7 @@ def main() -> int:
                 "autoeq_profiles_verified": len(autoeq_ids),
                 "community_presets_bundled": len(comm_json["presets"]),
                 "bilingual_en_hi_keys": len(en_keys),
-                "dmg_target": "releases/Equiliser-Pro-v1.0.2-macOS.dmg",
+                "dmg_target": "releases/Equiliser-Pro-v1.0.3-macOS.dmg",
             }
         )
     )

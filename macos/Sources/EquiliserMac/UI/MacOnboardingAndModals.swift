@@ -304,7 +304,7 @@ public struct MacInteractiveOnboardingSheet: View {
     }
 }
 
-/// One-time "What's New in Equiliser Pro v1.0.2" modal shown on update (and accessible anytime from About).
+/// One-time "What's New in Equiliser Pro v1.0.3" modal shown on update (and accessible anytime from About).
 public struct MacWhatsNewVersion3Sheet: View {
     @ObservedObject public var store: EquiliserStore
     public let tokens: MacThemeTokens

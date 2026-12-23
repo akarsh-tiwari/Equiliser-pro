@@ -1,7 +1,7 @@
-Equiliser Pro for macOS — v1.0.2
+Equiliser Pro for macOS — v1.0.3
 ===================================
 Apple Silicon (M1 / M2 / M3 / M4) • macOS 14.2+ CoreAudio Process Tap • Zero Virtual Drivers
-Download: releases/Equiliser-Pro-v1.0.2-macOS.dmg
+Download: releases/Equiliser-Pro-v1.0.3-macOS.dmg
 
 1. INSTALL
 ----------

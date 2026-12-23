@@ -13,17 +13,17 @@ import {
 const windowsRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const byId = (id) => BUILT_IN_PRESETS.find((preset) => preset.id === id);
 
-test("Windows package metadata is v1.0.2 with the requested installer filenames", () => {
+test("Windows package metadata is v1.0.3 with the requested installer filenames", () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(windowsRoot, "package.json"), "utf8"));
   const lockPath = path.join(windowsRoot, "package-lock.json");
 
-  assert.equal(pkg.version, "1.0.2");
+  assert.equal(pkg.version, "1.0.3");
   if (fs.existsSync(lockPath)) {
     const lock = JSON.parse(fs.readFileSync(lockPath, "utf8"));
-    assert.equal(lock.version, "1.0.2");
+    assert.equal(lock.version, "1.0.3");
   }
-  assert.equal(pkg.build.nsis.artifactName, "Equiliser-Setup-v1.0.2.exe");
-  assert.equal(pkg.build.msi.artifactName, "Equiliser-v1.0.2.msi");
+  assert.equal(pkg.build.nsis.artifactName, "Equiliser-Setup-v1.0.3.exe");
+  assert.equal(pkg.build.msi.artifactName, "Equiliser-v1.0.3.msi");
   assert.equal(pkg.build.portable.artifactName, "Equiliser.exe");
 });
 

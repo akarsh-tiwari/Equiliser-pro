@@ -74,7 +74,7 @@ async function bundleAndObfuscate({ entry, outFile, format = "esm", selfDefend =
 
 function packageReleaseZip() {
   fs.mkdirSync(releasesDir, { recursive: true });
-  const zipPath = path.join(releasesDir, "Equiliser-Pro-v1.0.2-Safari-Extension.zip");
+  const zipPath = path.join(releasesDir, "Equiliser-Pro-v1.0.3-Safari-Extension.zip");
   if (fs.existsSync(zipPath)) {
     fs.unlinkSync(zipPath);
   }
@@ -107,8 +107,8 @@ async function main() {
   const manifestPath = path.join(safariDir, "manifest.json");
   const extensionManifestPath = path.join(extDir, "manifest.json");
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-  if (manifest.version !== "1.0.2") {
-    throw new Error(`Expected safari/manifest.json version === "1.0.2", got "${manifest.version}"`);
+  if (manifest.version !== "1.0.3") {
+    throw new Error(`Expected safari/manifest.json version === "1.0.3", got "${manifest.version}"`);
   }
   fs.copyFileSync(manifestPath, extensionManifestPath);
 

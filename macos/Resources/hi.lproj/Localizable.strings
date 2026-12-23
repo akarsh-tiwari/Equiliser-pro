@@ -1,6 +1,6 @@
-/* Equiliser Pro macOS — Hindi Localization (v1.0.2) */
+/* Equiliser Pro macOS — Hindi Localization (v1.0.3) */
 "app.title" = "इक्वलाइज़र प्रो";
-"app.version" = "संस्करण 1.0.2 (v1.0.2)";
+"app.version" = "संस्करण 1.0.3 (v1.0.3)";
 "status.dsp_active" = "M-सीरीज़ vDSP सक्रिय";
 "status.bypassed" = "बंद (बायपास)";
 "status.idle_sleep" = "आइडल ऑटो-सस्पेंड (0.0% CPU)";
@@ -19,6 +19,6 @@
 "karaoke.title" = "कराओके / वोकल रिमूवर (300 Hz – 3.5 kHz)";
 "booster.title" = "सेफ़ लिमिटर के साथ वॉल्यूम बूस्टर";
 "community.header" = "कम्युनिटी प्रीसेट हब";
-"whatsnew.title" = "Equiliser Pro — v1.0.2 में नया क्या है";
+"whatsnew.title" = "Equiliser Pro — v1.0.3 में नया क्या है";
 "onboarding.finish" = "Equiliser Pro शुरू करें";
 "rating.title" = "क्या आपको Equiliser Pro पसंद आ रहा है?";
