@@ -462,9 +462,13 @@ public struct SafariTranslucentMainView: View {
                     Text("Equiliser Pro")
                         .font(.system(size: 18, weight: .heavy, design: .rounded))
                         .foregroundStyle(tokens.textPrimary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
 
                     Text(DspConstants.aboutVersionDisplay)
                         .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2.5)
                         .background(Capsule().fill(tokens.accentPrimary.opacity(0.18)))
@@ -721,6 +725,57 @@ public struct SafariTranslucentMainView: View {
 
     private func quickControlsAndSleepTimerCard(tokens: MacThemeTokens) -> some View {
         VStack(alignment: .leading, spacing: 12) {
+            // v1.0.3 On-Device AI Adaptive EQ Live Card
+            HStack(spacing: 12) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(store.aiAdaptiveEnabled ? tokens.accentPrimary : tokens.textSecondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("AI Adaptive EQ (v1.0.3)")
+                            .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(tokens.textPrimary)
+                            .lineLimit(1)
+                        Text(store.aiAdaptiveEnabled ? "ACTIVE" : "OFF")
+                            .font(.system(size: 9, weight: .heavy, design: .rounded))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill((store.aiAdaptiveEnabled ? tokens.accentSecondary : tokens.textSecondary).opacity(0.18)))
+                            .foregroundStyle(store.aiAdaptiveEnabled ? tokens.accentSecondary : tokens.textSecondary)
+                    }
+                    Text(store.aiAdaptiveEnabled
+                         ? "\(store.aiDetectedClass.displayName) • Confidence \(Int(store.aiConfidence * 100))% • 3.0s debounce"
+                         : "8-genre Accelerate vDSP feature extractor + per-genre EQ personalization")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(tokens.textSecondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                if store.aiAdaptiveEnabled {
+                    Button("Reset AI") {
+                        store.resetAiPersonalization()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                Toggle("", isOn: Binding(
+                    get: { store.aiAdaptiveEnabled },
+                    set: { store.toggleAiAdaptiveEq($0) }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .tint(tokens.accentPrimary)
+            }
+            .padding(10)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(store.aiAdaptiveEnabled ? tokens.accentPrimary.opacity(0.10) : tokens.elevatedSurface.opacity(0.7))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(store.aiAdaptiveEnabled ? tokens.accentPrimary.opacity(0.45) : tokens.borderSubtle, lineWidth: 1)
+                    )
+            )
+
             HStack {
                 Label(store.tr("header_quick_controls"), systemImage: "bolt.horizontal.circle.fill")
                     .font(.system(size: 11, weight: .bold, design: .rounded))

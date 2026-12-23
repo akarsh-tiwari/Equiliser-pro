@@ -202,6 +202,32 @@ public final class EquiliserStore: ObservableObject {
     @Published public var setupGuideHighlightPermission: Bool = false
     @Published public var showOnboardingModal: Bool = false
     @Published public var showWhatsNewModal: Bool = false
+    @Published public var aiAdaptiveEnabled: Bool = UserDefaults.standard.bool(forKey: "equiliser_mac_ai_adaptive_enabled_v103")
+    @Published public var aiDetectedClass: MacAudioContentClass = .vocalsBollywood
+    @Published public var aiConfidence: Double = 0.0
+    public let aiClassifier = MacAiAudioClassifier()
+    public let aiPersonalizationEngine = MacAdaptivePersonalizationEngine()
+
+    public func toggleAiAdaptiveEq(_ enabled: Bool) {
+        aiAdaptiveEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "equiliser_mac_ai_adaptive_enabled_v103")
+        if !enabled {
+            aiClassifier.reset()
+            aiConfidence = 0.0
+        } else {
+            config.autoGenrePresetMode = true
+        }
+        statusBanner = enabled
+            ? "AI Adaptive EQ ON — 8-genre acoustic analysis & 3.0s debounce active"
+            : "AI Adaptive EQ OFF"
+    }
+
+    public func resetAiPersonalization() {
+        aiPersonalizationEngine.resetAll()
+        aiClassifier.reset()
+        aiConfidence = 0.0
+        statusBanner = "AI personalization offsets reset to flat defaults"
+    }
     @Published public var showRatingBanner: Bool = false
     @Published public var showVolumeBoostWarningAlert: Bool = false
 
