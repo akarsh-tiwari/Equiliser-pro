@@ -96,7 +96,7 @@ class EquiliserRepository(private val appContext: Context) {
             callClarityEnabled = true,
             autoPreviewOnPresetTap = false,
             stealthNotificationMode = true,
-            schemaVersion = 8,
+            schemaVersion = 9,
             volumeBoostDb = harman.volumeBoostDb,
             speakerHighPassHz = harman.highPassHz,
             smartIdleAutoOffEnabled = true,
@@ -112,6 +112,7 @@ class EquiliserRepository(private val appContext: Context) {
             visualizerPalette = VisualizerPalette.MATCH_THEME,
             visualizerSensitivity = 1.15f,
             visualizerSmoothing = 0.55f,
+            visualizerSyntheticFallback = true,
             edgeLightingEnabled = false,
             edgeOverlayOverOtherApps = false,
             edgeTriggerMode = EdgeTriggerMode.FULL_SPECTRUM,
@@ -271,6 +272,8 @@ class EquiliserRepository(private val appContext: Context) {
         val cleanAutoEq = AutoEqDatabase.profileForId(cfg.autoEqProfileId)?.id
 
         val isUpgradeToV6 = cfg.schemaVersion < 6
+        val isUpgradeToV9 = cfg.schemaVersion < 9
+        val cleanSyntheticFallback = if (isUpgradeToV9) true else cfg.visualizerSyntheticFallback
         val cleanCallClarity = if (isUpgradeToV6) true else cfg.callClarityEnabled
         val cleanBtAuto = if (isUpgradeToV6) true else cfg.bluetoothAutoPresetEnabled
         val cleanSmartIdleEnabled = if (isUpgradeToV6) true else cfg.smartIdleAutoOffEnabled
@@ -365,7 +368,7 @@ class EquiliserRepository(private val appContext: Context) {
         val cleanSmartAuto = if (cleanAiAdaptive) false else cfg.autoGenrePresetMode
 
         return cfg.copy(
-            schemaVersion = 8,
+            schemaVersion = 9,
             autoGenrePresetMode = cleanSmartAuto,
             aiAdaptivePresetMode = cleanAiAdaptive,
             activePresetId = canonicalActiveId,
@@ -406,6 +409,7 @@ class EquiliserRepository(private val appContext: Context) {
             visualizerPalette = cfg.visualizerPalette ?: VisualizerPalette.MATCH_THEME,
             visualizerSensitivity = cleanSens,
             visualizerSmoothing = cleanSmooth,
+            visualizerSyntheticFallback = cleanSyntheticFallback,
             edgeTriggerMode = cfg.edgeTriggerMode ?: EdgeTriggerMode.FULL_SPECTRUM,
             edgeThicknessDp = cleanThick,
             edgeCornerRadiusDp = cleanCorner,

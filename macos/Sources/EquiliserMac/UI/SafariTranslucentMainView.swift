@@ -725,14 +725,14 @@ public struct SafariTranslucentMainView: View {
 
     private func quickControlsAndSleepTimerCard(tokens: MacThemeTokens) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            // v1.0.3 On-Device AI Adaptive EQ Live Card
+            // v1.0.4 On-Device AI Adaptive EQ Live Card
             HStack(spacing: 12) {
                 Image(systemName: "sparkles")
                     .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(store.aiAdaptiveEnabled ? tokens.accentPrimary : tokens.textSecondary)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text("AI Adaptive EQ (v1.0.3)")
+                        Text("AI Adaptive EQ (v1.0.4)")
                             .font(.system(size: 12.5, weight: .bold, design: .rounded))
                             .foregroundStyle(tokens.textPrimary)
                             .lineLimit(1)
@@ -1794,7 +1794,7 @@ public struct SafariTranslucentMainView: View {
         .background(cardContainer(tokens: tokens))
     }
 
-    // MARK: - Language Switcher & About Equiliser Pro v1.0.3 Card
+    // MARK: - Language Switcher & About Equiliser Pro v1.0.4 Card
 
     private func languageAndAboutVersion3Card(tokens: MacThemeTokens) -> some View {
         HStack(spacing: 14) {
@@ -2233,7 +2233,7 @@ private struct MacSetupGuidelinesSheet: View {
 
             Picker("Quick Guide Tab", selection: $tabState.selectedTab) {
                 Text("Start System DSP & Privacy").tag(0)
-                Text("v1.0.3 Feature Tour").tag(1)
+                Text("v1.0.4 Feature Tour").tag(1)
             }
             .pickerStyle(.segmented)
 

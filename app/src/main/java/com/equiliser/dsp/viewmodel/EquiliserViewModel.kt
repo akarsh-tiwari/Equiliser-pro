@@ -493,6 +493,7 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setVisualizerEnabled(enabled: Boolean) {
         viewModelScope.launch {
+            if (enabled) app.ensureSessionActive()
             repo.updateConfig { it.copy(visualizerEnabled = enabled) }
         }
     }
@@ -523,6 +524,7 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setVisualizerSyntheticFallback(enabled: Boolean) {
         viewModelScope.launch {
+            if (enabled) app.ensureSessionActive()
             repo.updateConfig { it.copy(visualizerSyntheticFallback = enabled) }
         }
     }
@@ -958,7 +960,7 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
             app.dspEngine.clearAdaptiveBandOffsets()
             repo.setAiAdaptiveMode(enabled)
             _bannerMessage.value = if (enabled) {
-                "AI Adaptive ON — 100% offline LiteRT neural audio engine + personalized morphing"
+                "AI Adaptive ON — 100% offline Neural Sound EQ + smooth adaptive morphing"
             } else {
                 "AI Adaptive OFF — manual/preset profile active"
             }

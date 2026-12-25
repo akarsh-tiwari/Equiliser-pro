@@ -5,7 +5,7 @@ export const SUPPORTED_LANGUAGES = [
 
 export const EN_STRINGS = {
   app_title: "EQUILISER PRO",
-  version_label: "Version 1.0.3",
+  version_label: "Version 1.0.4",
   about_subtitle: "Equiliser Pro for Windows 10 & 11 • Version 3 • Native WASAPI 64-Bit C++ DSP",
   wasapi_live: "WASAPI 64-BIT LIVE",
   wasapi_preview: "DSP PREVIEW MODE",
@@ -208,7 +208,7 @@ export const EN_STRINGS = {
 
 export const HI_STRINGS = {
   app_title: "इक्वलाइज़र प्रो",
-  version_label: "Version 1.0.3",
+  version_label: "Version 1.0.4",
   about_subtitle: "Windows 10 और 11 के लिए Equiliser Pro • Version 3 • नेटिव WASAPI 64-बिट C++ DSP",
   wasapi_live: "WASAPI 64-बिट लाइव",
   wasapi_preview: "DSP प्रीव्यू मोड",

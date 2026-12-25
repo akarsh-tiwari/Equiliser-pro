@@ -149,6 +149,30 @@ export const APP_BACKGROUND_THEMES = [
     subtitle: "Custom gradient or solid background + accent",
     accentPrimary: "#7C4DFF",
     accentSecondary: "#00E5FF"
+  },
+  {
+    id: "EMERALD_ESPORTS_DARK",
+    title: "Emerald Esports Matrix",
+    shortLabel: "Esports Green",
+    subtitle: "Tactical matte obsidian & electric emerald",
+    accentPrimary: "#00E676",
+    accentSecondary: "#00E5FF"
+  },
+  {
+    id: "COBALT_ARCTIC_NIGHT",
+    title: "Cobalt Arctic Night",
+    shortLabel: "Arctic Cobalt",
+    subtitle: "Deep sapphire dark & icy cyan telemetry",
+    accentPrimary: "#38BDF8",
+    accentSecondary: "#818CF8"
+  },
+  {
+    id: "CRIMSON_STEALTH_PRO",
+    title: "Crimson Stealth Pro",
+    shortLabel: "Crimson Stealth",
+    subtitle: "Carbon stealth black & laser tactical red",
+    accentPrimary: "#FF1744",
+    accentSecondary: "#FF9100"
   }
 ];
 
@@ -183,7 +207,11 @@ export const EDGE_COLOR_THEMES = [
   { id: "RGB_SPECTRUM", title: "Liquid Spectrum" },
   { id: "BASS_RED_GOLD", title: "Warm Amber-Crimson" },
   { id: "AMOLED_WHITE", title: "Starlight Silver" },
-  { id: "CUSTOM", title: "Custom Color" }
+  { id: "CUSTOM", title: "Custom Color" },
+  { id: "ESPORTS_RGB_PULSE", title: "Esports RGB Pulse" },
+  { id: "RAZOR_TOXIC_LIME", title: "Toxic Lime Neon" },
+  { id: "PLASMA_FPS_VIOLET", title: "Plasma FPS Violet" },
+  { id: "STEALTH_CRIMSON_HUD", title: "Crimson HUD Tactical" }
 ];
 
 export const KNOWN_WINDOWS_APPS = [

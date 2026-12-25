@@ -303,20 +303,28 @@ class DspEngineManager(context: Context) {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    private fun detectVoiceCallActive(configs: List<AudioPlaybackConfiguration>?): Boolean {
+    private fun detectVoiceCallActive(@Suppress("UNUSED_PARAMETER") configs: List<AudioPlaybackConfiguration>?): Boolean {
+        val tm = telephonyManager
         if (telephonyCallState != TelephonyManager.CALL_STATE_IDLE) {
-            return true
+            // Re-verify live call state in case a CALL_STATE_IDLE callback was missed.
+            if (tm != null && hasReadPhoneStatePermission()) {
+                val liveState = runCatching {
+                    @Suppress("DEPRECATION")
+                    tm.callState
+                }.getOrNull()
+                if (liveState != null) {
+                    telephonyCallState = liveState
+                }
+            }
+            if (telephonyCallState != TelephonyManager.CALL_STATE_IDLE) {
+                return true
+            }
         }
+        // Only trust OS-managed call state / audio mode — AudioPlaybackConfiguration has no public
+        // isActive() API and idle/cached USAGE_VOICE_COMMUNICATION tracks cause false-positive
+        // "HD Call Voice" triggers even when no call is active.
         val mode = runCatching { audioManager.mode }.getOrDefault(AudioManager.MODE_NORMAL)
-        if (mode == AudioManager.MODE_IN_COMMUNICATION || mode == AudioManager.MODE_IN_CALL) {
-            return true
-        }
-        val activeConfigs = configs ?: runCatching { audioManager.activePlaybackConfigurations }.getOrNull()
-        return activeConfigs?.any { cfg ->
-            val usage = cfg.audioAttributes.usage
-            usage == AudioAttributes.USAGE_VOICE_COMMUNICATION ||
-                usage == AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING
-        } == true
+        return mode == AudioManager.MODE_IN_COMMUNICATION || mode == AudioManager.MODE_IN_CALL
     }
 
     private fun extractMediaGenreHint(): String? {

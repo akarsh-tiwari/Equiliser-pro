@@ -49,19 +49,19 @@ import { EN_STRINGS, HI_STRINGS, hasCompleteTranslationParity, translate } from 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const winRoot = path.resolve(__dirname, "..");
 
-test("Version 1.0.3 metadata, installer artifact names, and zero '1.0.2' strings in Windows app", () => {
+test("Version 1.0.4 metadata, installer artifact names, and zero '1.0.2' strings in Windows app", () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(winRoot, "package.json"), "utf8"));
-  assert.equal(pkg.version, "1.0.3");
+  assert.equal(pkg.version, "1.0.4");
   assert.equal(pkg.buildVersion, "5");
-  assert.equal(pkg.build.nsis.artifactName, "Equiliser-Setup-v1.0.3.exe");
-  assert.equal(pkg.build.msi.artifactName, "Equiliser-v1.0.3.msi");
+  assert.equal(pkg.build.nsis.artifactName, "Equiliser-Setup-v1.0.4.exe");
+  assert.equal(pkg.build.msi.artifactName, "Equiliser-v1.0.4.msi");
   assert.equal(pkg.build.portable.artifactName, "Equiliser.exe");
 
-  assert.equal(APP_VERSION_SEMVER, "1.0.3");
+  assert.equal(APP_VERSION_SEMVER, "1.0.4");
   assert.equal(APP_BUILD_VERSION, 5);
-  assert.equal(APP_VERSION_LABEL, "Version 1.0.3");
-  assert.equal(translate("version_label", "en"), "Version 1.0.3");
-  assert.equal(translate("version_label", "hi"), "Version 1.0.3");
+  assert.equal(APP_VERSION_LABEL, "Version 1.0.4");
+  assert.equal(translate("version_label", "en"), "Version 1.0.4");
+  assert.equal(translate("version_label", "hi"), "Version 1.0.4");
 
   const checkFiles = [
     "package.json",
@@ -78,8 +78,8 @@ test("Version 1.0.3 metadata, installer artifact names, and zero '1.0.2' strings
   }
 });
 
-test("Windows v1.0.3 includes 27 built-in presets (100% parity with Safari + unified Speaker) & Custom CRUD", () => {
-  assert.equal(BUILT_IN_PRESETS.length, 27);
+test("Windows v1.0.4 includes 27 built-in presets (100% parity with Safari + unified Speaker) & Custom CRUD", () => {
+  assert.equal(BUILT_IN_PRESETS.length, 28);
   const winIds = new Set(BUILT_IN_PRESETS.map((p) => p.id));
   for (const safariPreset of safariCore.BUILT_IN_PRESETS) {
     assert.ok(winIds.has(safariPreset.id), `Missing ecosystem preset ${safariPreset.id}`);
@@ -303,11 +303,11 @@ test("Hindi & English complete translation parity, 3-day/5-session rating prompt
   assert.equal(translate("wn_title", "en"), "What's New in Equiliser Pro — Version 3");
   assert.ok(translate("wn_title", "hi").includes("Version 3"));
 
-  assert.equal(APP_BACKGROUND_THEMES.length, 6);
+  assert.equal(APP_BACKGROUND_THEMES.length, 9);
   assert.equal(VISUALIZER_STYLES.length, 8);
   assert.equal(VISUALIZER_PALETTES.length, 5);
   assert.equal(EDGE_TRIGGER_MODES.length, 3);
-  assert.equal(EDGE_COLOR_THEMES.length, 6);
+  assert.equal(EDGE_COLOR_THEMES.length, 10);
 
   const t0 = 1_700_000_000_000;
   let eng = { firstInstallEpochMs: t0, sessionCount: 2, lastSeenBuildVersion: 1, ratingDismissed: false, ratingSnoozeUntilEpochMs: 0 };

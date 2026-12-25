@@ -4,9 +4,9 @@ export const SUPPORTED_LANGUAGES = [
 ];
 
 export const EN_STRINGS = {
-  app_title: "Equiliser Pro v1.0.3",
-  version_label: "v1.0.3",
-  footer_version: "Equiliser Pro for Safari • v1.0.3",
+  app_title: "Equiliser Pro v1.0.4",
+  version_label: "v1.0.4",
+  footer_version: "Equiliser Pro for Safari • v1.0.4",
   status_on: "SAFARI vDSP ON",
   status_bypassed: "BYPASSED",
   status_call_clarity: "AUTO CALL CLARITY",
@@ -33,7 +33,7 @@ export const EN_STRINGS = {
   tab_hub: "Share & Hub",
 
   whats_new_banner_badge: "NEW",
-  whats_new_banner_title: "What's New in Equiliser Pro — v1.0.3",
+  whats_new_banner_title: "What's New in Equiliser Pro — v1.0.4",
   whats_new_banner_sub: "Unity-gain earphone loudness, full-DSP Speaker presets, 50 AutoEq headphones, Per-Website EQ, Auto Call Clarity & हिंदी UI",
   whats_new_banner_open: "View",
 
@@ -155,10 +155,10 @@ export const EN_STRINGS = {
   ob_skip: "Skip",
   ob_back: "Back",
   ob_next: "Next →",
-  ob_finish: "Start Listening — v1.0.3",
+  ob_finish: "Start Listening — v1.0.4",
 
-  wn_modal_badge: "EQUILISER PRO • v1.0.3",
-  wn_modal_title: "What's New in Equiliser Pro — v1.0.3",
+  wn_modal_badge: "EQUILISER PRO • v1.0.4",
+  wn_modal_title: "What's New in Equiliser Pro — v1.0.4",
   wn_item_1_t: "1. Unity-Gain Earphone Staging & Persistent Web Audio DSP",
   wn_item_1_d: "RMS-weighted unity-gain headroom eliminates earphone volume drops with -0.5 dBFS soft-limiter protection, 450ms ramping, and automatic Call Clarity on Meet, Zoom & Teams.",
   wn_item_2_t: "2. Full-DSP Speaker Presets + Unified Speaker Profile",
@@ -171,18 +171,18 @@ export const EN_STRINGS = {
   wn_item_5_d: "Smooth 60fps animated EQ curve transitions, 3-step onboarding tour, and instant Hindi/English localization.",
   wn_close_btn: "Awesome — Let's Go",
 
-  rate_title: "Enjoying Equiliser Pro — v1.0.3?",
+  rate_title: "Enjoying Equiliser Pro — v1.0.4?",
   rate_body: "You've used Equiliser Pro across multiple listening sessions! Would you like to rate Equiliser Pro or share quick feedback?",
   rate_yes: "Rate 5★",
   rate_later: "Later",
   rate_dismiss: "No Thanks",
-  rate_thanks: "Thank you for supporting Equiliser Pro — v1.0.3! ★"
+  rate_thanks: "Thank you for supporting Equiliser Pro — v1.0.4! ★"
 };
 
 export const HI_STRINGS = {
-  app_title: "Equiliser Pro v1.0.3",
-  version_label: "v1.0.3",
-  footer_version: "Safari के लिए Equiliser Pro • v1.0.3",
+  app_title: "Equiliser Pro v1.0.4",
+  version_label: "v1.0.4",
+  footer_version: "Safari के लिए Equiliser Pro • v1.0.4",
   status_on: "SAFARI vDSP चालू",
   status_bypassed: "बायपास (बंद)",
   status_call_clarity: "ऑटो कॉल क्लैरिटी",
@@ -209,7 +209,7 @@ export const HI_STRINGS = {
   tab_hub: "शेयर व हब",
 
   whats_new_banner_badge: "नया",
-  whats_new_banner_title: "What's New in Equiliser Pro — v1.0.3",
+  whats_new_banner_title: "What's New in Equiliser Pro — v1.0.4",
   whats_new_banner_sub: "यूनिटी-गेन ईयरफ़ोन लाउडनेस, फुल-DSP स्पीकर प्रीसेट, 50 AutoEq हेडफ़ोन, ऑटो कॉल क्लैरिटी व हिंदी UI",
   whats_new_banner_open: "देखें",
 
@@ -331,10 +331,10 @@ export const HI_STRINGS = {
   ob_skip: "छोड़ें",
   ob_back: "पीछे",
   ob_next: "आगे →",
-  ob_finish: "सुनना शुरू करें — v1.0.3",
+  ob_finish: "सुनना शुरू करें — v1.0.4",
 
-  wn_modal_badge: "EQUILISER PRO • v1.0.3",
-  wn_modal_title: "What's New in Equiliser Pro — v1.0.3",
+  wn_modal_badge: "EQUILISER PRO • v1.0.4",
+  wn_modal_title: "What's New in Equiliser Pro — v1.0.4",
   wn_item_1_t: "1. यूनिटी-गेन ईयरफ़ोन स्टेजिंग और परसिस्टेंट Web Audio DSP",
   wn_item_1_d: "RMS-वेटेड यूनिटी-गेन हेडरूम बिना वॉल्यूम गिरावट के -0.5 dBFS सेफ़ लिमिटर और Meet, Zoom व Teams पर ऑटो कॉल क्लैरिटी देता है।",
   wn_item_2_t: "2. फुल-DSP स्पीकर प्रीसेट + यूनिफाइड स्पीकर प्रोफ़ाइल",
@@ -347,12 +347,12 @@ export const HI_STRINGS = {
   wn_item_5_d: "स्मूद 60fps स्प्लाइन कर्व ट्रांज़िशन, 3-चरण ऑनबोर्डिंग टूर और तुरंत हिंदी/English भाषा स्विच।",
   wn_close_btn: "शानदार — शुरू करें",
 
-  rate_title: "क्या आपको Equiliser Pro — v1.0.3 पसंद आ रहा है?",
+  rate_title: "क्या आपको Equiliser Pro — v1.0.4 पसंद आ रहा है?",
   rate_body: "आप कई सेशन से Equiliser Pro का उपयोग कर रहे हैं! क्या आप हमें 5★ रेटिंग या सुझाव देना चाहेंगे?",
   rate_yes: "5★ रेट करें",
   rate_later: "बाद में",
   rate_dismiss: "नहीं, धन्यवाद",
-  rate_thanks: "Equiliser Pro — v1.0.3 को पसंद करने के लिए धन्यवाद! ★"
+  rate_thanks: "Equiliser Pro — v1.0.4 को पसंद करने के लिए धन्यवाद! ★"
 };
 
 export function translate(key, lang = "en") {

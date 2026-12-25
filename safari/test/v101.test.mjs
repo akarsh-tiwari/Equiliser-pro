@@ -17,10 +17,10 @@ import {
 
 const safariDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-test("Safari manifests declare version 1.0.3", () => {
+test("Safari manifests declare version 1.0.4", () => {
   for (const manifestPath of ["manifest.json", "extension/manifest.json"]) {
     const manifest = JSON.parse(fs.readFileSync(path.join(safariDir, manifestPath), "utf8"));
-    assert.equal(manifest.version, "1.0.3", `${manifestPath} must be version 1.0.3`);
+    assert.equal(manifest.version, "1.0.4", `${manifestPath} must be version 1.0.4`);
   }
 });
 

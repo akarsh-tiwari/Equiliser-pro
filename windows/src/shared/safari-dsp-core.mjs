@@ -1,6 +1,6 @@
-export const APP_VERSION_SEMVER = "1.0.3";
+export const APP_VERSION_SEMVER = "1.0.4";
 export const APP_BUILD_VERSION = 5;
-export const APP_VERSION_LABEL = "Version 1.0.3";
+export const APP_VERSION_LABEL = "Version 1.0.4";
 
 export const CROSSFADE_DURATION_MS = 450;
 export const AUTO_MODE_STABILITY_DEBOUNCE_MS = 3000;
@@ -465,6 +465,23 @@ export const BUILT_IN_PRESETS = [
     virtualizerPercent: 56,
     limiterEnabled: true,
     stageMode: "DUAL_PRE_POST"
+  },
+  {
+    id: "gaming_esports_battle_royale",
+    name: "Gaming (Battle Royale Pro)",
+    subtitle: "Hyper-focused 1.5–4 kHz footsteps & gunshot azimuth for BGMI/CODM with tamed grenade boom",
+    category: "Gaming & Podcast",
+    isBuiltIn: true,
+    bands: makeBands(
+      [-4.0, -4.5, -2.8, -1.0, 1.2, 3.4, 4.8, 4.5, 3.6, 2.0],
+      [0.95, 1.25, 1.40, 1.50, 1.35, 1.20, 1.15, 1.20, 1.28, 1.10]
+    ),
+    preampDb: 0.5,
+    autoPreamp: true,
+    bassBoostPercent: 0,
+    virtualizerPercent: 72,
+    limiterEnabled: true,
+    stageMode: "POST_EQ_ONLY"
   },
   {
     id: "podcast_clear_speech",

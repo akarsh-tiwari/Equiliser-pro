@@ -131,6 +131,8 @@ fun DynamicsAndSpatialSection(
     onOpenBluetoothRules: () -> Unit,
     onOpenPerAppRules: () -> Unit,
     onUiTap: (View?) -> Unit = {},
+    showAudioFx: Boolean = true,
+    showSystem: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalEquiliserTokens.current
@@ -140,6 +142,7 @@ fun DynamicsAndSpatialSection(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (showAudioFx) {
         // AutoEQ Headphone Calibration Card
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -896,6 +899,9 @@ fun DynamicsAndSpatialSection(
             }
         }
 
+        }
+
+        if (showSystem) {
         // Call Clarity & Voice Communication DSP Card
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -1447,6 +1453,7 @@ fun DynamicsAndSpatialSection(
                     }
                 }
             }
+        }
         }
     }
 }

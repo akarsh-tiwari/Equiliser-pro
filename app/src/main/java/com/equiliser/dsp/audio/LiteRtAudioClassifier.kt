@@ -30,11 +30,11 @@ class LiteRtAudioClassifier(context: Context) {
         const val TEMPORAL_WINDOWS = 4
         const val FEATURE_DIM = AudioFeatureExtractor.FEATURE_VECTOR_SIZE
         const val CLASS_COUNT = 10
-        const val RING_PUSH_INTERVAL_MS = 650L
-        const val INFERENCE_INTERVAL_MS = 2_750L
+        const val RING_PUSH_INTERVAL_MS = 550L
+        const val INFERENCE_INTERVAL_MS = 2_100L
         private const val REQUIRED_CONSECUTIVE_WINDOWS = 2
-        private const val STICKY_CONFIDENCE_MARGIN = 0.06f
-        private const val BLEND_MIN_WEIGHT = 0.16f
+        private const val STICKY_CONFIDENCE_MARGIN = 0.045f
+        private const val BLEND_MIN_WEIGHT = 0.14f
     }
 
     private val appContext = context.applicationContext

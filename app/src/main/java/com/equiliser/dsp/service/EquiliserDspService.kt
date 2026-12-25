@@ -288,7 +288,8 @@ class EquiliserDspService : Service() {
                 ServiceNotificationState(cfg, idleSuspended, isCallActive)
             }.collect { st ->
                 val cfg = st.config
-                val keepForegroundForCall = cfg.dspEnabled && st.isCallActive
+                val callActiveForNotif = cfg.callClarityEnabled && st.isCallActive
+                val keepForegroundForCall = cfg.dspEnabled && callActiveForNotif
                 if (!cfg.dspEnabled) {
                     if (::edgeOverlayController.isInitialized) {
                         edgeOverlayController.detach()
@@ -303,8 +304,8 @@ class EquiliserDspService : Service() {
                     promoteForeground(
                         buildServiceNotification(
                             cfg = cfg,
-                            idleSuspended = st.idleSuspended && !st.isCallActive,
-                            isCallActive = st.isCallActive
+                            idleSuspended = st.idleSuspended && !callActiveForNotif,
+                            isCallActive = callActiveForNotif
                         )
                     )
                 } else if (startTracker.canStopFromConfigSync()) {
@@ -772,16 +773,11 @@ class EquiliserDspService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        if (isCallActive) {
-            val callText = if (cfg.callClarityEnabled) {
-                "HD Call Clarity Active • 1–4 kHz Voice Presence + Low-Cut"
-            } else {
-                "High-Priority Call Audio DSP Active"
-            }
+        if (isCallActive && cfg.callClarityEnabled) {
             return NotificationCompat.Builder(this, CHANNEL_ID_CALL_PRIORITY)
                 .setSmallIcon(R.drawable.ic_equalizer_notif)
                 .setContentTitle("Equiliser Pro • HD Call Voice")
-                .setContentText(callText)
+                .setContentText("HD Call Clarity Active • 1–4 kHz Voice Presence + Low-Cut")
                 .setShowWhen(false)
                 .setContentIntent(openAppPending)
                 .setOngoing(true)

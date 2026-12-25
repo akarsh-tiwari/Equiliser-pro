@@ -538,6 +538,29 @@ object BuiltInPresets {
             stageMode = EqStageMode.DUAL_PRE_POST
         ),
 
+        // Gaming Battle Royale (BGMI / CODM / Free Fire)
+        EqPreset(
+            id = "gaming_esports_battle_royale",
+            name = "Gaming (Battle Royale Pro)",
+            subtitle = "Hyper-focused 1.5–4 kHz footsteps & gunshot azimuth for BGMI/CODM with tamed grenade boom",
+            category = "Gaming/Podcast",
+            isBuiltIn = true,
+            bands = bandsFrom(
+                gains = floatArrayOf(-4.0f, -4.5f, -2.8f, -1.0f, 1.2f, 3.4f, 4.8f, 4.5f, 3.6f, 2.0f),
+                qs = floatArrayOf(0.95f, 1.25f, 1.40f, 1.50f, 1.35f, 1.20f, 1.15f, 1.20f, 1.28f, 1.10f)
+            ),
+            preampDb = 0.5f,
+            autoPreamp = true,
+            bassBoostPercent = 0f,
+            virtualizerPercent = 72f,
+            binaural3dEnabled = true,
+            binauralRoomSizePercent = 42f,
+            binauralSurroundIntensityPercent = 82f,
+            fidelityEnhancerPercent = 52f,
+            limiterEnabled = true,
+            stageMode = EqStageMode.POST_EQ_ONLY
+        ),
+
         // Podcast (Crisp Vocal Clarity)
         EqPreset(
             id = "podcast_clear_speech",

@@ -3,28 +3,28 @@
 ![Equiliser Pro Banner](docs/assets/hero-banner.png)
 <img src="docs/assets/app-icon.png" alt="Equiliser Pro Icon" width="84" />
 
-# Equiliser Pro — 4-Platform Audiophile DSP Suite (Android v1.0.3)
+# Equiliser Pro — 4-Platform Audiophile DSP Suite (Android v1.0.4)
 
-**Equiliser Pro v1.0.3 for Android 9+, and v1.0.3 for macOS, Windows, and Safari.**
+**Equiliser Pro v1.0.4 for Android 9+, and v1.0.4 for macOS, Windows, and Safari.**
 
-[![macOS Silicon](https://img.shields.io/badge/macOS%2014.2%2B-CoreAudio%20Process%20Tap%20vDSP-7C4DFF?style=flat-square&logo=apple&logoColor=white)](https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.3/Equiliser-Pro-v1.0.3-macOS.dmg)
+[![macOS Silicon](https://img.shields.io/badge/macOS%2014.2%2B-CoreAudio%20Process%20Tap%20vDSP-7C4DFF?style=flat-square&logo=apple&logoColor=white)](https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.4/Equiliser-Pro-v1.0.4-macOS.dmg)
 [![Windows 10/11](https://img.shields.io/badge/Windows%2010%2F11-WASAPI%2064--Bit%20DSP%20%2B%20Tray-0078D4?style=flat-square&logo=windows&logoColor=white)](windows/package.json)
-[![Android](https://img.shields.io/badge/Android-v1.0.3%20(9%2B)-00E676?style=flat-square&logo=android&logoColor=white)](https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.3/Equiliser-Pro-v1.0.3-release.apk)
-[![Safari](https://img.shields.io/badge/Safari-MV3%20WebAudio%20DSP-00E5FF?style=flat-square&logo=safari&logoColor=white)](https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.3/Equiliser-Pro-v1.0.3-Safari-Extension.zip)
+[![Android](https://img.shields.io/badge/Android-v1.0.4%20(9%2B)-00E676?style=flat-square&logo=android&logoColor=white)](https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.4/Equiliser-Pro-v1.0.4-release.apk)
+[![Safari](https://img.shields.io/badge/Safari-MV3%20WebAudio%20DSP-00E5FF?style=flat-square&logo=safari&logoColor=white)](https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.4/Equiliser-Pro-v1.0.4-Safari-Extension.zip)
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Offline%20%7C%20Zero%20Mic-00E676?style=flat-square)](PRIVACY_POLICY.md)
 
 </div>
 
 ---
 
-## Android v1.0.3 Highlights (Latest)
+## Android v1.0.4 Highlights (Latest)
 
 - **AI Adaptive (On-Device LiteRT Neural EQ):** 100% offline & free quantized audio scene classifier (`equiliser_audio_ai_v103.tflite`, ~1.14 MB) with zero-copy memory mapping and low-duty-cycle background inference.
 - **Upgraded Smart Auto (DSP Feature Engine):** De-biased Mel/MFCC, spectral centroid, ZCR & dynamic range matching with confidence-weighted smooth curve morphing (`AdaptiveCurveBlender`).
 - **Personalized EMA Learning:** Adapts to your preferred EQ balance over time using exponential moving average profiles persisted locally (`AdaptivePersonalizationEngine`).
 - **Strict Real-PCM Visualizer & True Zero-Wakeup Sleep:** Visualizer and 4-Sided Edge Glow now animate strictly on real audible PCM by default (`IDLE • ZERO BATTERY` when silent). Includes an optional **DRM / Offload Pulse Fallback** toggle in the Visualizer **Tune** panel, automatic fallback to Global Session `0` if a stale player session is silent, and 4s background silence release even when Edge Overlay is enabled.
 
-## Equiliser Pro v1.0.3 Highlights (All 4 Platforms)
+## Equiliser Pro v1.0.4 Highlights (All 4 Platforms)
 
 - **Unity-Gain Earphone Loudness & Makeup Gain (All 4 Platforms):** Re-calibrated RMS-aware gain staging maintains `>= 0 dB` perceived loudness vs. bypass on earphones and headphones, paired with a safe Makeup Gain / Loudness Boost and transparent **-0.5 dBFS** true-peak soft-limiter protection.
 - **Android Call Priority Service + HD Voice Clarity:** High-priority foreground DSP stays continuously active during cellular and VoIP calls (`MODE_IN_CALL` / `MODE_IN_COMMUNICATION`), automatically switching to a dedicated **HD Call Clarity** profile (1–4 kHz vocal presence lift, gentle low-cut, zero heavy bass/reverb) and seamlessly restoring your music preset when the call ends.
@@ -46,14 +46,14 @@
 | **Full-DSP Speaker presets** | Speaker, Home Theater, Party Speaker, Small Speaker Clarity | Speaker, Home Theater, Party Speaker, Small Speaker Clarity | Speaker, Home Theater, Party Speaker, Small Speaker Clarity | Speaker, Home Theater, Party Speaker, Small Speaker Clarity |
 | **Smart Auto & Call Clarity** | 4.0s Smart Auto + Auto Call Clarity | 3.0s Smart Auto + Call Clarity | 3.0s Smart Auto + Call Priority HD Voice | 3.0s Smart Auto + WebRTC Call Clarity |
 | **Headphone profiles** | 50 built-in AutoEq presets | 50 built-in AutoEq presets | 50 built-in AutoEq presets | 50 built-in AutoEq presets |
-| **v1.0.3 DSP safety** | 650ms ramps, -0.5 dBFS Volume Guard | 450ms ramps, -0.5 dBFS Volume Guard | 450ms ramps, -0.5 dBFS Volume Guard | 450ms ramps, -0.5 dBFS Volume Guard |
+| **v1.0.4 DSP safety** | 650ms ramps, -0.5 dBFS Volume Guard | 450ms ramps, -0.5 dBFS Volume Guard | 450ms ramps, -0.5 dBFS Volume Guard | 450ms ramps, -0.5 dBFS Volume Guard |
 | **Visual experience** | Animated interface and visualizers | Matte Carbon + Vermilion Orange controls | Matte Carbon + Vermilion Orange interface, widgets, Quick Settings Tile | Animated popup and Web Studio |
 
 ## Direct Downloads & Installation
 
 ### macOS (Apple Silicon, macOS 14.2+)
 
-- **Download:** [Equiliser-Pro-v1.0.3-macOS.dmg](https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.3/Equiliser-Pro-v1.0.3-macOS.dmg)
+- **Download:** [Equiliser-Pro-v1.0.4-macOS.dmg](https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.4/Equiliser-Pro-v1.0.4-macOS.dmg)
 - Open the DMG and drag **Equiliser DSP.app** into **Applications**.
 - **If Gatekeeper blocks the first launch:** Control-click (right-click) **Equiliser DSP.app** in `/Applications`, choose **Open**, then choose **Open** again in the confirmation dialog. If macOS still blocks it, open **System Settings → Privacy & Security**, scroll to **Security**, and choose **Open Anyway** for Equiliser DSP.
 - **Terminal Gatekeeper bypass:** after copying the app to `/Applications`, run:
@@ -64,18 +64,18 @@
 
 ### Android (Android 9 through 17+ and future Android versions)
 
-- **Download:** [Equiliser-Pro-v1.0.3-release.apk](https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.3/Equiliser-Pro-v1.0.3-release.apk)
+- **Download:** [Equiliser-Pro-v1.0.4-release.apk](https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.4/Equiliser-Pro-v1.0.4-release.apk)
 - Open the APK on your device and allow installation from your browser or file manager when prompted.
 
 ### Safari (Safari 17+)
 
-- **Download:** [Equiliser-Pro-v1.0.3-Safari-Extension.zip](https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.3/Equiliser-Pro-v1.0.3-Safari-Extension.zip)
+- **Download:** [Equiliser-Pro-v1.0.4-Safari-Extension.zip](https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.4/Equiliser-Pro-v1.0.4-Safari-Extension.zip)
 - Unzip the package. In Safari, open **Settings → Advanced** and enable **Show features for web developers**. Under **Develop**, allow unsigned extensions (or convert `extension/` with `xcrun safari-web-extension-converter`).
 - Enable **Equiliser Pro** in **Safari → Settings → Extensions**, or open `studio/index.html` directly in Safari.
 
 ### Windows 10/11 (x64 / arm64)
 
-Windows installers are built on the Windows CI runner. [Download the Equiliser Pro v1.0.3 release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/tag/v1.0.3) for `Equiliser-Setup-v1.0.3.exe`, `Equiliser.exe`, and `Equiliser-v1.0.3.msi`.
+Windows installers are built on the Windows CI runner. [Download the Equiliser Pro v1.0.4 release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/tag/v1.0.4) for `Equiliser-Setup-v1.0.4.exe`, `Equiliser.exe`, and `Equiliser-v1.0.4.msi`.
 
 ---
 
@@ -100,9 +100,9 @@ Windows installers are built on the Windows CI runner. [Download the Equiliser P
 - **100% Offline DSP Engine:** All audio processing happens locally on your device's CPU/DSP in real time. No audio packets, keystrokes, app lists, or device identifiers are ever transmitted to any server.
 - **Self-Contained Commercial Build:** Engineered with zero third-party ad SDKs, zero behavioral trackers, and zero hidden background network calls. See [PRIVACY_POLICY.md](PRIVACY_POLICY.md) for full details.
 
-## Comparison: Why Equiliser Pro v1.0.3 Stands Ahead
+## Comparison: Why Equiliser Pro v1.0.4 Stands Ahead
 
-| Feature | Equiliser Pro v1.0.3 | Wavelet | Boom 3D | eqMac | FxSound |
+| Feature | Equiliser Pro v1.0.4 | Wavelet | Boom 3D | eqMac | FxSound |
 |---|---|---|---|---|---|
 | **Commercial Licensing** | **Commercial License** (All Pro Features Included — 10-band EQ, 50+ AutoEq & full DSP suite) | Freemium (Pro features paid) | Paid license / subscription | Freemium (eqMac Pro paid) | Limited (Windows-only) |
 | **Driverless macOS Architecture** | **Native CoreAudio Process Tap** (no kexts, no virtual driver reboot) | N/A (Android only) | Virtual audio driver install | Virtual audio driver install | N/A (Windows only) |

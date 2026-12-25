@@ -463,6 +463,31 @@ private fun EdgeGlowMiniPreview(config: PersistedDspConfig) {
                 val c3 = Color(config.edgeCustomStop3Argb.toInt() or -0x1000000)
                 if (config.edgeUseThreeStops) listOf(c1, c2, c3, c1) else listOf(c1, c2, c1)
             }
+            EdgeColorTheme.ESPORTS_RGB_PULSE -> listOf(
+                Color(0xFFFF0055),
+                Color(0xFF00F5FF),
+                Color(0xFF76FF03),
+                Color(0xFF7C4DFF),
+                Color(0xFFFF0055)
+            )
+            EdgeColorTheme.RAZOR_TOXIC_LIME -> listOf(
+                Color(0xFF00E676),
+                Color(0xFF76FF03),
+                Color(0xFF00BFA5),
+                Color(0xFF00E676)
+            )
+            EdgeColorTheme.PLASMA_FPS_VIOLET -> listOf(
+                Color(0xFFD500F9),
+                Color(0xFF651FFF),
+                Color(0xFF00E5FF),
+                Color(0xFFFF2E93)
+            )
+            EdgeColorTheme.STEALTH_CRIMSON_HUD -> listOf(
+                Color(0xFFFF1744),
+                Color(0xFFD50000),
+                Color(0xFFFF6D00),
+                Color(0xFFFF1744)
+            )
         }
     }
 

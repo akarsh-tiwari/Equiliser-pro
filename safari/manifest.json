@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Equiliser Pro for Safari (Apple Silicon)",
   "short_name": "Equiliser Pro",
-  "version": "1.0.3",
-  "description": "Equiliser Pro v1.0.3: 10-band Parametric EQ, 50 AutoEq Headphone Profiles, Unity-Gain Earphone Staging, Full-DSP Speaker Presets, Per-Website EQ, Auto Call Clarity, Karaoke & Sleep Timer.",
+  "version": "1.0.4",
+  "description": "Equiliser Pro v1.0.4: 10-band Parametric EQ, 50 AutoEq Headphone Profiles, Unity-Gain Earphone Staging, Full-DSP Speaker Presets, Per-Website EQ, Auto Call Clarity, Karaoke & Sleep Timer.",
   "permissions": [
     "storage",
     "activeTab"
@@ -16,7 +16,7 @@
     "type": "module"
   },
   "action": {
-    "default_title": "Equiliser Pro v1.0.3",
+    "default_title": "Equiliser Pro v1.0.4",
     "default_popup": "popup.html"
   },
   "content_scripts": [

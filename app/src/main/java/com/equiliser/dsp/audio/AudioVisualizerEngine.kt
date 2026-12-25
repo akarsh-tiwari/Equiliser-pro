@@ -54,8 +54,8 @@ class AudioVisualizerEngine(
         private const val BIN_COUNT = DspConstants.VISUALIZER_BIN_COUNT
         private const val WAVE_COUNT = DspConstants.VISUALIZER_WAVE_POINTS
         private const val SILENCE_SLEEP_TIMEOUT_MS = 4_000L
-        private const val SILENCE_RMS_THRESHOLD = 0.010f
-        private const val SILENCE_FFT_PEAK_THRESHOLD = 0.035f
+        private const val SILENCE_RMS_THRESHOLD = 0.006f
+        private const val SILENCE_FFT_PEAK_THRESHOLD = 0.022f
         private const val PCM_FRESH_WINDOW_MS = 550L
         private const val FALLBACK_ATTACH_GRACE_MS = 850L
         private const val MUSIC_ACTIVE_POLL_INTERVAL_MS = 250L
@@ -116,6 +116,8 @@ class AudioVisualizerEngine(
     @Volatile
     private var lastAttachTimeMs: Long = 0L
     @Volatile
+    private var playbackProbeStartMs: Long = 0L
+    @Volatile
     private var silenceSleepLatched: Boolean = false
     @Volatile
     private var sawRealPcmInSession: Boolean = false
@@ -149,7 +151,11 @@ class AudioVisualizerEngine(
                 lastPlayingState = playing
                 if (wokeFromPause) {
                     silenceSleepLatched = false
-                    lastAttachTimeMs = SystemClock.elapsedRealtime()
+                    val now = SystemClock.elapsedRealtime()
+                    lastAttachTimeMs = now
+                    playbackProbeStartMs = now
+                    forceGlobalSessionFallback = false
+                    triedAlternateSession = false
                 }
                 reconcileState()
             }
@@ -163,7 +169,9 @@ class AudioVisualizerEngine(
         silenceSleepLatched = false
         forceGlobalSessionFallback = false
         triedAlternateSession = false
-        lastAttachTimeMs = SystemClock.elapsedRealtime()
+        val now = SystemClock.elapsedRealtime()
+        lastAttachTimeMs = now
+        playbackProbeStartMs = now
         reconcileState()
     }
 
@@ -261,8 +269,14 @@ class AudioVisualizerEngine(
             return false
         }
 
-        // Strict True Sleep: stay suspended after 4s of RMS silence until playback wake or UI interaction
-        if (silenceSleepLatched && !hasFreshPcm && !(screenInteractive && uiVisible && (cfg.visualizerEnabled || cfg.edgeLightingEnabled))) {
+        // Strict True Sleep: stay suspended after 4s of RMS silence unless visual fallback is allowed for active music
+        val allowBgOverlayFallback = screenInteractive && !uiVisible &&
+            cfg.edgeLightingEnabled && cfg.edgeOverlayOverOtherApps && cfg.visualizerSyntheticFallback
+        if (silenceSleepLatched &&
+            !hasFreshPcm &&
+            !allowBgOverlayFallback &&
+            !(screenInteractive && uiVisible && (cfg.visualizerEnabled || cfg.edgeLightingEnabled))
+        ) {
             return false
         }
 
@@ -321,7 +335,8 @@ class AudioVisualizerEngine(
                 vis.scalingMode = Visualizer.SCALING_MODE_NORMALIZED
             }
             samplingRateHz = (vis.samplingRate / 1000).coerceIn(8000, 96000)
-            val clampedRate = rateMhz.coerceIn(2_000, Visualizer.getMaxCaptureRate())
+            val maxRate = Visualizer.getMaxCaptureRate().coerceAtLeast(1_000)
+            val clampedRate = rateMhz.coerceIn(min(2_000, maxRate), maxRate)
             vis.setDataCaptureListener(
                 object : Visualizer.OnDataCaptureListener {
                     override fun onWaveFormDataCapture(
@@ -367,7 +382,11 @@ class AudioVisualizerEngine(
             attachedSessionId = sessionId
             attachedNeedWaveform = needWaveform
             attachedRateMhz = rateMhz
-            lastAttachTimeMs = SystemClock.elapsedRealtime()
+            val now = SystemClock.elapsedRealtime()
+            lastAttachTimeMs = now
+            if (!forceGlobalSessionFallback || playbackProbeStartMs == 0L) {
+                playbackProbeStartMs = now
+            }
         }
     }
 
@@ -445,7 +464,7 @@ class AudioVisualizerEngine(
                 val avgMag = if (count > 0) sumMag / count else 0f
                 // Perceptual dB compression + slight high-frequency pink-noise tilt compensation
                 val tilt = 1.0f + (b.toFloat() / BIN_COUNT.toFloat()) * 0.85f
-                val dbScaled = if (avgMag > 0.35f) {
+                val dbScaled = if (avgMag > 0.20f) {
                     ((20f * log10(avgMag * tilt + 1f)) / 42f).coerceIn(0f, 1f)
                 } else {
                     0f
@@ -462,7 +481,7 @@ class AudioVisualizerEngine(
     }
 
     private fun startRenderLoop() {
-        loopJob = engineScope.launch {
+        val currentJob = engineScope.launch {
             while (isActive) {
                 val cfg = latestConfig
                 val nowMs = SystemClock.elapsedRealtime()
@@ -477,11 +496,37 @@ class AudioVisualizerEngine(
                     break
                 }
 
-                // RMS silence detector: after 4s of silence in background (even with Edge Overlay ON), suspend capture & wakeups
+                val hasHardwareCapture = hasRecordAudioPermission() && visualizer != null
+                if (hasHardwareCapture &&
+                    musicPlaying &&
+                    !hasFreshPcm &&
+                    !triedAlternateSession &&
+                    playbackProbeStartMs > 0L &&
+                    (nowMs - playbackProbeStartMs) >= SESSION_FALLBACK_PROBE_MS
+                ) {
+                    triedAlternateSession = true
+                    if (attachedSessionId != 0) {
+                        forceGlobalSessionFallback = true
+                        attachHardwareVisualizer(0, attachedNeedWaveform, attachedRateMhz)
+                    }
+                }
+                val hasActiveCapture = hasRecordAudioPermission() && visualizer != null
+                val graceAnchorMs = if (playbackProbeStartMs > 0L) playbackProbeStartMs else lastAttachTimeMs
+                val pastAttachGrace = graceAnchorMs > 0L && (nowMs - graceAnchorMs) >= FALLBACK_ATTACH_GRACE_MS
+                // Auto-synthesize reactive music pulse on DRM/offloaded audio when enabled and raw PCM is unavailable.
+                val allowFallback = cfg.visualizerSyntheticFallback &&
+                    musicPlaying &&
+                    visualActive &&
+                    (!hasActiveCapture || (!sawRealPcmInSession && pastAttachGrace))
+
+                // RMS silence detector: after 4s of silence in background, suspend capture & wakeups
+                // UNLESS smart DRM/offload fallback is actively driving the outside-app Edge Glow during music playback.
                 val silentAnchorMs = max(lastRealSignalTimeMs, lastAttachTimeMs)
                 if (hasRecordAudioPermission() &&
                     visualizer != null &&
                     !uiVisible &&
+                    !allowFallback &&
+                    !(cfg.visualizerSyntheticFallback && visualActive && musicPlaying) &&
                     silentAnchorMs > 0L &&
                     (nowMs - silentAnchorMs) >= SILENCE_SLEEP_TIMEOUT_MS
                 ) {
@@ -501,28 +546,6 @@ class AudioVisualizerEngine(
                 targetBins.fill(0f)
                 targetWave.fill(0f)
                 var usingFallback = false
-
-                val hasHardwareCapture = hasRecordAudioPermission() && visualizer != null
-                if (hasHardwareCapture &&
-                    musicPlaying &&
-                    !hasFreshPcm &&
-                    !triedAlternateSession &&
-                    lastAttachTimeMs > 0L &&
-                    (nowMs - lastAttachTimeMs) >= SESSION_FALLBACK_PROBE_MS
-                ) {
-                    triedAlternateSession = true
-                    if (attachedSessionId != 0) {
-                        forceGlobalSessionFallback = true
-                        attachHardwareVisualizer(0, attachedNeedWaveform, attachedRateMhz)
-                    }
-                }
-                val hasActiveCapture = hasRecordAudioPermission() && visualizer != null
-                val pastAttachGrace = lastAttachTimeMs > 0L && (nowMs - lastAttachTimeMs) >= FALLBACK_ATTACH_GRACE_MS
-                // Only synthesize fake REACTIVE PULSE when user explicitly enables DRM/Offload Pulse Fallback.
-                val allowFallback = cfg.visualizerSyntheticFallback &&
-                    musicPlaying &&
-                    visualActive &&
-                    (!hasActiveCapture || (!sawRealPcmInSession && pastAttachGrace))
 
                 if (hasFreshPcm) {
                     synchronized(rawFftBins) {
@@ -635,28 +658,30 @@ class AudioVisualizerEngine(
 
                 if (!isActiveAudio) {
                     _frameFlow.value = VisualizerFrame()
-                    if (!musicPlaying || !uiVisible || !hasActiveCapture) {
-                        if (!uiVisible && hasActiveCapture && silentAnchorMs > 0L && (nowMs - silentAnchorMs) >= SILENCE_SLEEP_TIMEOUT_MS) {
+                    val waitingForFallbackGrace = cfg.visualizerSyntheticFallback && musicPlaying && visualActive
+                    if (!musicPlaying || (!uiVisible && !waitingForFallbackGrace) || (!hasActiveCapture && !waitingForFallbackGrace)) {
+                        if (!uiVisible && hasActiveCapture && !waitingForFallbackGrace && silentAnchorMs > 0L && (nowMs - silentAnchorMs) >= SILENCE_SLEEP_TIMEOUT_MS) {
                             silenceSleepLatched = true
                             _isSleepingFlow.value = true
                             break
                         }
-                        if (!musicPlaying || !hasActiveCapture) {
+                        if (!musicPlaying || (!hasActiveCapture && !waitingForFallbackGrace)) {
                             _isSleepingFlow.value = true
                             break
                         }
                     }
-                    // Low-overhead 4Hz idle poll while silent so real PCM wakes immediately without fake REACTIVE PULSE.
+                    // Low-overhead 4Hz idle poll while silent or waiting for attach grace.
                     delay(250L)
                     continue
                 }
                 // Capped 30fps (33ms) when visuals/edge light are visible on screen; 4Hz (250ms) when only Auto/AI Adaptive runs
                 delay(if (visualActive) 33L else 250L)
             }
-            if (!sessionSuspended) {
+            if (!sessionSuspended && loopJob === kotlin.coroutines.coroutineContext[Job]) {
                 releaseHardwareVisualizer()
             }
         }
+        loopJob = currentJob
     }
 
     private fun synthesizeReactiveMusicFrame(

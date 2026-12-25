@@ -24,9 +24,9 @@ public enum AppLanguage: String, Codable, CaseIterable, Identifiable {
 public enum MacL10n {
 
     private static let enTable: [String: String] = [
-        "app_title": "Equiliser Pro v1.0.3",
-        "version_label": "v1.0.3",
-        "about_subtitle": "Equiliser Pro for macOS • v1.0.3 • 64-Bit Apple Silicon vDSP",
+        "app_title": "Equiliser Pro v1.0.4",
+        "version_label": "v1.0.4",
+        "about_subtitle": "Equiliser Pro for macOS • v1.0.4 • 64-Bit Apple Silicon vDSP",
         "status_dsp_on": "● DSP ACTIVE",
         "status_bypassed": "BYPASSED",
         "status_app_nap": "IDLE 0.0% CPU",
@@ -133,7 +133,7 @@ public enum MacL10n {
 
         "header_about": "LANGUAGE (EN / हिंदी) & ABOUT EQUILISER PRO",
         "app_language": "App Language / ऐप की भाषा",
-        "btn_whats_new": "What's New in v1.0.3",
+        "btn_whats_new": "What's New in v1.0.4",
         "btn_onboarding": "3-Step Setup Tour",
         "btn_rate_feedback": "Rate & Feedback ★",
 
@@ -153,8 +153,8 @@ public enum MacL10n {
         "ob_step3_title": "Enable Driverless System DSP & Smart Automation",
         "ob_step3_desc": "Equiliser Pro uses macOS System Audio Recording Only (zero microphone access, zero virtual drivers) and runs persistently in the Menu Bar with 15-minute silence auto-suspend.",
 
-        "wn_badge": "VERSION 1.0.3 • AI ADAPTIVE RELEASE",
-        "wn_title": "What's New in Equiliser Pro — v1.0.3",
+        "wn_badge": "VERSION 1.0.4 • AI ADAPTIVE RELEASE",
+        "wn_title": "What's New in Equiliser Pro — v1.0.4",
         "wn_subtitle": "On-device AI Adaptive EQ, real-PCM live visualizer, 3.0s Smart Auto classifier, true sleep lifecycle, and -0.5 dBFS True-Peak Volume Guard.",
         "wn_1_title": "On-Device AI Adaptive EQ & Personalization",
         "wn_1_desc": "New Accelerate vDSP feature extractor + 8-genre AI audio classifier learns your EQ taste per genre and smoothly blends adaptive curves with unity-gain headroom.",
@@ -168,9 +168,9 @@ public enum MacL10n {
         "wn_5_desc": "Unified Speaker, Home Theater, Party & Small Clarity modes with Bass Boost, Spatial Width, MBC & Rumble Filter, plus 50 Harman AutoEq profiles & BT Auto-Preset.",
         "wn_6_title": "60/120Hz Spline EQ, Karaoke & Instant EN / हिंदी",
         "wn_6_desc": "Draggable 10-band spline EQ, Vocal Remover, Community Hub, .eqpro share/backup, and instant bilingual English / Hindi localization.",
-        "wn_cta": "Explore Equiliser Pro — v1.0.3",
+        "wn_cta": "Explore Equiliser Pro — v1.0.4",
 
-        "rate_title": "Enjoying Equiliser Pro v1.0.3?",
+        "rate_title": "Enjoying Equiliser Pro v1.0.4?",
         "rate_body": "You've used Equiliser Pro across multiple listening sessions! Your rating or feedback helps us keep building driverless audiophile tools for macOS.",
         "rate_now": "Rate 5★ / Send Feedback",
         "rate_later": "Remind Me Later",
@@ -178,9 +178,9 @@ public enum MacL10n {
     ]
 
     private static let hiTable: [String: String] = [
-        "app_title": "इक्वलाइज़र प्रो v1.0.3",
-        "version_label": "v1.0.3 (संस्करण 1.0.3)",
-        "about_subtitle": "macOS के लिए Equiliser Pro • v1.0.3 • 64-बिट Apple Silicon vDSP",
+        "app_title": "इक्वलाइज़र प्रो v1.0.4",
+        "version_label": "v1.0.4 (संस्करण 1.0.4)",
+        "about_subtitle": "macOS के लिए Equiliser Pro • v1.0.4 • 64-बिट Apple Silicon vDSP",
         "status_dsp_on": "● DSP सक्रिय",
         "status_bypassed": "बंद (बायपास)",
         "status_app_nap": "आइडल 0.0% CPU",
@@ -287,7 +287,7 @@ public enum MacL10n {
 
         "header_about": "भाषा (EN / हिंदी) और EQUILISER PRO जानकारी",
         "app_language": "ऐप की भाषा / App Language",
-        "btn_whats_new": "v1.0.3 में नया क्या है",
+        "btn_whats_new": "v1.0.4 में नया क्या है",
         "btn_onboarding": "3-चरण सेटअप गाइड",
         "btn_rate_feedback": "रेटिंग और सुझाव ★",
 
@@ -307,8 +307,8 @@ public enum MacL10n {
         "ob_step3_title": "ड्राइवर-रहित सिस्टम DSP और स्मार्ट ऑटोमेशन चालू करें",
         "ob_step3_desc": "Equiliser Pro केवल macOS System Audio Recording का उपयोग करता है (माइक्रोफ़ोन का कभी नहीं) और मेनू बार में बैकग्राउंड सेवा के रूप में चलता है।",
 
-        "wn_badge": "संस्करण 1.0.3 • AI एडैप्टिव रिलीज़",
-        "wn_title": "Equiliser Pro — v1.0.3 में नया क्या है",
+        "wn_badge": "संस्करण 1.0.4 • AI एडैप्टिव रिलीज़",
+        "wn_title": "Equiliser Pro — v1.0.4 में नया क्या है",
         "wn_subtitle": "ऑन-डिवाइस AI एडैप्टिव EQ, रियल-PCM लाइव विज़ुअलाइज़र, 3.0s स्मार्ट ऑटो क्लासिफायर, ट्रू स्लीप मोड और -0.5 dBFS वॉल्यूम गार्ड।",
         "wn_1_title": "ऑन-डिवाइस AI एडैप्टिव EQ और पर्सनलाइज़ेशन",
         "wn_1_desc": "नया Accelerate vDSP फीचर एक्सट्रैक्टर + 8-जेनर AI ऑडियो क्लासिफायर आपकी पसंद सीखता है और यूनिटी-गेन हेडरूम के साथ कर्व को स्मूदली ब्लेंड करता है।",
@@ -322,9 +322,9 @@ public enum MacL10n {
         "wn_5_desc": "यूनिफाइड स्पीकर, होम थिएटर, पार्टी व स्मॉल क्लैरिटी मोड्स, साथ ही 50 AutoEq प्रोफाइल्स और ब्लूटूथ ऑटो-प्रीसेट।",
         "wn_6_title": "60/120Hz स्प्लाइन EQ, कराओके और हिंदी / English",
         "wn_6_desc": "ड्रैगेबल 10-बैंड स्प्लाइन EQ, वोकल रिमूवर, कम्युनिटी हब, .eqpro शेयर/बैकअप और इंस्टेंट हिंदी / अंग्रेज़ी स्विचर।",
-        "wn_cta": "Equiliser Pro — v1.0.3 देखें",
+        "wn_cta": "Equiliser Pro — v1.0.4 देखें",
 
-        "rate_title": "क्या आपको Equiliser Pro v1.0.3 पसंद आ रहा है?",
+        "rate_title": "क्या आपको Equiliser Pro v1.0.4 पसंद आ रहा है?",
         "rate_body": "आप कई सेशन से Equiliser Pro पर अपना साउंड ट्यून कर रहे हैं! आपकी रेटिंग और फ़ीडबैक हमें macOS के लिए और बेहतरीन ऑडियो टूल बनाने में मदद करते हैं।",
         "rate_now": "5★ रेट करें / सुझाव भेजें",
         "rate_later": "बाद में याद दिलाएं",

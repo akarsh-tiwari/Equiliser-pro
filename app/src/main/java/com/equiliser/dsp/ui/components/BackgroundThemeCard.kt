@@ -351,5 +351,8 @@ private fun themePreviewColors(
             val acc = Color(customAccent.toInt() or -0x1000000)
             Triple(c1, c2, acc)
         }
+        AppBackgroundTheme.EMERALD_ESPORTS_DARK -> Triple(Color(0xFF040D0A), Color(0xFF0B241A), Color(0xFF00E676))
+        AppBackgroundTheme.COBALT_ARCTIC_NIGHT -> Triple(Color(0xFF050B18), Color(0xFF0F264A), Color(0xFF38BDF8))
+        AppBackgroundTheme.CRIMSON_STEALTH_PRO -> Triple(Color(0xFF0D0406), Color(0xFF280B12), Color(0xFFFF1744))
     }
 }

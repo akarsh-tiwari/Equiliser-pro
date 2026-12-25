@@ -397,7 +397,11 @@ fun LiveVisualizerCard(
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
-                                        text = "OFF: Animates strictly on real audible sound",
+                                        text = if (syntheticFallback) {
+                                            "ON: Auto-pulses on Spotify/YouTube DRM/offload audio; AI EQ still uses real PCM only"
+                                        } else {
+                                            "OFF: Animates strictly on real audible PCM"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = tokens.textMuted
                                     )

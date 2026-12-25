@@ -178,6 +178,57 @@ fun resolveThemeTokens(config: PersistedDspConfig): EquiliserThemeTokens {
                 isFrostedGlass = false
             )
         }
+
+        AppBackgroundTheme.EMERALD_ESPORTS_DARK -> EquiliserThemeTokens(
+            theme = AppBackgroundTheme.EMERALD_ESPORTS_DARK,
+            bgTop = Color(0xFF040D0A),
+            bgBottom = Color(0xFF091A14),
+            cardSurface = Color(0xFF0D1F18),
+            elevatedSurface = Color(0xFF142E24),
+            canvasSurface = Color(0xFF020806),
+            borderSubtle = Color(0xFF1E5240),
+            accentPrimary = Color(0xFF00E676),
+            accentSecondary = Color(0xFF00E5FF),
+            textPrimary = Color(0xFFECFFF5),
+            textSecondary = Color(0xFF9AC9B5),
+            textMuted = Color(0xFF568270),
+            isLight = false,
+            isFrostedGlass = false
+        )
+
+        AppBackgroundTheme.COBALT_ARCTIC_NIGHT -> EquiliserThemeTokens(
+            theme = AppBackgroundTheme.COBALT_ARCTIC_NIGHT,
+            bgTop = Color(0xFF050B18),
+            bgBottom = Color(0xFF0B1C38),
+            cardSurface = Color(0xFF0E1D34),
+            elevatedSurface = Color(0xFF162B4A),
+            canvasSurface = Color(0xFF030712),
+            borderSubtle = Color(0xFF234778),
+            accentPrimary = Color(0xFF38BDF8),
+            accentSecondary = Color(0xFF818CF8),
+            textPrimary = Color(0xFFF0F7FF),
+            textSecondary = Color(0xFF9EB9D8),
+            textMuted = Color(0xFF5C7799),
+            isLight = false,
+            isFrostedGlass = false
+        )
+
+        AppBackgroundTheme.CRIMSON_STEALTH_PRO -> EquiliserThemeTokens(
+            theme = AppBackgroundTheme.CRIMSON_STEALTH_PRO,
+            bgTop = Color(0xFF0D0406),
+            bgBottom = Color(0xFF1B070B),
+            cardSurface = Color(0xFF170B0E),
+            elevatedSurface = Color(0xFF261217),
+            canvasSurface = Color(0xFF070203),
+            borderSubtle = Color(0xFF5A1D28),
+            accentPrimary = Color(0xFFFF1744),
+            accentSecondary = Color(0xFFFF9100),
+            textPrimary = Color(0xFFFFF1F3),
+            textSecondary = Color(0xFFD6A3AC),
+            textMuted = Color(0xFF8A5962),
+            isLight = false,
+            isFrostedGlass = false
+        )
     }
 }
 
@@ -217,6 +268,24 @@ fun resolveEdgeSweepColorsForTheme(config: PersistedDspConfig): IntArray {
             val secondary = AndroidColor.HSVToColor(accentHsv)
             intArrayOf(base, secondary, base, secondary, base)
         }
+        AppBackgroundTheme.EMERALD_ESPORTS_DARK -> intArrayOf(
+            0xFF00E676.toInt(),
+            0xFF00E5FF.toInt(),
+            0xFF76FF03.toInt(),
+            0xFF00E676.toInt()
+        )
+        AppBackgroundTheme.COBALT_ARCTIC_NIGHT -> intArrayOf(
+            0xFF38BDF8.toInt(),
+            0xFF818CF8.toInt(),
+            0xFF22D3EE.toInt(),
+            0xFF38BDF8.toInt()
+        )
+        AppBackgroundTheme.CRIMSON_STEALTH_PRO -> intArrayOf(
+            0xFFFF1744.toInt(),
+            0xFFFF9100.toInt(),
+            0xFFD50000.toInt(),
+            0xFFFF1744.toInt()
+        )
     }
 }
 

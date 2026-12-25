@@ -176,6 +176,15 @@ public enum SharedPresets {
             preampDb: 0.0, autoPreamp: true, bassBoostPercent: 20, virtualizerPercent: 58, limiterEnabled: true, stageMode: "DUAL_PRE_POST"
         ),
         MenuBarPreset(
+            id: "gaming_esports_battle_royale",
+            name: "Gaming (Battle Royale Pro)",
+            subtitle: "Hyper-focused 1.5–4 kHz footsteps & gunshot azimuth for BGMI/CODM with tamed grenade boom",
+            category: "Gaming & Podcast",
+            isBuiltIn: true,
+            bands: makeBands(gains: [-4.0, -4.5, -2.8, -1.0, 1.2, 3.4, 4.8, 4.5, 3.6, 2.0], qs: [0.95, 1.25, 1.40, 1.50, 1.35, 1.20, 1.15, 1.20, 1.28, 1.10]),
+            preampDb: 0.5, autoPreamp: true, bassBoostPercent: 0, virtualizerPercent: 72, limiterEnabled: true, stageMode: "POST_EQ_ONLY"
+        ),
+        MenuBarPreset(
             id: "podcast_clear_speech",
             name: "Podcast (Crisp Vocal Clarity)",
             subtitle: "Cuts 31–125 Hz AC/traffic rumble and elevates 1–4 kHz consonant intelligibility",

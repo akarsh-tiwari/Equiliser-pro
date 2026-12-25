@@ -189,6 +189,34 @@ class EdgeLightingOverlayView(context: Context) : View(context) {
                 val vocalCol = cfg.edgeVocalColorArgb.toInt() or -0x1000000
                 intArrayOf(bassCol, vocalCol, bassCol, vocalCol, bassCol)
             }
+            EdgeColorTheme.ESPORTS_RGB_PULSE -> intArrayOf(
+                0xFFFF0055.toInt(),
+                0xFF00F5FF.toInt(),
+                0xFF76FF03.toInt(),
+                0xFF7C4DFF.toInt(),
+                0xFFFF0055.toInt()
+            )
+            EdgeColorTheme.RAZOR_TOXIC_LIME -> intArrayOf(
+                0xFF00E676.toInt(),
+                0xFF76FF03.toInt(),
+                0xFF00BFA5.toInt(),
+                0xFFAEEA00.toInt(),
+                0xFF00E676.toInt()
+            )
+            EdgeColorTheme.PLASMA_FPS_VIOLET -> intArrayOf(
+                0xFFD500F9.toInt(),
+                0xFF651FFF.toInt(),
+                0xFF00E5FF.toInt(),
+                0xFFFF2E93.toInt(),
+                0xFFD500F9.toInt()
+            )
+            EdgeColorTheme.STEALTH_CRIMSON_HUD -> intArrayOf(
+                0xFFFF1744.toInt(),
+                0xFFD50000.toInt(),
+                0xFFFF6D00.toInt(),
+                0xFFB71C1C.toInt(),
+                0xFFFF1744.toInt()
+            )
         }
 
         sweepShader = SweepGradient(w / 2f, h / 2f, colors, null)

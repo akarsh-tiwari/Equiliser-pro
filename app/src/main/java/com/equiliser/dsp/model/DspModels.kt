@@ -166,7 +166,19 @@ enum class EdgeColorTheme(val title: String) {
     CUSTOM("Custom Multi-Stop"),
 
     @SerializedName("SPLIT_BASS_VOCAL")
-    SPLIT_BASS_VOCAL("Bass vs Vocal Split")
+    SPLIT_BASS_VOCAL("Bass vs Vocal Split"),
+
+    @SerializedName("ESPORTS_RGB_PULSE")
+    ESPORTS_RGB_PULSE("Esports RGB Pulse"),
+
+    @SerializedName("RAZOR_TOXIC_LIME")
+    RAZOR_TOXIC_LIME("Toxic Lime Neon"),
+
+    @SerializedName("PLASMA_FPS_VIOLET")
+    PLASMA_FPS_VIOLET("Plasma FPS Violet"),
+
+    @SerializedName("STEALTH_CRIMSON_HUD")
+    STEALTH_CRIMSON_HUD("Crimson HUD Tactical")
 }
 
 enum class AppBackgroundTheme(
@@ -214,6 +226,27 @@ enum class AppBackgroundTheme(
         title = "Custom Gradient & Solid",
         shortLabel = "Custom",
         subtitle = "User-picked background gradient/solid + accent"
+    ),
+
+    @SerializedName("EMERALD_ESPORTS_DARK")
+    EMERALD_ESPORTS_DARK(
+        title = "Emerald Esports Matrix",
+        shortLabel = "Esports Green",
+        subtitle = "Tactical matte obsidian & electric emerald"
+    ),
+
+    @SerializedName("COBALT_ARCTIC_NIGHT")
+    COBALT_ARCTIC_NIGHT(
+        title = "Cobalt Arctic Night",
+        shortLabel = "Arctic Cobalt",
+        subtitle = "Deep sapphire dark & icy cyan telemetry"
+    ),
+
+    @SerializedName("CRIMSON_STEALTH_PRO")
+    CRIMSON_STEALTH_PRO(
+        title = "Crimson Stealth Pro",
+        shortLabel = "Crimson Stealth",
+        subtitle = "Carbon stealth black & laser tactical red"
     )
 }
 
@@ -509,7 +542,7 @@ data class PersistedDspConfig(
     @SerializedName("visualizerPalette") val visualizerPalette: VisualizerPalette = VisualizerPalette.MATCH_THEME,
     @SerializedName("visualizerSensitivity") val visualizerSensitivity: Float = 1.15f,
     @SerializedName("visualizerSmoothing") val visualizerSmoothing: Float = 0.55f,
-    @SerializedName("visualizerSyntheticFallback") val visualizerSyntheticFallback: Boolean = false,
+    @SerializedName("visualizerSyntheticFallback") val visualizerSyntheticFallback: Boolean = true,
     @SerializedName("edgeLightingEnabled") val edgeLightingEnabled: Boolean = false,
     @SerializedName("edgeOverlayOverOtherApps") val edgeOverlayOverOtherApps: Boolean = false,
     @SerializedName("edgeTriggerMode") val edgeTriggerMode: EdgeTriggerMode = EdgeTriggerMode.FULL_SPECTRUM,
@@ -547,7 +580,7 @@ data class PersistedDspConfig(
     @SerializedName("karaokeStrengthPercent") val karaokeStrengthPercent: Float = 85.0f,
     @SerializedName("autoEqProfileId") val autoEqProfileId: String? = null,
     @SerializedName("hasCompletedOnboarding") val hasCompletedOnboarding: Boolean = false,
-    @SerializedName("schemaVersion") val schemaVersion: Int = 8,
+    @SerializedName("schemaVersion") val schemaVersion: Int = 9,
     @SerializedName("volumeBoostDb") val volumeBoostDb: Float = 0.0f,
     @SerializedName("speakerHighPassHz") val speakerHighPassHz: Float = 0.0f,
     @SerializedName("smartIdleAutoOffEnabled") val smartIdleAutoOffEnabled: Boolean = true,

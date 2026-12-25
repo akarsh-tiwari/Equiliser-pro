@@ -347,6 +347,23 @@ public enum MacBuiltInPresets {
             stageMode: .DUAL_PRE_POST
         ),
 
+        // 19b. Gaming (Battle Royale Pro)
+        EqPreset(
+            id: "gaming_esports_battle_royale",
+            name: "Gaming (Battle Royale Pro)",
+            subtitle: "Hyper-focused 1.5–4 kHz footsteps & gunshot azimuth for BGMI/CODM with tamed grenade boom",
+            category: "Gaming & Podcast",
+            isBuiltIn: true,
+            bands: bands(
+                gains: [-4.0, -4.5, -2.8, -1.0, 1.2, 3.4, 4.8, 4.5, 3.6, 2.0],
+                qs: [0.95, 1.25, 1.40, 1.50, 1.35, 1.20, 1.15, 1.20, 1.28, 1.10]
+            ),
+            preampDb: 0.5,
+            bassBoostPercent: 0,
+            virtualizerPercent: 72,
+            stageMode: .POST_EQ_ONLY
+        ),
+
         // 20. Podcast (Crisp Vocal Clarity)
         EqPreset(
             id: "podcast_clear_speech",

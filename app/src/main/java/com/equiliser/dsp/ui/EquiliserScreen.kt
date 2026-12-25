@@ -118,6 +118,16 @@ import com.equiliser.dsp.viewmodel.EquiliserUiState
 import com.equiliser.dsp.viewmodel.EquiliserViewModel
 import kotlinx.coroutines.flow.StateFlow
 
+private enum class AppCategoryTab(val label: String) {
+    HOME("Home"),
+    EQ("EQ & Graph"),
+    PRESETS("AI & Presets"),
+    FX("FX & Spatial"),
+    VISUALS("Visuals"),
+    THEMES("Themes"),
+    SYSTEM("System")
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EquiliserScreen(
@@ -158,6 +168,11 @@ fun EquiliserScreen(
     var showPasteAutoEqDialog by remember { mutableStateOf(false) }
     var showEdgeCustomizerSheet by remember { mutableStateOf(false) }
     var showPrivacySheet by remember { mutableStateOf(false) }
+    var activeCategory by remember { mutableStateOf(AppCategoryTab.HOME) }
+
+    BackHandler(enabled = activeCategory != AppCategoryTab.HOME) {
+        activeCategory = AppCategoryTab.HOME
+    }
     var showQuickGuide by remember { mutableStateOf(false) }
     var showOnboarding by remember { mutableStateOf(false) }
     var autoOpenedOnboarding by remember { mutableStateOf(false) }
@@ -312,7 +327,41 @@ fun EquiliserScreen(
                     }
                 )
 
-                if (state.dolbyStatus.isDetected && !state.config.dolbyAlertDismissed) {
+                // Category Navigation Bar (Home + dedicated feature categories)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AppCategoryTab.entries.forEach { tab ->
+                        val isSelected = activeCategory == tab
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    viewModel.playUiTap(view)
+                                    activeCategory = tab
+                                },
+                            color = if (isSelected) tokens.accentPrimary.copy(alpha = 0.2f) else tokens.cardSurface,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isSelected) tokens.accentPrimary else tokens.borderSubtle
+                            )
+                        ) {
+                            Text(
+                                text = tab.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) tokens.accentPrimary else tokens.textSecondary,
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (activeCategory == AppCategoryTab.HOME && state.dolbyStatus.isDetected && !state.config.dolbyAlertDismissed) {
                     DolbyConflictCard(
                         label = state.dolbyStatus.label,
                         details = state.dolbyStatus.details,
@@ -321,23 +370,26 @@ fun EquiliserScreen(
                     )
                 }
 
-                OutputPresetCards(
-                    activePresetId = state.config.activePresetId,
-                    onSelectPreset = {
-                        viewModel.playUiTap(view)
-                        viewModel.selectPreset(it)
-                    },
-                    onOpenAutoEq = {
-                        viewModel.playUiTap(view)
-                        showAutoEqSheet = true
-                    },
-                    onOpenBluetooth = {
-                        viewModel.playUiTap(view)
-                        showBluetoothSheet = true
-                    }
-                )
+                if (activeCategory == AppCategoryTab.HOME || activeCategory == AppCategoryTab.EQ) {
+                    OutputPresetCards(
+                        activePresetId = state.config.activePresetId,
+                        onSelectPreset = {
+                            viewModel.playUiTap(view)
+                            viewModel.selectPreset(it)
+                        },
+                        onOpenAutoEq = {
+                            viewModel.playUiTap(view)
+                            showAutoEqSheet = true
+                        },
+                        onOpenBluetooth = {
+                            viewModel.playUiTap(view)
+                            showBluetoothSheet = true
+                        }
+                    )
+                }
 
-                PresetAndOutputCard(
+                if (activeCategory == AppCategoryTab.HOME || activeCategory == AppCategoryTab.PRESETS) {
+                    PresetAndOutputCard(
                     allPresets = state.allPresets,
                     activePreset = state.activePreset,
                     favoritePresetIds = state.config.favoritePresetIds,
@@ -416,221 +468,301 @@ fun EquiliserScreen(
                         viewModel.playUiTap(view)
                         viewModel.setAutoDeviceSwitch(it)
                     }
-                )
+                    )
+                }
 
-                MatteCarbonMasterControls(
-                    dspEnabled = state.config.dspEnabled,
-                    bands = state.config.bands,
-                    selectedBandIndex = state.selectedBandIndex,
-                    bassBoostPercent = state.config.bassBoostPercent,
-                    preampDb = state.config.preampDb,
-                    effectivePreampDb = state.effectivePreampDb,
-                    virtualizerPercent = state.config.virtualizerPercent,
-                    autoPreamp = state.config.autoPreamp,
-                    sleepTimerState = state.sleepTimerState,
-                    onSelectBand = { viewModel.selectBand(it) },
-                    onBandGainChange = { index, gain -> viewModel.setBandGain(index, gain) },
-                    onBassBoostChange = { viewModel.setBassBoostPercent(it) },
-                    onPreampChange = { viewModel.setPreampDb(it) },
-                    onVirtualizerChange = { viewModel.setVirtualizerPercent(it) },
-                    onToggleAutoPreamp = { viewModel.setAutoPreamp(it) },
-                    onOpenSleepTimer = { showSleepTimerSheet = true },
-                    onUiTap = { viewModel.playUiTap(it) }
-                )
+                if (activeCategory == AppCategoryTab.HOME) {
+                    MatteCarbonMasterControls(
+                        dspEnabled = state.config.dspEnabled,
+                        bands = state.config.bands,
+                        selectedBandIndex = state.selectedBandIndex,
+                        bassBoostPercent = state.config.bassBoostPercent,
+                        preampDb = state.config.preampDb,
+                        effectivePreampDb = state.effectivePreampDb,
+                        virtualizerPercent = state.config.virtualizerPercent,
+                        autoPreamp = state.config.autoPreamp,
+                        sleepTimerState = state.sleepTimerState,
+                        onSelectBand = { viewModel.selectBand(it) },
+                        onBandGainChange = { index, gain -> viewModel.setBandGain(index, gain) },
+                        onBassBoostChange = { viewModel.setBassBoostPercent(it) },
+                        onPreampChange = { viewModel.setPreampDb(it) },
+                        onVirtualizerChange = { viewModel.setVirtualizerPercent(it) },
+                        onToggleAutoPreamp = { viewModel.setAutoPreamp(it) },
+                        onOpenSleepTimer = { showSleepTimerSheet = true },
+                        onUiTap = { viewModel.playUiTap(it) }
+                    )
 
-                BackgroundThemeCard(
-                    activeTheme = state.config.backgroundTheme,
-                    customBgPrimaryArgb = state.config.customBackgroundPrimaryArgb,
-                    customBgSecondaryArgb = state.config.customBackgroundSecondaryArgb,
-                    customBgSolidOnly = state.config.customBackgroundSolidOnly,
-                    customAccentArgb = state.config.customThemeAccentArgb,
-                    onSelectTheme = {
-                        viewModel.playUiTap(view)
-                        viewModel.setBackgroundTheme(it)
-                    },
-                    onCustomBgPrimaryChange = { viewModel.setCustomBackgroundPrimary(it) },
-                    onCustomBgSecondaryChange = { viewModel.setCustomBackgroundSecondary(it) },
-                    onCustomBgSolidOnlyChange = { viewModel.setCustomBackgroundSolidOnly(it) },
-                    onCustomAccentChange = { viewModel.setCustomThemeAccent(it) }
-                )
-
-                LiveVisualizerCard(
-                    frameFlow = viewModel.visualizerFrame,
-                    enabled = state.config.dspEnabled && state.config.visualizerEnabled,
-                    style = state.config.visualizerStyle,
-                    palette = state.config.visualizerPalette,
-                    sensitivity = state.config.visualizerSensitivity,
-                    smoothing = state.config.visualizerSmoothing,
-                    hasRecordAudioPermission = state.permissions.hasRecordAudio,
-                    syntheticFallback = state.config.visualizerSyntheticFallback,
-                    onSyntheticFallbackChange = { viewModel.setVisualizerSyntheticFallback(it) },
-                    onToggleEnabled = { enabled ->
-                        if (enabled && !state.permissions.hasRecordAudio) {
-                            showRecordAudioRationale = true
+                    // Quick Category Explorer Cards on Home
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = tokens.cardSurface,
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, tokens.borderSubtle)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "CATEGORIES",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.textMuted,
+                                fontWeight = FontWeight.Bold
+                            )
+                            val quickCategories = listOf(
+                                Triple(AppCategoryTab.EQ, "10-Band EQ & Graph", "Curve, Q-factor, Pre/Post"),
+                                Triple(AppCategoryTab.FX, "FX & Spatial Audio", "AutoEQ, 3D, Karaoke, MBC"),
+                                Triple(AppCategoryTab.VISUALS, "Visuals & Edge Light", "Live FFT & Gaming Glow"),
+                                Triple(AppCategoryTab.THEMES, "Themes & Colors", "${com.equiliser.dsp.model.AppBackgroundTheme.entries.size} Studio & Gaming themes"),
+                                Triple(AppCategoryTab.SYSTEM, "System & Call DSP", "Per-App, BT, Battery, About")
+                            )
+                            quickCategories.chunked(2).forEach { rowItems ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    rowItems.forEach { (tab, title, sub) ->
+                                        Surface(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable {
+                                                    viewModel.playUiTap(view)
+                                                    activeCategory = tab
+                                                },
+                                            color = tokens.elevatedSurface,
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(1.dp, tokens.borderSubtle)
+                                        ) {
+                                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                                Text(
+                                                    text = title,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = tokens.textPrimary,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1
+                                                )
+                                                Text(
+                                                    text = sub,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = tokens.textMuted,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (rowItems.size == 1) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
                         }
-                        viewModel.setVisualizerEnabled(enabled)
-                    },
-                    onSelectStyle = { viewModel.setVisualizerStyle(it) },
-                    onSelectPalette = { viewModel.setVisualizerPalette(it) },
-                    onSensitivityChange = { viewModel.setVisualizerSensitivity(it) },
-                    onSmoothingChange = { viewModel.setVisualizerSmoothing(it) },
-                    onRequestAudioPermission = { showRecordAudioRationale = true },
-                    onUiTap = { viewModel.playUiTap(it) }
-                )
+                    }
+                }
 
-                EdgeLightingCard(
-                    enabled = state.config.edgeLightingEnabled,
-                    overlayOverOtherApps = state.config.edgeOverlayOverOtherApps,
-                    canDrawOverlays = state.permissions.canDrawOverlays,
-                    triggerMode = state.config.edgeTriggerMode,
-                    thicknessDp = state.config.edgeThicknessDp,
-                    glowBlurDp = state.config.edgeGlowBlurDp,
-                    opacity = state.config.edgeOpacity,
-                    speed = state.config.edgeSpeed,
-                    colorTheme = state.config.edgeColorTheme,
-                    customColorArgb = state.config.edgeCustomColorArgb,
-                    onToggleEnabled = { enabled ->
-                        if (enabled && !state.permissions.hasRecordAudio) {
-                            showRecordAudioRationale = true
-                        }
-                        viewModel.setEdgeLightingEnabled(context, enabled)
-                    },
-                    onToggleOverlayOverOtherApps = { enabled ->
-                        if (enabled && !state.permissions.canDrawOverlays) {
-                            showOverlayRationale = true
-                        } else {
+                if (activeCategory == AppCategoryTab.THEMES) {
+                    BackgroundThemeCard(
+                        activeTheme = state.config.backgroundTheme,
+                        customBgPrimaryArgb = state.config.customBackgroundPrimaryArgb,
+                        customBgSecondaryArgb = state.config.customBackgroundSecondaryArgb,
+                        customBgSolidOnly = state.config.customBackgroundSolidOnly,
+                        customAccentArgb = state.config.customThemeAccentArgb,
+                        onSelectTheme = {
+                            viewModel.playUiTap(view)
+                            viewModel.setBackgroundTheme(it)
+                        },
+                        onCustomBgPrimaryChange = { viewModel.setCustomBackgroundPrimary(it) },
+                        onCustomBgSecondaryChange = { viewModel.setCustomBackgroundSecondary(it) },
+                        onCustomBgSolidOnlyChange = { viewModel.setCustomBackgroundSolidOnly(it) },
+                        onCustomAccentChange = { viewModel.setCustomThemeAccent(it) }
+                    )
+                }
+
+                if (activeCategory == AppCategoryTab.VISUALS) {
+                    LiveVisualizerCard(
+                        frameFlow = viewModel.visualizerFrame,
+                        enabled = state.config.dspEnabled && state.config.visualizerEnabled,
+                        style = state.config.visualizerStyle,
+                        palette = state.config.visualizerPalette,
+                        sensitivity = state.config.visualizerSensitivity,
+                        smoothing = state.config.visualizerSmoothing,
+                        hasRecordAudioPermission = state.permissions.hasRecordAudio,
+                        syntheticFallback = state.config.visualizerSyntheticFallback,
+                        onSyntheticFallbackChange = { viewModel.setVisualizerSyntheticFallback(it) },
+                        onToggleEnabled = { enabled ->
                             if (enabled && !state.permissions.hasRecordAudio) {
                                 showRecordAudioRationale = true
                             }
-                            viewModel.setEdgeOverlayOverOtherApps(context, enabled)
-                        }
-                    },
-                    onRequestOverlayPermission = { showOverlayRationale = true },
-                    onTriggerModeChange = { viewModel.setEdgeTriggerMode(it) },
-                    onThicknessChange = { viewModel.setEdgeThicknessDp(it) },
-                    onGlowBlurChange = { viewModel.setEdgeGlowBlurDp(it) },
-                    onOpacityChange = { viewModel.setEdgeOpacity(it) },
-                    onSpeedChange = { viewModel.setEdgeSpeed(it) },
-                    onColorThemeChange = { viewModel.setEdgeColorTheme(it) },
-                    onCustomColorChange = { viewModel.setEdgeCustomColorArgb(it) },
-                    onOpenFullCustomizer = { showEdgeCustomizerSheet = true },
-                    onUiTap = { viewModel.playUiTap(it) }
-                )
+                            viewModel.setVisualizerEnabled(enabled)
+                        },
+                        onSelectStyle = { viewModel.setVisualizerStyle(it) },
+                        onSelectPalette = { viewModel.setVisualizerPalette(it) },
+                        onSensitivityChange = { viewModel.setVisualizerSensitivity(it) },
+                        onSmoothingChange = { viewModel.setVisualizerSmoothing(it) },
+                        onRequestAudioPermission = { showRecordAudioRationale = true },
+                        onUiTap = { viewModel.playUiTap(it) }
+                    )
 
-                FrequencyResponseGraph(
-                    bands = state.config.bands,
-                    bassBoostPercent = state.config.bassBoostPercent,
-                    effectivePreampDb = state.effectivePreampDb,
-                    netOutputPeakDb = state.netOutputPeakDb,
-                    limiterEnabled = state.config.limiterEnabled,
-                    dspEnabled = state.config.dspEnabled,
-                    stageMode = state.config.stageMode,
-                    selectedBandIndex = state.selectedBandIndex,
-                    onSelectBand = { viewModel.selectBand(it) },
-                    autoEqProfileId = state.config.autoEqProfileId,
-                    subBassPunchPercent = state.config.subBassPunchPercent,
-                    fidelityEnhancerPercent = state.config.fidelityEnhancerPercent,
-                    nightModeEnabled = state.config.nightModeEnabled,
-                    karaokeVocalRemoverEnabled = state.config.karaokeVocalRemoverEnabled,
-                    karaokeStrengthPercent = state.config.karaokeStrengthPercent,
-                    visualizerFrameFlow = viewModel.visualizerFrame
-                )
+                    EdgeLightingCard(
+                        enabled = state.config.edgeLightingEnabled,
+                        overlayOverOtherApps = state.config.edgeOverlayOverOtherApps,
+                        canDrawOverlays = state.permissions.canDrawOverlays,
+                        triggerMode = state.config.edgeTriggerMode,
+                        thicknessDp = state.config.edgeThicknessDp,
+                        glowBlurDp = state.config.edgeGlowBlurDp,
+                        opacity = state.config.edgeOpacity,
+                        speed = state.config.edgeSpeed,
+                        colorTheme = state.config.edgeColorTheme,
+                        customColorArgb = state.config.edgeCustomColorArgb,
+                        onToggleEnabled = { enabled ->
+                            if (enabled && !state.permissions.hasRecordAudio) {
+                                showRecordAudioRationale = true
+                            }
+                            viewModel.setEdgeLightingEnabled(context, enabled)
+                        },
+                        onToggleOverlayOverOtherApps = { enabled ->
+                            if (enabled && !state.permissions.canDrawOverlays) {
+                                showOverlayRationale = true
+                            } else {
+                                if (enabled && !state.permissions.hasRecordAudio) {
+                                    showRecordAudioRationale = true
+                                }
+                                viewModel.setEdgeOverlayOverOtherApps(context, enabled)
+                            }
+                        },
+                        onRequestOverlayPermission = { showOverlayRationale = true },
+                        onTriggerModeChange = { viewModel.setEdgeTriggerMode(it) },
+                        onThicknessChange = { viewModel.setEdgeThicknessDp(it) },
+                        onGlowBlurChange = { viewModel.setEdgeGlowBlurDp(it) },
+                        onOpacityChange = { viewModel.setEdgeOpacity(it) },
+                        onSpeedChange = { viewModel.setEdgeSpeed(it) },
+                        onColorThemeChange = { viewModel.setEdgeColorTheme(it) },
+                        onCustomColorChange = { viewModel.setEdgeCustomColorArgb(it) },
+                        onOpenFullCustomizer = { showEdgeCustomizerSheet = true },
+                        onUiTap = { viewModel.playUiTap(it) }
+                    )
+                }
 
-                EqualizerBandsSection(
-                    bands = state.config.bands,
-                    selectedBandIndex = state.selectedBandIndex,
-                    stageMode = state.config.stageMode,
-                    dspEnabled = state.config.dspEnabled,
-                    onSelectBand = { viewModel.selectBand(it) },
-                    onBandGainChange = { idx, db -> viewModel.setBandGain(idx, db) },
-                    onBandQChange = { idx, q -> viewModel.setBandQFactor(idx, q) },
-                    onStageModeChange = { mode -> viewModel.setStageMode(mode) },
-                    onResetFlat = { viewModel.resetAllBandsFlat() }
-                )
+                if (activeCategory == AppCategoryTab.EQ) {
+                    FrequencyResponseGraph(
+                        bands = state.config.bands,
+                        bassBoostPercent = state.config.bassBoostPercent,
+                        effectivePreampDb = state.effectivePreampDb,
+                        netOutputPeakDb = state.netOutputPeakDb,
+                        limiterEnabled = state.config.limiterEnabled,
+                        dspEnabled = state.config.dspEnabled,
+                        stageMode = state.config.stageMode,
+                        selectedBandIndex = state.selectedBandIndex,
+                        onSelectBand = { viewModel.selectBand(it) },
+                        autoEqProfileId = state.config.autoEqProfileId,
+                        subBassPunchPercent = state.config.subBassPunchPercent,
+                        fidelityEnhancerPercent = state.config.fidelityEnhancerPercent,
+                        nightModeEnabled = state.config.nightModeEnabled,
+                        karaokeVocalRemoverEnabled = state.config.karaokeVocalRemoverEnabled,
+                        karaokeStrengthPercent = state.config.karaokeStrengthPercent,
+                        visualizerFrameFlow = viewModel.visualizerFrame
+                    )
 
-                DynamicsAndSpatialSection(
-                    preampDb = state.config.preampDb,
-                    effectivePreampDb = state.effectivePreampDb,
-                    autoPreamp = state.config.autoPreamp,
-                    limiterEnabled = state.config.limiterEnabled,
-                    mbcEnabled = state.config.mbcEnabled,
-                    bassBoostPercent = state.config.bassBoostPercent,
-                    virtualizerPercent = state.config.virtualizerPercent,
-                    activeAutoEqProfile = state.activeAutoEqProfile,
-                    binaural3dEnabled = state.config.binaural3dEnabled,
-                    binauralRoomSizePercent = state.config.binauralRoomSizePercent,
-                    binauralSurroundIntensityPercent = state.config.binauralSurroundIntensityPercent,
-                    subBassPunchPercent = state.config.subBassPunchPercent,
-                    fidelityEnhancerPercent = state.config.fidelityEnhancerPercent,
-                    nightModeEnabled = state.config.nightModeEnabled,
-                    karaokeVocalRemoverEnabled = state.config.karaokeVocalRemoverEnabled,
-                    karaokeStrengthPercent = state.config.karaokeStrengthPercent,
-                    currentLanguageTag = viewModel.currentAppLanguageTag(),
-                    orbit3dEnabled = state.config.orbit3dEnabled,
-                    orbit3dSpeedHz = state.config.orbit3dSpeedHz,
-                    orbit3dDepthPercent = state.config.orbit3dDepthPercent,
-                    stereoBalance = state.config.stereoBalance,
-                    attachGlobalMix = state.config.attachGlobalMix,
-                    permanentBackgroundMode = state.config.permanentBackgroundMode,
-                    ultraLowBatteryMode = state.config.ultraLowBatteryMode,
-                    callClarityEnabled = state.config.callClarityEnabled,
-                    isCallActive = state.isCallActive,
-                    isBatteryUnrestricted = state.permissions.isBatteryUnrestricted,
-                    hasReadPhoneState = state.permissions.hasReadPhoneState,
-                    volumeBoostDb = state.config.volumeBoostDb,
-                    smartIdleTimeoutMinutes = state.config.smartIdleTimeoutMinutes,
-                    isIdleAutoSuspended = state.isIdleAutoSuspended,
-                    bluetoothAutoPresetEnabled = state.config.bluetoothAutoPresetEnabled,
-                    bluetoothBindingCount = state.config.bluetoothBindings.size,
-                    activeBoundBluetoothKey = state.config.activeBoundBluetoothKey,
-                    perAppEqEnabled = state.config.perAppEqEnabled,
-                    perAppBindingCount = state.config.perAppProfiles.size,
-                    activePerAppOverride = state.activePerAppOverride,
-                    activeSessions = state.activeSessions,
-                    engineStatus = state.engineStatus,
-                    onOpenAutoEqPicker = { showAutoEqSheet = true },
-                    onClearAutoEq = { viewModel.setAutoEqProfile(null) },
-                    onBinaural3dEnabledChange = { viewModel.setBinaural3dEnabled(it) },
-                    onBinauralRoomSizeChange = { viewModel.setBinauralRoomSizePercent(it) },
-                    onBinauralSurroundIntensityChange = { viewModel.setBinauralSurroundIntensityPercent(it) },
-                    onSubBassPunchChange = { viewModel.setSubBassPunchPercent(it) },
-                    onFidelityEnhancerChange = { viewModel.setFidelityEnhancerPercent(it) },
-                    onNightModeChange = { viewModel.setNightModeEnabled(it) },
-                    onKaraokeVocalRemoverChange = { viewModel.setKaraokeVocalRemoverEnabled(it) },
-                    onKaraokeStrengthChange = { viewModel.setKaraokeStrengthPercent(it) },
-                    onSelectLanguageTag = { tag -> viewModel.setAppLanguageTag(tag) },
-                    onOpenWhatsNew = { showWhatsNew = true },
-                    onRateApp = { onLaunchInAppReview() },
-                    onReplayOnboarding = { showOnboarding = true },
-                    onPreampChange = { viewModel.setPreampDb(it) },
-                    onAutoPreampChange = { viewModel.setAutoPreamp(it) },
-                    onLimiterChange = { viewModel.setLimiterEnabled(it) },
-                    onMbcChange = { viewModel.setMbcEnabled(it) },
-                    onVolumeBoostChange = { viewModel.setVolumeBoostDb(it) },
-                    onBassBoostChange = { viewModel.setBassBoostPercent(it) },
-                    onVirtualizerChange = { viewModel.setVirtualizerPercent(it) },
-                    onOrbit3dEnabledChange = { viewModel.setOrbit3dEnabled(it) },
-                    onOrbit3dSpeedChange = { viewModel.setOrbit3dSpeedHz(it) },
-                    onOrbit3dDepthChange = { viewModel.setOrbit3dDepthPercent(it) },
-                    onStereoBalanceChange = { viewModel.setStereoBalance(it) },
-                    onAttachGlobalMixChange = { viewModel.setAttachGlobalMix(it) },
-                    onPermanentBackgroundChange = { viewModel.setPermanentBackgroundMode(context, it) },
-                    onUltraLowBatteryChange = { viewModel.setUltraLowBatteryMode(it) },
-                    onSmartIdleTimeoutChange = { viewModel.setSmartIdleTimeoutMinutes(it) },
-                    onCallClarityChange = { viewModel.setCallClarityEnabled(it) },
-                    onRequestPhoneStatePermission = onRequestPhoneStatePermission,
-                    onRequestBatteryWhitelist = { viewModel.requestBatteryOptimizationWhitelist(context) },
-                    onOpenOemBatteryGuide = { showOemBatteryGuide = true },
-                    onOpenBluetoothRules = {
-                        viewModel.refreshPairedBluetoothDevices(context)
-                        showBluetoothSheet = true
-                    },
-                    onOpenPerAppRules = {
-                        viewModel.loadInstalledAppsAsync(context)
-                        showPerAppSheet = true
-                    },
-                    onUiTap = { viewModel.playUiTap(it) }
-                )
+                    EqualizerBandsSection(
+                        bands = state.config.bands,
+                        selectedBandIndex = state.selectedBandIndex,
+                        stageMode = state.config.stageMode,
+                        dspEnabled = state.config.dspEnabled,
+                        onSelectBand = { viewModel.selectBand(it) },
+                        onBandGainChange = { idx, db -> viewModel.setBandGain(idx, db) },
+                        onBandQChange = { idx, q -> viewModel.setBandQFactor(idx, q) },
+                        onStageModeChange = { mode -> viewModel.setStageMode(mode) },
+                        onResetFlat = { viewModel.resetAllBandsFlat() }
+                    )
+                }
+
+                if (activeCategory == AppCategoryTab.FX || activeCategory == AppCategoryTab.SYSTEM) {
+                    DynamicsAndSpatialSection(
+                        preampDb = state.config.preampDb,
+                        effectivePreampDb = state.effectivePreampDb,
+                        autoPreamp = state.config.autoPreamp,
+                        limiterEnabled = state.config.limiterEnabled,
+                        mbcEnabled = state.config.mbcEnabled,
+                        bassBoostPercent = state.config.bassBoostPercent,
+                        virtualizerPercent = state.config.virtualizerPercent,
+                        activeAutoEqProfile = state.activeAutoEqProfile,
+                        binaural3dEnabled = state.config.binaural3dEnabled,
+                        binauralRoomSizePercent = state.config.binauralRoomSizePercent,
+                        binauralSurroundIntensityPercent = state.config.binauralSurroundIntensityPercent,
+                        subBassPunchPercent = state.config.subBassPunchPercent,
+                        fidelityEnhancerPercent = state.config.fidelityEnhancerPercent,
+                        nightModeEnabled = state.config.nightModeEnabled,
+                        karaokeVocalRemoverEnabled = state.config.karaokeVocalRemoverEnabled,
+                        karaokeStrengthPercent = state.config.karaokeStrengthPercent,
+                        currentLanguageTag = viewModel.currentAppLanguageTag(),
+                        orbit3dEnabled = state.config.orbit3dEnabled,
+                        orbit3dSpeedHz = state.config.orbit3dSpeedHz,
+                        orbit3dDepthPercent = state.config.orbit3dDepthPercent,
+                        stereoBalance = state.config.stereoBalance,
+                        attachGlobalMix = state.config.attachGlobalMix,
+                        permanentBackgroundMode = state.config.permanentBackgroundMode,
+                        ultraLowBatteryMode = state.config.ultraLowBatteryMode,
+                        callClarityEnabled = state.config.callClarityEnabled,
+                        isCallActive = state.isCallActive,
+                        isBatteryUnrestricted = state.permissions.isBatteryUnrestricted,
+                        hasReadPhoneState = state.permissions.hasReadPhoneState,
+                        volumeBoostDb = state.config.volumeBoostDb,
+                        smartIdleTimeoutMinutes = state.config.smartIdleTimeoutMinutes,
+                        isIdleAutoSuspended = state.isIdleAutoSuspended,
+                        bluetoothAutoPresetEnabled = state.config.bluetoothAutoPresetEnabled,
+                        bluetoothBindingCount = state.config.bluetoothBindings.size,
+                        activeBoundBluetoothKey = state.config.activeBoundBluetoothKey,
+                        perAppEqEnabled = state.config.perAppEqEnabled,
+                        perAppBindingCount = state.config.perAppProfiles.size,
+                        activePerAppOverride = state.activePerAppOverride,
+                        activeSessions = state.activeSessions,
+                        engineStatus = state.engineStatus,
+                        onOpenAutoEqPicker = { showAutoEqSheet = true },
+                        onClearAutoEq = { viewModel.setAutoEqProfile(null) },
+                        onBinaural3dEnabledChange = { viewModel.setBinaural3dEnabled(it) },
+                        onBinauralRoomSizeChange = { viewModel.setBinauralRoomSizePercent(it) },
+                        onBinauralSurroundIntensityChange = { viewModel.setBinauralSurroundIntensityPercent(it) },
+                        onSubBassPunchChange = { viewModel.setSubBassPunchPercent(it) },
+                        onFidelityEnhancerChange = { viewModel.setFidelityEnhancerPercent(it) },
+                        onNightModeChange = { viewModel.setNightModeEnabled(it) },
+                        onKaraokeVocalRemoverChange = { viewModel.setKaraokeVocalRemoverEnabled(it) },
+                        onKaraokeStrengthChange = { viewModel.setKaraokeStrengthPercent(it) },
+                        onSelectLanguageTag = { tag -> viewModel.setAppLanguageTag(tag) },
+                        onOpenWhatsNew = { showWhatsNew = true },
+                        onRateApp = { onLaunchInAppReview() },
+                        onReplayOnboarding = { showOnboarding = true },
+                        onPreampChange = { viewModel.setPreampDb(it) },
+                        onAutoPreampChange = { viewModel.setAutoPreamp(it) },
+                        onLimiterChange = { viewModel.setLimiterEnabled(it) },
+                        onMbcChange = { viewModel.setMbcEnabled(it) },
+                        onVolumeBoostChange = { viewModel.setVolumeBoostDb(it) },
+                        onBassBoostChange = { viewModel.setBassBoostPercent(it) },
+                        onVirtualizerChange = { viewModel.setVirtualizerPercent(it) },
+                        onOrbit3dEnabledChange = { viewModel.setOrbit3dEnabled(it) },
+                        onOrbit3dSpeedChange = { viewModel.setOrbit3dSpeedHz(it) },
+                        onOrbit3dDepthChange = { viewModel.setOrbit3dDepthPercent(it) },
+                        onStereoBalanceChange = { viewModel.setStereoBalance(it) },
+                        onAttachGlobalMixChange = { viewModel.setAttachGlobalMix(it) },
+                        onPermanentBackgroundChange = { viewModel.setPermanentBackgroundMode(context, it) },
+                        onUltraLowBatteryChange = { viewModel.setUltraLowBatteryMode(it) },
+                        onSmartIdleTimeoutChange = { viewModel.setSmartIdleTimeoutMinutes(it) },
+                        onCallClarityChange = { viewModel.setCallClarityEnabled(it) },
+                        onRequestPhoneStatePermission = onRequestPhoneStatePermission,
+                        onRequestBatteryWhitelist = { viewModel.requestBatteryOptimizationWhitelist(context) },
+                        onOpenOemBatteryGuide = { showOemBatteryGuide = true },
+                        onOpenBluetoothRules = {
+                            viewModel.refreshPairedBluetoothDevices(context)
+                            showBluetoothSheet = true
+                        },
+                        onOpenPerAppRules = {
+                            viewModel.loadInstalledAppsAsync(context)
+                            showPerAppSheet = true
+                        },
+                        onUiTap = { viewModel.playUiTap(it) },
+                        showAudioFx = activeCategory == AppCategoryTab.FX,
+                        showSystem = activeCategory == AppCategoryTab.SYSTEM
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(12.dp))
             }
@@ -1504,7 +1636,7 @@ private fun PresetAndOutputCard(
                     }
                     val subtitleText = when {
                         activeAutoEqLabel != null -> "AutoEQ: $activeAutoEqLabel"
-                        aiAdaptivePresetMode -> activePreset?.subtitle ?: "Offline LiteRT neural engine • Smooth curve blending"
+                        aiAdaptivePresetMode -> activePreset?.subtitle ?: "Offline Neural Sound EQ • Smooth curve morphing"
                         autoGenrePresetMode -> activePreset?.subtitle ?: "Mel/MFCC + ZCR DSP matching • 3-window stability lock"
                         else -> activePreset?.subtitle
                     }
