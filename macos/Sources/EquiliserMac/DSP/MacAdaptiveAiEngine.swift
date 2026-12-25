@@ -3,7 +3,7 @@ import Accelerate
 
 // MARK: - v1.0.3 On-Device AI Adaptive EQ, Feature Extraction & Personalization (macOS)
 
-public enum MacAudioContentClass: String, Codable, CaseIterable, Identifiable {
+public enum MacAudioContentClass: String, Codable, CaseIterable, Identifiable, Sendable {
     case musicEdmBass = "music_edm_bass"
     case vocalsBollywood = "vocals_bollywood"
     case rockMetal = "rock_metal"

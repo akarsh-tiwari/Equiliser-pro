@@ -217,7 +217,7 @@ public final class EquiliserStore: ObservableObject {
         } else {
             config.autoGenrePresetMode = true
         }
-        statusBanner = enabled
+        bannerMessage = enabled
             ? "AI Adaptive EQ ON — 8-genre acoustic analysis & 3.0s debounce active"
             : "AI Adaptive EQ OFF"
     }
@@ -226,7 +226,7 @@ public final class EquiliserStore: ObservableObject {
         aiPersonalizationEngine.resetAll()
         aiClassifier.reset()
         aiConfidence = 0.0
-        statusBanner = "AI personalization offsets reset to flat defaults"
+        bannerMessage = "AI personalization offsets reset to flat defaults"
     }
     @Published public var showRatingBanner: Bool = false
     @Published public var showVolumeBoostWarningAlert: Bool = false
