@@ -23,7 +23,7 @@ jobs:
           python-version: "3.12"
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
       - name: Resolve version from root VERSION file
         id: meta
         run: |
@@ -125,11 +125,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Install Windows dependencies
         run: npm install --no-audit --no-fund
       - name: Compile native WASAPI C++20 addon
-        run: npm run build:native
+        run: |
+          npx node-gyp --version
+          npm run build:native
       - name: Run Windows DSP tests
         run: npm test
       - name: Build Windows Setup, Portable EXE & MSI
@@ -151,7 +156,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
       - name: Run Safari DSP tests
         working-directory: safari
         run: node --test

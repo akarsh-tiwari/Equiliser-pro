@@ -5,6 +5,7 @@
   "description": "Equiliser Pro for Windows 10 & 11 (Version 3) — System-wide WASAPI 64-Bit DSP, 10-Band Parametric EQ, 50 AutoEq Profiles, Per-App EQ, Auto Call Clarity, Karaoke & System Tray",
   "main": "src/main/main.mjs",
   "type": "module",
+  "gypfile": false,
   "scripts": {
     "start": "electron .",
     "test": "node --test",
@@ -25,7 +26,7 @@
     "electron-builder": "^25.1.8",
     "esbuild": "^0.25.0",
     "javascript-obfuscator": "^4.1.1",
-    "node-gyp": "^11.1.0"
+    "node-gyp": "^12.1.0"
   },
   "build": {
     "appId": "com.equiliser.dsp.windows",

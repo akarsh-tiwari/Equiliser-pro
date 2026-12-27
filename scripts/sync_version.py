@@ -236,13 +236,14 @@ def sync_all(version: str, *, check_only: bool) -> list[str]:
 
     update_json_file("windows/package.json", mutate_windows_pkg, check_only=check_only, changed=changed)
 
-    def mutate_windows_lock(lock: dict) -> None:
-        lock["version"] = version
-        packages = lock.get("packages")
-        if isinstance(packages, dict) and isinstance(packages.get(""), dict):
-            packages[""]["version"] = version
+    if not check_only:
+        def mutate_windows_lock(lock: dict) -> None:
+            lock["version"] = version
+            packages = lock.get("packages")
+            if isinstance(packages, dict) and isinstance(packages.get(""), dict):
+                packages[""]["version"] = version
 
-    update_json_file("windows/package-lock.json", mutate_windows_lock, check_only=check_only, changed=changed)
+        update_json_file("windows/package-lock.json", mutate_windows_lock, check_only=False, changed=changed)
 
     update_text_file(
         "windows/src/shared/safari-dsp-core.mjs",
