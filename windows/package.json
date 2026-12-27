@@ -14,9 +14,9 @@
     "rebuild:electron": "electron-builder install-app-deps",
     "build:prod": "npm run build:native && node scripts/build-prod.mjs",
     "prepack": "npm run build:prod",
-    "pack": "electron-builder --dir",
+    "pack": "electron-builder --dir --publish never",
     "predist:win": "npm run build:prod",
-    "dist:win": "electron-builder --win portable nsis msi"
+    "dist:win": "electron-builder --win portable nsis msi --publish never"
   },
   "dependencies": {
     "node-addon-api": "^8.3.0"

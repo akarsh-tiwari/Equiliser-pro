@@ -1,5 +1,7 @@
 #include "equiliser_apo.h"
 
+#include <olectl.h>
+
 #include <algorithm>
 #include <cstring>
 #include <new>
@@ -104,17 +106,17 @@ EquiliserProAPO::~EquiliserProAPO() noexcept {
 
 HRESULT STDMETHODCALLTYPE EquiliserProAPO::QueryInterface(REFIID riid, void** ppvObject) {
     if (ppvObject == nullptr) return E_POINTER;
-    if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_IAudioProcessingObject)) {
+    if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, kIID_IAudioProcessingObject)) {
         *ppvObject = static_cast<IAudioProcessingObject*>(this);
         AddRef();
         return S_OK;
     }
-    if (IsEqualIID(riid, IID_IAudioProcessingObjectRT)) {
+    if (IsEqualIID(riid, kIID_IAudioProcessingObjectRT)) {
         *ppvObject = static_cast<IAudioProcessingObjectRT*>(this);
         AddRef();
         return S_OK;
     }
-    if (IsEqualIID(riid, IID_IAudioProcessingObjectConfiguration)) {
+    if (IsEqualIID(riid, kIID_IAudioProcessingObjectConfiguration)) {
         *ppvObject = static_cast<IAudioProcessingObjectConfiguration*>(this);
         AddRef();
         return S_OK;
@@ -175,9 +177,9 @@ HRESULT STDMETHODCALLTYPE EquiliserProAPO::GetRegistrationProperties(APO_REG_PRO
     props->u32MaxOutputConnections = 1;
     props->u32MaxInstances = 16;
     props->u32NumAPOInterfaces = 3;
-    props->iidAPOInterfaceList[0] = IID_IAudioProcessingObject;
-    props->iidAPOInterfaceList[1] = IID_IAudioProcessingObjectRT;
-    props->iidAPOInterfaceList[2] = IID_IAudioProcessingObjectConfiguration;
+    props->iidAPOInterfaceList[0] = kIID_IAudioProcessingObject;
+    props->iidAPOInterfaceList[1] = kIID_IAudioProcessingObjectRT;
+    props->iidAPOInterfaceList[2] = kIID_IAudioProcessingObjectConfiguration;
 
     *ppRegProps = props;
     return S_OK;

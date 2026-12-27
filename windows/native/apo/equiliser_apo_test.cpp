@@ -31,7 +31,7 @@ int main(int argc, char** argv) {
     }
 
     IAudioProcessingObject* apo = nullptr;
-    hr = factory->CreateInstance(nullptr, IID_IAudioProcessingObject, reinterpret_cast<void**>(&apo));
+    hr = factory->CreateInstance(nullptr, kIID_IAudioProcessingObject, reinterpret_cast<void**>(&apo));
     factory->Release();
     if (FAILED(hr) || !apo) {
         std::fprintf(stderr, "FAIL: CreateInstance(IAudioProcessingObject) failed\n");
@@ -50,7 +50,7 @@ int main(int argc, char** argv) {
     }
 
     IAudioProcessingObjectRT* apoRt = nullptr;
-    hr = apo->QueryInterface(IID_IAudioProcessingObjectRT, reinterpret_cast<void**>(&apoRt));
+    hr = apo->QueryInterface(kIID_IAudioProcessingObjectRT, reinterpret_cast<void**>(&apoRt));
     if (FAILED(hr) || !apoRt) {
         std::fprintf(stderr, "FAIL: QueryInterface(IAudioProcessingObjectRT) failed\n");
         apo->Release();

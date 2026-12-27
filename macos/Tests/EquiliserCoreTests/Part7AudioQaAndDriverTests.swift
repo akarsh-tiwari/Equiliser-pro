@@ -85,7 +85,11 @@ final class Part7AudioQaAndDriverTests: XCTestCase {
         kernel.updateConfig(cfg, sampleRate: sampleRate)
 
         let evalFreq = 1000.0
-        let evalTotal = 4096 + 4096
+        // AccelerateDspKernel performs a click-free 0.650 s (31,200-frame @ 48 kHz) raised-cosine crossfade
+        // when EQ curves change live; warm up 40,960 frames (~853 ms) before measuring steady-state gain.
+        let evalWarmup = 40_960
+        let evalMeasure = 4096
+        let evalTotal = evalWarmup + evalMeasure
         var eqLeft = [Float](repeating: 0.0, count: evalTotal)
         var eqRight = [Float](repeating: 0.0, count: evalTotal)
         let testAmp: Float = 0.25
@@ -110,7 +114,7 @@ final class Part7AudioQaAndDriverTests: XCTestCase {
         }
         var inSq = 0.0
         var outSq = 0.0
-        for i in 4096..<evalTotal {
+        for i in evalWarmup..<evalTotal {
             let sIn = Double(testAmp) * sin(2.0 * Double.pi * evalFreq * Double(i) / sampleRate)
             let sOut = Double(eqLeft[i])
             inSq += sIn * sIn

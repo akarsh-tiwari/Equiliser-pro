@@ -121,8 +121,22 @@ struct IAudioProcessingObjectConfiguration : public IUnknown {
 };
 #endif
 
+// Standard Microsoft Windows Audio Processing Object COM interface GUIDs defined inline
+// so EquiliserProAPO.dll and smoke tests link cleanly without WDK-only AudioBaseProcessingObject.lib.
+// {FD7F2B29-24D0-4b5c-B177-592C39F9CA10}
+inline constexpr IID kIID_IAudioProcessingObject =
+    {0xfd7f2b29, 0x24d0, 0x4b5c, {0xb1, 0x77, 0x59, 0x2c, 0x39, 0xf9, 0xca, 0x10}};
+
+// {9E1D6A6D-DDBC-4e95-A4C7-AD64BA37846C}
+inline constexpr IID kIID_IAudioProcessingObjectRT =
+    {0x9e1d6a6d, 0xddbc, 0x4e95, {0xa4, 0xc7, 0xad, 0x64, 0xba, 0x37, 0x84, 0x6c}};
+
+// {0E5ED805-ABA6-49c3-8F9A-2B8C889C4FA8}
+inline constexpr IID kIID_IAudioProcessingObjectConfiguration =
+    {0x0e5ed805, 0xaba6, 0x49c3, {0x8f, 0x9a, 0x2b, 0x8c, 0x88, 0x9c, 0x4f, 0xa8}};
+
 // {A7E914C2-58B3-4F6E-91D4-7B82C3E10505}
-static const CLSID CLSID_EquiliserProAPO =
+inline constexpr CLSID CLSID_EquiliserProAPO =
     {0xa7e914c2, 0x58b3, 0x4f6e, {0x91, 0xd4, 0x7b, 0x82, 0xc3, 0xe1, 0x05, 0x05}};
 
 static constexpr uint32_t kEquiliserApoShmMagic = 0x45515037u; // "EQP7"

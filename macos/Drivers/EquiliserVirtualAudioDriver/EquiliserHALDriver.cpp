@@ -21,12 +21,14 @@ namespace {
 
 // CoreAudio Object IDs inside the HAL plug-in
 constexpr AudioObjectID kObjectID_PlugIn = kAudioObjectPlugInObject;
-constexpr AudioObjectID kObjectID_Box = 2;
 constexpr AudioObjectID kObjectID_Device = 3;
 constexpr AudioObjectID kObjectID_Stream_Input = 4;
 constexpr AudioObjectID kObjectID_Stream_Output = 5;
 constexpr AudioObjectID kObjectID_Volume_Output_Master = 6;
 constexpr AudioObjectID kObjectID_Mute_Output_Master = 7;
+
+// 'oink' (kAudioDevicePropertyHogMode from CoreAudio/AudioHardware.h, defined directly for HAL AudioServerPlugIn builds)
+constexpr AudioObjectPropertySelector kEquiliserPropertyHogMode = 0x6F696E6Bu;
 
 constexpr uint32_t kNumChannels = 2u;
 constexpr uint32_t kRingCapacityFrames = 16384u; // power of two (~341 ms at 48 kHz)
@@ -39,11 +41,7 @@ constexpr double kSupportedSampleRates[] = {44100.0, 48000.0, 96000.0, 192000.0}
 constexpr uint32_t kSupportedSampleRateCount =
     static_cast<uint32_t>(sizeof(kSupportedSampleRates) / sizeof(kSupportedSampleRates[0]));
 
-// Factory UUID: D4B8E1A2-7F3C-4E91-9A5D-2C6B8E1F4055
-static CFUUIDBytes kEquiliserPlugInFactoryUUIDBytes = {
-    0xD4, 0xB8, 0xE1, 0xA2, 0x7F, 0x3C, 0x4E, 0x91,
-    0x9A, 0x5D, 0x2C, 0x6B, 0x8E, 0x1F, 0x40, 0x55
-};
+// Factory UUID registered in Info.plist: D4B8E1A2-7F3C-4E91-9A5D-2C6B8E1F4055
 
 // Lock-free SPSC stereo ring buffer (pre-allocated statically; zero malloc on audio thread)
 struct LockFreeAudioRing {
@@ -355,7 +353,7 @@ static Boolean Equiliser_HasProperty(
                 case kAudioDevicePropertyAvailableNominalSampleRates:
                 case kAudioDevicePropertyIsHidden:
                 case kAudioDevicePropertyZeroTimeStampPeriod:
-                case kAudioDevicePropertyHogMode:
+                case kEquiliserPropertyHogMode:
                     return true;
                 default:
                     return false;
@@ -424,7 +422,7 @@ static OSStatus Equiliser_IsPropertySettable(
     *outIsSettable = false;
     if (inObjectID == kObjectID_Device) {
         if (inAddress->mSelector == kAudioDevicePropertyNominalSampleRate ||
-            inAddress->mSelector == kAudioDevicePropertyHogMode) {
+            inAddress->mSelector == kEquiliserPropertyHogMode) {
             *outIsSettable = true;
         }
     } else if (inObjectID == kObjectID_Volume_Output_Master) {
@@ -490,7 +488,7 @@ static OSStatus Equiliser_GetPropertyDataSize(
             case kAudioDevicePropertyZeroTimeStampPeriod:
                 *outDataSize = sizeof(UInt32);
                 return kAudioHardwareNoError;
-            case kAudioDevicePropertyHogMode:
+            case kEquiliserPropertyHogMode:
                 *outDataSize = sizeof(pid_t);
                 return kAudioHardwareNoError;
             case kAudioObjectPropertyName:
@@ -654,7 +652,7 @@ static OSStatus Equiliser_GetPropertyData(
             case kAudioDevicePropertySafetyOffset: return writeU32(kSafetyOffsetFrames);
             case kAudioDevicePropertyIsHidden: return writeU32(0);
             case kAudioDevicePropertyZeroTimeStampPeriod: return writeU32(kZeroTimestampPeriodFrames);
-            case kAudioDevicePropertyHogMode: {
+            case kEquiliserPropertyHogMode: {
                 if (inDataSize < sizeof(pid_t)) return kAudioHardwareBadPropertySizeError;
                 *reinterpret_cast<pid_t*>(outData) = gState.hogModePid.load(std::memory_order_acquire);
                 *outDataSize = sizeof(pid_t);
@@ -847,7 +845,7 @@ static OSStatus Equiliser_SetPropertyData(
             }
             return kAudioHardwareNoError;
         }
-        if (inAddress->mSelector == kAudioDevicePropertyHogMode) {
+        if (inAddress->mSelector == kEquiliserPropertyHogMode) {
             // Supports exclusive-mode (hog mode) apps cleanly alongside multi-output shared mode
             if (inDataSize < sizeof(pid_t)) return kAudioHardwareBadPropertySizeError;
             const pid_t currentHog = gState.hogModePid.load(std::memory_order_acquire);
