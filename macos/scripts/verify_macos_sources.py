@@ -119,20 +119,21 @@ def volume_guard_gain(peak: float, threshold_db: float, ceiling_db: float) -> fl
 
 def main() -> int:
     macos_dir = REPO_ROOT / "macos"
-    menubar_dir = REPO_ROOT / "EquiliserMac"
+    legacy_menubar_dir = REPO_ROOT / "EquiliserMac"
 
-    # 1. Verify Package.swift & balanced syntax across all Swift files in macos/ and EquiliserMac/
+    # 1. Verify unified macos/ Package.swift, zero duplicate EquiliserMac/ package, and balanced syntax
     pkg_swift = macos_dir / "Package.swift"
-    menubar_pkg = menubar_dir / "Package.swift"
     assert pkg_swift.is_file(), "Missing macos/Package.swift"
-    assert menubar_pkg.is_file(), "Missing EquiliserMac/Package.swift"
+    assert not (legacy_menubar_dir / "Package.swift").exists(), "Duplicate EquiliserMac/Package.swift must be removed (unified into macos/)"
 
     swift_files = sorted((macos_dir / "Sources").rglob("*.swift"))
-    menubar_swift = sorted((menubar_dir / "Sources").rglob("*.swift"))
-    assert len(swift_files) >= 12, f"Expected >= 12 Swift files in macos/, found {len(swift_files)}"
-    assert len(menubar_swift) >= 6, f"Expected >= 6 Swift files in EquiliserMac/, found {len(menubar_swift)}"
+    test_swift_files = sorted((macos_dir / "Tests").rglob("*.swift"))
+    assert len(swift_files) >= 16, f"Expected >= 16 Swift files in unified macos/Sources, found {len(swift_files)}"
+    assert len(test_swift_files) >= 1, "Expected >= 1 XCTest Swift file in macos/Tests/EquiliserCoreTests"
+    assert (macos_dir / "Sources/CEquiliserAtomics/include/CEquiliserAtomics.h").is_file(), "Missing CEquiliserAtomics.h"
+    assert (macos_dir / "Sources/CEquiliserAtomics/CEquiliserAtomics.c").is_file(), "Missing CEquiliserAtomics.c"
 
-    for sf in [pkg_swift, *swift_files, menubar_pkg, *menubar_swift]:
+    for sf in [pkg_swift, *swift_files, *test_swift_files]:
         content = sf.read_text(encoding="utf-8")
         assert len(content.strip()) > 100, f"Unexpectedly short Swift file: {sf}"
         check_balanced_delimiters(sf, content)
@@ -149,72 +150,73 @@ def main() -> int:
     assert xc_match is not None, "Missing CURRENT_PROJECT_VERSION in macos/Resources/Version.xcconfig"
     expected_build = xc_match.group(1)
 
-    for plist_path, expected_bundle_id in [
-        (macos_dir / "Resources" / "Info.plist", "com.equiliser.dsp.mac"),
-        (menubar_dir / "Resources" / "Info.plist", "com.equiliser.pro.menubar"),
-    ]:
-        with plist_path.open("rb") as fp:
-            pl = plistlib.load(fp)
-        assert pl["CFBundleIdentifier"] == expected_bundle_id
-        assert pl["CFBundleShortVersionString"] == expected_version, f"Expected CFBundleShortVersionString='{expected_version}' in {plist_path}"
-        assert pl["CFBundleVersion"] == expected_build, f"Expected CFBundleVersion='{expected_build}' in {plist_path}"
-        assert pl["MARKETING_VERSION"] == expected_version, f"Expected MARKETING_VERSION='{expected_version}' in {plist_path}"
-        assert pl["CURRENT_PROJECT_VERSION"] == expected_build, f"Expected CURRENT_PROJECT_VERSION='{expected_build}' in {plist_path}"
-        assert "1.0.2" not in plist_path.read_text(encoding="utf-8"), f"Legacy 1.0.2 found in {plist_path}"
-        assert "NSMicrophoneUsageDescription" not in pl, f"NSMicrophoneUsageDescription must not exist in {plist_path}"
-        assert pl.get("CFBundleLocalizations") == ["en", "hi"], f"Expected ['en', 'hi'] localizations in {plist_path}"
+    plist_path = macos_dir / "Resources" / "Info.plist"
+    with plist_path.open("rb") as fp:
+        pl = plistlib.load(fp)
+    assert pl["CFBundleIdentifier"] == "com.equiliser.dsp.mac"
+    assert pl["CFBundleShortVersionString"] == expected_version, f"Expected CFBundleShortVersionString='{expected_version}' in {plist_path}"
+    assert pl["CFBundleVersion"] == expected_build, f"Expected CFBundleVersion='{expected_build}' in {plist_path}"
+    assert pl["MARKETING_VERSION"] == expected_version, f"Expected MARKETING_VERSION='{expected_version}' in {plist_path}"
+    assert pl["CURRENT_PROJECT_VERSION"] == expected_build, f"Expected CURRENT_PROJECT_VERSION='{expected_build}' in {plist_path}"
+    assert pl.get("LSUIElement") is True, "Expected LSUIElement = true in macos/Resources/Info.plist for ultra-light Menu Bar Agent"
+    assert "1.0.2" not in plist_path.read_text(encoding="utf-8"), f"Legacy 1.0.2 found in {plist_path}"
+    assert "NSMicrophoneUsageDescription" not in pl, f"NSMicrophoneUsageDescription must not exist in {plist_path}"
+    assert pl.get("CFBundleLocalizations") == ["en", "hi"], f"Expected ['en', 'hi'] localizations in {plist_path}"
 
-    for xcconfig in [
-        macos_dir / "Resources" / "Version.xcconfig",
-        menubar_dir / "Resources" / "Version.xcconfig",
-    ]:
-        xc_txt = xcconfig.read_text(encoding="utf-8")
-        assert f"MARKETING_VERSION = {expected_version}" in xc_txt
-        assert f"CURRENT_PROJECT_VERSION = {expected_build}" in xc_txt
+    xc_txt = (macos_dir / "Resources" / "Version.xcconfig").read_text(encoding="utf-8")
+    assert f"MARKETING_VERSION = {expected_version}" in xc_txt
+    assert f"CURRENT_PROJECT_VERSION = {expected_build}" in xc_txt
 
-    with (menubar_dir / "Resources" / "Info.plist").open("rb") as mfp:
-        assert plistlib.load(mfp).get("LSUIElement") is True
+    core_dir = macos_dir / "Sources" / "EquiliserCore"
+    app_dir = macos_dir / "Sources" / "EquiliserMac"
 
-    models_txt = (macos_dir / "Sources/EquiliserMac/Models/MacDspModels.swift").read_text(encoding="utf-8")
-    main_ui_txt = (macos_dir / "Sources/EquiliserMac/UI/SafariTranslucentMainView.swift").read_text(encoding="utf-8")
+    models_txt = (core_dir / "Models/MacDspModels.swift").read_text(encoding="utf-8")
+    main_ui_txt = (app_dir / "UI/SafariTranslucentMainView.swift").read_text(encoding="utf-8")
     assert f'aboutVersionDisplay: String = "v{expected_version}"' in models_txt
     assert "Equiliser Pro" in main_ui_txt and "DspConstants.aboutVersionDisplay" in main_ui_txt
 
-    # 3. Requirement 2: Menu Bar Persistence, Launch at Login, 15-min Idle Auto-Suspend & 650ms Ramps
-    assert "ServiceManagement" in pkg_swift.read_text(encoding="utf-8")
-    assert "CoreBluetooth" in pkg_swift.read_text(encoding="utf-8")
-    assert "CoreBluetooth" in menubar_pkg.read_text(encoding="utf-8")
+    # 3. Requirement 2: Unified Package, Menu Bar Persistence, Launch at Login, Zero-CPU Silence Gate & E-Core DSP
+    pkg_txt = pkg_swift.read_text(encoding="utf-8")
+    assert "ServiceManagement" in pkg_txt
+    assert "CoreBluetooth" in pkg_txt
+    assert "EquiliserCore" in pkg_txt and "CEquiliserAtomics" in pkg_txt and "EquiliserCoreTests" in pkg_txt
 
-    store_txt = (macos_dir / "Sources/EquiliserMac/UI/EquiliserStore.swift").read_text(encoding="utf-8")
-    app_txt = (macos_dir / "Sources/EquiliserMac/EquiliserMacApp.swift").read_text(encoding="utf-8")
-    engine_txt = (macos_dir / "Sources/EquiliserMac/DSP/CoreAudioSystemEngine.swift").read_text(encoding="utf-8")
-    kernel_txt = (macos_dir / "Sources/EquiliserMac/DSP/AccelerateDspKernel.swift").read_text(encoding="utf-8")
-    m4_engine_txt = (menubar_dir / "Sources/EquiliserMenuBar/Audio/M4AudioDspEngine.swift").read_text(encoding="utf-8")
+    store_txt = (app_dir / "UI/EquiliserStore.swift").read_text(encoding="utf-8")
+    app_txt = (app_dir / "EquiliserMacApp.swift").read_text(encoding="utf-8")
+    engine_txt = (core_dir / "DSP/CoreAudioSystemEngine.swift").read_text(encoding="utf-8")
+    kernel_txt = (core_dir / "DSP/AccelerateDspKernel.swift").read_text(encoding="utf-8")
+    primitives_txt = (core_dir / "DSP/ZeroBatteryDspPrimitives.swift").read_text(encoding="utf-8")
+    ai_txt = (core_dir / "DSP/MacAdaptiveAiEngine.swift").read_text(encoding="utf-8")
 
     assert "SMAppService.mainApp" in store_txt
     assert "NSApp.setActivationPolicy(.accessory)" in app_txt
+    assert "setMenuBarPopoverVisible" in app_txt and "setMenuBarPopoverVisible" in store_txt
     assert "defaultIdleAutoSuspendSec: Double = 15.0 * 60.0" in models_txt
     assert "crossfadeDurationSec: Double = 0.650" in models_txt
     assert "smartAutoStabilityDurationSec: Double = 4.0" in models_txt
+    assert "silenceGateThresholdDbfs: Double = -90.0" in models_txt
+    assert "silenceGateHoldSec: Double = 0.500" in models_txt
+    assert "routeSwitchDebounceSec: Double = 0.050" in models_txt
+
     assert "crossfadeRemainingFrames" in kernel_txt and "prevBiquadSetup" in kernel_txt
     assert "cos(Double.pi * progress)" in kernel_txt and "targetOutputGainMultiplier" in kernel_txt
-    assert "Int(DspConstants.crossfadeDurationSec * sampleRate)" in kernel_txt
-    assert "crossfadeEqParameters" in m4_engine_txt
-    assert "totalSteps = 65" in m4_engine_txt
-    assert "smartAutoStabilityDurationSec: Double = 4.0" in models_txt
-    menubar_models_txt = (menubar_dir / "Sources/EquiliserMenuBar/Models/EqModels.swift").read_text(encoding="utf-8")
-    assert "smartAutoStabilityDurationSec: TimeInterval = 4.0" in menubar_models_txt
-    assert "stableFor >= MenuBarDspConstants.smartAutoStabilityDurationSec" in (
-        menubar_dir / "Sources/EquiliserMenuBar/State/MenuBarViewModel.swift"
-    ).read_text(encoding="utf-8")
+    assert "Int(DspConstants.crossfadeDurationSec * rtParams.sampleRate)" in kernel_txt
+    assert "NSLock" not in kernel_txt, "AccelerateDspKernel must remain lock-free / non-blocking in IOProc (no NSLock)"
+    assert "vDSP_rmsqv" in primitives_txt, "Missing vDSP_rmsqv silence detector"
+    assert "vDSP_deq22" in primitives_txt, "Missing vDSP_deq22 biquad filter"
+    assert "LockFreeSpscAudioRingBuffer" in primitives_txt and "LockFreeSpscAudioRingBuffer" in kernel_txt
+    assert "kAudioDevicePropertyIOThreadOSWorkgroup" in engine_txt and "os_workgroup_join" in engine_txt
+    assert "willSleepNotification" in engine_txt and "didWakeNotification" in engine_txt
+    assert "RouteSwitchDebouncer" in primitives_txt and "RouteSwitchDebouncer" in engine_txt
+    assert "QOS_CLASS_BACKGROUND" in ai_txt and "MacBackgroundAiCoordinator" in ai_txt
+
     assert "Built-in Speakers" in models_txt and "Bluetooth Headphones" in models_txt and "USB DAC" in models_txt
     assert "AudioHardwareCreateProcessTap" in engine_txt and "CATapDescription" in engine_txt
     assert "AVCaptureDevice" not in engine_txt and "AVCaptureDevice" not in store_txt
 
     # 4. Requirement 3: 50 AutoEq Headphone Profiles + Bluetooth Auto-Preset
-    autoeq_txt = (macos_dir / "Sources/EquiliserMac/Presets/AutoEqDatabase.swift").read_text(encoding="utf-8")
+    autoeq_txt = (core_dir / "Presets/AutoEqDatabase.swift").read_text(encoding="utf-8")
     autoeq_ids = extract_preset_ids(autoeq_txt)
-    # Exclude local function return `"autoeq_\(profile.id)"` (won't match [a-z0-9_]+ due to backslash)
     assert len(autoeq_ids) == 50, f"Expected 50 AutoEq profiles in macos/, got {len(autoeq_ids)}"
     assert len(set(autoeq_ids)) == 50, "Duplicate AutoEq IDs detected in AutoEqDatabase.swift"
 
@@ -234,10 +236,6 @@ def main() -> int:
     for req_id in required_autoeq_models:
         assert req_id in autoeq_ids, f"Missing required AutoEq profile {req_id}"
 
-    menubar_shared_txt = (menubar_dir / "Sources/EquiliserMenuBar/Presets/SharedPresets.swift").read_text(encoding="utf-8")
-    menubar_autoeq_section = menubar_shared_txt.split("autoEqCatalog")[1]
-    menubar_autoeq_ids = extract_preset_ids(menubar_autoeq_section)
-    assert len(menubar_autoeq_ids) == 50, f"Expected 50 AutoEq profiles in EquiliserMac/, got {len(menubar_autoeq_ids)}"
     assert "CBCentralManager" in engine_txt and "bluetoothPresetBindings" in store_txt and "preBluetoothSnapshot" in store_txt
 
     # 5. Requirement 4: Per-App EQ Profiles & Auto Call Clarity
@@ -262,13 +260,8 @@ def main() -> int:
             (REPO_ROOT / "app/src/main/java/com/equiliser/dsp/preset/BuiltInPresets.kt").read_text(encoding="utf-8")
         )
     )
-    swift_presets = set(
-        extract_preset_ids(
-            (macos_dir / "Sources/EquiliserMac/Presets/MacBuiltInPresets.swift").read_text(encoding="utf-8")
-        )
-    )
-    menubar_builtin_section = menubar_shared_txt.split("autoEqCatalog")[0]
-    menubar_presets = set(extract_preset_ids(menubar_builtin_section))
+    mac_presets_src = (core_dir / "Presets/MacBuiltInPresets.swift").read_text(encoding="utf-8")
+    swift_presets = set(extract_preset_ids(mac_presets_src))
 
     speaker_ids = {"speaker_unified", "speaker_home_theater", "speaker_party", "speaker_small_clarity"}
     assert len(swift_presets) == 28, f"Expected 28 macOS built-in presets, got {len(swift_presets)}"
@@ -277,10 +270,8 @@ def main() -> int:
         for preset_id in kt_presets
     }
     assert normalized_kt_presets == swift_presets, f"Android vs macOS preset mismatch: {normalized_kt_presets ^ swift_presets}"
-    assert menubar_presets == swift_presets, f"EquiliserMac vs macos preset mismatch: {menubar_presets ^ swift_presets}"
     assert speaker_ids <= swift_presets
 
-    mac_presets_src = (macos_dir / "Sources/EquiliserMac/Presets/MacBuiltInPresets.swift").read_text(encoding="utf-8")
     unified_gains, unified_freqs, unified_block = parse_preset_values(mac_presets_src, "speaker_unified")
     home_gains, home_freqs, home_block = parse_preset_values(mac_presets_src, "speaker_home_theater")
     party_gains, party_freqs, party_block = parse_preset_values(mac_presets_src, "speaker_party")
@@ -322,15 +313,13 @@ def main() -> int:
     ]:
         assert genre_id in swift_presets, f"Missing required genre preset {genre_id}"
 
-    share_comm_txt = (macos_dir / "Sources/EquiliserMac/Presets/MacPresetShareAndCommunity.swift").read_text(encoding="utf-8")
-    biquad_txt = (macos_dir / "Sources/EquiliserMac/DSP/BiquadTransferMath.swift").read_text(encoding="utf-8")
+    share_comm_txt = (core_dir / "Presets/MacPresetShareAndCommunity.swift").read_text(encoding="utf-8")
+    biquad_txt = (core_dir / "DSP/BiquadTransferMath.swift").read_text(encoding="utf-8")
     assert "karaokeMidVocalCutSections" in biquad_txt and "karaokeEnabled" in kernel_txt
     assert "public static func peakingSection(" in biquad_txt
     assert "public static func highPassSection(" in biquad_txt
     assert "public static func volumeGuardTargetGain(" in biquad_txt
-    assert "fourPointTruePeak(" in biquad_txt and "externalVolumeGuardEnabled: true" in (
-        macos_dir / "Sources/EquiliserMac/DSP/CoreAudioSystemEngine.swift"
-    ).read_text(encoding="utf-8")
+    assert "fourPointTruePeak(" in biquad_txt and "externalVolumeGuardEnabled: true" in engine_txt
     assert "limiterThresholdDbfs: Double = -3.0" in models_txt
     assert "limiterCeilingDbfs: Double = -0.5" in models_txt
     assert "limiterAttackSec: Double = 0.005" in models_txt
@@ -343,9 +332,6 @@ def main() -> int:
     assert "autoPreamp: true" in unified_block
     assert "effectivePreampDb(" in biquad_txt and "autoEqTrim" in biquad_txt
     assert "compressorEnvelope > 0.62" in kernel_txt, "Expected unity-gain MBC threshold 0.62 in AccelerateDspKernel.swift"
-    assert "Smooth 650ms click-free EQ curve crossfade" in (
-        menubar_dir / "Sources/EquiliserMenuBar/Audio/M4AudioDspEngine.swift"
-    ).read_text(encoding="utf-8")
 
     # Numeric DSP regressions: RBJ peak gain, 650ms frame count, and hard true-peak ceiling.
     assert abs(peaking_response_db(1000.0, 6.0, 1.0, 48000.0) - 6.0) < 1e-8
@@ -365,9 +351,9 @@ def main() -> int:
     assert len(comm_json["presets"]) >= 10, "Expected >= 10 bundled community presets"
 
     # 7. Requirement 6: Animated 60/120Hz Spline UI, Complete Hindi & English Localization, Onboarding, Rating & What's New
-    canvas_txt = (macos_dir / "Sources/EquiliserMac/UI/MacVisualizerCanvasView.swift").read_text(encoding="utf-8")
-    modals_txt = (macos_dir / "Sources/EquiliserMac/UI/MacOnboardingAndModals.swift").read_text(encoding="utf-8")
-    l10n_txt = (macos_dir / "Sources/EquiliserMac/Models/MacLocalization.swift").read_text(encoding="utf-8")
+    canvas_txt = (app_dir / "UI/MacVisualizerCanvasView.swift").read_text(encoding="utf-8")
+    modals_txt = (app_dir / "UI/MacOnboardingAndModals.swift").read_text(encoding="utf-8")
+    l10n_txt = (core_dir / "Models/MacLocalization.swift").read_text(encoding="utf-8")
 
     assert "AnimatableEqCurveVector: VectorArithmetic" in canvas_txt
     assert "addCurve(" in canvas_txt, "Missing cubic Bezier spline curve interpolation"
@@ -392,7 +378,6 @@ def main() -> int:
     for script_path in [
         macos_dir / "scripts" / "install_m4_mac.sh",
         macos_dir / "scripts" / "build_dmg.sh",
-        menubar_dir / "build_mac.sh",
     ]:
         res = subprocess.run(["bash", "-n", str(script_path)], capture_output=True, text=True, check=False)
         if res.returncode != 0:
@@ -410,8 +395,8 @@ def main() -> int:
                 "status": "PASS",
                 "marketing_version": expected_version,
                 "current_project_version": expected_build,
-                "macos_swift_files_verified": len(swift_files) + 1,
-                "menubar_swift_files_verified": len(menubar_swift) + 1,
+                "macos_unified_swift_files_verified": len(swift_files) + 1,
+                "macos_unit_test_files_verified": len(test_swift_files),
                 "builtin_presets_synced": len(swift_presets),
                 "autoeq_profiles_verified": len(autoeq_ids),
                 "community_presets_bundled": len(comm_json["presets"]),

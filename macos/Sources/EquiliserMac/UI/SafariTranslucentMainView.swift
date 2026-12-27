@@ -1,4 +1,5 @@
 import AppKit
+import EquiliserCore
 import SwiftUI
 
 /// Native macOS Sonoma / Sequoia `NSVisualEffectView` Liquid-Glass Vibrancy Backdrop.

@@ -1,0 +1,263 @@
+import Accelerate
+import EquiliserCore
+import Foundation
+import XCTest
+
+final class ZeroBatteryEngineTests: XCTestCase {
+
+    func testSilenceGateEntersSleepAfter500msAndWakesInstantly() {
+        let sampleRate = 48_000.0
+        let frameCount = 512
+        let gate = SilenceGateStateMachine(
+            thresholdDbfs: DspConstants.silenceGateThresholdDbfs,
+            holdDurationSec: DspConstants.silenceGateHoldSec
+        )
+
+        var activeL = [Float](repeating: 0.0, count: frameCount)
+        var activeR = [Float](repeating: 0.0, count: frameCount)
+        for i in 0..<frameCount {
+            let s = Float(0.1 * sin(2.0 * Double.pi * 440.0 * Double(i) / sampleRate)) // ~ -20 dBFS
+            activeL[i] = s
+            activeR[i] = s
+        }
+
+        // Active audio keeps gate awake
+        let activeResult = activeL.withUnsafeBufferPointer { lBuf in
+            activeR.withUnsafeBufferPointer { rBuf in
+                gate.evaluate(left: lBuf.baseAddress!, right: rBuf.baseAddress!, frameCount: frameCount, sampleRate: sampleRate)
+            }
+        }
+        XCTAssertTrue(activeResult)
+        XCTAssertFalse(gate.isSleeping)
+        XCTAssertGreaterThan(gate.lastRmsDbfs, -30.0)
+
+        // Sub-threshold (-96 dBFS) audio stays awake for < 500 ms (46 * 512 = 23,552 < 24,000 frames)
+        let silentAmp = powf(10.0, -96.0 / 20.0)
+        var quietL = [Float](repeating: silentAmp, count: frameCount)
+        var quietR = [Float](repeating: -silentAmp, count: frameCount)
+
+        for _ in 0..<46 {
+            let awake = quietL.withUnsafeBufferPointer { lBuf in
+                quietR.withUnsafeBufferPointer { rBuf in
+                    gate.evaluate(left: lBuf.baseAddress!, right: rBuf.baseAddress!, frameCount: frameCount, sampleRate: sampleRate)
+                }
+            }
+            XCTAssertTrue(awake)
+            XCTAssertFalse(gate.isSleeping)
+        }
+
+        // 47th silent buffer crosses 24,000 frames (~500 ms) -> enters zero-copy bypass/sleep
+        let sleepingEval = quietL.withUnsafeBufferPointer { lBuf in
+            quietR.withUnsafeBufferPointer { rBuf in
+                gate.evaluate(left: lBuf.baseAddress!, right: rBuf.baseAddress!, frameCount: frameCount, sampleRate: sampleRate)
+            }
+        }
+        XCTAssertFalse(sleepingEval)
+        XCTAssertTrue(gate.isSleeping)
+        XCTAssertEqual(gate.sleepTransitionCount, 1)
+
+        // First non-silent buffer wakes instantaneously
+        let wakeStart = DispatchTime.now().uptimeNanoseconds
+        let wakeEval = activeL.withUnsafeBufferPointer { lBuf in
+            activeR.withUnsafeBufferPointer { rBuf in
+                gate.evaluate(left: lBuf.baseAddress!, right: rBuf.baseAddress!, frameCount: frameCount, sampleRate: sampleRate)
+            }
+        }
+        let wakeElapsedNs = DispatchTime.now().uptimeNanoseconds - wakeStart
+        XCTAssertTrue(wakeEval)
+        XCTAssertFalse(gate.isSleeping)
+        XCTAssertEqual(gate.wakeTransitionCount, 1)
+        // Generous upper bound for CI runners while confirming immediate single-buffer wake.
+        XCTAssertLessThan(Double(wakeElapsedNs) / 1_000_000.0, 10.0)
+    }
+
+    func testAccelerateDspKernelSilenceBypassAndDeq22Karaoke() {
+        let sampleRate = 48_000.0
+        let frameCount = 512
+        let kernel = AccelerateDspKernel(sampleRate: sampleRate)
+
+        var cfg = PersistedDspConfig()
+        cfg.dspEnabled = true
+        cfg.karaokeEnabled = true
+        cfg.karaokeVocalCutPercent = 85.0
+        cfg.bands[5].gainDb = 4.5
+        kernel.updateConfig(cfg, sampleRate: sampleRate)
+
+        var left = [Float](repeating: 0.0, count: frameCount)
+        var right = [Float](repeating: 0.0, count: frameCount)
+        for i in 0..<frameCount {
+            let tone = Float(0.25 * sin(2.0 * Double.pi * 1000.0 * Double(i) / sampleRate))
+            left[i] = tone
+            right[i] = tone
+        }
+
+        left.withUnsafeMutableBufferPointer { lBuf in
+            right.withUnsafeMutableBufferPointer { rBuf in
+                kernel.processStereoInPlace(left: lBuf.baseAddress!, right: rBuf.baseAddress!, frameCount: frameCount)
+            }
+        }
+
+        XCTAssertFalse(kernel.isSilenceGateSleeping)
+        XCTAssertTrue(left.allSatisfy { $0.isFinite })
+        XCTAssertTrue(right.allSatisfy { $0.isFinite })
+
+        // Feed > 500 ms of digital silence (50 * 512 = 25,600 frames)
+        var silentL = [Float](repeating: 0.0, count: frameCount)
+        var silentR = [Float](repeating: 0.0, count: frameCount)
+        for _ in 0..<50 {
+            silentL.withUnsafeMutableBufferPointer { lBuf in
+                silentR.withUnsafeMutableBufferPointer { rBuf in
+                    kernel.processStereoInPlace(left: lBuf.baseAddress!, right: rBuf.baseAddress!, frameCount: frameCount)
+                }
+            }
+        }
+        XCTAssertTrue(kernel.isSilenceGateSleeping)
+
+        // Feed one active buffer -> wakes immediately
+        for i in 0..<frameCount {
+            let tone = Float(0.2 * sin(2.0 * Double.pi * 440.0 * Double(i) / sampleRate))
+            left[i] = tone
+            right[i] = tone
+        }
+        left.withUnsafeMutableBufferPointer { lBuf in
+            right.withUnsafeMutableBufferPointer { rBuf in
+                kernel.processStereoInPlace(left: lBuf.baseAddress!, right: rBuf.baseAddress!, frameCount: frameCount)
+            }
+        }
+        XCTAssertFalse(kernel.isSilenceGateSleeping)
+    }
+
+    func testLockFreeSpscAudioRingBufferFifoAndWrapAround() {
+        let ring = LockFreeSpscAudioRingBuffer(capacityPowerOfTwo: 256)
+        for i in 0..<128 {
+            ring.push(sample: Float(i))
+        }
+
+        var popped = [Float](repeating: -1.0, count: 128)
+        let readCount = popped.withUnsafeMutableBufferPointer { buf in
+            ring.pop(into: buf.baseAddress!, maxCount: 128)
+        }
+        XCTAssertEqual(readCount, 128)
+        for i in 0..<128 {
+            XCTAssertEqual(popped[i], Float(i), accuracy: 1e-6)
+        }
+
+        // Push 2,000 samples to force multiple wrap-arounds and verify copyLatest window
+        for i in 0..<2000 {
+            ring.push(sample: Float(i))
+        }
+        var latest = [Float](repeating: 0.0, count: 64)
+        latest.withUnsafeMutableBufferPointer { buf in
+            ring.copyLatest(into: buf.baseAddress!, count: 64)
+        }
+        for i in 0..<64 {
+            XCTAssertEqual(latest[i], Float(2000 - 64 + i), accuracy: 1e-6)
+        }
+    }
+
+    func testRouteSwitchDebouncerCollapsesRapidBurstsAndSettlesAfter50ms() {
+        let debouncer = RouteSwitchDebouncer(debounceSec: DspConstants.routeSwitchDebounceSec)
+        debouncer.reset(committedUID: "BuiltInSpeakerDevice")
+
+        let t0: TimeInterval = 100.000
+        let gen1 = debouncer.recordEvent(deviceUID: "WiredHeadphones", at: t0)
+        let gen2 = debouncer.recordEvent(deviceUID: "AirPods-HFP", at: t0 + 0.015)
+        let gen3 = debouncer.recordEvent(deviceUID: "AirPods-A2DP", at: t0 + 0.032)
+
+        // Superseded generations must never fire even after 50 ms
+        XCTAssertNil(debouncer.consumeIfSettled(generation: gen1, at: t0 + 0.060))
+        XCTAssertNil(debouncer.consumeIfSettled(generation: gen2, at: t0 + 0.075))
+
+        // Latest generation before 50 ms window expires (38 ms elapsed) must still wait
+        XCTAssertNil(debouncer.consumeIfSettled(generation: gen3, at: t0 + 0.070))
+
+        // Latest generation once >= 50 ms has elapsed settles cleanly to final route
+        let settled = debouncer.consumeIfSettled(generation: gen3, at: t0 + 0.083)
+        XCTAssertEqual(settled, "AirPods-A2DP")
+        XCTAssertEqual(debouncer.currentCommittedUID, "AirPods-A2DP")
+
+        // Redundant event for the already-committed route is suppressed unless forced
+        let genDup = debouncer.recordEvent(deviceUID: "AirPods-A2DP", at: t0 + 0.200)
+        XCTAssertNil(debouncer.consumeIfSettled(generation: genDup, at: t0 + 0.260, force: false))
+
+        let genForced = debouncer.recordEvent(deviceUID: "AirPods-A2DP", at: t0 + 0.300)
+        XCTAssertEqual(debouncer.consumeIfSettled(generation: genForced, at: t0 + 0.360, force: true), "AirPods-A2DP")
+    }
+
+    func testVDSPDeq22BiquadSectionContinuityAcrossBuffers() {
+        let filter = VDSPDeq22BiquadSection(maxFrames: 512)
+        let section = BiquadTransferMath.peakingSection(centerHz: 1000.0, gainDb: 6.0, qFactor: 1.4, sampleRate: 48_000.0)
+        filter.update(section: section)
+
+        var buffer = [Float](repeating: 0.0, count: 512)
+        for chunk in 0..<4 {
+            for i in 0..<512 {
+                let sampleIndex = chunk * 512 + i
+                buffer[i] = Float(0.2 * sin(2.0 * Double.pi * 1000.0 * Double(sampleIndex) / 48_000.0))
+            }
+            buffer.withUnsafeMutableBufferPointer { ptr in
+                filter.processInPlace(ptr.baseAddress!, count: 512)
+            }
+            XCTAssertTrue(buffer.allSatisfy { $0.isFinite })
+        }
+
+        // Steady-state 1 kHz peak gain of +6 dB (~2x amplitude -> ~0.4 peak)
+        var peak: Float = 0.0
+        vDSP_maxmgv(buffer, 1, &peak, vDSP_Length(buffer.count))
+        XCTAssertGreaterThan(peak, 0.32)
+        XCTAssertLessThan(peak, 0.50)
+    }
+
+    func testBackgroundAiCoordinatorSkipsSilenceAndUnchangedStreams() {
+        let coordinator = MacBackgroundAiCoordinator()
+
+        // Must never run while silent
+        XCTAssertFalse(coordinator.shouldRunInference(streamSignature: "com.spotify.client:101", isAudioActive: false))
+
+        let sampleData: [Float] = (0..<512).map { i in
+            Float(0.25 * sin(2.0 * Double.pi * 100.0 * Double(i) / 48_000.0))
+        }
+
+        let firstExp = expectation(description: "First stream inference runs on QOS_CLASS_BACKGROUND")
+        let dispatched1 = coordinator.evaluateOnStreamChange(
+            streamSignature: "com.spotify.client:101",
+            isAudioActive: true,
+            sampleRate: 48_000.0,
+            sampleProvider: { sampleData },
+            completion: { result in
+                XCTAssertFalse(result.recommendedPresetId.isEmpty)
+                firstExp.fulfill()
+            }
+        )
+        XCTAssertTrue(dispatched1)
+        wait(for: [firstExp], timeout: 3.0)
+        XCTAssertEqual(coordinator.executedInferenceCount, 1)
+
+        // Same stream signature -> throttled (0 background wakeups)
+        let dispatchedSame = coordinator.evaluateOnStreamChange(
+            streamSignature: "com.spotify.client:101",
+            isAudioActive: true,
+            sampleRate: 48_000.0,
+            sampleProvider: { sampleData },
+            completion: { _ in
+                XCTFail("Unchanged stream must not re-trigger background AI inference")
+            }
+        )
+        XCTAssertFalse(dispatchedSame)
+
+        // New stream signature -> triggers once
+        let secondExp = expectation(description: "New stream triggers background inference")
+        let dispatched2 = coordinator.evaluateOnStreamChange(
+            streamSignature: "org.videolan.vlc:202",
+            isAudioActive: true,
+            sampleRate: 48_000.0,
+            sampleProvider: { sampleData },
+            completion: { _ in
+                secondExp.fulfill()
+            }
+        )
+        XCTAssertTrue(dispatched2)
+        wait(for: [secondExp], timeout: 3.0)
+        XCTAssertEqual(coordinator.executedInferenceCount, 2)
+    }
+}

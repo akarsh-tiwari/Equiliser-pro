@@ -1,4 +1,5 @@
 import AppKit
+import EquiliserCore
 import SwiftUI
 
 @MainActor

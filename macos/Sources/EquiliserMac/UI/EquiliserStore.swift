@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import Combine
+import EquiliserCore
 import Foundation
 import ServiceManagement
 import SwiftUI
@@ -174,6 +175,7 @@ public final class EquiliserStore: ObservableObject {
     @Published public private(set) var isPlayingOnboardingSample: Bool = false
     @Published public private(set) var isSystemLoopbackActive: Bool = false
     @Published public private(set) var isAutoIdleSleeping: Bool = false
+    @Published public private(set) var isSilenceGateSleeping: Bool = false
     @Published public private(set) var isAppNapActive: Bool = true
     @Published public private(set) var loadedTrackTitle: String?
     @Published public private(set) var availableDevices: [AudioDeviceDescriptor] = []
@@ -207,6 +209,7 @@ public final class EquiliserStore: ObservableObject {
     @Published public var aiConfidence: Double = 0.0
     public let aiClassifier = MacAiAudioClassifier()
     public let aiPersonalizationEngine = MacAdaptivePersonalizationEngine()
+    public let backgroundAiCoordinator = MacBackgroundAiCoordinator()
 
     public func toggleAiAdaptiveEq(_ enabled: Bool) {
         aiAdaptiveEnabled = enabled
@@ -248,6 +251,7 @@ public final class EquiliserStore: ObservableObject {
     private var sleepEndDate: Date? = nil
     private var currentTimerMode: Int = 0
     private var isDisplayAwake: Bool = true
+    private var isMenuBarPopoverVisible: Bool = false
     private let configFileURL: URL
 
     private var autoEmaSub: Float = 0.20
@@ -383,9 +387,11 @@ public final class EquiliserStore: ObservableObject {
                 self.isAutoIdleSleeping = sleeping
                 if sleeping {
                     self.isAppNapActive = true
+                    self.isSilenceGateSleeping = true
                     self.visualizerModel.frame = VisualizerFrame()
                 }
                 self.reconcileDisplayTimer()
+                self.reconcileAutomationMonitor()
             }
         }
         self.audioEngine.onAudioProcessesChanged = { [weak self] in
@@ -393,6 +399,8 @@ public final class EquiliserStore: ObservableObject {
                 guard let self = self else { return }
                 self.activeAudioProcesses = self.audioEngine.listActiveAudioProcesses()
                 self.evaluateCallClarityAndPerAppProfiles()
+                self.reconcileAutomationMonitor()
+                self.reconcileDisplayTimer()
             }
         }
         self.audioEngine.onTapHealthFailure = { [weak self] message in
@@ -564,7 +572,26 @@ public final class EquiliserStore: ObservableObject {
     // MARK: - Background Automation Monitor (Call Clarity & Per-App EQ)
 
     private func startAutomationMonitor() {
-        automationMonitorTimer?.invalidate()
+        reconcileAutomationMonitor()
+    }
+
+    private func reconcileAutomationMonitor() {
+        let hasVisibleStudio = isDisplayAwake && NSApp.windows.contains {
+            $0.isVisible && !$0.isMiniaturized && $0.canBecomeMain && $0.occlusionState.contains(.visible)
+        }
+        let hasVisibleUi = hasVisibleStudio || isMenuBarPopoverVisible
+        let hasActiveOutputProcess = activeAudioProcesses.contains(where: \.isRunningOutput)
+        let shouldPollAutomation = config.dspEnabled &&
+            !isAutoIdleSleeping &&
+            (hasVisibleUi || hasActiveOutputProcess || isPlayingReferenceFile || isCallClarityActive)
+
+        guard shouldPollAutomation else {
+            automationMonitorTimer?.invalidate()
+            automationMonitorTimer = nil
+            return
+        }
+
+        if automationMonitorTimer != nil { return }
         let timer = Timer.scheduledTimer(withTimeInterval: 1.8, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.evaluateCallClarityAndPerAppProfiles()
@@ -654,6 +681,39 @@ public final class EquiliserStore: ObservableObject {
                 prePerAppSnapshot = nil
                 restoreSnapshot(snap)
             }
+        }
+
+        // 3. E-Core QOS_CLASS_BACKGROUND AI Adaptive EQ (triggers ONLY on active stream/track changes)
+        if aiAdaptiveEnabled && !isSilenceGateSleeping {
+            let activeIds = procs
+                .filter { $0.isRunningOutput }
+                .map { "\($0.bundleId):\($0.pid)" }
+                .sorted()
+                .joined(separator: "|")
+            let streamSig = loadedTrackTitle.map { "file:\($0)" } ?? activeIds
+            let isAudioActive = audioEngine.kernel.isAudioCurrentlyActive()
+            let sampleRate = connectedOutput.sampleRateHz > 0 ? connectedOutput.sampleRateHz : 48_000.0
+            let kernelRef = audioEngine.kernel
+            backgroundAiCoordinator.evaluateOnStreamChange(
+                streamSignature: streamSig,
+                isAudioActive: isAudioActive,
+                isVoiceCallActive: isCallClarityActive,
+                sampleRate: sampleRate,
+                sampleProvider: {
+                    kernelRef.copyLatestPreEqSamples(count: 512)
+                },
+                completion: { [weak self] result in
+                    Task { @MainActor in
+                        guard let self = self, self.aiAdaptiveEnabled else { return }
+                        self.aiDetectedClass = result.contentClass
+                        self.aiConfidence = result.confidence
+                        if result.shouldSwitchPreset,
+                           let matched = MacBuiltInPresets.findById(result.recommendedPresetId) {
+                            self.applyAutoDetectedPreset(matched)
+                        }
+                    }
+                }
+            )
         }
     }
 
@@ -1002,10 +1062,19 @@ public final class EquiliserStore: ObservableObject {
             visualizerModel.frame = VisualizerFrame()
         }
         reconcileDisplayTimer()
+        reconcileAutomationMonitor()
+    }
+
+    public func setMenuBarPopoverVisible(_ visible: Bool) {
+        guard isMenuBarPopoverVisible != visible else { return }
+        isMenuBarPopoverVisible = visible
+        reconcileDisplayTimer()
+        reconcileAutomationMonitor()
     }
 
     public func refreshUiActivityState() {
         reconcileDisplayTimer()
+        reconcileAutomationMonitor()
     }
 
     private func reconcileDisplayTimer() {
@@ -1017,20 +1086,27 @@ public final class EquiliserStore: ObservableObject {
             (hasVisibleWindow && (config.visualizerEnabled || config.edgeLightingEnabled)) ||
             (config.edgeLightingEnabled && config.edgeOverlayOverOtherApps)
         )
-        let needsAutoAdaptive = config.dspEnabled && config.autoGenrePresetMode
-        let needAnyTimer = audioSourceRunning && (needsVisualUi || needsAutoAdaptive)
+        let needsAutoAdaptive = config.dspEnabled && config.autoGenrePresetMode && !aiAdaptiveEnabled
+        let silenceSleeping = audioEngine.isSilenceGateSleeping
+        if isSilenceGateSleeping != silenceSleeping {
+            isSilenceGateSleeping = silenceSleeping
+        }
+
+        // 100% suspension of SwiftUI visualizer/telemetry timers when popover & studio window
+        // are closed (and edge overlay is off) or when audio is silence-gated / idle.
+        let needAnyTimer = audioSourceRunning && (needsVisualUi || needsAutoAdaptive) && (!silenceSleeping || hasVisibleWindow || isMenuBarPopoverVisible)
 
         guard needAnyTimer else {
             stopDisplayTimer()
             silentLoopbackFrameCount = 0
             autoTickCounter = 0
             visualizerModel.frame = VisualizerFrame()
-            isAppNapActive = !audioSourceRunning
-            audioEngine.enforceStrictAppNapWhenSilent(isAudioSignalActive: audioSourceRunning)
+            isAppNapActive = !audioSourceRunning || silenceSleeping
+            audioEngine.enforceStrictAppNapWhenSilent(isAudioSignalActive: audioSourceRunning && !silenceSleeping)
             return
         }
 
-        let audioNow = audioEngine.kernel.isAudioCurrentlyActive()
+        let audioNow = audioEngine.kernel.isAudioCurrentlyActive() && !silenceSleeping
         let desiredMode: Int
         if !audioNow && silentLoopbackFrameCount > 15 {
             desiredMode = 3
@@ -1097,7 +1173,11 @@ public final class EquiliserStore: ObservableObject {
         }
 
         autoTickCounter &+= 1
-        var isActiveAudio = audioEngine.kernel.isAudioCurrentlyActive()
+        let silenceSleeping = audioEngine.isSilenceGateSleeping
+        if isSilenceGateSleeping != silenceSleeping {
+            isSilenceGateSleeping = silenceSleeping
+        }
+        var isActiveAudio = !silenceSleeping && audioEngine.kernel.isAudioCurrentlyActive()
 
         if needsUiFrame && isActiveAudio {
             let snap = audioEngine.kernel.snapshotVisualizerFrame()
@@ -1121,13 +1201,14 @@ public final class EquiliserStore: ObservableObject {
 
         if !isActiveAudio {
             silentLoopbackFrameCount += 1
-            if silentLoopbackFrameCount > 20 {
+            if silentLoopbackFrameCount > 20 || silenceSleeping {
                 if !isAppNapActive {
                     isAppNapActive = true
                     visualizerModel.frame = VisualizerFrame()
                     audioEngine.enforceStrictAppNapWhenSilent(isAudioSignalActive: false)
                 }
                 reconcileDisplayTimer()
+                reconcileAutomationMonitor()
             }
         } else {
             silentLoopbackFrameCount = 0

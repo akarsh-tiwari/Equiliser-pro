@@ -1,4 +1,5 @@
 import Carbon
+import EquiliserCore
 import Foundation
 
 /// System-wide Carbon `RegisterEventHotKey` shortcut controller requiring no Accessibility prompt.

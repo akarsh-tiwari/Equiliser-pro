@@ -138,23 +138,23 @@ def verify_android(expected_version: str) -> None:
 
 
 def verify_macos(expected_version: str, expected_build_number: str) -> None:
-    for directory in ("EquiliserMac", "macos"):
-        xcconfig = read(f"{directory}/Resources/Version.xcconfig")
-        info_plist = read(f"{directory}/Resources/Info.plist")
-        sources = "\n".join(
-            path.read_text(encoding="utf-8")
-            for path in sorted((ROOT / directory / "Sources").rglob("*.swift"))
-        )
+    require(not (ROOT / "EquiliserMac" / "Package.swift").exists(), "Duplicate EquiliserMac/Package.swift must stay consolidated into macos/")
+    xcconfig = read("macos/Resources/Version.xcconfig")
+    info_plist = read("macos/Resources/Info.plist")
+    sources = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in sorted((ROOT / "macos" / "Sources").rglob("*.swift"))
+    )
 
-        require(f"MARKETING_VERSION = {expected_version}" in xcconfig, f"{directory} marketing version is not {expected_version}")
-        require(f"CURRENT_PROJECT_VERSION = {expected_build_number}" in xcconfig, f"{directory} build number is not {expected_build_number}")
-        require(f"<string>{expected_version}</string>" in info_plist, f"{directory} Info.plist lacks {expected_version}")
-        require("MenuBarExtra(" in sources, f"{directory} Menu Bar app integration is missing")
-        for speaker_id in ("speaker_unified", "speaker_home_theater", "speaker_party", "speaker_small_clarity"):
-            require(speaker_id in sources, f"{directory} missing speaker preset {speaker_id}")
+    require(f"MARKETING_VERSION = {expected_version}" in xcconfig, f"macos marketing version is not {expected_version}")
+    require(f"CURRENT_PROJECT_VERSION = {expected_build_number}" in xcconfig, f"macos build number is not {expected_build_number}")
+    require(f"<string>{expected_version}</string>" in info_plist, f"macos Info.plist lacks {expected_version}")
+    require("MenuBarExtra(" in sources, "macos Menu Bar app integration is missing")
+    for speaker_id in ("speaker_unified", "speaker_home_theater", "speaker_party", "speaker_small_clarity"):
+        require(speaker_id in sources, f"macos missing speaker preset {speaker_id}")
 
     run_test(["python3", "macos/scripts/verify_macos_sources.py"], ".")
-    print(f"PASS macOS v{expected_version} source checks (EquiliserMac and macos)")
+    print(f"PASS macOS v{expected_version} unified package source checks")
 
 
 def verify_windows(expected_version: str) -> None:

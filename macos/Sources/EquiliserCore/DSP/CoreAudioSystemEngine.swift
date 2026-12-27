@@ -1,3 +1,4 @@
+import Accelerate
 import AppKit
 import AVFoundation
 import AudioToolbox
@@ -5,6 +6,7 @@ import CoreAudio
 import CoreBluetooth
 import Foundation
 import os
+import os.workgroup
 
 public final class MacBluetoothRouteMonitor: NSObject, CBCentralManagerDelegate, @unchecked Sendable {
     private var centralManager: CBCentralManager?
@@ -40,8 +42,14 @@ public final class MacBluetoothRouteMonitor: NSObject, CBCentralManagerDelegate,
 }
 
 private struct CoreAudioTruePeakLimiter {
-    private var leftDelay = [Double](repeating: 0.0, count: 4)
-    private var rightDelay = [Double](repeating: 0.0, count: 4)
+    private var leftDelay0: Double = 0.0
+    private var leftDelay1: Double = 0.0
+    private var leftDelay2: Double = 0.0
+    private var leftDelay3: Double = 0.0
+    private var rightDelay0: Double = 0.0
+    private var rightDelay1: Double = 0.0
+    private var rightDelay2: Double = 0.0
+    private var rightDelay3: Double = 0.0
     private var writeIndex = 0
     private var previousLeft = 0.0
     private var previousRight = 0.0
@@ -55,32 +63,61 @@ private struct CoreAudioTruePeakLimiter {
         releaseCoefficient = exp(-1.0 / (DspConstants.limiterReleaseSec * rate))
     }
 
+    @inline(__always)
+    private func readLeft(_ idx: Int) -> Double {
+        switch idx {
+        case 0: return leftDelay0
+        case 1: return leftDelay1
+        case 2: return leftDelay2
+        default: return leftDelay3
+        }
+    }
+
+    @inline(__always)
+    private func readRight(_ idx: Int) -> Double {
+        switch idx {
+        case 0: return rightDelay0
+        case 1: return rightDelay1
+        case 2: return rightDelay2
+        default: return rightDelay3
+        }
+    }
+
+    @inline(__always)
+    private mutating func writeSample(_ idx: Int, left: Double, right: Double) {
+        switch idx {
+        case 0: leftDelay0 = left; rightDelay0 = right
+        case 1: leftDelay1 = left; rightDelay1 = right
+        case 2: leftDelay2 = left; rightDelay2 = right
+        default: leftDelay3 = left; rightDelay3 = right
+        }
+    }
+
     mutating func process(left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>, frameCount: Int) {
         let ceiling = pow(10.0, DspConstants.limiterCeilingDbfs / 20.0)
         for frame in 0..<frameCount {
-            let delayedLeft = leftDelay[writeIndex]
-            let delayedRight = rightDelay[writeIndex]
+            let delayedLeft = readLeft(writeIndex)
+            let delayedRight = readRight(writeIndex)
             let next1 = (writeIndex + 1) & 3
             let next2 = (writeIndex + 2) & 3
             let truePeak = max(
                 BiquadTransferMath.fourPointTruePeak(
                     previous: previousLeft,
                     current: delayedLeft,
-                    next: leftDelay[next1],
-                    afterNext: leftDelay[next2]
+                    next: readLeft(next1),
+                    afterNext: readLeft(next2)
                 ),
                 BiquadTransferMath.fourPointTruePeak(
                     previous: previousRight,
                     current: delayedRight,
-                    next: rightDelay[next1],
-                    afterNext: rightDelay[next2]
+                    next: readRight(next1),
+                    afterNext: readRight(next2)
                 )
             )
 
             let inputLeft = Double(left[frame])
             let inputRight = Double(right[frame])
-            leftDelay[writeIndex] = inputLeft
-            rightDelay[writeIndex] = inputRight
+            writeSample(writeIndex, left: inputLeft, right: inputRight)
             writeIndex = (writeIndex + 1) & 3
 
             let targetGain = BiquadTransferMath.volumeGuardTargetGain(forPeak: truePeak)
@@ -107,9 +144,14 @@ private final class CoreAudioProcessTapBridge: @unchecked Sendable {
     private var tapID: AudioObjectID = AudioObjectID(kAudioObjectUnknown)
     private var aggregateDeviceID: AudioDeviceID = AudioObjectID(kAudioObjectUnknown)
     private var ioProcID: AudioDeviceIOProcID?
+    private var audioWorkgroup: os_workgroup_t?
 
     private let scratchLeft: UnsafeMutablePointer<Float>
     private let scratchRight: UnsafeMutablePointer<Float>
+    private let silenceGate = SilenceGateStateMachine(
+        thresholdDbfs: DspConstants.silenceGateThresholdDbfs,
+        holdDurationSec: DspConstants.silenceGateHoldSec
+    )
     private var volumeGuard: CoreAudioTruePeakLimiter
 
     public private(set) var sampleRate: Double
@@ -118,7 +160,10 @@ private final class CoreAudioProcessTapBridge: @unchecked Sendable {
 
     private(set) var ioCallbackCount: Int = 0
     private(set) var hasReceivedNonZeroSignal: Bool = false
-    private var consecutiveSilentCycles: Int = 0
+
+    var isSilenceGateSleeping: Bool {
+        silenceGate.isSleeping
+    }
 
     init(
         outputDeviceId: AudioDeviceID,
@@ -155,6 +200,38 @@ private final class CoreAudioProcessTapBridge: @unchecked Sendable {
         stopAndDispose()
         scratchLeft.deallocate()
         scratchRight.deallocate()
+    }
+
+    /// Queries the real-time `AUDIO_WORKGROUP` (`kAudioDevicePropertyIOThreadOSWorkgroup`)
+    /// from the aggregate device so real-time audio work cooperates with Apple Silicon scheduling.
+    private func fetchAudioWorkgroup(for deviceID: AudioDeviceID) -> os_workgroup_t? {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyIOThreadOSWorkgroup,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var rawWorkgroup: Unmanaged<AnyObject>?
+        var size = UInt32(MemoryLayout<Unmanaged<AnyObject>?>.size)
+        let status = withUnsafeMutablePointer(to: &rawWorkgroup) { ptr in
+            AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, ptr)
+        }
+        guard status == noErr, let retained = rawWorkgroup?.takeRetainedValue() else {
+            return nil
+        }
+        return retained as? os_workgroup_t
+    }
+
+    /// Joins the CoreAudio IO thread workgroup (`AUDIO_WORKGROUP`) if a helper RT worker executes.
+    func withAudioWorkgroup<T>(_ body: () -> T) -> T {
+        guard let wg = audioWorkgroup else { return body() }
+        var token = os_workgroup_join_token_s()
+        let joined = os_workgroup_join(wg, &token)
+        defer {
+            if joined == 0 {
+                os_workgroup_leave(wg, &token)
+            }
+        }
+        return body()
     }
 
     private func setupTapAndAggregate(
@@ -223,7 +300,10 @@ private final class CoreAudioProcessTapBridge: @unchecked Sendable {
         )
         if AudioObjectGetPropertyData(createdAggID, &rateAddr, 0, nil, &rateSize, &aggRate) == noErr, aggRate > 8000.0 {
             self.sampleRate = aggRate
+            self.volumeGuard = CoreAudioTruePeakLimiter(sampleRate: aggRate)
         }
+
+        self.audioWorkgroup = fetchAudioWorkgroup(for: createdAggID)
 
         var createdProcID: AudioDeviceIOProcID?
         let procStatus = AudioDeviceCreateIOProcIDWithBlock(&createdProcID, createdAggID, nil) { [weak self] _, inInputData, _, outOutputData, _ in
@@ -249,6 +329,8 @@ private final class CoreAudioProcessTapBridge: @unchecked Sendable {
         }
     }
 
+    /// Real-time CoreAudio IOProc callback: zero malloc, zero locks, zero Obj-C calls.
+    /// Uses lock-free `vDSP_rmsqv` silence gate (-90 dBFS for 500 ms -> 0 mW zero-copy bypass).
     private func processAudioCycle(
         inInputData: UnsafePointer<AudioBufferList>,
         outOutputData: UnsafeMutablePointer<AudioBufferList>
@@ -264,7 +346,6 @@ private final class CoreAudioProcessTapBridge: @unchecked Sendable {
         }
 
         let frames: Int
-        var cyclePeak: Float = 0.0
         if inList.count >= 2,
            let lData = inList[0].mData?.assumingMemoryBound(to: Float.self),
            let rData = inList[1].mData?.assumingMemoryBound(to: Float.self) {
@@ -274,14 +355,9 @@ private final class CoreAudioProcessTapBridge: @unchecked Sendable {
                 return
             }
             frames = count
-            for i in 0..<frames {
-                let l = lData[i]
-                let r = rData[i]
-                scratchLeft[i] = l
-                scratchRight[i] = r
-                let mag = max(abs(l), abs(r))
-                if mag > cyclePeak { cyclePeak = mag }
-            }
+            let bytes = frames * MemoryLayout<Float>.size
+            memcpy(scratchLeft, lData, bytes)
+            memcpy(scratchRight, rData, bytes)
         } else if let data = inList[0].mData?.assumingMemoryBound(to: Float.self) {
             let channels = max(1, Int(inList[0].mNumberChannels))
             let count = min(Int(inList[0].mDataByteSize) / (channels * MemoryLayout<Float>.size), Self.maxFrames)
@@ -292,38 +368,34 @@ private final class CoreAudioProcessTapBridge: @unchecked Sendable {
             frames = count
             if channels >= 2 {
                 for i in 0..<frames {
-                    let l = data[i * channels]
-                    let r = data[i * channels + 1]
-                    scratchLeft[i] = l
-                    scratchRight[i] = r
-                    let mag = max(abs(l), abs(r))
-                    if mag > cyclePeak { cyclePeak = mag }
+                    scratchLeft[i] = data[i * channels]
+                    scratchRight[i] = data[i * channels + 1]
                 }
             } else {
-                for i in 0..<frames {
-                    let s = data[i]
-                    scratchLeft[i] = s
-                    scratchRight[i] = s
-                    let mag = abs(s)
-                    if mag > cyclePeak { cyclePeak = mag }
-                }
+                let bytes = frames * MemoryLayout<Float>.size
+                memcpy(scratchLeft, data, bytes)
+                memcpy(scratchRight, data, bytes)
             }
         } else {
             zeroOutputBuffers(outList)
             return
         }
 
-        if cyclePeak > 0.0002 {
-            hasReceivedNonZeroSignal = true
+        // Lock-free vDSP_rmsqv silence gate: suspends biquad DSP, sub-harmonic synth, limiter,
+        // and meters after ~500 ms below -90 dBFS; wakes in < 0.1 ms on the first active buffer.
+        let isSignalActive = silenceGate.evaluate(
+            left: scratchLeft,
+            right: scratchRight,
+            frameCount: frames,
+            sampleRate: sampleRate
+        )
+        if !isSignalActive {
+            zeroOutputBuffers(outList)
+            return
         }
-        if cyclePeak < 0.000001 {
-            consecutiveSilentCycles &+= 1
-            if consecutiveSilentCycles > 32 {
-                zeroOutputBuffers(outList)
-                return
-            }
-        } else {
-            consecutiveSilentCycles = 0
+
+        if silenceGate.lastRmsLinear > 0.0001 {
+            hasReceivedNonZeroSignal = true
         }
 
         kernel.processStereoInPlace(left: scratchLeft, right: scratchRight, frameCount: frames)
@@ -333,10 +405,9 @@ private final class CoreAudioProcessTapBridge: @unchecked Sendable {
            let lOut = outList[0].mData?.assumingMemoryBound(to: Float.self),
            let rOut = outList[1].mData?.assumingMemoryBound(to: Float.self) {
             let outFrames = min(frames, Int(outList[0].mDataByteSize) / MemoryLayout<Float>.size)
-            for i in 0..<outFrames {
-                lOut[i] = scratchLeft[i]
-                rOut[i] = scratchRight[i]
-            }
+            let bytes = outFrames * MemoryLayout<Float>.size
+            memcpy(lOut, scratchLeft, bytes)
+            memcpy(rOut, scratchRight, bytes)
         } else if let data = outList[0].mData?.assumingMemoryBound(to: Float.self) {
             let channels = max(1, Int(outList[0].mNumberChannels))
             let outFrames = min(frames, Int(outList[0].mDataByteSize) / (channels * MemoryLayout<Float>.size))
@@ -375,6 +446,7 @@ private final class CoreAudioProcessTapBridge: @unchecked Sendable {
             AudioHardwareDestroyProcessTap(tapID)
             tapID = AudioObjectID(kAudioObjectUnknown)
         }
+        audioWorkgroup = nil
     }
 }
 
@@ -384,6 +456,20 @@ public struct AudioDeviceDescriptor: Identifiable, Equatable, Sendable {
     public let isInput: Bool
     public let isVirtualLoopback: Bool
     public let isBluetooth: Bool
+
+    public init(
+        id: AudioDeviceID,
+        name: String,
+        isInput: Bool,
+        isVirtualLoopback: Bool,
+        isBluetooth: Bool
+    ) {
+        self.id = id
+        self.name = name
+        self.isInput = isInput
+        self.isVirtualLoopback = isVirtualLoopback
+        self.isBluetooth = isBluetooth
+    }
 }
 
 public final class CoreAudioSystemEngine: @unchecked Sendable {
@@ -393,6 +479,7 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
     public let kernel = AccelerateDspKernel(sampleRate: 48000.0, externalVolumeGuardEnabled: true)
     private let auditionKernel = AccelerateDspKernel(sampleRate: 48000.0)
     public let bluetoothMonitor = MacBluetoothRouteMonitor()
+    public let routeDebouncer = RouteSwitchDebouncer(debounceSec: DspConstants.routeSwitchDebounceSec)
 
     private let engine = AVAudioEngine()
     private let playerNode = AVAudioPlayerNode()
@@ -409,7 +496,15 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
     public private(set) var isLoopbackRunning: Bool = false
     public private(set) var isUsingNativeProcessTap: Bool = false
     public private(set) var isAutoIdleSleeping: Bool = false
+    public private(set) var isSystemSleeping: Bool = false
     public private(set) var loadedTrackName: String?
+
+    public var isSilenceGateSleeping: Bool {
+        if #available(macOS 14.2, *), let tap = processTapBridge as? CoreAudioProcessTapBridge {
+            return tap.isSilenceGateSleeping
+        }
+        return kernel.isSilenceGateSleeping
+    }
 
     public var onIdleSleepChanged: (@Sendable (Bool) -> Void)?
     public var onAudioProcessesChanged: (@Sendable () -> Void)?
@@ -427,6 +522,11 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
     private var idleWakeDeviceId: AudioDeviceID = AudioObjectID(kAudioObjectUnknown)
     private var idleWakeProcessListeners: [AudioObjectID: AudioObjectPropertyListenerBlock] = [:]
     private var idleMonitorTimer: DispatchSourceTimer?
+    private var routeDebounceWork: DispatchWorkItem?
+    private var wakeRecoveryWork: DispatchWorkItem?
+    private var willSleepObserver: NSObjectProtocol?
+    private var didWakeObserver: NSObjectProtocol?
+    private var wasLoopbackActiveBeforeSystemSleep: Bool = false
     private var tapActivationUptime: TimeInterval = 0.0
     private var zeroSignalWhilePlayingTicks: Int = 0
     private var processTapBridge: AnyObject?
@@ -439,16 +539,138 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
         self.onOutputChanged = onOutputChanged
         setupAudioGraph()
         setupAuditionGraph()
+        routeDebouncer.reset(committedUID: currentPhysicalOutputUID())
         registerDefaultOutputDeviceListener()
         registerHardwareDevicesListListener()
         registerProcessListListener()
+        registerSleepWakeNotifications()
         bluetoothMonitor.onBluetoothStateUpdated = { [weak self] in
-            self?.rebindProcessTapIfNeeded(force: false)
+            self?.scheduleDebouncedRouteSwitch(force: false)
         }
     }
 
     deinit {
         shutdownAll()
+    }
+
+    // MARK: - Sleep / Wake Resilience (Zero DarkWake / Power Nap Wake-Locks)
+
+    private func registerSleepWakeNotifications() {
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        willSleepObserver = workspaceCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.handleSystemWillSleep()
+        }
+        didWakeObserver = workspaceCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.handleSystemDidWake()
+        }
+    }
+
+    private func unregisterSleepWakeNotifications() {
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        if let obs = willSleepObserver {
+            workspaceCenter.removeObserver(obs)
+            willSleepObserver = nil
+        }
+        if let obs = didWakeObserver {
+            workspaceCenter.removeObserver(obs)
+            didWakeObserver = nil
+        }
+    }
+
+    /// Cleanly tears down CoreAudio aggregate/tap devices and releases all power assertions
+    /// before macOS enters sleep so DarkWake / Power Nap never holds CPU wake-locks.
+    public func handleSystemWillSleep() {
+        isSystemSleeping = true
+        wakeRecoveryWork?.cancel()
+        wakeRecoveryWork = nil
+        routeDebounceWork?.cancel()
+        routeDebounceWork = nil
+        processListDebounceWork?.cancel()
+        processListDebounceWork = nil
+
+        wasLoopbackActiveBeforeSystemSleep = isLoopbackRunning
+        stopOnboardingTestSample()
+        stopIdleSilenceMonitor()
+        unregisterIdleWakeListeners()
+        stopActiveLoopbackBridges()
+        unregisterSampleRateListener()
+        if engine.isRunning {
+            playerNode.pause()
+            isPlayingFile = false
+            removeMixerTapIfInstalled()
+            engine.stop()
+        }
+        releaseActivityToken()
+    }
+
+    /// Cleanly re-attaches CoreAudio process tap after system wake once audio HAL settles.
+    public func handleSystemDidWake() {
+        isSystemSleeping = false
+        wakeRecoveryWork?.cancel()
+        let shouldRestore = wasLoopbackActiveBeforeSystemSleep && isLoopbackRunning
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, !self.isSystemSleeping else { return }
+            let output = self.inspectCurrentOutput()
+            self.routeDebouncer.reset(committedUID: output.deviceUID)
+            self.onOutputChanged?(output)
+
+            guard shouldRestore, self.isLoopbackRunning else { return }
+            if self.isAutoIdleSleeping {
+                if self.hasAnyExternalProcessRunningOutput() {
+                    self.wakeFromAutoIdleSleepIfNeeded()
+                } else {
+                    self.registerIdleWakeListeners()
+                }
+                return
+            }
+            if #available(macOS 14.2, *) {
+                do {
+                    try self.attachActiveProcessTapBridges(config: self.lastAppliedConfig)
+                    self.startIdleSilenceMonitor()
+                    self.beginLowLatencyActivityIfNeeded()
+                } catch {
+                    self.isAutoIdleSleeping = true
+                    self.registerIdleWakeListeners()
+                    self.onIdleSleepChanged?(true)
+                }
+            }
+        }
+        wakeRecoveryWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+    }
+
+    // MARK: - 50 ms Debounced Route-Switch Protection
+
+    private func scheduleDebouncedRouteSwitch(force: Bool) {
+        guard !isSystemSleeping else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let candidateUID = currentPhysicalOutputUID() ?? inspectCurrentOutput().deviceUID
+        let token = routeDebouncer.recordEvent(deviceUID: candidateUID, at: now)
+
+        routeDebounceWork?.cancel()
+        let delay = DspConstants.routeSwitchDebounceSec
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, !self.isSystemSleeping else { return }
+            let settledNow = ProcessInfo.processInfo.systemUptime
+            if self.routeDebouncer.consumeIfSettled(generation: token, at: settledNow, force: force) != nil {
+                self.rebindProcessTapIfNeeded(force: force)
+            } else {
+                let output = self.inspectCurrentOutput()
+                if !output.isVirtualLoopback {
+                    self.onOutputChanged?(output)
+                }
+            }
+        }
+        routeDebounceWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private func setupAudioGraph() {
@@ -610,7 +832,7 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
         }
         kernel.updateConfig(config, sampleRate: sr)
         auditionKernel.updateConfig(config, sampleRate: 48000.0)
-        if isLoopbackRunning && !isAutoIdleSleeping {
+        if isLoopbackRunning && !isAutoIdleSleeping && !isSystemSleeping {
             syncPerAppTaps(config: rawConfig)
         }
 
@@ -793,6 +1015,7 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
             kernel: kernel
         )
         self.processTapBridge = tap
+        self.routeDebouncer.reset(committedUID: outputUID)
         self.tapActivationUptime = ProcessInfo.processInfo.systemUptime
         self.zeroSignalWhilePlayingTicks = 0
         self.zeroSignalHintSentForCurrentTap = false
@@ -809,6 +1032,7 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
                   let tap = tap,
                   self.isLoopbackRunning,
                   !self.isAutoIdleSleeping,
+                  !self.isSystemSleeping,
                   (self.processTapBridge as? CoreAudioProcessTapBridge) === tap else { return }
             if tap.ioCallbackCount == 0 {
                 try? self.setSystemLoopbackEnabled(false, config: self.lastAppliedConfig)
@@ -841,7 +1065,7 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
 
     private func startIdleSilenceMonitor() {
         stopIdleSilenceMonitor()
-        guard isLoopbackRunning && !isAutoIdleSleeping else { return }
+        guard isLoopbackRunning && !isAutoIdleSleeping && !isSystemSleeping else { return }
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + 2.0, repeating: 2.0, leeway: .milliseconds(500))
         timer.setEventHandler { [weak self] in
@@ -859,7 +1083,7 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
     private var zeroSignalHintSentForCurrentTap: Bool = false
 
     private func evaluateAutoIdleSleepTick() {
-        guard isLoopbackRunning, !isAutoIdleSleeping else { return }
+        guard isLoopbackRunning, !isAutoIdleSleeping, !isSystemSleeping else { return }
         let externalPlaying = hasAnyExternalProcessRunningOutput()
         if #available(macOS 14.2, *),
            let bridge = processTapBridge as? CoreAudioProcessTapBridge {
@@ -899,7 +1123,7 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
     }
 
     private func wakeFromAutoIdleSleepIfNeeded() {
-        guard isLoopbackRunning, isAutoIdleSleeping else { return }
+        guard isLoopbackRunning, isAutoIdleSleeping, !isSystemSleeping else { return }
         guard hasAnyExternalProcessRunningOutput() else { return }
         unregisterIdleWakeListeners()
         isAutoIdleSleeping = false
@@ -1030,6 +1254,13 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
     }
 
     public func shutdownAll() {
+        routeDebounceWork?.cancel()
+        routeDebounceWork = nil
+        wakeRecoveryWork?.cancel()
+        wakeRecoveryWork = nil
+        processListDebounceWork?.cancel()
+        processListDebounceWork = nil
+        unregisterSleepWakeNotifications()
         stopOnboardingTestSample()
         playerNode.stop()
         isPlayingFile = false
@@ -1054,7 +1285,7 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
     }
 
     private func beginLowLatencyActivityIfNeeded() {
-        guard activityToken == nil else { return }
+        guard !isSystemSleeping, activityToken == nil else { return }
         activityToken = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
             reason: "Equiliser Pro background CoreAudio Process Tap DSP"
@@ -1079,9 +1310,9 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
     }
 
     public func enforceStrictAppNapWhenSilent(isAudioSignalActive: Bool) {
-        if !isPlayingFile && !isLoopbackRunning {
+        if isSystemSleeping || (!isPlayingFile && !isLoopbackRunning) {
             endActivityIfIdle()
-        } else if isAudioSignalActive {
+        } else if isAudioSignalActive && !isSilenceGateSleeping {
             beginLowLatencyActivityIfNeeded()
         } else {
             releaseActivityToken()
@@ -1420,7 +1651,7 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
     }
 
     private func syncPerAppTaps(config: PersistedDspConfig) {
-        guard #available(macOS 14.2, *), isLoopbackRunning, !isAutoIdleSleeping else { return }
+        guard #available(macOS 14.2, *), isLoopbackRunning, !isAutoIdleSleeping, !isSystemSleeping else { return }
         let activeProcesses = listActiveAudioProcesses()
         var activeOverriddenKeys = Set<String>()
 
@@ -1616,7 +1847,7 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
         )
         let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             guard let self = self else { return }
-            self.rebindProcessTapIfNeeded(force: false)
+            self.scheduleDebouncedRouteSwitch(force: false)
         }
         propertyListenerBlock = block
         AudioObjectAddPropertyListenerBlock(
@@ -1634,7 +1865,7 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
             mElement: kAudioObjectPropertyElementMain
         )
         let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            guard let self = self else { return }
+            guard let self = self, !self.isSystemSleeping else { return }
             let output = self.inspectCurrentOutput()
             if !output.isVirtualLoopback {
                 DispatchQueue.main.async {
@@ -1676,7 +1907,7 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
         )
         let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             guard let self = self else { return }
-            self.rebindProcessTapIfNeeded(force: true)
+            self.scheduleDebouncedRouteSwitch(force: true)
         }
         sampleRateListenerBlock = block
         listenedSampleRateDeviceId = deviceId
@@ -1716,14 +1947,14 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
             mElement: kAudioObjectPropertyElementMain
         )
         let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            guard let self = self else { return }
+            guard let self = self, !self.isSystemSleeping else { return }
             if self.isAutoIdleSleeping {
                 self.refreshIdleProcessOutputListeners()
                 self.wakeFromAutoIdleSleepIfNeeded()
             }
             self.processListDebounceWork?.cancel()
             let work = DispatchWorkItem { [weak self] in
-                guard let self = self else { return }
+                guard let self = self, !self.isSystemSleeping else { return }
                 if self.isLoopbackRunning && !self.isAutoIdleSleeping {
                     self.syncPerAppTaps(config: self.lastAppliedConfig)
                 }
@@ -1758,6 +1989,7 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
     }
 
     private func rebindProcessTapIfNeeded(force: Bool) {
+        guard !isSystemSleeping else { return }
         let output = inspectCurrentOutput()
         if isLoopbackRunning && isAutoIdleSleeping {
             if hasAnyExternalProcessRunningOutput() {
@@ -1796,6 +2028,7 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
                     kernel: kernel
                 ) {
                     processTapBridge = rebound
+                    routeDebouncer.reset(committedUID: newUID)
                     tapActivationUptime = ProcessInfo.processInfo.systemUptime
                     zeroSignalWhilePlayingTicks = 0
                     kernel.updateConfig(effectiveDspConfig(for: lastAppliedConfig), sampleRate: rebound.sampleRate)

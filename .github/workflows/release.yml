@@ -102,10 +102,10 @@ jobs:
           python-version: "3.12"
       - name: Verify macOS sources
         run: python3 macos/scripts/verify_macos_sources.py
-      - name: Build Swift packages
+      - name: Build & test unified macOS Swift package
         run: |
           swift build --package-path macos
-          swift build --package-path EquiliserMac
+          swift test --package-path macos
       - name: Build macOS release disk image
         run: bash macos/scripts/build_dmg.sh
       - uses: actions/upload-artifact@v4

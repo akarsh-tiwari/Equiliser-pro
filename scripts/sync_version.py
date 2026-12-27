@@ -132,26 +132,18 @@ def sync_all(version: str, *, check_only: bool) -> list[str]:
             changed=changed,
         )
 
-    # 2. macOS Studio & Menu Bar xcconfig + Info.plist + localization + Swift version constants
-    for rel in (
+    # 2. Unified macOS Studio & Menu Bar xcconfig + Info.plist + localization + Swift version constants
+    update_text_file(
         "macos/Resources/Version.xcconfig",
-        "EquiliserMac/Resources/Version.xcconfig",
-    ):
-        update_text_file(
-            rel,
-            [
-                (rf"(MARKETING_VERSION\s*=\s*){ANY_SEMVER_PATTERN}", rf"\g<1>{version}"),
-                (rf"(v){ANY_SEMVER_PATTERN}( Build Configuration)", rf"\g<1>{version}\g<2>"),
-            ],
-            check_only=check_only,
-            changed=changed,
-        )
+        [
+            (rf"(MARKETING_VERSION\s*=\s*){ANY_SEMVER_PATTERN}", rf"\g<1>{version}"),
+            (rf"(v){ANY_SEMVER_PATTERN}( Build Configuration)", rf"\g<1>{version}\g<2>"),
+        ],
+        check_only=check_only,
+        changed=changed,
+    )
 
-    for rel in (
-        "macos/Resources/Info.plist",
-        "EquiliserMac/Resources/Info.plist",
-    ):
-        update_plist_file(rel, version, check_only=check_only, changed=changed)
+    update_plist_file("macos/Resources/Info.plist", version, check_only=check_only, changed=changed)
 
     for rel in (
         "macos/Resources/en.lproj/Localizable.strings",
@@ -169,7 +161,7 @@ def sync_all(version: str, *, check_only: bool) -> list[str]:
         )
 
     update_text_file(
-        "macos/Sources/EquiliserMac/Models/MacDspModels.swift",
+        "macos/Sources/EquiliserCore/Models/MacDspModels.swift",
         [
             (rf'(appMarketingVersion:\s*String\s*=\s*"){ANY_SEMVER_PATTERN}(")', rf"\g<1>{version}\g<2>"),
             (rf'(aboutVersionDisplay:\s*String\s*=\s*"v){ANY_SEMVER_PATTERN}(")', rf"\g<1>{version}\g<2>"),
@@ -178,7 +170,7 @@ def sync_all(version: str, *, check_only: bool) -> list[str]:
         changed=changed,
     )
     update_text_file(
-        "macos/Sources/EquiliserMac/Models/MacLocalization.swift",
+        "macos/Sources/EquiliserCore/Models/MacLocalization.swift",
         [
             (rf"(v){ANY_SEMVER_PATTERN}", rf"\g<1>{version}"),
             (rf"(VERSION\s+){ANY_SEMVER_PATTERN}", rf"\g<1>{version}"),
@@ -192,30 +184,7 @@ def sync_all(version: str, *, check_only: bool) -> list[str]:
         "macos/Sources/EquiliserMac/UI/EquiliserStore.swift",
         "macos/Sources/EquiliserMac/UI/SafariTranslucentMainView.swift",
         "macos/Sources/EquiliserMac/UI/MacOnboardingAndModals.swift",
-        "macos/Sources/EquiliserMac/Presets/MacPresetShareAndCommunity.swift",
-    ):
-        update_text_file(
-            rel,
-            [(rf"(v){ANY_SEMVER_PATTERN}", rf"\g<1>{version}")],
-            check_only=check_only,
-            changed=changed,
-        )
-
-    update_text_file(
-        "EquiliserMac/Sources/EquiliserMenuBar/Models/EqModels.swift",
-        [
-            (rf'(marketingVersion:\s*String\s*=\s*"){ANY_SEMVER_PATTERN}(")', rf"\g<1>{version}\g<2>"),
-            (rf'(versionDisplay:\s*String\s*=\s*"v){ANY_SEMVER_PATTERN}(")', rf"\g<1>{version}\g<2>"),
-            (rf"(v){ANY_SEMVER_PATTERN}", rf"\g<1>{version}"),
-            (rf"(संस्करण\s+){ANY_SEMVER_PATTERN}", rf"\g<1>{version}"),
-        ],
-        check_only=check_only,
-        changed=changed,
-    )
-    for rel in (
-        "EquiliserMac/Sources/EquiliserMenuBar/EquiliserMenuBarApp.swift",
-        "EquiliserMac/Sources/EquiliserMenuBar/State/MenuBarViewModel.swift",
-        "EquiliserMac/Sources/EquiliserMenuBar/Views/MenuBarPopoverView.swift",
+        "macos/Sources/EquiliserCore/Presets/MacPresetShareAndCommunity.swift",
     ):
         update_text_file(
             rel,

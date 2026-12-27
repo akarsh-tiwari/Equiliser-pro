@@ -65,10 +65,10 @@ jobs:
           python-version: "3.12"
       - name: Verify macOS sources and packaging scripts
         run: python3 macos/scripts/verify_macos_sources.py
-      - name: Build EquiliserMac Studio Swift package
+      - name: Build unified macOS Swift package
         run: swift build --package-path macos
-      - name: Build EquiliserMac Menu Bar Swift package
-        run: swift build --package-path EquiliserMac
+      - name: Run macOS Zero-Battery Engine unit tests
+        run: swift test --package-path macos
 
   windows:
     name: Windows Native WASAPI C++20 & DSP Tests

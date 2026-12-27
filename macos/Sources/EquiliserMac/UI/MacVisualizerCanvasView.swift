@@ -1,3 +1,4 @@
+import EquiliserCore
 import SwiftUI
 
 /// 11-dimensional `VectorArithmetic` carrier (10 ISO band gains + sub-bass boost) enabling CoreAnimation / SwiftUI

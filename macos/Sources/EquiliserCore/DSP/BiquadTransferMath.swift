@@ -2,12 +2,20 @@ import Foundation
 
 public enum BiquadTransferMath {
 
-    public struct NormalizedSection: Equatable {
+    public struct NormalizedSection: Equatable, Sendable {
         public let b0: Double
         public let b1: Double
         public let b2: Double
         public let a1: Double
         public let a2: Double
+
+        public init(b0: Double, b1: Double, b2: Double, a1: Double, a2: Double) {
+            self.b0 = b0
+            self.b1 = b1
+            self.b2 = b2
+            self.a1 = a1
+            self.a2 = a2
+        }
 
         public static let identity = NormalizedSection(b0: 1.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0)
     }
@@ -280,8 +288,6 @@ public enum BiquadTransferMath {
             bassBoostPercent: bassBoostPercent,
             autoEqProfileId: autoEqProfileId
         )
-        // Preserve unity-gain perceived loudness (>= 0 dB vs bypass); rely on the -0.5 dBFS true-peak
-        // Volume Guard for transient peaks and only apply gentle trim when peak boosts exceed +6 dB.
         let peakHeadroom = peak > 6.0 ? -min((peak - 6.0) * 0.45, 3.0) : 0.0
         let autoEqTrim = max(min((AutoEqDatabase.profile(forId: autoEqProfileId)?.preampDb ?? 0.0) * 0.12, 0.0), -0.6)
         let unityAdjust = min(rmsComp, peakHeadroom)

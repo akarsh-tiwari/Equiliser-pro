@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Darwin
+import EquiliserCore
 import Security
 import SwiftUI
 
@@ -162,6 +163,7 @@ final class EquiliserAppDelegate: NSObject, NSApplicationDelegate {
                         NSApp.setActivationPolicy(.accessory)
                     }
                 }
+                store.refreshUiActivityState()
             }
         }
 
@@ -191,8 +193,13 @@ final class EquiliserAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate()
+        let hasVisibleStudio = NSApp.windows.contains { $0.isVisible && $0.canBecomeMain }
+        if hasVisibleStudio {
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate()
+        } else {
+            NSApp.setActivationPolicy(.accessory)
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -251,6 +258,7 @@ struct EquiliserMacApp: App {
                     appDelegate.bind(store: store)
                     NSApp.setActivationPolicy(.regular)
                     NSApp.activate()
+                    store.refreshUiActivityState()
                 }
         }
         .windowStyle(.hiddenTitleBar)
@@ -313,7 +321,7 @@ private struct StatsMenuBarPopoverView: View {
                 }
                 .buttonStyle(.plain)
 
-                Text(store.isAutoIdleSleeping ? "15m Idle" : (store.isCallClarityActive ? "Call Boost" : (store.isAppNapActive ? "0.0% Idle" : "vDSP 64-bit")))
+                Text(store.isAutoIdleSleeping ? "15m Idle" : (store.isCallClarityActive ? "Call Boost" : ((store.isSilenceGateSleeping || store.isAppNapActive) ? "0 mW Idle" : "vDSP 64-bit")))
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
@@ -466,5 +474,11 @@ private struct StatsMenuBarPopoverView: View {
         }
         .padding(14)
         .frame(width: 335)
+        .onAppear {
+            store.setMenuBarPopoverVisible(true)
+        }
+        .onDisappear {
+            store.setMenuBarPopoverVisible(false)
+        }
     }
 }

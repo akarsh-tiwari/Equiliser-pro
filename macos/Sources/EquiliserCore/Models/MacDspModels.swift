@@ -2,7 +2,7 @@ import Foundation
 
 public enum DspConstants {
     public static let appMarketingVersion: String = "1.0.5"
-    public static let appBuildVersion: Int = 6
+    public static let appBuildVersion: Int = 7
     public static let aboutVersionDisplay: String = "v1.0.5"
 
     public static let isoFrequencies: [Double] = [
@@ -34,6 +34,10 @@ public enum DspConstants {
     public static let smartAutoConfidenceThreshold: Double = 0.72
     public static let defaultIdleAutoSuspendSec: Double = 15.0 * 60.0
     public static let sleepFadeOutDurationSec: Double = 15.0
+
+    public static let silenceGateThresholdDbfs: Double = -90.0
+    public static let silenceGateHoldSec: Double = 0.500
+    public static let routeSwitchDebounceSec: Double = 0.050
 
     public static let visualizerBinCount: Int = 32
     public static let visualizerWavePoints: Int = 64
@@ -532,6 +536,20 @@ public struct KnownMacAppCatalogItem: Identifiable, Equatable, Sendable {
     public let sfSymbol: String
     public let suggestedPresetId: String
     public let isCallApp: Bool
+
+    public init(
+        bundleId: String,
+        displayName: String,
+        sfSymbol: String,
+        suggestedPresetId: String,
+        isCallApp: Bool
+    ) {
+        self.bundleId = bundleId
+        self.displayName = displayName
+        self.sfSymbol = sfSymbol
+        self.suggestedPresetId = suggestedPresetId
+        self.isCallApp = isCallApp
+    }
 
     public static let popularApps: [KnownMacAppCatalogItem] = [
         KnownMacAppCatalogItem(bundleId: "com.spotify.client", displayName: "Spotify", sfSymbol: "music.note.list", suggestedPresetId: "harman_over_ear_2018", isCallApp: false),

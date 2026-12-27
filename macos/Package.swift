@@ -7,14 +7,41 @@ let package = Package(
         .macOS(.v14)
     ],
     products: [
+        .library(
+            name: "EquiliserCore",
+            targets: ["EquiliserCore"]
+        ),
         .executable(
             name: "EquiliserMac",
             targets: ["EquiliserMac"]
         )
     ],
     targets: [
+        .target(
+            name: "CEquiliserAtomics",
+            path: "Sources/CEquiliserAtomics",
+            publicHeadersPath: "include"
+        ),
+        .target(
+            name: "EquiliserCore",
+            dependencies: ["CEquiliserAtomics"],
+            path: "Sources/EquiliserCore",
+            swiftSettings: [
+                .unsafeFlags(["-gnone"], .when(configuration: .release))
+            ],
+            linkerSettings: [
+                .linkedFramework("AppKit"),
+                .linkedFramework("AVFoundation"),
+                .linkedFramework("AudioToolbox"),
+                .linkedFramework("CoreAudio"),
+                .linkedFramework("CoreBluetooth"),
+                .linkedFramework("Accelerate"),
+                .linkedFramework("UniformTypeIdentifiers")
+            ]
+        ),
         .executableTarget(
             name: "EquiliserMac",
+            dependencies: ["EquiliserCore"],
             path: "Sources/EquiliserMac",
             swiftSettings: [
                 .unsafeFlags(["-gnone"], .when(configuration: .release))
@@ -33,6 +60,11 @@ let package = Package(
                 .linkedFramework("UniformTypeIdentifiers"),
                 .unsafeFlags(["-Xlinker", "-dead_strip"], .when(configuration: .release))
             ]
+        ),
+        .testTarget(
+            name: "EquiliserCoreTests",
+            dependencies: ["EquiliserCore"],
+            path: "Tests/EquiliserCoreTests"
         )
     ]
 )
