@@ -172,6 +172,14 @@ object PresetShareHelper {
             return Result.failure(IllegalArgumentException("Empty preset file or share code"))
         }
 
+        // 0. Check for compact QR .eqpro v2 share code (`EQQR2:<deflated_b64url>.<crc32>`)
+        val qrMatch = Regex("""EQQR2:[A-Za-z0-9_-]+\.[0-9a-fA-F]{8}""").find(trimmed)?.value
+        if (qrMatch != null) {
+            return com.equiliser.dsp.ecosystem.QrEqProCodec.decodeQrStringToPreset(qrMatch).map { preset ->
+                IncomingImportPayload.SinglePreset(sanitizeImportedPreset(preset, nameHint))
+            }
+        }
+
         // 1. Check for eqpro://preset?data=... deep-link or EQPRO1:... share code
         val encodedB64 = deepLinkRegex.find(trimmed)?.groupValues?.getOrNull(1)
             ?: codePrefixRegex.find(trimmed)?.groupValues?.getOrNull(1)

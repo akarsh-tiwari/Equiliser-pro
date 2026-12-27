@@ -366,6 +366,24 @@ class EquiliserRepository(private val appContext: Context) {
         val cleanSpeakerHighPass = cfg.speakerHighPassHz.finiteOr(0f).coerceIn(0f, 200f)
         val cleanAiAdaptive = cfg.aiAdaptivePresetMode
         val cleanSmartAuto = if (cleanAiAdaptive) false else cfg.autoGenrePresetMode
+        val cleanGamingFps = (cfg.gamingFpsMode as com.equiliser.dsp.audio.power.GamingFpsModeState?)?.let { g ->
+            g.copy(
+                profile = g.profile ?: com.equiliser.dsp.audio.power.GamingFpsGameProfile.BGMI,
+                footstepBoostDb = g.footstepBoostDb.finiteOr(4.5f).coerceIn(0f, 6.5f),
+                gunshotThresholdDbfs = g.gunshotThresholdDbfs.finiteOr(-9.5f).coerceIn(-16f, -3f),
+                gunshotAttackMs = g.gunshotAttackMs.finiteOr(0.5f).coerceIn(0.2f, 2.0f),
+                gunshotReleaseMs = g.gunshotReleaseMs.finiteOr(45f).coerceIn(25f, 120f)
+            )
+        } ?: com.equiliser.dsp.audio.power.GamingFpsModeState()
+        val cleanCarMode = (cfg.carMode as com.equiliser.dsp.audio.power.CarModeState?)?.let { c ->
+            c.copy(
+                roadNoiseLevel = c.roadNoiseLevel ?: com.equiliser.dsp.audio.power.CarRoadNoiseLevel.HIGHWAY
+            )
+        } ?: com.equiliser.dsp.audio.power.CarModeState()
+        val cleanAmbientMixer = (cfg.ambientMixer as com.equiliser.dsp.audio.power.AmbientMixerState?)?.clamped()
+            ?: com.equiliser.dsp.audio.power.AmbientMixerState()
+        val cleanEarMaxBoost = cfg.earHealthMaxBoostDb.finiteOr(3.0f)
+            .coerceIn(0f, DspConstants.SAFE_VOLUME_BOOST_THRESHOLD_DB)
 
         return cfg.copy(
             schemaVersion = 9,
@@ -422,7 +440,11 @@ class EquiliserRepository(private val appContext: Context) {
             edgeCustomStop2Argb = cleanCustomStop2,
             edgeCustomStop3Argb = cleanCustomStop3,
             edgeBassColorArgb = cleanBassColor,
-            edgeVocalColorArgb = cleanVocalColor
+            edgeVocalColorArgb = cleanVocalColor,
+            gamingFpsMode = cleanGamingFps,
+            carMode = cleanCarMode,
+            ambientMixer = cleanAmbientMixer,
+            earHealthMaxBoostDb = cleanEarMaxBoost
         )
     }
 

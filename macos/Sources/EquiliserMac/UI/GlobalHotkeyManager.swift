@@ -10,6 +10,7 @@ public final class GlobalHotkeyManager: @unchecked Sendable {
         case toggleSurround = 2
         case toggleNightMode = 3
         case cyclePreset = 4
+        case toggleHud = 5
     }
 
     private var hotKeyRefs: [EventHotKeyRef?] = []
@@ -64,6 +65,7 @@ public final class GlobalHotkeyManager: @unchecked Sendable {
         registerSingle(shortcut: bindings.toggleSurround, action: .toggleSurround)
         registerSingle(shortcut: bindings.toggleNightMode, action: .toggleNightMode)
         registerSingle(shortcut: bindings.cyclePreset, action: .cyclePreset)
+        registerSingle(shortcut: "cmd+opt+e", action: .toggleHud)
     }
 
     public func unregisterAll() {

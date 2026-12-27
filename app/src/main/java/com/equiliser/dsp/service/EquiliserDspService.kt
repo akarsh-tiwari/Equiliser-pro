@@ -161,6 +161,7 @@ class EquiliserDspService : Service() {
     private var isForegroundPromoted = false
     private var pendingStopRunnable: Runnable? = null
     private lateinit var edgeOverlayController: EdgeLightingOverlayController
+    private lateinit var floatingMiniPillController: com.equiliser.dsp.overlay.FloatingMiniEqPillController
 
     private val serviceModeChangedListener: Any? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         AudioManager.OnModeChangedListener { _ ->
@@ -194,6 +195,9 @@ class EquiliserDspService : Service() {
                     app.visualizerEngine.setScreenInteractive(false)
                     if (::edgeOverlayController.isInitialized) {
                         edgeOverlayController.detach()
+                    }
+                    if (::floatingMiniPillController.isInitialized) {
+                        floatingMiniPillController.detach()
                     }
                 }
                 Intent.ACTION_SCREEN_ON -> {
@@ -257,6 +261,73 @@ class EquiliserDspService : Service() {
             edgeOverlayController = EdgeLightingOverlayController(this)
         }.onFailure {
             CrashReporter.recordNonFatal(this, "edgeOverlayController.init", it)
+        }
+        runCatching {
+            floatingMiniPillController = com.equiliser.dsp.overlay.FloatingMiniEqPillController(
+                context = this,
+                actions = object : com.equiliser.dsp.overlay.FloatingPillActions {
+                    override fun onCyclePreset() {
+                        serviceScope.launch {
+                            val cfg = app.repository.configFlow.value
+                            val favs = app.repository.resolveFavoritePresets(cfg, fallbackIfEmpty = true)
+                            if (favs.isNotEmpty()) {
+                                val idx = favs.indexOfFirst { it.id == cfg.activePresetId }
+                                val next = favs[(idx + 1) % favs.size]
+                                app.selectPresetFromExternalControl(next.id)
+                            }
+                        }
+                    }
+
+                    override fun onAdjustBassBoost(deltaPercent: Float) {
+                        serviceScope.launch {
+                            val cur = app.repository.configFlow.value.bassBoostPercent
+                            app.repository.updateConfig {
+                                it.copy(bassBoostPercent = (cur + deltaPercent).coerceIn(0f, 100f))
+                            }
+                        }
+                    }
+
+                    override fun onToggleAiMode() {
+                        serviceScope.launch {
+                            val cur = app.repository.configFlow.value
+                            val nextAi = !cur.isAutoOrAiActive
+                            app.repository.setAiAdaptiveMode(nextAi)
+                        }
+                    }
+
+                    override fun onAdjustVolumeBoost(deltaDb: Float) {
+                        serviceScope.launch {
+                            val cur = app.repository.configFlow.value.volumeBoostDb
+                            val safe = app.earHealthTracker.enforceSafetyLockOnBoost(cur + deltaDb)
+                            app.repository.setVolumeBoostDb(safe)
+                        }
+                    }
+
+                    override fun onToggleGamingFpsMode() {
+                        serviceScope.launch {
+                            val cur = app.repository.configFlow.value.gamingFpsMode
+                            app.executeAutomationCommand(
+                                com.equiliser.dsp.automation.AutomationCommand.SetGamingFpsMode(!cur.enabled)
+                            )
+                        }
+                    }
+
+                    override fun onToggleDspPower() {
+                        serviceScope.launch {
+                            val cur = app.repository.configFlow.value.dspEnabled
+                            app.setDspEnabledFromExternalControl(!cur)
+                        }
+                    }
+
+                    override fun onHidePill() {
+                        serviceScope.launch {
+                            app.repository.updateConfig { it.copy(floatingMiniPillEnabled = false) }
+                        }
+                    }
+                }
+            )
+        }.onFailure {
+            CrashReporter.recordNonFatal(this, "floatingMiniPillController.init", it)
         }
 
         val mustPromoteInOnCreate = startTracker.onServiceCreated()
@@ -334,6 +405,19 @@ class EquiliserDspService : Service() {
                         )
                     }.onFailure {
                         CrashReporter.recordNonFatal(this@EquiliserDspService, "edgeOverlayController.sync", it)
+                    }
+                }
+                if (::floatingMiniPillController.isInitialized) {
+                    runCatching {
+                        floatingMiniPillController.sync(
+                            config = st.config,
+                            gamingFpsEnabled = st.config.gamingFpsMode.enabled,
+                            uiVisible = st.uiVisible,
+                            sessionActive = app.isSessionActive,
+                            screenInteractive = st.screenInteractive
+                        )
+                    }.onFailure {
+                        CrashReporter.recordNonFatal(this@EquiliserDspService, "floatingMiniPillController.sync", it)
                     }
                 }
             }
@@ -459,6 +543,9 @@ class EquiliserDspService : Service() {
         if (::edgeOverlayController.isInitialized) {
             edgeOverlayController.detach()
         }
+        if (::floatingMiniPillController.isInitialized) {
+            floatingMiniPillController.detach()
+        }
         if (receiverRegistered) {
             receiverRegistered = false
             runCatching { unregisterReceiver(dynamicSessionReceiver) }
@@ -562,6 +649,9 @@ class EquiliserDspService : Service() {
         overlayJob?.cancel()
         if (::edgeOverlayController.isInitialized) {
             edgeOverlayController.detach()
+        }
+        if (::floatingMiniPillController.isInitialized) {
+            floatingMiniPillController.detach()
         }
         (application as EquiliserApp).onSwipedFromRecents()
         if (startTracker.hasPendingForegroundStarts()) {

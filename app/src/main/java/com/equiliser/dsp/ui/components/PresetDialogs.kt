@@ -1186,6 +1186,7 @@ fun SharePresetDialog(
     val tokens = LocalEquiliserTokens.current
     val context = LocalContext.current
     val deepLink = remember(preset) { PresetShareHelper.encodeToDeepLink(preset) }
+    val qrPayload = remember(preset) { com.equiliser.dsp.ecosystem.QrEqProCodec.encodePresetToQrString(preset) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1206,7 +1207,11 @@ fun SharePresetDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                 Text(
                     text = String.format(
                         Locale.US,
@@ -1217,6 +1222,17 @@ fun SharePresetDialog(
                     ),
                     style = MaterialTheme.typography.labelSmall,
                     color = tokens.accentSecondary
+                )
+
+                // Instant phone-to-phone / phone-to-Mac/Windows QR preset transfer (.eqpro v2)
+                QrCodeMatrixCanvas(
+                    payload = qrPayload,
+                    modifier = Modifier.size(188.dp)
+                )
+                Text(
+                    text = "Scan QR from another phone, Mac, or Windows Equiliser Pro",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.textMuted
                 )
 
                 Button(
@@ -1246,6 +1262,22 @@ fun SharePresetDialog(
                     shape = RoundedCornerShape(11.dp)
                 ) {
                     Text("Share Deep-Link / Code", color = tokens.accentSecondary, fontWeight = FontWeight.Bold)
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("Equiliser Pro QR Preset", qrPayload))
+                        onCopiedCode()
+                        onDismiss()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    border = BorderStroke(1.dp, tokens.borderSubtle),
+                    shape = RoundedCornerShape(11.dp)
+                ) {
+                    Icon(AppIcons.ContentCopy, contentDescription = null, tint = tokens.textSecondary, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Copy QR Code (EQQR2:)", color = tokens.textSecondary)
                 }
 
                 OutlinedButton(
@@ -1314,7 +1346,7 @@ fun ImportEqProOrCodeDialog(
                 }
 
                 Text(
-                    text = "Or paste an eqpro://preset?data=... link or .eqpro JSON below:",
+                    text = "Or paste a scanned EQQR2: QR code, eqpro://preset?data=... link, or .eqpro JSON below:",
                     style = MaterialTheme.typography.labelSmall,
                     color = tokens.textMuted
                 )
@@ -1322,7 +1354,7 @@ fun ImportEqProOrCodeDialog(
                 OutlinedTextField(
                     value = rawCode,
                     onValueChange = { rawCode = it },
-                    label = { Text("eqpro:// link or .eqpro JSON") },
+                    label = { Text("EQQR2: code, eqpro:// link, or .eqpro JSON") },
                     minLines = 3,
                     maxLines = 6,
                     modifier = Modifier.fillMaxWidth()

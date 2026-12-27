@@ -45,8 +45,20 @@ import com.equiliser.dsp.audio.dsp.eq.StudioEqConsoleState
 import com.equiliser.dsp.audio.dsp.spatial.StudioSpatialFxState
 import com.equiliser.dsp.audio.dsp.telemetry.BroadcastMeterSnapshot
 import com.equiliser.dsp.audio.dsp.telemetry.SignalChainTelemetry
+import com.equiliser.dsp.audio.power.AmbientMixerState
+import com.equiliser.dsp.audio.power.CarModeState
+import com.equiliser.dsp.audio.power.CarRoadNoiseLevel
+import com.equiliser.dsp.audio.power.EarHealthSnapshot
+import com.equiliser.dsp.audio.power.GamingFpsGameProfile
+import com.equiliser.dsp.audio.power.GamingFpsModeState
+import com.equiliser.dsp.automation.AutomationCommand
+import com.equiliser.dsp.automation.HomeShortcutController
 import com.equiliser.dsp.community.CommunityPresetItem
 import com.equiliser.dsp.crash.CrashReporter
+import com.equiliser.dsp.ecosystem.CloudSyncBackendType
+import com.equiliser.dsp.ecosystem.CloudSyncUiState
+import com.equiliser.dsp.ecosystem.LanStudioUiState
+import com.equiliser.dsp.ecosystem.SilentWatchPartyState
 import com.equiliser.dsp.model.ActiveSessionInfo
 import com.equiliser.dsp.model.AiControlMode
 import com.equiliser.dsp.model.AppBackgroundTheme
@@ -192,6 +204,19 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
     val headTrackingState: StateFlow<HeadTrackingState> = app.headTrackingController.state
     val diagnosticState: StateFlow<DiagnosticUiState> = app.diagnosticEngine.state
     val hardwareAudioLockState: StateFlow<HardwareAudioLockState> = app.hardwareAudioLockController.state
+
+    // Part 6 StateFlows (Daily Power Modes, Ear Health, LAN Remote, Watch Party, Cloud Sync)
+    val earHealthState: StateFlow<EarHealthSnapshot> = app.earHealthTracker.snapshot
+    val ambientMixerState: StateFlow<AmbientMixerState> = app.ambientSoundMixer.state
+    val lanStudioState: StateFlow<LanStudioUiState> = app.lanStudioController.state
+    val watchPartyState: StateFlow<SilentWatchPartyState> = app.watchPartyController.state
+    val cloudSyncState: StateFlow<CloudSyncUiState> = app.cloudSyncManager.state
+
+    private val _communityBackendEndpoint = MutableStateFlow(app.communityRepository.getBackendEndpointUrl())
+    val communityBackendEndpoint: StateFlow<String> = _communityBackendEndpoint.asStateFlow()
+
+    private val _communityPendingSyncCount = MutableStateFlow(app.communityRepository.getPendingSyncCount())
+    val communityPendingSyncCount: StateFlow<Int> = _communityPendingSyncCount.asStateFlow()
 
     private var consoleCrossfadeJob: Job? = null
     private var referenceCaptureJob: Job? = null
@@ -2162,6 +2187,313 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
             config = repo.configFlow.value
         ).onFailure { err ->
             _bannerMessage.value = "Submit share failed: ${err.message}"
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // PART 6: DAILY POWER MODES, EAR HEALTH, SHORTCUTS/TASKER & ECOSYSTEM SYNC
+    // -------------------------------------------------------------------------
+
+    fun executeAutomationCommand(command: AutomationCommand) {
+        viewModelScope.launch {
+            app.executeAutomationCommand(command)
+        }
+        _bannerMessage.value = when (command) {
+            is AutomationCommand.SetPreset -> "Automation: Applied preset '${command.presetId}'"
+            is AutomationCommand.SetDspEnabled -> "Automation: DSP ${if (command.enabled) "ON" else "OFF"}"
+            is AutomationCommand.SetBassBoost -> "Automation: Bass Boost ${command.percent.roundToInt()}%"
+            is AutomationCommand.SetVolumeBoost -> String.format(java.util.Locale.US, "Automation: Volume Boost +%.1f dB", command.boostDb)
+            is AutomationCommand.SetGamingFpsMode -> "Automation: Gaming FPS ${if (command.enabled) "ON" else "OFF"}"
+            is AutomationCommand.SetCarMode -> "Automation: Car Mode ${if (command.enabled) "ON" else "OFF"}"
+            is AutomationCommand.SetAiMode -> "Automation: AI Mode ${command.mode.name}"
+            is AutomationCommand.SetAmbientMixer -> "Automation: Ambient Sound Mixer ${if (command.enabled) "ON" else "OFF"}"
+        }
+    }
+
+    fun setGamingFpsMode(
+        enabled: Boolean,
+        profile: GamingFpsGameProfile = repo.configFlow.value.gamingFpsMode.profile,
+        footstepBoostDb: Float = repo.configFlow.value.gamingFpsMode.footstepBoostDb,
+        gunshotLimiterEnabled: Boolean = repo.configFlow.value.gamingFpsMode.gunshotLimiterEnabled,
+        gunshotThresholdDbfs: Float = repo.configFlow.value.gamingFpsMode.gunshotThresholdDbfs
+    ) {
+        viewModelScope.launch {
+            if (enabled) app.ensureSessionActive()
+            val next = GamingFpsModeState(
+                enabled = enabled,
+                profile = profile,
+                footstepBoostDb = footstepBoostDb.coerceIn(0f, 6.5f),
+                gunshotLimiterEnabled = gunshotLimiterEnabled,
+                gunshotThresholdDbfs = gunshotThresholdDbfs.coerceIn(-12f, -1f)
+            )
+            repo.updateConfig { it.copy(gamingFpsMode = next) }
+            _bannerMessage.value = if (enabled) {
+                "${profile.displayName} Footstep Boost (+${String.format(java.util.Locale.US, "%.1f", next.footstepBoostDb)} dB) & Gunshot Limiter ON"
+            } else {
+                "Gaming FPS Mode OFF"
+            }
+        }
+    }
+
+    fun setCarMode(
+        enabled: Boolean,
+        roadNoiseLevel: CarRoadNoiseLevel = repo.configFlow.value.carMode.roadNoiseLevel,
+        autoActivateOnCarBluetooth: Boolean = repo.configFlow.value.carMode.autoActivateOnCarBluetooth,
+        cabinPunchEnabled: Boolean = repo.configFlow.value.carMode.cabinPunchEnabled
+    ) {
+        viewModelScope.launch {
+            if (enabled) app.ensureSessionActive()
+            val next = CarModeState(
+                enabled = enabled,
+                roadNoiseLevel = roadNoiseLevel,
+                autoActivateOnCarBluetooth = autoActivateOnCarBluetooth,
+                cabinPunchEnabled = cabinPunchEnabled
+            )
+            repo.updateConfig { it.copy(carMode = next) }
+            _bannerMessage.value = if (enabled) {
+                "Car / Road-Noise Mode ON (${roadNoiseLevel.displayName})"
+            } else {
+                "Car / Road-Noise Mode OFF"
+            }
+        }
+    }
+
+    fun setAmbientMixer(
+        enabled: Boolean,
+        masterLevel: Float = repo.configFlow.value.ambientMixer.masterLevel,
+        rainLevel: Float = repo.configFlow.value.ambientMixer.rainLevel,
+        brownNoiseLevel: Float = repo.configFlow.value.ambientMixer.brownNoiseLevel,
+        vinylCrackleLevel: Float = repo.configFlow.value.ambientMixer.vinylCrackleLevel,
+        syncWithSleepTimer: Boolean = repo.configFlow.value.ambientMixer.syncWithSleepTimer
+    ) {
+        viewModelScope.launch {
+            val next = AmbientMixerState(
+                enabled = enabled,
+                masterLevel = masterLevel.coerceIn(0f, 1f),
+                rainLevel = rainLevel.coerceIn(0f, 1f),
+                brownNoiseLevel = brownNoiseLevel.coerceIn(0f, 1f),
+                vinylCrackleLevel = vinylCrackleLevel.coerceIn(0f, 1f),
+                syncWithSleepTimer = syncWithSleepTimer
+            )
+            repo.updateConfig { it.copy(ambientMixer = next) }
+            app.ambientSoundMixer.setState(next)
+        }
+    }
+
+    fun setEarHealthMaxDbLock(enabled: Boolean, maxAllowedBoostDb: Float = repo.configFlow.value.earHealthMaxBoostDb) {
+        val clamped = maxAllowedBoostDb.coerceIn(0f, DspConstants.SAFE_VOLUME_BOOST_THRESHOLD_DB)
+        viewModelScope.launch {
+            repo.updateConfig { current ->
+                val enforcedBoost = if (enabled) current.volumeBoostDb.coerceAtMost(clamped) else current.volumeBoostDb
+                current.copy(
+                    earHealthMaxDbLockEnabled = enabled,
+                    earHealthMaxBoostDb = clamped,
+                    volumeBoostDb = enforcedBoost
+                )
+            }
+            app.earHealthTracker.setMaxDbSafetyLock(enabled, clamped)
+            _bannerMessage.value = if (enabled) {
+                String.format(java.util.Locale.US, "Ear Health Max-dB Safety Lock ON (max +%.1f dB boost)", clamped)
+            } else {
+                "Ear Health Max-dB Safety Lock OFF"
+            }
+        }
+    }
+
+    fun resetEarHealthToday() {
+        app.earHealthTracker.resetTodayStats()
+        _bannerMessage.value = "Daily Ear Health exposure dose reset to 0%"
+    }
+
+    fun setFloatingMiniPillEnabled(context: Context, enabled: Boolean) {
+        viewModelScope.launch {
+            val canOverlay = Settings.canDrawOverlays(context)
+            if (enabled && !canOverlay) {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:${context.packageName}")
+                ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                runCatching { context.startActivity(intent) }
+                _bannerMessage.value = "Grant 'Display over other apps' to enable Floating Mini EQ Pill"
+                return@launch
+            }
+            repo.updateConfig { it.copy(floatingMiniPillEnabled = enabled) }
+            if (enabled) {
+                EquiliserDspService.ensureRunning(context, true)
+            }
+            _bannerMessage.value = if (enabled) {
+                "Floating Mini EQ Pill ON (tap edge pill over Spotify/YouTube/Games)"
+            } else {
+                "Floating Mini EQ Pill OFF"
+            }
+        }
+    }
+
+    fun setExternalAutomationEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.updateConfig { it.copy(externalAutomationEnabled = enabled) }
+            _bannerMessage.value = if (enabled) {
+                "Samsung Routines / Tasker external broadcast triggers ENABLED"
+            } else {
+                "Samsung Routines / Tasker external triggers DISABLED"
+            }
+        }
+    }
+
+    fun pinActivePresetHomeShortcut(context: Context) {
+        val active = uiState.value.activePreset ?: BuiltInPresets.ALL.first()
+        val ok = HomeShortcutController.requestPinPresetShortcut(context, active)
+        _bannerMessage.value = if (ok) {
+            "Requested 1-tap Home Screen shortcut for '${active.name}'"
+        } else {
+            "Launcher does not support pinned shortcuts (long-press app icon for dynamic shortcuts)"
+        }
+    }
+
+    // --- LAN Studio Remote & Local Wi-Fi Backup ---
+
+    fun startLanStudioServer() {
+        app.lanStudioController.startServer()
+        _bannerMessage.value = "LAN Studio WebSocket Server started"
+    }
+
+    fun stopLanStudioServer() {
+        app.lanStudioController.stopServer()
+        _bannerMessage.value = "LAN Studio WebSocket Server stopped"
+    }
+
+    fun startLanPeerDiscovery() {
+        app.lanStudioController.startPeerDiscovery()
+    }
+
+    fun stopLanPeerDiscovery() {
+        app.lanStudioController.stopPeerDiscovery()
+    }
+
+    fun connectLanRemotePeer(host: String, port: Int, pin: String) {
+        app.lanStudioController.connectToRemotePeer(host.trim(), port, pin.trim())
+    }
+
+    fun disconnectLanRemotePeer() {
+        app.lanStudioController.disconnectRemotePeer()
+    }
+
+    fun pushWifiBackupToLanPeer() {
+        app.lanStudioController.pushWifiBackupToRemote()
+        _bannerMessage.value = "Pushed local Wi-Fi backup to connected peer"
+    }
+
+    fun requestWifiBackupFromLanPeer() {
+        app.lanStudioController.requestWifiBackupFromRemote()
+        _bannerMessage.value = "Requested Wi-Fi backup from connected peer"
+    }
+
+    // --- Dual-Device Silent Watch Party ---
+
+    fun startWatchPartyHost(peerIp: String, port: Int = com.equiliser.dsp.ecosystem.WatchPartyProtocol.DEFAULT_UDP_PORT) {
+        app.watchPartyController.startHost(peerIp.trim(), port)
+    }
+
+    fun joinWatchPartyGuest(port: Int = com.equiliser.dsp.ecosystem.WatchPartyProtocol.DEFAULT_UDP_PORT) {
+        app.ensureSessionActive()
+        app.watchPartyController.joinAsGuest(port)
+    }
+
+    fun stopWatchParty() {
+        app.watchPartyController.stop()
+    }
+
+    // --- Encrypted Cross-Platform Cloud Sync & Live Community Hub Backend ---
+
+    fun selectCloudSyncBackend(backend: CloudSyncBackendType) {
+        app.cloudSyncManager.selectBackend(backend)
+    }
+
+    fun configureCloudSyncCredentials(token: String?, customEndpointUrl: String?) {
+        app.cloudSyncManager.configureCredentials(token, customEndpointUrl)
+        _bannerMessage.value = "Encrypted cloud sync credentials saved in AndroidKeyStore"
+    }
+
+    fun clearCloudSyncCredentials() {
+        app.cloudSyncManager.clearCredentials()
+        _bannerMessage.value = "Cleared cloud sync credentials"
+    }
+
+    fun pushEncryptedCloudBackup(passphrase: String) {
+        viewModelScope.launch {
+            val backupJson = repo.exportBackupJson()
+            app.cloudSyncManager.pushEncryptedBackup(backupJson, passphrase).fold(
+                onSuccess = { pushed ->
+                    _bannerMessage.value = "Uploaded AES-256-GCM backup (${pushed.bytesUploaded} bytes)"
+                },
+                onFailure = { err ->
+                    _bannerMessage.value = "Cloud backup failed: ${err.message}"
+                }
+            )
+        }
+    }
+
+    fun pullEncryptedCloudBackup(passphrase: String) {
+        viewModelScope.launch {
+            app.cloudSyncManager.pullAndDecryptBackup(passphrase).fold(
+                onSuccess = { decryptedJson ->
+                    val restored = repo.importBackupJson(decryptedJson)
+                    if (restored.isSuccess) {
+                        val cfg = repo.configFlow.value
+                        app.dspEngine.applyConfig(cfg)
+                        _bannerMessage.value = "Decrypted & restored cross-platform backup"
+                    } else {
+                        _bannerMessage.value = "Restore parse error: ${restored.exceptionOrNull()?.message}"
+                    }
+                },
+                onFailure = { err ->
+                    _bannerMessage.value = "Cloud restore failed: ${err.message}"
+                }
+            )
+        }
+    }
+
+    fun configureLiveCommunityBackend(apiBaseUrl: String, bearerToken: String?) {
+        app.communityRepository.configureLiveBackend(apiBaseUrl, bearerToken)
+        _communityBackendEndpoint.value = app.communityRepository.getBackendEndpointUrl()
+        _communityPendingSyncCount.value = app.communityRepository.getPendingSyncCount()
+        _bannerMessage.value = if (apiBaseUrl.isBlank()) {
+            "Community Hub switched to bundled + default GitHub catalog"
+        } else {
+            "Live Community Hub backend configured"
+        }
+        loadCommunityPresets(forceRefresh = true)
+    }
+
+    fun syncCommunityPendingActions() {
+        viewModelScope.launch {
+            val summary = app.communityRepository.syncPendingEngagement()
+            _communityPendingSyncCount.value = summary.remainingCount
+            _bannerMessage.value = if (summary.remainingCount == 0) {
+                "Synced ${summary.flushedCount} community action(s) to live backend"
+            } else {
+                "${summary.remainingCount} community action(s) still queued offline"
+            }
+        }
+    }
+
+    fun publishPresetToLiveCommunity(name: String, author: String) {
+        viewModelScope.launch {
+            val result = app.communityRepository.publishPresetToHub(name, author, repo.configFlow.value)
+            _communityPendingSyncCount.value = app.communityRepository.getPendingSyncCount()
+            result.fold(
+                onSuccess = { publishedLive ->
+                    _bannerMessage.value = if (publishedLive) {
+                        "Published '$name' to Live Community Hub"
+                    } else {
+                        "Queued '$name' for Live Community Hub sync"
+                    }
+                    loadCommunityPresets(forceRefresh = true)
+                },
+                onFailure = { err ->
+                    _bannerMessage.value = "Publish failed: ${err.message}"
+                }
+            )
         }
     }
 }

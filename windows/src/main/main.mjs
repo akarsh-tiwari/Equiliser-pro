@@ -44,6 +44,13 @@ import {
   updateCustomPresetInList
 } from "../shared/dsp-core.mjs";
 import { WasapiBridge } from "./wasapi-bridge.mjs";
+import {
+  LanStudioServer,
+  decryptCloudBackupEnvelope,
+  decodeQrStringToPreset,
+  encodePresetToQrString,
+  encryptCloudBackupEnvelope
+} from "../shared/ecosystem-part6.mjs";
 
 const moduleDir = typeof __dirname !== "undefined"
   ? __dirname
@@ -73,6 +80,7 @@ const wasapi = new WasapiBridge();
 const autoPresetTracker = new SmartAutoPresetTracker();
 const sessionCoordinator = new SmartSessionCoordinator();
 const sleepTimer = new SleepTimerController();
+let lanStudioServer = null;
 
 let config = createDefaultWindowsConfig();
 let currentSleepState = sleepTimer.getSnapshot();
@@ -1233,6 +1241,61 @@ function registerIpcHandlers() {
     previewFrame = frame;
     previewExpiresAt = Date.now() + 250;
   });
+
+  // Part 6 Ecosystem IPC: LAN Studio WebSocket Server, QR (.eqpro v2), Encrypted Cloud Sync
+  ipcMain.handle("equiliser:lan-start-server", async (_e, port) => {
+    if (!lanStudioServer) {
+      lanStudioServer = new LanStudioServer({
+        getSnapshot: () => config,
+        exportBackupJson: () => JSON.stringify(createBackupPayload(config)),
+        restoreBackupJson: (raw) => {
+          const parsed = parseIncomingPresetOrBackup(raw);
+          if (parsed?.kind === "backup") {
+            config = sanitizeWindowsConfig(mergeBackupPayload(config, parsed.payload));
+            broadcastConfig();
+          }
+        },
+        onCommand: (msg) => {
+          if (msg.type === "SET_PRESET" && typeof msg.presetId === "string") {
+            applyPresetToConfig(msg.presetId);
+            broadcastConfig();
+          } else if (msg.type === "SET_DSP_ENABLED" && typeof msg.enabled === "boolean") {
+            config = sanitizeWindowsConfig({ ...config, dspEnabled: msg.enabled });
+            broadcastConfig();
+          } else if (msg.type === "SET_BASS" && Number.isFinite(msg.percent)) {
+            config = sanitizeWindowsConfig({ ...config, bassBoostPercent: msg.percent });
+            broadcastConfig();
+          } else if (msg.type === "SET_PREAMP" && Number.isFinite(msg.preampDb)) {
+            config = sanitizeWindowsConfig({ ...config, preampDb: msg.preampDb });
+            broadcastConfig();
+          } else if (msg.type === "SET_BAND" && Number.isInteger(msg.bandIndex) && Number.isFinite(msg.gainDb)) {
+            const bands = (config.bands || []).map((b, i) => (i === msg.bandIndex ? { ...b, gainDb: msg.gainDb } : b));
+            config = sanitizeWindowsConfig({ ...config, bands, isModifiedFromPreset: true });
+            broadcastConfig();
+          }
+        }
+      });
+    }
+    return lanStudioServer.start(Number(port) || undefined);
+  });
+
+  ipcMain.handle("equiliser:lan-stop-server", async () => {
+    if (lanStudioServer) {
+      await lanStudioServer.stop();
+      lanStudioServer = null;
+    }
+    return { stopped: true };
+  });
+
+  ipcMain.handle("equiliser:qr-encode-preset", (_e, preset) => encodePresetToQrString(preset));
+  ipcMain.handle("equiliser:qr-decode-preset", (_e, rawQr) => decodeQrStringToPreset(rawQr));
+  ipcMain.handle("equiliser:cloud-encrypt-backup", (_e, passphrase) => {
+    const backupJson = JSON.stringify(createBackupPayload(config));
+    return encryptCloudBackupEnvelope(backupJson, passphrase, process.env.COMPUTERNAME || "Windows PC");
+  });
+  ipcMain.handle("equiliser:cloud-decrypt-backup", (_e, envelopeJson, passphrase) => {
+    return decryptCloudBackupEnvelope(envelopeJson, passphrase);
+  });
 }
 
 app.on("second-instance", () => {
@@ -1321,6 +1384,10 @@ app.on("before-quit", () => {
   sessionPollTimer = null;
   sleepTickTimer = null;
   wasapi.stopCapture();
+  if (lanStudioServer) {
+    lanStudioServer.stop().catch(() => {});
+    lanStudioServer = null;
+  }
   destroyAllEdgeOverlays();
   if (tray) {
     tray.destroy();

@@ -618,7 +618,14 @@ data class PersistedDspConfig(
     @SerializedName("adaptiveNoiseCompensationOptIn") val adaptiveNoiseCompensationOptIn: Boolean = false,
     @SerializedName("trackSmartMemoryEnabled") val trackSmartMemoryEnabled: Boolean = true,
     @SerializedName("cinemaNightDialogueBoostEnabled") val cinemaNightDialogueBoostEnabled: Boolean = false,
-    @SerializedName("callNeuralDenoiseEnabled") val callNeuralDenoiseEnabled: Boolean = true
+    @SerializedName("callNeuralDenoiseEnabled") val callNeuralDenoiseEnabled: Boolean = true,
+    @SerializedName("floatingMiniPillEnabled") val floatingMiniPillEnabled: Boolean = false,
+    @SerializedName("externalAutomationEnabled") val externalAutomationEnabled: Boolean = true,
+    @SerializedName("gamingFpsMode") val gamingFpsMode: com.equiliser.dsp.audio.power.GamingFpsModeState = com.equiliser.dsp.audio.power.GamingFpsModeState(),
+    @SerializedName("carMode") val carMode: com.equiliser.dsp.audio.power.CarModeState = com.equiliser.dsp.audio.power.CarModeState(),
+    @SerializedName("ambientMixer") val ambientMixer: com.equiliser.dsp.audio.power.AmbientMixerState = com.equiliser.dsp.audio.power.AmbientMixerState(),
+    @SerializedName("earHealthMaxDbLockEnabled") val earHealthMaxDbLockEnabled: Boolean = false,
+    @SerializedName("earHealthMaxBoostDb") val earHealthMaxBoostDb: Float = 3.0f
 ) {
     val isAutoOrAiActive: Boolean
         get() = autoGenrePresetMode || aiAdaptivePresetMode ||

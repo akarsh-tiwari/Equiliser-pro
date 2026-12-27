@@ -242,6 +242,7 @@ public final class EquiliserStore: ObservableObject {
 
     private var audioEngine: CoreAudioSystemEngine!
     private let hotkeyManager = GlobalHotkeyManager()
+    private let hotkeyHudController = MacGlobalHotkeyHudController()
     private let communityService = MacCommunityPresetService()
     public let engagementManager = MacEngagementManager()
 
@@ -1476,9 +1477,54 @@ public final class EquiliserStore: ObservableObject {
                     self.bannerMessage = self.config.nightModeEnabled ? "Night Mode ON (Dialogue Boost)" : "Night Mode OFF"
                 case .cyclePreset:
                     self.cycleNextPreset()
+                case .toggleHud:
+                    self.toggleGlobalHotkeyHud()
                 }
             }
         }
+    }
+
+    public func toggleGlobalHotkeyHud() {
+        let presetName = allPresets.first(where: { $0.id == config.activePresetId })?.name ?? "Studio Reference"
+        let actions = MacGlobalHotkeyHudController.HudActions(
+            onCyclePreset: { [weak self] in
+                Task { @MainActor in self?.cycleNextPreset() }
+            },
+            onAdjustBass: { [weak self] delta in
+                Task { @MainActor in
+                    guard let self = self else { return }
+                    let next = min(max(self.config.bassBoostPercent + delta, 0.0), 100.0)
+                    self.setBassBoost(next)
+                }
+            },
+            onToggleAiAdaptive: { [weak self] in
+                Task { @MainActor in
+                    guard let self = self else { return }
+                    self.toggleAiAdaptiveEq(!self.aiAdaptiveEnabled)
+                }
+            },
+            onAdjustVolumeBoost: { [weak self] delta in
+                Task { @MainActor in
+                    guard let self = self else { return }
+                    let next = min(max(self.config.volumeBoostPercent + delta, 100.0), 200.0)
+                    self.requestVolumeBoost(next)
+                }
+            },
+            onToggleDsp: { [weak self] in
+                Task { @MainActor in
+                    guard let self = self else { return }
+                    self.setDspEnabled(!self.config.dspEnabled)
+                }
+            }
+        )
+        hotkeyHudController.toggleHud(
+            presetName: presetName,
+            bassPercent: config.bassBoostPercent,
+            aiEnabled: aiAdaptiveEnabled,
+            volumeBoostPercent: config.volumeBoostPercent,
+            dspEnabled: config.dspEnabled,
+            actions: actions
+        )
     }
 
     public func setGlobalHotkeysEnabled(_ enabled: Bool) {

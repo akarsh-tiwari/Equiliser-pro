@@ -35,6 +35,11 @@ import com.equiliser.dsp.viewmodel.EquiliserUiState
 import com.equiliser.dsp.viewmodel.EquiliserViewModel
 import java.util.Locale
 
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.equiliser.dsp.audio.power.EarHealthRiskLevel
+import com.equiliser.dsp.ui.theme.AccentCoralRed
+
 @Composable
 fun VisualsAutoTab(
     state: EquiliserUiState,
@@ -54,9 +59,13 @@ fun VisualsAutoTab(
     onOpenBluetoothRules: () -> Unit,
     onOpenPerAppRules: () -> Unit,
     onOpenDiagnosticSheet: () -> Unit = {},
+    onOpenPowerModesSheet: () -> Unit = {},
+    onOpenCarModeSheet: () -> Unit = {},
+    onOpenEcosystemSyncSheet: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalEquiliserTokens.current
+    val earHealth by viewModel.earHealthState.collectAsStateWithLifecycle()
 
     Column(
         modifier = modifier
@@ -186,7 +195,7 @@ fun VisualsAutoTab(
                     }
                 }
 
-                // Gaming / Car / Ambient Mode Quick Presets
+                // Gaming FPS / Car Driving HUD / Ambient Focus & Power Modes
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -194,49 +203,72 @@ fun VisualsAutoTab(
                     OutlinedButton(
                         onClick = {
                             viewModel.playUiTap(view)
-                            viewModel.selectPreset("competitive_gaming_fps")
+                            onOpenPowerModesSheet()
                         },
                         modifier = Modifier
                             .weight(1f)
                             .defaultMinSize(minHeight = 48.dp)
                             .testTag("quick_mode_gaming_btn")
                     ) {
-                        Text("Gaming")
+                        Text(if (state.config.gamingFpsMode.enabled) "FPS ON" else "FPS / Pill")
                     }
                     OutlinedButton(
                         onClick = {
                             viewModel.playUiTap(view)
-                            viewModel.selectPreset("speaker_home_theater")
+                            onOpenCarModeSheet()
                         },
                         modifier = Modifier
                             .weight(1f)
                             .defaultMinSize(minHeight = 48.dp)
                             .testTag("quick_mode_car_btn")
                     ) {
-                        Text("Car Audio")
+                        Text(if (state.config.carMode.enabled) "Car ON" else "Car HUD")
                     }
                     OutlinedButton(
                         onClick = {
                             viewModel.playUiTap(view)
-                            viewModel.setNightModeEnabled(!state.config.nightModeEnabled)
+                            onOpenPowerModesSheet()
                         },
                         modifier = Modifier
                             .weight(1f)
                             .defaultMinSize(minHeight = 48.dp)
                             .testTag("quick_mode_ambient_btn")
                     ) {
-                        Text(if (state.config.nightModeEnabled) "Night ON" else "Night Mode")
+                        Text(if (state.config.ambientMixer.enabled) "Ambient ON" else "Ambient")
                     }
                 }
 
-                // Ear Health & Safe Volume Guard Summary
-                val safeBoost = state.config.volumeBoostDb <= DspConstants.SAFE_VOLUME_BOOST_THRESHOLD_DB
-                val healthColor = if (safeBoost && state.config.limiterEnabled) AccentEmerald else AccentAmber
+                // Cross-Platform Ecosystem & Sync (LAN Remote • Watch Party • Encrypted Cloud)
+                Button(
+                    onClick = {
+                        viewModel.playUiTap(view)
+                        onOpenEcosystemSyncSheet()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("open_ecosystem_sync_btn")
+                ) {
+                    Text("LAN Remote • Watch Party • Encrypted Cloud Sync")
+                }
+
+                // Ear Health & Safe Volume Guard Summary (WHO/NIOSH Daily Dose)
+                val healthColor = when (earHealth.riskLevel) {
+                    EarHealthRiskLevel.SAFE -> AccentEmerald
+                    EarHealthRiskLevel.MODERATE -> AccentAmber
+                    EarHealthRiskLevel.HIGH_FATIGUE, EarHealthRiskLevel.CRITICAL -> AccentCoralRed
+                }
                 Surface(
+                    onClick = {
+                        viewModel.playUiTap(view)
+                        onOpenPowerModesSheet()
+                    },
                     shape = RoundedCornerShape(12.dp),
                     color = healthColor.copy(alpha = 0.12f),
                     border = BorderStroke(1.dp, healthColor.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ear_health_summary_card")
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -245,7 +277,7 @@ fun VisualsAutoTab(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Ear Health & Volume Guard",
+                                text = "Ear Health • ${earHealth.riskLevel.label}",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = healthColor
@@ -253,10 +285,11 @@ fun VisualsAutoTab(
                             Text(
                                 text = String.format(
                                     Locale.US,
-                                    "Boost +%.1f dB • Ceiling %.1f dBFS • %s",
+                                    "Est. %.0f dB(A) • Dose %.1f%% • Boost +%.1f dB%s",
+                                    earHealth.estimatedSplDbA,
+                                    earHealth.dailyNoiseDosePercent,
                                     state.config.volumeBoostDb,
-                                    DspConstants.LIMITER_THRESHOLD_DBFS,
-                                    if (safeBoost) "Safe Listening Zone" else "High SPL Caution"
+                                    if (state.config.earHealthMaxDbLockEnabled) " • Max-dB Lock ON" else ""
                                 ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = tokens.textSecondary

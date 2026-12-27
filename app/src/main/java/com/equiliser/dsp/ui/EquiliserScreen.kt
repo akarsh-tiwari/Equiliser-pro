@@ -188,6 +188,9 @@ fun EquiliserScreen(
     var showAudiogramSheet by remember { mutableStateOf(false) }
     var showMicCalibrationSheet by remember { mutableStateOf(false) }
     var showDiagnosticSheet by remember { mutableStateOf(false) }
+    var showPowerModesSheet by remember { mutableStateOf(false) }
+    var showCarModeSheet by remember { mutableStateOf(false) }
+    var showEcosystemSyncSheet by remember { mutableStateOf(false) }
     var activeTab by remember { mutableStateOf(StudioTab.EQ) }
 
     BackHandler(enabled = activeTab != StudioTab.EQ) {
@@ -219,12 +222,16 @@ fun EquiliserScreen(
         editTarget != null || deleteConfirmTarget != null || shareTarget != null ||
         showImportEqProDialog || showPasteAutoEqDialog || showEdgeCustomizerSheet ||
         showPrivacySheet || showAudiogramSheet || showMicCalibrationSheet || showDiagnosticSheet ||
+        showPowerModesSheet || showCarModeSheet || showEcosystemSyncSheet ||
         showQuickGuide || showOnboarding || showWhatsNew ||
         showRatingPrompt || showRecordAudioRationale || showOverlayRationale
 
     // Predictive Back navigation handler (Android 14-17+)
     BackHandler(enabled = anyOverlayOpen) {
         when {
+            showPowerModesSheet -> showPowerModesSheet = false
+            showCarModeSheet -> showCarModeSheet = false
+            showEcosystemSyncSheet -> showEcosystemSyncSheet = false
             showAudiogramSheet -> showAudiogramSheet = false
             showMicCalibrationSheet -> showMicCalibrationSheet = false
             showDiagnosticSheet -> showDiagnosticSheet = false
@@ -493,7 +500,10 @@ fun EquiliserScreen(
                                 viewModel.loadInstalledAppsAsync(context)
                                 showPerAppSheet = true
                             },
-                            onOpenDiagnosticSheet = { showDiagnosticSheet = true }
+                            onOpenDiagnosticSheet = { showDiagnosticSheet = true },
+                            onOpenPowerModesSheet = { showPowerModesSheet = true },
+                            onOpenCarModeSheet = { showCarModeSheet = true },
+                            onOpenEcosystemSyncSheet = { showEcosystemSyncSheet = true }
                         )
                     }
                 }
@@ -908,6 +918,96 @@ fun EquiliserScreen(
             onStartNoise = { viewModel.startDiagnosticNoise(it) },
             onStop = { viewModel.stopDiagnostic() },
             onDismiss = { showDiagnosticSheet = false }
+        )
+    }
+
+    if (showPowerModesSheet) {
+        val earHealth by viewModel.earHealthState.collectAsStateWithLifecycle()
+        val ambientState by viewModel.ambientMixerState.collectAsStateWithLifecycle()
+        com.equiliser.dsp.ui.components.DailyPowerModesSheet(
+            gamingFpsMode = state.config.gamingFpsMode,
+            ambientMixer = ambientState,
+            earHealth = earHealth,
+            floatingMiniPillEnabled = state.config.floatingMiniPillEnabled,
+            canDrawOverlays = state.permissions.canDrawOverlays,
+            externalAutomationEnabled = state.config.externalAutomationEnabled,
+            activePresetName = state.activePreset?.name ?: "Studio Reference",
+            onUpdateGamingFps = { en, prof, boost, lim, th ->
+                viewModel.setGamingFpsMode(en, prof, boost, lim, th)
+            },
+            onUpdateAmbientMixer = { en, master, rain, brown, vinyl, syncSleep ->
+                viewModel.setAmbientMixer(en, master, rain, brown, vinyl, syncSleep)
+            },
+            onSetEarHealthLock = { en, cap -> viewModel.setEarHealthMaxDbLock(en, cap) },
+            onResetEarHealthToday = { viewModel.resetEarHealthToday() },
+            onToggleFloatingMiniPill = { en -> viewModel.setFloatingMiniPillEnabled(context, en) },
+            onToggleExternalAutomation = { en -> viewModel.setExternalAutomationEnabled(en) },
+            onPinActivePresetShortcut = { viewModel.pinActivePresetHomeShortcut(context) },
+            onOpenCarModeSheet = { showCarModeSheet = true },
+            onDismiss = { showPowerModesSheet = false }
+        )
+    }
+
+    if (showCarModeSheet) {
+        com.equiliser.dsp.ui.components.CarDrivingModeSheet(
+            dspEnabled = state.config.dspEnabled,
+            activePresetName = state.activePreset?.name ?: "Studio Reference",
+            bassBoostPercent = state.config.bassBoostPercent,
+            carMode = state.config.carMode,
+            onToggleDsp = { viewModel.setDspEnabled(!state.config.dspEnabled) },
+            onPreviousPreset = {
+                val list = state.allPresets
+                val idx = list.indexOfFirst { it.id == state.config.activePresetId }.coerceAtLeast(0)
+                val prev = list[(idx - 1 + list.size) % list.size]
+                viewModel.selectPreset(prev.id)
+            },
+            onNextPreset = {
+                val list = state.allPresets
+                val idx = list.indexOfFirst { it.id == state.config.activePresetId }.coerceAtLeast(0)
+                val next = list[(idx + 1) % list.size]
+                viewModel.selectPreset(next.id)
+            },
+            onAdjustBassDelta = { delta ->
+                viewModel.setBassBoostPercent((state.config.bassBoostPercent + delta).coerceIn(0f, 100f))
+            },
+            onUpdateCarMode = { en, level, autoBt, punch ->
+                viewModel.setCarMode(en, level, autoBt, punch)
+            },
+            onDismiss = { showCarModeSheet = false }
+        )
+    }
+
+    if (showEcosystemSyncSheet) {
+        val lanState by viewModel.lanStudioState.collectAsStateWithLifecycle()
+        val watchPartyState by viewModel.watchPartyState.collectAsStateWithLifecycle()
+        val cloudSyncState by viewModel.cloudSyncState.collectAsStateWithLifecycle()
+        val communityUrl by viewModel.communityBackendEndpoint.collectAsStateWithLifecycle()
+        val communityPending by viewModel.communityPendingSyncCount.collectAsStateWithLifecycle()
+        com.equiliser.dsp.ui.components.EcosystemSyncSheet(
+            lanState = lanState,
+            watchPartyState = watchPartyState,
+            cloudSyncState = cloudSyncState,
+            communityBackendUrl = communityUrl,
+            communityPendingCount = communityPending,
+            onStartLanServer = { viewModel.startLanStudioServer() },
+            onStopLanServer = { viewModel.stopLanStudioServer() },
+            onStartLanDiscovery = { viewModel.startLanPeerDiscovery() },
+            onStopLanDiscovery = { viewModel.stopLanPeerDiscovery() },
+            onConnectLanPeer = { host, port, pin -> viewModel.connectLanRemotePeer(host, port, pin) },
+            onDisconnectLanPeer = { viewModel.disconnectLanRemotePeer() },
+            onPushWifiBackup = { viewModel.pushWifiBackupToLanPeer() },
+            onPullWifiBackup = { viewModel.requestWifiBackupFromLanPeer() },
+            onStartWatchPartyHost = { ip -> viewModel.startWatchPartyHost(ip) },
+            onJoinWatchPartyGuest = { viewModel.joinWatchPartyGuest() },
+            onStopWatchParty = { viewModel.stopWatchParty() },
+            onSelectCloudBackend = { backend -> viewModel.selectCloudSyncBackend(backend) },
+            onSaveCloudCredentials = { token, url -> viewModel.configureCloudSyncCredentials(token, url) },
+            onClearCloudCredentials = { viewModel.clearCloudSyncCredentials() },
+            onPushCloudBackup = { pass -> viewModel.pushEncryptedCloudBackup(pass) },
+            onPullCloudBackup = { pass -> viewModel.pullEncryptedCloudBackup(pass) },
+            onConfigureCommunityBackend = { url, token -> viewModel.configureLiveCommunityBackend(url, token) },
+            onFlushCommunityQueue = { viewModel.syncCommunityPendingActions() },
+            onDismiss = { showEcosystemSyncSheet = false }
         )
     }
 }

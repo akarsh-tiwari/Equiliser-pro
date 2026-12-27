@@ -290,7 +290,20 @@ class MainActivity : AppCompatActivity() {
                 if (intent.getBooleanExtra("equiliser_view_consumed", false)) return
                 val dataUri = intent.data ?: return
                 intent.putExtra("equiliser_view_consumed", true)
-                if (dataUri.scheme.equals("eqpro", ignoreCase = true)) {
+                if (dataUri.scheme.equals("eqpro", ignoreCase = true) &&
+                    dataUri.host.equals("action", ignoreCase = true)
+                ) {
+                    val app = application as EquiliserApp
+                    val parsed = com.equiliser.dsp.automation.TaskerCommandParser.parseDeepLinkUriString(
+                        rawUri = dataUri.toString(),
+                        customPresets = app.repository.configFlow.value.customPresets
+                    )
+                    parsed.onSuccess { cmd ->
+                        viewModel.executeAutomationCommand(cmd)
+                    }.onFailure { err ->
+                        viewModel.showBanner("Shortcut action ignored: ${err.message}")
+                    }
+                } else if (dataUri.scheme.equals("eqpro", ignoreCase = true)) {
                     viewModel.importEqProOrCodeFromText(dataUri.toString(), "Shared Preset")
                 } else {
                     viewModel.importEqProOrBackupFromUri(this, dataUri)

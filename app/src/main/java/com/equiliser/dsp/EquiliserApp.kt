@@ -133,6 +133,20 @@ class EquiliserApp : Application() {
     lateinit var hardwareAudioLockController: HardwareAudioLockController
         private set
 
+    val ambientSoundMixer = com.equiliser.dsp.audio.power.AmbientSoundMixerEngine()
+
+    lateinit var earHealthTracker: com.equiliser.dsp.audio.power.EarHealthTracker
+        private set
+
+    lateinit var lanStudioController: com.equiliser.dsp.ecosystem.LanStudioRemoteController
+        private set
+
+    lateinit var watchPartyController: com.equiliser.dsp.ecosystem.SilentWatchPartyController
+        private set
+
+    lateinit var cloudSyncManager: com.equiliser.dsp.ecosystem.EncryptedCloudSyncManager
+        private set
+
     private val _btAutoEqSuggestion = MutableStateFlow<AutoEqHeadphoneProfile?>(null)
     val btAutoEqSuggestion: StateFlow<AutoEqHeadphoneProfile?> = _btAutoEqSuggestion.asStateFlow()
 
@@ -182,14 +196,56 @@ class EquiliserApp : Application() {
             dspEngine.setHeadTrackingState(pose)
         }
         hardwareAudioLockController = HardwareAudioLockController(this)
+        earHealthTracker = com.equiliser.dsp.audio.power.EarHealthTracker(this)
+        cloudSyncManager = com.equiliser.dsp.ecosystem.EncryptedCloudSyncManager(this)
+        watchPartyController = com.equiliser.dsp.ecosystem.SilentWatchPartyController(
+            onLocalAudioSessionCreated = { sessionId ->
+                if (sessionId > 0) {
+                    dspEngine.onAppAudioSessionOpened(sessionId, "com.equiliser.dsp.watchparty")
+                }
+            }
+        )
+        lanStudioController = com.equiliser.dsp.ecosystem.LanStudioRemoteController(
+            context = this,
+            delegate = object : com.equiliser.dsp.ecosystem.LanStudioCommandDelegate {
+                override fun currentSnapshot() = repository.configFlow.value
+                override fun exportFullBackupJson() = repository.exportBackupJson()
+                override suspend fun onRemoteSetBand(index: Int, gainDb: Float) {
+                    repository.updateBand(index = index, gainDb = gainDb)
+                }
+                override suspend fun onRemoteSetPreset(presetId: String) {
+                    selectPresetFromExternalControl(presetId)
+                }
+                override suspend fun onRemoteSetBass(percent: Float) {
+                    repository.updateConfig { it.copy(bassBoostPercent = percent.coerceIn(0f, 100f)) }
+                }
+                override suspend fun onRemoteSetPreamp(preampDb: Float) {
+                    repository.updateConfig {
+                        it.copy(preampDb = preampDb.coerceIn(com.equiliser.dsp.model.DspConstants.MIN_PREAMP_DB, com.equiliser.dsp.model.DspConstants.MAX_PREAMP_DB))
+                    }
+                }
+                override suspend fun onRemoteSetDspEnabled(enabled: Boolean) {
+                    setDspEnabledFromExternalControl(enabled)
+                }
+                override suspend fun onRemoteSetVolumeBoost(boostDb: Float) {
+                    val safe = earHealthTracker.enforceSafetyLockOnBoost(boostDb)
+                    repository.setVolumeBoostDb(safe)
+                }
+                override suspend fun onRemoteRestoreBackup(backupJson: String) {
+                    repository.importBackupJson(backupJson)
+                }
+            }
+        )
         visualizerEngine = AudioVisualizerEngine(this, dspEngine)
         uiSoundController = UiSoundAndPreviewController(this)
         sleepTimerController = SleepTimerController(
             context = this,
             onFadeGainChanged = { fadeDb ->
                 dspEngine.setSleepFadeAttenuationDb(fadeDb)
+                ambientSoundMixer.setSleepFadeAttenuationDb(fadeDb)
             },
             onTimerExpired = {
+                ambientSoundMixer.onSleepTimerExpired()
                 appScope.launch {
                     setDspEnabledFromExternalControl(false)
                 }
@@ -200,6 +256,9 @@ class EquiliserApp : Application() {
             val hwState = hardwareAudioLockController.refresh(newOutput)
             dspEngine.setHardwareAudioLockState(hwState)
             updateBluetoothAutoEqSuggestion(newOutput)
+            appScope.launch {
+                reconcileCarBluetoothAutoMode(newOutput)
+            }
             if (isSessionActive) {
                 appScope.launch {
                     val cfg = repository.configFlow.value
@@ -221,9 +280,40 @@ class EquiliserApp : Application() {
         }
 
         appScope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(5_000L)
+                val cfg = repository.configFlow.value
+                val playing = dspEngine.isAudioPlayingFlow.value
+                val rms = visualizerEngine.frameFlow.value.overallRms
+                earHealthTracker.recordPlaybackTick(
+                    elapsedSeconds = 5f,
+                    isAudioPlaying = playing,
+                    config = cfg,
+                    rmsLinear = rms
+                )
+            }
+        }
+
+        appScope.launch {
+            var lastLanSpecMs = 0L
+            visualizerEngine.frameFlow.collect { frame ->
+                if (lanStudioController.state.value.connectedClientsCount > 0) {
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastLanSpecMs >= 65L) {
+                        lastLanSpecMs = now
+                        lanStudioController.broadcastSpectrumFrame(frame.spectrum)
+                    }
+                }
+            }
+        }
+
+        appScope.launch {
             repository.configFlow.collect { cfg ->
                 runCatching { EquiliserWidgetProvider.refreshAllWidgets(this@EquiliserApp) }
                 runCatching { EquiliserTileService.requestTileSync(this@EquiliserApp) }
+                runCatching { com.equiliser.dsp.automation.HomeShortcutController.syncDynamicShortcuts(this@EquiliserApp, cfg) }
+                ambientSoundMixer.setState(cfg.ambientMixer)
+                earHealthTracker.setMaxDbSafetyLock(cfg.earHealthMaxDbLockEnabled, cfg.earHealthMaxBoostDb)
                 adaptiveNoiseCompensator.isOptInEnabled = cfg.adaptiveNoiseCompensationOptIn
                 val effectiveMode = when {
                     cfg.aiControlMode != AiControlMode.MANUAL_CUSTOM -> cfg.aiControlMode
@@ -634,10 +724,119 @@ class EquiliserApp : Application() {
         }
     }
 
+    private suspend fun reconcileCarBluetoothAutoMode(output: com.equiliser.dsp.model.ConnectedAudioOutput) {
+        val cfg = repository.configFlow.value
+        val car = cfg.carMode
+        if (!car.autoActivateOnCarBluetooth) return
+        val isCarBt = com.equiliser.dsp.audio.power.DailyPowerModesEngine.isCarBluetoothOutput(output)
+        if (isCarBt && !car.enabled) {
+            val devName = output.rawProductName.ifBlank { output.deviceName }
+            repository.updateConfig { cur ->
+                cur.copy(
+                    dspEnabled = true,
+                    gamingFpsMode = cur.gamingFpsMode.copy(enabled = false),
+                    carMode = cur.carMode.copy(enabled = true, autoActivatedByDeviceName = devName)
+                )
+            }
+        } else if (!isCarBt && car.enabled && car.autoActivatedByDeviceName != null) {
+            repository.updateConfig { cur ->
+                cur.copy(
+                    carMode = cur.carMode.copy(enabled = false, autoActivatedByDeviceName = null)
+                )
+            }
+        }
+    }
+
+    suspend fun executeAutomationCommand(command: com.equiliser.dsp.automation.AutomationCommand) {
+        externalControlMutex.withLock {
+            when (command) {
+                is com.equiliser.dsp.automation.AutomationCommand.SetPreset -> {
+                    val out = deviceMonitor.currentOutput.value
+                    repository.applyPreset(command.presetId, out)
+                    ensureSessionActive()
+                }
+                is com.equiliser.dsp.automation.AutomationCommand.SetDspEnabled -> {
+                    if (!command.enabled) {
+                        sleepTimerController.cancel()
+                        dspEngine.bypassAndReleaseAllImmediate()
+                        repository.updateConfig { it.copy(dspEnabled = false) }
+                        EquiliserDspService.requestStop(this)
+                    } else {
+                        repository.updateConfig { it.copy(dspEnabled = true) }
+                        ensureSessionActive()
+                    }
+                }
+                is com.equiliser.dsp.automation.AutomationCommand.SetGamingFpsMode -> {
+                    repository.updateConfig { cur ->
+                        cur.copy(
+                            dspEnabled = if (command.enabled) true else cur.dspEnabled,
+                            gamingFpsMode = cur.gamingFpsMode.copy(
+                                enabled = command.enabled,
+                                footstepBoostDb = command.footstepBoostDb ?: cur.gamingFpsMode.footstepBoostDb
+                            ),
+                            carMode = if (command.enabled) cur.carMode.copy(enabled = false) else cur.carMode
+                        )
+                    }
+                    if (command.enabled) ensureSessionActive()
+                }
+                is com.equiliser.dsp.automation.AutomationCommand.SetCarMode -> {
+                    repository.updateConfig { cur ->
+                        cur.copy(
+                            dspEnabled = if (command.enabled) true else cur.dspEnabled,
+                            carMode = cur.carMode.copy(enabled = command.enabled, autoActivatedByDeviceName = null),
+                            gamingFpsMode = if (command.enabled) cur.gamingFpsMode.copy(enabled = false) else cur.gamingFpsMode
+                        )
+                    }
+                    if (command.enabled) ensureSessionActive()
+                }
+                is com.equiliser.dsp.automation.AutomationCommand.SetBassBoost -> {
+                    repository.updateConfig { it.copy(bassBoostPercent = command.percent.coerceIn(0f, 100f)) }
+                }
+                is com.equiliser.dsp.automation.AutomationCommand.SetVolumeBoost -> {
+                    val safe = earHealthTracker.enforceSafetyLockOnBoost(command.boostDb)
+                    repository.setVolumeBoostDb(safe)
+                }
+                is com.equiliser.dsp.automation.AutomationCommand.SetAiMode -> {
+                    repository.updateConfig { cur ->
+                        cur.copy(
+                            dspEnabled = if (command.mode != AiControlMode.MANUAL_CUSTOM) true else cur.dspEnabled,
+                            aiControlMode = command.mode,
+                            aiAdaptivePresetMode = command.mode != AiControlMode.MANUAL_CUSTOM,
+                            autoGenrePresetMode = false
+                        )
+                    }
+                    if (command.mode != AiControlMode.MANUAL_CUSTOM) ensureSessionActive()
+                }
+                is com.equiliser.dsp.automation.AutomationCommand.SetAmbientMixer -> {
+                    repository.updateConfig { cur ->
+                        val nextAmb = cur.ambientMixer.copy(
+                            enabled = command.enabled,
+                            rainLevel = command.rainLevel ?: cur.ambientMixer.rainLevel,
+                            brownNoiseLevel = command.brownNoiseLevel ?: cur.ambientMixer.brownNoiseLevel,
+                            vinylCrackleLevel = command.vinylLevel ?: cur.ambientMixer.vinylCrackleLevel
+                        ).clamped()
+                        cur.copy(ambientMixer = nextAmb)
+                    }
+                }
+            }
+            val cfg = repository.configFlow.value
+            if (cfg.dspEnabled) {
+                dspEngine.applyConfig(cfg)
+                visualizerEngine.onConfigChanged(cfg)
+                EquiliserDspService.ensureRunning(this, cfg.permanentBackgroundMode)
+            }
+            EquiliserWidgetProvider.refreshAllWidgets(this)
+            EquiliserTileService.requestTileSync(this)
+        }
+    }
+
     @Synchronized
     fun onSwipedFromRecents() {
         isSessionActive = false
         sleepTimerController.cancel()
+        ambientSoundMixer.stop()
+        lanStudioController.release()
+        watchPartyController.stop()
         audiogramEngine.stopTest()
         micCalibrationEngine.cancelSweep()
         diagnosticEngine.stop()

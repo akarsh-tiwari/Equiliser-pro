@@ -1487,12 +1487,39 @@ class DspEngineManager(context: Context) {
 
     private fun computeBundleTarget(bundle: SessionDspBundle, rawConfig: PersistedDspConfig): ComputedBundleTarget {
         val isCallVoice = rawConfig.callClarityEnabled && _isCallActiveFlow.value
-        val config = resolveEffectiveRuntimeConfig(rawConfig)
+        val baseRuntimeConfig = resolveEffectiveRuntimeConfig(rawConfig)
+        val powerModifier = if (!isCallVoice) {
+            com.equiliser.dsp.audio.power.DailyPowerModesEngine.computeModifier(
+                gaming = baseRuntimeConfig.gamingFpsMode,
+                car = baseRuntimeConfig.carMode,
+                earHealthMaxBoostLockEnabled = baseRuntimeConfig.earHealthMaxDbLockEnabled
+            )
+        } else {
+            com.equiliser.dsp.audio.power.PowerModeDspModifier()
+        }
+        val config = if (!isCallVoice && com.equiliser.dsp.audio.power.DailyPowerModesEngine.isBandModifierNonZero(powerModifier)) {
+            val modulatedBands = baseRuntimeConfig.bands.mapIndexed { idx, band ->
+                val delta = powerModifier.bandOffsetsDb.getOrElse(idx) { 0f }
+                band.copy(gainDb = (band.gainDb + delta).coerceIn(DspConstants.MIN_BAND_GAIN_DB, DspConstants.MAX_BAND_GAIN_DB))
+            }
+            val effectiveHp = max(baseRuntimeConfig.speakerHighPassHz, powerModifier.overrideHighPassHz)
+            baseRuntimeConfig.copy(
+                bands = modulatedBands,
+                speakerHighPassHz = effectiveHp
+            )
+        } else {
+            baseRuntimeConfig
+        }
 
+        val maxAllowedBoost = if (config.earHealthMaxDbLockEnabled) {
+            config.earHealthMaxBoostDb.coerceIn(0f, DspConstants.SAFE_VOLUME_BOOST_THRESHOLD_DB)
+        } else {
+            DspConstants.MAX_VOLUME_BOOST_DB
+        }
         val safeBoostDb = if (isCallVoice) {
             0f
         } else {
-            config.volumeBoostDb.coerceIn(0f, DspConstants.MAX_VOLUME_BOOST_DB)
+            config.volumeBoostDb.coerceIn(0f, maxAllowedBoost)
         }
         val mbcActiveForBoost = config.mbcEnabled ||
             (config.nightModeEnabled && !isCallVoice) ||
@@ -1519,10 +1546,10 @@ class DspEngineManager(context: Context) {
                 .computeOffsets(targetCurveMorphState)
                 .unityPreampTrimDb
         } else 0f
-        val effectivePreamp = stageResult.effectivePreampDb + morphUnityTrimDb
+        val effectivePreamp = stageResult.effectivePreampDb + morphUnityTrimDb + powerModifier.preampTrimDb
 
         val mbc = buildStudioMbc(config, isCallVoice, boostMbcDb)
-        val limiter = DynamicsStageProcessor.buildVolumeGuardLimiter(config, isCallVoice, safeBoostDb)
+        val limiter = DynamicsStageProcessor.buildVolumeGuardLimiter(config, isCallVoice, safeBoostDb, powerModifier)
         val (virtStrength, bassStrength) = SpatialStageProcessor.computeVirtualizerAndBassStrength(config, isCallVoice)
 
         var fallbackMb: IntArray? = null
@@ -1731,11 +1758,17 @@ class DspEngineManager(context: Context) {
         val perAppActive = if (latestConfig.perAppEqEnabled && !inCallClarity) _activePerAppOverrideFlow.value else null
         val playbackActive = _isAudioPlayingFlow.value || inCallClarity ||
             runCatching { audioManager.isMusicActive }.getOrDefault(false)
+        val activePowerLabel = when {
+            latestConfig.gamingFpsMode.enabled -> "FPS ${latestConfig.gamingFpsMode.profile.displayName} • Gunshot Limiter"
+            latestConfig.carMode.enabled -> "Car Mode • ${latestConfig.carMode.roadNoiseLevel.displayName}"
+            else -> null
+        }
         _engineStatusMessage.value = when {
             RuntimeIntegrityGuard.verify(appContext).isCompromised -> "Integrity Verification Failed"
             !latestConfig.dspEnabled -> "DSP Engine Bypassed"
             _isIdleAutoSuspendedFlow.value -> "Smart Auto-Off Standby (${latestConfig.smartIdleTimeoutMinutes}m Idle • Instant Resume)"
             inCallClarity -> "Call Clarity & Voice Boost Active"
+            activePowerLabel != null -> activePowerLabel
             perAppActive != null -> "Per-App EQ • ${perAppActive.appName}"
             latestConfig.ultraLowBatteryMode && !playbackActive -> "Ultra-Low Battery Idle Sleep (0.0% DSP)"
             list.isEmpty() -> "Waiting for Audio Stream"

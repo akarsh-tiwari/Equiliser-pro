@@ -91,16 +91,39 @@ object DynamicsStageProcessor {
     fun buildVolumeGuardLimiter(
         config: PersistedDspConfig,
         isCallVoice: Boolean,
-        safeBoostDb: Float
+        safeBoostDb: Float,
+        powerModeModifier: com.equiliser.dsp.audio.power.PowerModeDspModifier? = null
     ): DynamicsProcessing.Limiter {
+        val usePowerLimiter = !isCallVoice && powerModeModifier?.overrideLimiterThresholdDbfs != null
+        val enabled = config.limiterEnabled || isCallVoice || safeBoostDb > 0.05f || usePowerLimiter
+        val attackMs = if (usePowerLimiter) {
+            powerModeModifier?.overrideLimiterAttackMs ?: DspConstants.LIMITER_ATTACK_MS
+        } else {
+            DspConstants.LIMITER_ATTACK_MS
+        }
+        val releaseMs = if (usePowerLimiter) {
+            powerModeModifier?.overrideLimiterReleaseMs ?: DspConstants.LIMITER_RELEASE_MS
+        } else {
+            DspConstants.LIMITER_RELEASE_MS
+        }
+        val ratio = if (usePowerLimiter) {
+            powerModeModifier?.overrideLimiterRatio ?: DspConstants.LIMITER_RATIO
+        } else {
+            DspConstants.LIMITER_RATIO
+        }
+        val thresholdDbfs = if (usePowerLimiter) {
+            powerModeModifier?.overrideLimiterThresholdDbfs ?: DspConstants.LIMITER_THRESHOLD_DBFS
+        } else {
+            DspConstants.LIMITER_THRESHOLD_DBFS
+        }
         return DynamicsProcessing.Limiter(
             true,
-            config.limiterEnabled || isCallVoice || safeBoostDb > 0.05f,
+            enabled,
             0,
-            DspConstants.LIMITER_ATTACK_MS,
-            DspConstants.LIMITER_RELEASE_MS,
-            DspConstants.LIMITER_RATIO,
-            DspConstants.LIMITER_THRESHOLD_DBFS,
+            attackMs,
+            releaseMs,
+            ratio,
+            thresholdDbfs,
             0.0f
         )
     }
