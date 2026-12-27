@@ -86,6 +86,9 @@ import com.equiliser.dsp.preset.IncomingImportPayload
 import com.equiliser.dsp.preset.PresetShareHelper
 import com.equiliser.dsp.security.IntegrityReport
 import com.equiliser.dsp.service.EquiliserDspService
+import com.equiliser.dsp.update.ApkVerificationResult
+import com.equiliser.dsp.update.InAppUpdateChecker
+import com.equiliser.dsp.update.UpdateCheckUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -168,6 +171,12 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _bannerMessage = MutableStateFlow<String?>(null)
     val bannerMessage: StateFlow<String?> = _bannerMessage.asStateFlow()
+
+    private val _updateCheckState = MutableStateFlow<UpdateCheckUiState>(UpdateCheckUiState.Idle)
+    val updateCheckState: StateFlow<UpdateCheckUiState> = _updateCheckState.asStateFlow()
+
+    private val _apkVerificationResult = MutableStateFlow<ApkVerificationResult?>(null)
+    val apkVerificationResult: StateFlow<ApkVerificationResult?> = _apkVerificationResult.asStateFlow()
 
     private val _communityPresets = MutableStateFlow<List<CommunityPresetItem>>(emptyList())
     val communityPresets: StateFlow<List<CommunityPresetItem>> = _communityPresets.asStateFlow()
@@ -481,10 +490,11 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 val perms = inspectPermissions(context)
                 _permissions.value = perms
-                if (!perms.isBatteryUnrestricted) {
-                    requestBatteryOptimizationWhitelist(context)
+                _bannerMessage.value = if (perms.isBatteryUnrestricted) {
+                    "Silent Background Mode ON (keeps EQ active after Recents swipe with zero notifications)"
+                } else {
+                    "Silent Background Mode ON (standard mediaPlayback service active; optional Battery Exemption available below)"
                 }
-                _bannerMessage.value = "Silent Background Mode ON (keeps EQ active after Recents swipe with zero notifications)"
             } else {
                 EquiliserDspService.clearAllNotifications(context)
                 if (updatedCfg.dspEnabled) {
@@ -2309,12 +2319,9 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val canOverlay = Settings.canDrawOverlays(context)
             if (enabled && !canOverlay) {
-                val intent = Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:${context.packageName}")
-                ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-                runCatching { context.startActivity(intent) }
-                _bannerMessage.value = "Grant 'Display over other apps' to enable Floating Mini EQ Pill"
+                // Play-policy graceful degradation: never launch overlay settings silently without user rationale dialog.
+                repo.updateConfig { it.copy(floatingMiniPillEnabled = false) }
+                _bannerMessage.value = "Floating Mini EQ Pill requires optional Display over other apps permission (in-app controls remain active)"
                 return@launch
             }
             repo.updateConfig { it.copy(floatingMiniPillEnabled = enabled) }
@@ -2495,5 +2502,58 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             )
         }
+    }
+
+    // --- Play-Compliant In-App Update Checker (GitHub Releases JSON + SHA-256) ---
+
+    fun checkForAppUpdates() {
+        viewModelScope.launch {
+            _apkVerificationResult.value = null
+            _updateCheckState.value = UpdateCheckUiState.Checking
+            InAppUpdateChecker.fetchLatestRelease().fold(
+                onSuccess = { info ->
+                    _updateCheckState.value = if (info.isUpdateAvailable) {
+                        UpdateCheckUiState.UpdateAvailable(info)
+                    } else {
+                        UpdateCheckUiState.UpToDate(info)
+                    }
+                },
+                onFailure = { err ->
+                    _updateCheckState.value = UpdateCheckUiState.Error(
+                        err.message ?: "Unable to reach GitHub Releases"
+                    )
+                }
+            )
+        }
+    }
+
+    fun verifyPickedApkSha256(context: Context, fileUri: Uri) {
+        viewModelScope.launch {
+            val expectedSha = when (val st = _updateCheckState.value) {
+                is UpdateCheckUiState.UpdateAvailable -> st.info.apkAsset?.sha256
+                is UpdateCheckUiState.UpToDate -> st.info.apkAsset?.sha256
+                else -> null
+            }
+            InAppUpdateChecker.verifyUriSha256(context, fileUri, expectedSha).fold(
+                onSuccess = { result ->
+                    _apkVerificationResult.value = result
+                    _bannerMessage.value = result.message
+                },
+                onFailure = { err ->
+                    _bannerMessage.value = "APK verification failed: ${err.message}"
+                }
+            )
+        }
+    }
+
+    fun openTrustedReleaseInBrowser(context: Context, releaseUrl: String) {
+        val opened = InAppUpdateChecker.openTrustedReleaseInBrowser(context, releaseUrl)
+        if (!opened) {
+            _bannerMessage.value = "No browser app found to open GitHub Releases"
+        }
+    }
+
+    fun clearApkVerification() {
+        _apkVerificationResult.value = null
     }
 }

@@ -10,6 +10,7 @@
     "start": "electron .",
     "test": "node --test",
     "build:native": "node-gyp rebuild",
+    "build:apo": "cmake -S native/apo -B native/apo/build -DCMAKE_BUILD_TYPE=Release && cmake --build native/apo/build --config Release && ctest --test-dir native/apo/build -C Release --output-on-failure",
     "rebuild:electron": "electron-builder install-app-deps",
     "build:prod": "npm run build:native && node scripts/build-prod.mjs",
     "prepack": "npm run build:prod",
@@ -33,6 +34,14 @@
     "productName": "Equiliser",
     "copyright": "Copyright © 2026 Equiliser Pro",
     "asar": true,
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "akarsh-tiwari",
+        "repo": "Equiliser",
+        "releaseType": "release"
+      }
+    ],
     "directories": {
       "app": "dist-app",
       "output": "dist",

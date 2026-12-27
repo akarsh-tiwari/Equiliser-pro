@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -49,6 +50,7 @@ fun RecordAudioRationaleDialog(
     val tokens = LocalEquiliserTokens.current
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("record_audio_rationale_dialog"),
         containerColor = tokens.cardSurface,
         titleContentColor = tokens.textPrimary,
         textContentColor = tokens.textSecondary,
@@ -61,32 +63,35 @@ fun RecordAudioRationaleDialog(
         },
         title = {
             Text(
-                text = "Live Audio FFT Visualization",
+                text = "Live Audio FFT & Opt-In Calibration",
                 fontWeight = FontWeight.Bold
             )
         },
         text = {
             Text(
-                text = "Equiliser Pro requests Android's audio visualizer session access purely to read real-time frequency energy (FFT magnitudes) for music visualizers and reactive 4-sided screen-edge glow.\n\n" +
-                    "• Zero microphone voice recording\n" +
-                    "• Zero audio files saved to storage\n" +
-                    "• Zero network transmission (no INTERNET permission)\n\n" +
-                    "If you skip this, Equiliser Pro still runs full DSP EQ and uses an estimated beat-reactive pulse."
+                text = "Equiliser Pro requests optional audio access strictly for live FFT visualizers, opt-in acoustic room/headphone calibration, and RAM-only ambient noise compensation.\n\n" +
+                    "• Processed strictly in volatile RAM — zero voice or audio recordings saved to disk\n" +
+                    "• Zero audio samples ever transmitted over any network\n" +
+                    "• Strictly optional: if skipped, full 64-bit EQ & DSP continue normally with synthetic beat-reactive fallback visuals."
             )
         },
         confirmButton = {
             Button(
                 onClick = onConfirmAllow,
+                modifier = Modifier.testTag("btn_allow_record_audio"),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = tokens.accentPrimary,
                     contentColor = if (tokens.isLight) Color.White else Color.Black
                 )
             ) {
-                Text("Allow FFT Analysis", fontWeight = FontWeight.Bold)
+                Text("Allow Audio Analysis", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("btn_skip_record_audio")
+            ) {
                 Text("Use Reactive Fallback", color = tokens.textSecondary)
             }
         }
@@ -95,12 +100,15 @@ fun RecordAudioRationaleDialog(
 
 @Composable
 fun OverlayPermissionRationaleDialog(
+    featureTitle: String = "Outside-App Edge Lighting & Mini Pill",
+    featureDescription: String = "Granting optional 'Display over other apps' allows Equiliser Pro to render non-touch-blocking 4-sided glow borders or a quick-toggle Floating Mini EQ Pill above Spotify, YouTube, or games.",
     onDismiss: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val tokens = LocalEquiliserTokens.current
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("overlay_permission_rationale_dialog"),
         containerColor = tokens.cardSurface,
         titleContentColor = tokens.textPrimary,
         textContentColor = tokens.textSecondary,
@@ -113,21 +121,22 @@ fun OverlayPermissionRationaleDialog(
         },
         title = {
             Text(
-                text = "Outside-App Edge Lighting Overlay",
+                text = featureTitle,
                 fontWeight = FontWeight.Bold
             )
         },
         text = {
             Text(
-                text = "Granting 'Display over other apps' allows Equiliser Pro to render non-touch-blocking 4-sided glow borders while using Spotify, YouTube, or other music apps.\n\n" +
-                    "• Automatically detaches the instant audio pauses (0.0% idle battery)\n" +
-                    "• Touch-transparent (never intercepts taps or sensitive fields)\n" +
-                    "• Keep OFF if you only want In-App Edge Glow with zero Android overlay notice."
+                text = "$featureDescription\n\n" +
+                    "• Strictly optional — automatically detaches when audio pauses (0.0% idle battery)\n" +
+                    "• Non-intrusive and never reads or intercepts sensitive fields\n" +
+                    "• Graceful degradation: if declined, In-App Edge Glow and all core EQ/DSP features continue working normally."
             )
         },
         confirmButton = {
             Button(
                 onClick = onOpenSettings,
+                modifier = Modifier.testTag("btn_open_overlay_settings"),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = tokens.accentPrimary,
                     contentColor = if (tokens.isLight) Color.White else Color.Black
@@ -137,8 +146,121 @@ fun OverlayPermissionRationaleDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("btn_decline_overlay_permission")
+            ) {
                 Text("Keep In-App Only", color = tokens.textSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+fun UsageStatsRationaleDialog(
+    onDismiss: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val tokens = LocalEquiliserTokens.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("usage_stats_rationale_dialog"),
+        containerColor = tokens.cardSurface,
+        titleContentColor = tokens.textPrimary,
+        textContentColor = tokens.textSecondary,
+        icon = {
+            Icon(
+                imageVector = AppIcons.Equalizer,
+                contentDescription = null,
+                tint = tokens.accentPrimary
+            )
+        },
+        title = {
+            Text(
+                text = "Optional Usage Access for Per-App EQ",
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Text(
+                text = "Granting optional Android Usage Access (`PACKAGE_USAGE_STATS`) lets Equiliser Pro detect which media or gaming app is in the foreground so your chosen EQ preset switches automatically.\n\n" +
+                    "• Checked strictly locally on-device — zero usage history is stored or sent off-device\n" +
+                    "• Strictly optional: if declined, Equiliser Pro gracefully degrades to manual preset selection and standard media-session EQ."
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onOpenSettings,
+                modifier = Modifier.testTag("btn_open_usage_access_settings"),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = tokens.accentPrimary,
+                    contentColor = if (tokens.isLight) Color.White else Color.Black
+                )
+            ) {
+                Text("Open Usage Access", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("btn_decline_usage_access")
+            ) {
+                Text("Keep Manual Switching", color = tokens.textSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+fun BatteryOptimizationRationaleDialog(
+    onDismiss: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val tokens = LocalEquiliserTokens.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("battery_optimization_rationale_dialog"),
+        containerColor = tokens.cardSurface,
+        titleContentColor = tokens.textPrimary,
+        textContentColor = tokens.textSecondary,
+        icon = {
+            Icon(
+                imageVector = AppIcons.Shield,
+                contentDescription = null,
+                tint = AccentEmerald
+            )
+        },
+        title = {
+            Text(
+                text = "Optional Unrestricted Background DSP",
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Text(
+                text = "Some Android OEMs aggressively stop background audio services during Doze sleep. Granting optional battery optimization exemption helps keep your system-wide EQ uninterrupted during long background playback.\n\n" +
+                    "• Ultra-Low Battery Idle Suspend still drops DSP overhead to 0.0% when audio pauses\n" +
+                    "• Strictly optional: if declined, Equiliser Pro gracefully degrades to Android's standard mediaPlayback foreground service."
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onOpenSettings,
+                modifier = Modifier.testTag("btn_open_battery_settings"),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = tokens.accentPrimary,
+                    contentColor = if (tokens.isLight) Color.White else Color.Black
+                )
+            ) {
+                Text("Allow Unrestricted", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("btn_decline_battery_exemption")
+            ) {
+                Text("Use Standard Service", color = tokens.textSecondary)
             }
         }
     )
@@ -299,22 +421,22 @@ fun PrivacyAndSecuritySheet(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "• Zero Data Collection: 100% offline DSP engine with zero ad SDKs and zero telemetry. Network access is used strictly to refresh optional public Community Presets JSON.",
+                        text = "• Zero Telemetry or Ad SDKs: 100% offline-first DSP engine. Optional HTTPS network features (Community Presets, encrypted AES-256-GCM Cloud Sync, LAN Studio, GitHub Releases Update Checker) run strictly on explicit user action.",
                         style = MaterialTheme.typography.labelSmall,
                         color = tokens.textSecondary
                     )
                     Text(
-                        text = "• Audio Effect Engine: EQ & MBC run exclusively in real-time hardware audio sessions (`DynamicsProcessing` / `AudioEffect`).",
+                        text = "• Opt-In Mic Calibration & RAM-Only Ambient Noise: `RECORD_AUDIO` reads transient FFT/RMS energy strictly in volatile RAM — zero voice recordings saved to disk or uploaded.",
                         style = MaterialTheme.typography.labelSmall,
                         color = tokens.textSecondary
                     )
                     Text(
-                        text = "• Visualizer Access: `RECORD_AUDIO` reads transient FFT bins only and never records, encodes, or stores audio.",
+                        text = "• Strictly Optional Special Permissions: Overlay (`SYSTEM_ALERT_WINDOW`), Usage Access (`PACKAGE_USAGE_STATS`), and Battery Exemption are optional with pre-request explanations and graceful degradation when declined.",
                         style = MaterialTheme.typography.labelSmall,
                         color = tokens.textSecondary
                     )
                     Text(
-                        text = "• Encryption at Rest: All custom EQ curves and settings are encrypted with AndroidKeyStore AES-256-GCM.",
+                        text = "• Encryption at Rest: All custom EQ curves, profiles, and optional sync tokens are encrypted with AndroidKeyStore AES-256-GCM.",
                         style = MaterialTheme.typography.labelSmall,
                         color = tokens.textSecondary
                     )

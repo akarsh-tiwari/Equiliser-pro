@@ -11,6 +11,10 @@ let package = Package(
             name: "EquiliserCore",
             targets: ["EquiliserCore"]
         ),
+        .library(
+            name: "EquiliserAUv3",
+            targets: ["EquiliserAUv3"]
+        ),
         .executable(
             name: "EquiliserMac",
             targets: ["EquiliserMac"]
@@ -46,9 +50,23 @@ let package = Package(
                 .linkedFramework("UniformTypeIdentifiers")
             ]
         ),
+        .target(
+            name: "EquiliserAUv3",
+            dependencies: ["EquiliserCore"],
+            path: "Sources/EquiliserAUv3",
+            swiftSettings: [
+                .unsafeFlags(["-gnone"], .when(configuration: .release))
+            ],
+            linkerSettings: [
+                .linkedFramework("AVFoundation"),
+                .linkedFramework("AudioToolbox"),
+                .linkedFramework("CoreAudio"),
+                .linkedFramework("Accelerate")
+            ]
+        ),
         .executableTarget(
             name: "EquiliserMac",
-            dependencies: ["EquiliserCore"],
+            dependencies: ["EquiliserCore", "EquiliserAUv3"],
             path: "Sources/EquiliserMac",
             swiftSettings: [
                 .unsafeFlags(["-gnone"], .when(configuration: .release))
@@ -71,7 +89,7 @@ let package = Package(
         ),
         .testTarget(
             name: "EquiliserCoreTests",
-            dependencies: ["EquiliserCore"],
+            dependencies: ["EquiliserCore", "EquiliserAUv3"],
             path: "Tests/EquiliserCoreTests"
         )
     ]

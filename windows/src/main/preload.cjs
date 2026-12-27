@@ -30,6 +30,9 @@ contextBridge.exposeInMainWorld("equiliserApi", {
   setAppSessionVolume: (pid, volume, muted) =>
     ipcRenderer.invoke("equiliser:set-app-session-volume", { pid, volume, muted }),
   setWindowAction: (action) => ipcRenderer.invoke("equiliser:window-action", action),
+  checkUpdates: (preferredChannel = "nsis") => ipcRenderer.invoke("equiliser:check-updates", preferredChannel),
+  installVerifiedUpdate: (installer, silent = false) =>
+    ipcRenderer.invoke("equiliser:install-verified-update", { installer, silent }),
   reportPreviewAudio: (frame) => ipcRenderer.send("equiliser:preview-spectrum", frame),
   onConfigChanged: (cb) => {
     const handler = (_e, cfg) => cb(cfg);

@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Darwin
+import EquiliserAUv3
 import EquiliserCore
 import Security
 import SwiftUI
@@ -248,6 +249,7 @@ struct EquiliserMacApp: App {
         #if !DEBUG
         BundleIntegrityVerifier.enforce()
         #endif
+        EquiliserAUv3Registry.registerInProcess()
     }
 
     var body: some Scene {
@@ -461,6 +463,11 @@ private struct StatsMenuBarPopoverView: View {
                     openWindow(id: "studio")
                     store.openSetupGuide()
                     NSApp.activate()
+                }
+                .font(.system(size: 11))
+
+                Button("Updates") {
+                    store.checkForUpdatesViaSparkle()
                 }
                 .font(.system(size: 11))
 

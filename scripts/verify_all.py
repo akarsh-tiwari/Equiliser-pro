@@ -77,12 +77,26 @@ def verify_security_and_docs(expected_version: str) -> None:
         require(required_var in gradle, f"Missing strict signing env/property lookup {required_var} in app/build.gradle.kts")
 
     manifest = read("app/src/main/AndroidManifest.xml")
-    require('android:debuggable="false"' not in manifest, "AndroidManifest.xml must not hardcode android:debuggable=\"false\"")
+    manifest_no_comments = re.sub(r"<!--.*?-->", "", manifest, flags=re.DOTALL)
+    require('android:debuggable="false"' not in manifest_no_comments, "AndroidManifest.xml must not hardcode android:debuggable=\"false\"")
+    require("REQUEST_INSTALL_PACKAGES" not in manifest_no_comments, "AndroidManifest.xml must not request REQUEST_INSTALL_PACKAGES")
+    require("READ_EXTERNAL_STORAGE" not in manifest_no_comments, "AndroidManifest.xml must not request broad READ_EXTERNAL_STORAGE")
+
+    privacy = read("PRIVACY_POLICY.md")
+    require("Opt-In Microphone Calibration" in privacy or "opt-in" in privacy.lower(), "PRIVACY_POLICY.md must disclose opt-in mic calibration")
+    require("RAM-Only Ambient Noise" in privacy or "ram-only" in privacy.lower(), "PRIVACY_POLICY.md must disclose RAM-only ambient noise detection")
+    require("Cloud Sync" in privacy and "AES-256-GCM" in privacy, "PRIVACY_POLICY.md must disclose optional AES-256-GCM cloud sync")
+    require(not (ROOT / "releases" / "v1.0.1.md").exists(), "Legacy releases/v1.0.1.md must be removed")
 
     workflows_dir = ROOT / ".github" / "workflows"
     require((workflows_dir / "ci.yml").is_file(), ".github/workflows/ci.yml is missing")
     require((workflows_dir / "release.yml").is_file(), "Version-agnostic .github/workflows/release.yml is missing")
     require(not (workflows_dir / "release-v101.yml").exists(), "Legacy .github/workflows/release-v101.yml should be removed")
+    ci_yml = read(".github/workflows/ci.yml")
+    release_yml = read(".github/workflows/release.yml")
+    require("equiliser_audio_qa_benchmarks" in ci_yml, "ci.yml must run equiliser_audio_qa_benchmarks")
+    require("equiliser_audio_qa_benchmarks" in release_yml and "sha256sum -c SHA256SUMS.txt" in release_yml,
+            "release.yml must run Audio QA gate and verify SHA256SUMS.txt")
     for wf_path in sorted(workflows_dir.glob("*.yml")):
         wf_text = wf_path.read_text(encoding="utf-8")
         for token in FORBIDDEN_SIGNING_TOKENS:
@@ -93,7 +107,7 @@ def verify_security_and_docs(expected_version: str) -> None:
         require(forbidden not in readme, f"Non-commercial phrasing found in README.md: {forbidden}")
     require(f"v{expected_version}" in readme or expected_version in readme, f"README.md does not reference {expected_version}")
 
-    print("PASS Security audit, CI workflow & commercial README checks")
+    print("PASS Security audit, Play compliance, CI workflow & commercial README checks")
 
 
 def verify_android(expected_version: str) -> None:
@@ -163,8 +177,15 @@ def verify_android(expected_version: str) -> None:
         "app/src/main/java/com/equiliser/dsp/audio/calibration/AudioDiagnosticEngine.kt",
         "app/src/main/java/com/equiliser/dsp/audio/calibration/HardwareAudioLockController.kt",
         "app/src/main/java/com/equiliser/dsp/ui/components/Part5CalibrationSheets.kt",
+        "app/src/main/java/com/equiliser/dsp/update/InAppUpdateChecker.kt",
+        "app/src/main/java/com/equiliser/dsp/ui/components/UpdateCheckerDialog.kt",
+        "app/src/test/java/com/equiliser/dsp/update/InAppUpdateCheckerTest.kt",
     ):
-        require((ROOT / rel).is_file(), f"Missing Part 3/4/5 modular studio module: {rel}")
+        require((ROOT / rel).is_file(), f"Missing Part 3/4/5/7 modular studio module: {rel}")
+
+    dialogs = read("app/src/main/java/com/equiliser/dsp/ui/components/PermissionAndPrivacyDialogs.kt")
+    require("UsageStatsRationaleDialog" in dialogs and "BatteryOptimizationRationaleDialog" in dialogs,
+            "Android Play-policy rationale dialogs for PACKAGE_USAGE_STATS and battery exemption are missing")
 
     for speaker_id in ("speaker_unified", "speaker_home_theater", "speaker_party", "speaker_small_clarity"):
         require(f'id = "{speaker_id}"' in presets, f"Android speaker preset {speaker_id} is missing")
@@ -199,6 +220,17 @@ def verify_windows(expected_version: str) -> None:
     require(re.search(rf'"version"\s*:\s*"{re.escape(expected_version)}"', package) is not None, f'Windows package version must be "{expected_version}"')
     require("mbcEnabled" in wasapi, "Windows native WASAPI DSP missing mbcEnabled support")
     require("/std:c++20" in binding, "Windows binding.gyp must enable MSVC /std:c++20")
+    for rel in (
+        "windows/native/apo/equiliser_apo.h",
+        "windows/native/apo/equiliser_apo.cpp",
+        "windows/native/apo/equiliser_apo.def",
+        "windows/native/apo/CMakeLists.txt",
+        "windows/native/apo/equiliser_apo_test.cpp",
+        "windows/native/apo/register_apo.ps1",
+        "windows/src/main/auto-updater.mjs",
+        "windows/test/part7-apo-updater.test.mjs",
+    ):
+        require((ROOT / rel).is_file(), f"Missing Part 7 Windows APO / Auto-Updater file: {rel}")
     print(f"PASS Windows v{expected_version} source checks")
     run_test(["node", "--test"], "windows")
 
@@ -224,6 +256,7 @@ def verify_core_dsp(expected_version: str) -> None:
         "core-dsp/src/peq_parser.cpp",
         "core-dsp/src/equiliser_core.cpp",
         "core-dsp/tests/test_equiliser_core.cpp",
+        "core-dsp/tests/test_audio_qa_benchmarks.cpp",
         "core-dsp/wasm/equiliser_core_wasm.cpp",
         "core-dsp/wasm/build_wasm.sh",
         "app/src/main/cpp/CMakeLists.txt",

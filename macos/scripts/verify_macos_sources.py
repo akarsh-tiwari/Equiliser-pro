@@ -40,6 +40,13 @@ def check_balanced_delimiters(path: Path, text: str) -> None:
                 raise AssertionError(f"Unterminated raw string in {path} near offset {i}")
             i = end + 2
             continue
+        # Multiline string """..."""
+        if text[i : i + 3] == '"""':
+            end = text.find('"""', i + 3)
+            if end == -1:
+                raise AssertionError(f"Unterminated multiline string in {path} near offset {i}")
+            i = end + 3
+            continue
         # Standard string "..."
         if text[i] == '"':
             i += 1
@@ -387,10 +394,26 @@ def main() -> int:
     assert "minDaysBeforeRating: Int64 = 3" in share_comm_txt
     assert "minSessionsBeforeRating: Int = 5" in share_comm_txt
 
-    # 8. Requirement 7: DMG Packaging Scripts & Gatekeeper Instructions
+    # 8. Requirement 7: HAL Driver, AUv3, Sparkle, Notarization & DMG Packaging Scripts
+    for req_part7 in [
+        macos_dir / "Drivers" / "EquiliserVirtualAudioDriver" / "EquiliserHALDriver.cpp",
+        macos_dir / "Drivers" / "EquiliserVirtualAudioDriver" / "Info.plist",
+        macos_dir / "Drivers" / "EquiliserVirtualAudioDriver" / "CMakeLists.txt",
+        macos_dir / "Sources" / "EquiliserAUv3" / "EquiliserAudioUnit.swift",
+        macos_dir / "Resources" / "AUv3Info.plist",
+        macos_dir / "Sources" / "EquiliserCore" / "Updater" / "MacSparkleUpdater.swift",
+        macos_dir / "Tests" / "EquiliserCoreTests" / "Part7AudioQaAndDriverTests.swift",
+    ]:
+        assert req_part7.is_file(), f"Missing Part 7 macOS driver/AUv3/Sparkle file: {req_part7}"
+
+    assert "SUFeedURL" in pl, "Missing Sparkle SUFeedURL in macos/Resources/Info.plist"
+    assert "EquiliserAUv3" in pkg_txt, "Missing EquiliserAUv3 target in macos/Package.swift"
+
     for script_path in [
         macos_dir / "scripts" / "install_m4_mac.sh",
         macos_dir / "scripts" / "build_dmg.sh",
+        macos_dir / "scripts" / "build_hal_driver.sh",
+        macos_dir / "scripts" / "notarize_mac.sh",
     ]:
         res = subprocess.run(["bash", "-n", str(script_path)], capture_output=True, text=True, check=False)
         if res.returncode != 0:

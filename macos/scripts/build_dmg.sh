@@ -28,10 +28,13 @@ if [[ "${SHORT_VER}" != "${EXPECTED_VER}" || "${BUILD_VER}" != "${EXPECTED_BUILD
   exit 1
 fi
 
-# Verify privacy: zero microphone usage description in Info.plist
-if /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" "${BUNDLE_APP}/Contents/Info.plist" >/dev/null 2>&1; then
-  echo "ERROR: NSMicrophoneUsageDescription must not be present in Info.plist" >&2
-  exit 1
+# Verify privacy: NSMicrophoneUsageDescription (if present) must explicitly scope usage to opt-in calibration
+if MIC_DESC="$(/usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" "${BUNDLE_APP}/Contents/Info.plist" 2>/dev/null)"; then
+  MIC_LOWER="$(printf '%s' "${MIC_DESC}" | tr '[:upper:]' '[:lower:]')"
+  if [[ "${MIC_LOWER}" != *"opt-in"* || "${MIC_LOWER}" != *"calibration"* ]]; then
+    echo "ERROR: NSMicrophoneUsageDescription must explicitly scope usage to opt-in acoustic calibration" >&2
+    exit 1
+  fi
 fi
 
 codesign --verify --deep --strict "${BUNDLE_APP}"
@@ -42,6 +45,12 @@ mkdir -p "${DMG_STAGING}"
 
 cp -R "${BUNDLE_APP}" "${DMG_STAGING}/Equiliser DSP.app"
 ln -s /Applications "${DMG_STAGING}/Applications"
+
+HAL_DRIVER_BUNDLE="${MACOS_DIR}/.build/hal_driver/EquiliserVirtualAudio.driver"
+if [[ -d "${HAL_DRIVER_BUNDLE}" ]]; then
+  mkdir -p "${DMG_STAGING}/Optional CoreAudio HAL Driver"
+  cp -R "${HAL_DRIVER_BUNDLE}" "${DMG_STAGING}/Optional CoreAudio HAL Driver/EquiliserVirtualAudio.driver"
+fi
 
 if [[ -f "${MACOS_DIR}/Resources/GATEKEEPER_INSTRUCTIONS.txt" ]]; then
   cp "${MACOS_DIR}/Resources/GATEKEEPER_INSTRUCTIONS.txt" "${DMG_STAGING}/README - Gatekeeper & First Launch.txt"
@@ -60,7 +69,17 @@ hdiutil create \
   "${DMG_OUT}"
 
 rm -rf "${DMG_STAGING}"
+
+if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
+  echo "==> Signing DMG with Developer ID (${APPLE_SIGNING_IDENTITY})..."
+  codesign --force --timestamp --sign "${APPLE_SIGNING_IDENTITY}" "${DMG_OUT}"
+  bash "${SCRIPT_DIR}/notarize_mac.sh" "${DMG_OUT}"
+fi
+
 ls -lh "${DMG_OUT}"
 echo "==> macOS v${EXPECTED_VER} DMG ready: ${DMG_OUT}"
-echo "==> Gatekeeper First-Open Note: Right-click -> Open (or System Settings -> Privacy & Security -> Open Anyway), or run:"
-echo "    xattr -cr \"/Applications/Equiliser DSP.app\""
+if [[ -z "${APPLE_SIGNING_IDENTITY:-}" ]]; then
+  echo "==> Ad-hoc build Gatekeeper Note: Right-click -> Open (or run xattr -cr \"/Applications/Equiliser DSP.app\")."
+else
+  echo "==> Developer ID signed & notarization-ready build (zero Gatekeeper warning)."
+fi

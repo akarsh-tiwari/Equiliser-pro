@@ -107,6 +107,7 @@ fun DynamicsAndSpatialSection(
     onKaraokeStrengthChange: (Float) -> Unit = {},
     onSelectLanguageTag: (String) -> Unit = {},
     onOpenWhatsNew: () -> Unit = {},
+    onCheckForUpdates: () -> Unit = {},
     onRateApp: () -> Unit = {},
     onReplayOnboarding: () -> Unit = {},
     onPreampChange: (Float) -> Unit,
@@ -1254,7 +1255,7 @@ fun DynamicsAndSpatialSection(
             }
         }
 
-        // Language Switcher (English / हिंदी), Wear OS Bridge & About (v1.0.3 Build 3) Card
+        // Language Switcher (English / हिंदी), Wear OS Bridge & About (v1.0.5) Card
         Surface(
             modifier = Modifier.fillMaxWidth(),
             color = tokens.cardSurface,
@@ -1417,6 +1418,23 @@ fun DynamicsAndSpatialSection(
                             text = stringResource(R.string.btn_whats_new),
                             style = MaterialTheme.typography.labelSmall,
                             color = tokens.accentPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onUiTap(view)
+                            onCheckForUpdates()
+                        },
+                        border = BorderStroke(1.dp, AccentEmerald.copy(alpha = 0.65f)),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(AppIcons.Shield, contentDescription = null, tint = AccentEmerald, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.btn_check_updates),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AccentEmerald,
                             fontWeight = FontWeight.Bold
                         )
                     }

@@ -2,6 +2,8 @@ package com.equiliser.dsp.ui
 
 import android.view.View
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -85,6 +87,7 @@ import com.equiliser.dsp.ui.components.AnimatedOnboardingDialog
 import com.equiliser.dsp.ui.components.AudiogramWizardSheet
 import com.equiliser.dsp.ui.components.AutoEqCatalogSheet
 import com.equiliser.dsp.ui.components.BackgroundThemeCard
+import com.equiliser.dsp.ui.components.BatteryOptimizationRationaleDialog
 import com.equiliser.dsp.ui.components.BluetoothAutoPresetSheet
 import com.equiliser.dsp.ui.components.CreateCustomPresetDialog
 import com.equiliser.dsp.ui.components.DiagnosticTesterSheet
@@ -113,6 +116,8 @@ import com.equiliser.dsp.ui.components.RecordAudioRationaleDialog
 import com.equiliser.dsp.ui.components.SharePresetDialog
 import com.equiliser.dsp.ui.components.SleepTimerSheet
 import com.equiliser.dsp.ui.components.SubmitCommunityPresetDialog
+import com.equiliser.dsp.ui.components.UpdateCheckerDialog
+import com.equiliser.dsp.ui.components.UsageStatsRationaleDialog
 import com.equiliser.dsp.ui.components.VolumeBoostSafetyWarningDialog
 import com.equiliser.dsp.ui.components.WhatsNewUpdate3Sheet
 import androidx.compose.ui.platform.testTag
@@ -205,6 +210,19 @@ fun EquiliserScreen(
     var checkedRatingPrompt by remember { mutableStateOf(false) }
     var showRecordAudioRationale by remember { mutableStateOf(false) }
     var showOverlayRationale by remember { mutableStateOf(false) }
+    var overlayRationaleForMiniPill by remember { mutableStateOf(false) }
+    var showUsageStatsRationale by remember { mutableStateOf(false) }
+    var showBatteryOptimizationRationale by remember { mutableStateOf(false) }
+    var showUpdateCheckerDialog by remember { mutableStateOf(false) }
+    val updateCheckState by viewModel.updateCheckState.collectAsStateWithLifecycle()
+    val apkVerificationResult by viewModel.apkVerificationResult.collectAsStateWithLifecycle()
+    val pickApkForShaLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.verifyPickedApkSha256(context, uri)
+        }
+    }
     var showLaunchLoader by remember { mutableStateOf(true) }
     val launchProgress = remember { Animatable(0f) }
 
@@ -224,11 +242,15 @@ fun EquiliserScreen(
         showPrivacySheet || showAudiogramSheet || showMicCalibrationSheet || showDiagnosticSheet ||
         showPowerModesSheet || showCarModeSheet || showEcosystemSyncSheet ||
         showQuickGuide || showOnboarding || showWhatsNew ||
-        showRatingPrompt || showRecordAudioRationale || showOverlayRationale
+        showRatingPrompt || showRecordAudioRationale || showOverlayRationale ||
+        showUsageStatsRationale || showBatteryOptimizationRationale || showUpdateCheckerDialog
 
     // Predictive Back navigation handler (Android 14-17+)
     BackHandler(enabled = anyOverlayOpen) {
         when {
+            showUpdateCheckerDialog -> showUpdateCheckerDialog = false
+            showUsageStatsRationale -> showUsageStatsRationale = false
+            showBatteryOptimizationRationale -> showBatteryOptimizationRationale = false
             showPowerModesSheet -> showPowerModesSheet = false
             showCarModeSheet -> showCarModeSheet = false
             showEcosystemSyncSheet -> showEcosystemSyncSheet = false
@@ -434,6 +456,7 @@ fun EquiliserScreen(
                             onLaunchInAppReview = onLaunchInAppReview,
                             onReplayOnboarding = { showOnboarding = true },
                             onRequestPhoneStatePermission = onRequestPhoneStatePermission,
+                            onRequestBatteryWhitelistRationale = { showBatteryOptimizationRationale = true },
                             onOpenOemBatteryGuide = { showOemBatteryGuide = true },
                             onOpenBluetoothRules = {
                                 viewModel.refreshPairedBluetoothDevices(context)
@@ -442,6 +465,10 @@ fun EquiliserScreen(
                             onOpenPerAppRules = {
                                 viewModel.loadInstalledAppsAsync(context)
                                 showPerAppSheet = true
+                            },
+                            onCheckForUpdates = {
+                                showUpdateCheckerDialog = true
+                                viewModel.checkForAppUpdates()
                             },
                             onOpenDiagnosticSuite = { showDiagnosticSheet = true }
                         )
@@ -483,7 +510,10 @@ fun EquiliserScreen(
                             viewModel = viewModel,
                             view = view,
                             onRequestRecordAudioRationale = { showRecordAudioRationale = true },
-                            onRequestOverlayRationale = { showOverlayRationale = true },
+                            onRequestOverlayRationale = {
+                                overlayRationaleForMiniPill = false
+                                showOverlayRationale = true
+                            },
                             onOpenEdgeCustomizerSheet = { showEdgeCustomizerSheet = true },
                             onOpenSleepTimerSheet = { showSleepTimerSheet = true },
                             onOpenAutoEqSheet = { showAutoEqSheet = true },
@@ -491,6 +521,7 @@ fun EquiliserScreen(
                             onLaunchInAppReview = onLaunchInAppReview,
                             onReplayOnboarding = { showOnboarding = true },
                             onRequestPhoneStatePermission = onRequestPhoneStatePermission,
+                            onRequestBatteryWhitelistRationale = { showBatteryOptimizationRationale = true },
                             onOpenOemBatteryGuide = { showOemBatteryGuide = true },
                             onOpenBluetoothRules = {
                                 viewModel.refreshPairedBluetoothDevices(context)
@@ -499,6 +530,10 @@ fun EquiliserScreen(
                             onOpenPerAppRules = {
                                 viewModel.loadInstalledAppsAsync(context)
                                 showPerAppSheet = true
+                            },
+                            onCheckForUpdates = {
+                                showUpdateCheckerDialog = true
+                                viewModel.checkForAppUpdates()
                             },
                             onOpenDiagnosticSheet = { showDiagnosticSheet = true },
                             onOpenPowerModesSheet = { showPowerModesSheet = true },
@@ -633,7 +668,7 @@ fun EquiliserScreen(
             activeOverride = state.activePerAppOverride,
             allPresets = state.allPresets,
             onToggleEnabled = { viewModel.setPerAppEqEnabled(it) },
-            onOpenUsageAccessSettings = { viewModel.openUsageAccessSettings(context) },
+            onOpenUsageAccessSettings = { showUsageStatsRationale = true },
             onSaveAppProfile = { pkg, appName, presetId ->
                 viewModel.savePerAppProfile(pkg, appName, presetId)
             },
@@ -645,7 +680,10 @@ fun EquiliserScreen(
     if (showOemBatteryGuide) {
         OemBatteryExemptionDialog(
             isBatteryUnrestricted = state.permissions.isBatteryUnrestricted,
-            onRequestDirectExemption = { viewModel.requestBatteryOptimizationWhitelist(context) },
+            onRequestDirectExemption = {
+                showOemBatteryGuide = false
+                showBatteryOptimizationRationale = true
+            },
             onOpenAppSettings = { viewModel.openAppDetailsSettings(context) },
             onDismiss = { showOemBatteryGuide = false }
         )
@@ -871,10 +909,61 @@ fun EquiliserScreen(
 
     if (showOverlayRationale) {
         OverlayPermissionRationaleDialog(
+            featureTitle = if (overlayRationaleForMiniPill) {
+                "Optional Floating Mini EQ Pill"
+            } else {
+                "Outside-App Edge Lighting Overlay"
+            },
+            featureDescription = if (overlayRationaleForMiniPill) {
+                "Granting optional 'Display over other apps' allows Equiliser Pro to show a compact draggable Mini EQ Pill while using Spotify, YouTube, or games."
+            } else {
+                "Granting optional 'Display over other apps' allows Equiliser Pro to render non-touch-blocking 4-sided glow borders while using Spotify, YouTube, or other music apps."
+            },
             onDismiss = { showOverlayRationale = false },
             onOpenSettings = {
                 showOverlayRationale = false
-                viewModel.setEdgeOverlayOverOtherApps(context, true)
+                if (overlayRationaleForMiniPill) {
+                    viewModel.openOverlayPermissionSettings(context)
+                } else {
+                    viewModel.setEdgeOverlayOverOtherApps(context, true)
+                }
+            }
+        )
+    }
+
+    if (showUsageStatsRationale) {
+        UsageStatsRationaleDialog(
+            onDismiss = { showUsageStatsRationale = false },
+            onOpenSettings = {
+                showUsageStatsRationale = false
+                viewModel.openUsageAccessSettings(context)
+            }
+        )
+    }
+
+    if (showBatteryOptimizationRationale) {
+        BatteryOptimizationRationaleDialog(
+            onDismiss = { showBatteryOptimizationRationale = false },
+            onOpenSettings = {
+                showBatteryOptimizationRationale = false
+                viewModel.requestBatteryOptimizationWhitelist(context)
+            }
+        )
+    }
+
+    if (showUpdateCheckerDialog) {
+        UpdateCheckerDialog(
+            updateState = updateCheckState,
+            verificationResult = apkVerificationResult,
+            onCheckAgain = { viewModel.checkForAppUpdates() },
+            onOpenReleasePage = { url -> viewModel.openTrustedReleaseInBrowser(context, url) },
+            onPickApkToVerify = {
+                pickApkForShaLauncher.launch(arrayOf("application/vnd.android.package-archive", "*/*"))
+            },
+            onCopiedSha256 = { viewModel.showBanner("Copied official SHA-256 checksum") },
+            onDismiss = {
+                showUpdateCheckerDialog = false
+                viewModel.clearApkVerification()
             }
         )
     }
@@ -940,7 +1029,14 @@ fun EquiliserScreen(
             },
             onSetEarHealthLock = { en, cap -> viewModel.setEarHealthMaxDbLock(en, cap) },
             onResetEarHealthToday = { viewModel.resetEarHealthToday() },
-            onToggleFloatingMiniPill = { en -> viewModel.setFloatingMiniPillEnabled(context, en) },
+            onToggleFloatingMiniPill = { en ->
+                if (en && !state.permissions.canDrawOverlays) {
+                    overlayRationaleForMiniPill = true
+                    showOverlayRationale = true
+                } else {
+                    viewModel.setFloatingMiniPillEnabled(context, en)
+                }
+            },
             onToggleExternalAutomation = { en -> viewModel.setExternalAutomationEnabled(en) },
             onPinActivePresetShortcut = { viewModel.pinActivePresetHomeShortcut(context) },
             onOpenCarModeSheet = { showCarModeSheet = true },

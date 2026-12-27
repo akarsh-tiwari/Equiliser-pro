@@ -44,6 +44,7 @@ import {
   updateCustomPresetInList
 } from "../shared/dsp-core.mjs";
 import { WasapiBridge } from "./wasapi-bridge.mjs";
+import { WindowsAutoUpdater } from "./auto-updater.mjs";
 import {
   LanStudioServer,
   decryptCloudBackupEnvelope,
@@ -80,6 +81,7 @@ const wasapi = new WasapiBridge();
 const autoPresetTracker = new SmartAutoPresetTracker();
 const sessionCoordinator = new SmartSessionCoordinator();
 const sleepTimer = new SleepTimerController();
+const windowsAutoUpdater = new WindowsAutoUpdater({ currentVersion: app.getVersion() });
 let lanStudioServer = null;
 
 let config = createDefaultWindowsConfig();
@@ -477,6 +479,18 @@ function rebuildTrayMenu() {
     {
       label: "Open Equiliser Pro",
       click: () => showMainWindow()
+    },
+    {
+      label: "Check for Updates (NSIS / MSI)...",
+      click: async () => {
+        try {
+          const check = await windowsAutoUpdater.checkForUpdates();
+          if (check.updateAvailable && check.releaseUrl) {
+            shell.openExternal(check.releaseUrl);
+          }
+        } catch {
+        }
+      }
     },
     {
       label: `What's New in ${APP_VERSION_LABEL}`,
@@ -1295,6 +1309,18 @@ function registerIpcHandlers() {
   });
   ipcMain.handle("equiliser:cloud-decrypt-backup", (_e, envelopeJson, passphrase) => {
     return decryptCloudBackupEnvelope(envelopeJson, passphrase);
+  });
+
+  // Part 7 Auto-Updater IPC (GitHub Releases JSON + SHA256SUMS.txt verification)
+  ipcMain.handle("equiliser:check-updates", async (_e, preferredChannel) => {
+    windowsAutoUpdater.preferredChannel = preferredChannel === "msi" ? "msi" : "nsis";
+    return windowsAutoUpdater.checkForUpdates();
+  });
+
+  ipcMain.handle("equiliser:install-verified-update", async (_e, { installer, silent }) => {
+    const verified = await windowsAutoUpdater.downloadAndVerifyInstaller(installer);
+    const launch = windowsAutoUpdater.launchVerifiedInstaller(verified, { silent: Boolean(silent) });
+    return { ...verified, ...launch };
   });
 }
 

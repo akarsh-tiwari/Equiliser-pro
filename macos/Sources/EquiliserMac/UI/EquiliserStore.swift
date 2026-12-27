@@ -245,6 +245,29 @@ public final class EquiliserStore: ObservableObject {
     private let hotkeyHudController = MacGlobalHotkeyHudController()
     private let communityService = MacCommunityPresetService()
     public let engagementManager = MacEngagementManager()
+    public let sparkleUpdater = MacSparkleUpdaterController()
+    @Published public private(set) var updateStatusSummary: String? = nil
+
+    public func checkForUpdatesViaSparkle() {
+        bannerMessage = "Checking for Equiliser Pro macOS updates..."
+        Task { @MainActor in
+            let res = await sparkleUpdater.checkForUpdates(currentVersion: DspConstants.appMarketingVersion)
+            if res.usedSparkleFramework {
+                updateStatusSummary = "Sparkle updater active"
+                bannerMessage = "Sparkle auto-updater checked feed"
+            } else if res.isUpdateAvailable {
+                updateStatusSummary = "v\(res.latestVersion) available"
+                let shaNote = res.expectedSha256.map { " • SHA256: \($0.prefix(12))…" } ?? ""
+                bannerMessage = "Update v\(res.latestVersion) available\(shaNote)"
+                if let url = res.downloadUrl {
+                    NSWorkspace.shared.open(url)
+                }
+            } else {
+                updateStatusSummary = "Up to date (v\(res.currentVersion))"
+                bannerMessage = "Equiliser Pro v\(res.currentVersion) is up to date"
+            }
+        }
+    }
 
     private var displayTimer: Timer?
     private var automationMonitorTimer: Timer?

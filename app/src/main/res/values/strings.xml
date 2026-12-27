@@ -106,8 +106,15 @@
     <string name="label_compat_badge">Android 9 – 17+ Ready • 16 KB Aligned</string>
     <string name="label_wear_bridge">Wear OS Control Bridge Active (/eq/toggle, /eq/preset)</string>
     <string name="btn_whats_new">What\'s New (v1.0.5)</string>
+    <string name="btn_check_updates">Check Updates</string>
     <string name="btn_rate_app">Rate App</string>
     <string name="btn_replay_onboarding">Setup Wizard</string>
+    <string name="title_update_checker">Equiliser Pro Updates</string>
+    <string name="status_checking_updates">Checking GitHub Releases &amp; SHA-256 checksums…</string>
+    <string name="btn_verify_apk_sha256">Verify Downloaded APK (SHA-256)</string>
+    <string name="btn_download_verified_release">Open Verified Release</string>
+    <string name="btn_view_release_notes">Open Release Page</string>
+    <string name="btn_check_again">Check Again</string>
 
     <!-- Preset Manager & Community Hub -->
     <string name="title_preset_manager">Presets, Genres, Community &amp; AutoEQ</string>

@@ -36,7 +36,7 @@ jobs:
         run: python3 scripts/verify_all.py
 
   core-dsp:
-    name: Shared C++20 SIMD DSP Core (CMake & CTest)
+    name: Shared C++20 SIMD DSP Core & Enterprise Audio QA Benchmarks
     needs: [verify]
     runs-on: ubuntu-latest
     steps:
@@ -45,8 +45,15 @@ jobs:
         run: |
           cmake -S core-dsp -B core-dsp/build -DCMAKE_BUILD_TYPE=Release -DEQ_CORE_BUILD_SHARED=ON -DEQ_CORE_BUILD_TESTS=ON
           cmake --build core-dsp/build --parallel
-      - name: Run C++20 DSP core unit tests (CTest)
+      - name: Run C++20 DSP unit tests & Audio QA regression benchmarks (CTest)
         run: ctest --test-dir core-dsp/build --output-on-failure
+      - name: Export Enterprise Audio QA JSON report (THD+N, Freq Response, Latency, Silence-Gate)
+        run: ./core-dsp/build/equiliser_audio_qa_benchmarks --json-out core-dsp/build/audio-qa-report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ci-audio-qa-report
+          path: core-dsp/build/audio-qa-report.json
+          if-no-files-found: error
 
   android:
     name: Android Build & Unit Tests
@@ -68,7 +75,7 @@ jobs:
           if-no-files-found: error
 
   macos:
-    name: macOS Apple Silicon Swift Build
+    name: macOS Apple Silicon HAL Driver, AUv3 & Swift Build
     needs: [verify]
     runs-on: macos-15
     steps:
@@ -78,15 +85,17 @@ jobs:
           python-version: "3.12"
       - name: Build and test libequiliser_core (Apple Silicon + Accelerate)
         run: bash macos/scripts/build_core_dsp_mac.sh
+      - name: Build CoreAudio HAL AudioServerPlugIn virtual driver
+        run: bash macos/scripts/build_hal_driver.sh --build-only
       - name: Verify macOS sources and packaging scripts
         run: python3 macos/scripts/verify_macos_sources.py
-      - name: Build unified macOS Swift package
+      - name: Build unified macOS Swift package (EquiliserCore + EquiliserAUv3 + EquiliserMac)
         run: swift build --package-path macos
-      - name: Run macOS Zero-Battery Engine unit tests
+      - name: Run macOS Zero-Battery, M4 Silence-Gate, AUv3 & Audio QA tests
         run: swift test --package-path macos
 
   windows:
-    name: Windows Native WASAPI C++20 & DSP Tests
+    name: Windows Native WASAPI C++20, APO DLL & DSP Tests
     needs: [verify]
     runs-on: windows-latest
     defaults:
@@ -106,7 +115,9 @@ jobs:
         run: |
           npx node-gyp --version
           npm run build:native
-      - name: Run Windows DSP tests
+      - name: Compile & test Windows Audio Processing Object (EquiliserProAPO.dll)
+        run: npm run build:apo
+      - name: Run Windows DSP & Auto-Updater tests
         run: npm test
 
   safari:

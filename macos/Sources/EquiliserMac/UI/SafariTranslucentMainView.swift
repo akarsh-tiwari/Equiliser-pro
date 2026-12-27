@@ -1810,7 +1810,7 @@ public struct SafariTranslucentMainView: View {
                     Text("Equiliser Pro — \(DspConstants.aboutVersionDisplay)")
                         .font(.system(size: 13.5, weight: .heavy, design: .rounded))
                         .foregroundStyle(tokens.textPrimary)
-                    Text("macOS 14.2+ CoreAudio Process Tap • Zero Mic • 100% On-Device RAM")
+                    Text("CoreAudio Tap + HAL Driver + AUv3 • Opt-In Calibration • 100% On-Device RAM")
                         .font(.system(size: 11))
                         .foregroundStyle(tokens.textSecondary)
                 }
@@ -1829,6 +1829,14 @@ public struct SafariTranslucentMainView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .frame(width: 195)
+
+            Button {
+                store.checkForUpdatesViaSparkle()
+            } label: {
+                Label(store.updateStatusSummary ?? "Check Updates", systemImage: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 11.5, weight: .semibold))
+            }
+            .controlSize(.small)
 
             Button {
                 store.showWhatsNewModal = true

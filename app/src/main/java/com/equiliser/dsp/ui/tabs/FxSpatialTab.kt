@@ -62,9 +62,11 @@ fun FxSpatialTab(
     onLaunchInAppReview: () -> Unit,
     onReplayOnboarding: () -> Unit,
     onRequestPhoneStatePermission: () -> Unit,
+    onRequestBatteryWhitelistRationale: () -> Unit = {},
     onOpenOemBatteryGuide: () -> Unit,
     onOpenBluetoothRules: () -> Unit,
     onOpenPerAppRules: () -> Unit,
+    onCheckForUpdates: () -> Unit = {},
     onOpenDiagnosticSuite: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -343,6 +345,7 @@ fun FxSpatialTab(
             onKaraokeStrengthChange = { viewModel.setKaraokeStrengthPercent(it) },
             onSelectLanguageTag = { tag -> viewModel.setAppLanguageTag(tag) },
             onOpenWhatsNew = onOpenWhatsNew,
+            onCheckForUpdates = onCheckForUpdates,
             onRateApp = onLaunchInAppReview,
             onReplayOnboarding = onReplayOnboarding,
             onPreampChange = { viewModel.setPreampDb(it) },
@@ -362,7 +365,7 @@ fun FxSpatialTab(
             onSmartIdleTimeoutChange = { viewModel.setSmartIdleTimeoutMinutes(it) },
             onCallClarityChange = { viewModel.setCallClarityEnabled(it) },
             onRequestPhoneStatePermission = onRequestPhoneStatePermission,
-            onRequestBatteryWhitelist = { viewModel.requestBatteryOptimizationWhitelist(context) },
+            onRequestBatteryWhitelist = onRequestBatteryWhitelistRationale,
             onOpenOemBatteryGuide = onOpenOemBatteryGuide,
             onOpenBluetoothRules = onOpenBluetoothRules,
             onOpenPerAppRules = onOpenPerAppRules,

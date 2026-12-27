@@ -63,6 +63,15 @@ if [[ -f "${MACOS_DIR}/Resources/GATEKEEPER_INSTRUCTIONS.txt" ]]; then
   cp "${MACOS_DIR}/Resources/GATEKEEPER_INSTRUCTIONS.txt" "${APP_BUNDLE}/Contents/Resources/GATEKEEPER_INSTRUCTIONS.txt"
 fi
 
+if [[ -f "${MACOS_DIR}/Resources/AUv3Info.plist" ]]; then
+  cp "${MACOS_DIR}/Resources/AUv3Info.plist" "${APP_BUNDLE}/Contents/Resources/AUv3Info.plist"
+fi
+HAL_DRIVER_BUNDLE="${MACOS_DIR}/.build/hal_driver/EquiliserVirtualAudio.driver"
+if [[ -d "${HAL_DRIVER_BUNDLE}" ]]; then
+  mkdir -p "${APP_BUNDLE}/Contents/Resources/Drivers"
+  cp -R "${HAL_DRIVER_BUNDLE}" "${APP_BUNDLE}/Contents/Resources/Drivers/EquiliserVirtualAudio.driver"
+fi
+
 ICON_SRC="${REPO_ROOT}/docs/assets/app-icon.png"
 if [[ -f "${ICON_SRC}" ]] && command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
   ICONSET_DIR="${STAGE_DIR}/AppIcon.iconset"
@@ -82,7 +91,14 @@ if [[ -f "${ICON_SRC}" ]] && command -v sips >/dev/null 2>&1 && command -v iconu
   rm -rf "${ICONSET_DIR}"
 fi
 
-codesign --force --deep --sign - "${APP_BUNDLE}"
+SIGN_ID="${APPLE_SIGNING_IDENTITY:-}"
+if [[ -n "${SIGN_ID}" ]]; then
+  echo "==> Signing Release .app with Developer ID (${SIGN_ID}, Hardened Runtime)..."
+  codesign --force --deep --options runtime --timestamp --sign "${SIGN_ID}" "${APP_BUNDLE}"
+else
+  echo "==> APPLE_SIGNING_IDENTITY not set; applying ad-hoc signature..."
+  codesign --force --deep --sign - "${APP_BUNDLE}"
+fi
 codesign --verify --deep --strict "${APP_BUNDLE}"
 
 if [[ "${EQUILISER_SKIP_INSTALL:-0}" == "1" ]]; then

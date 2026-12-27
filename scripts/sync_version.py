@@ -144,6 +144,14 @@ def sync_all(version: str, *, check_only: bool) -> list[str]:
     )
 
     update_plist_file("macos/Resources/Info.plist", version, check_only=check_only, changed=changed)
+    update_plist_file("macos/Resources/AUv3Info.plist", version, check_only=check_only, changed=changed)
+    update_plist_file("macos/Drivers/EquiliserVirtualAudioDriver/Info.plist", version, check_only=check_only, changed=changed)
+    update_text_file(
+        "macos/Drivers/EquiliserVirtualAudioDriver/CMakeLists.txt",
+        [(rf"(project\(EquiliserVirtualAudio\s+VERSION\s+){ANY_SEMVER_PATTERN}", rf"\g<1>{version}")],
+        check_only=check_only,
+        changed=changed,
+    )
 
     for rel in (
         "macos/Resources/en.lproj/Localizable.strings",
@@ -238,6 +246,18 @@ def sync_all(version: str, *, check_only: bool) -> list[str]:
         check_only=check_only,
         changed=changed,
     )
+    update_text_file(
+        "windows/native/apo/CMakeLists.txt",
+        [(rf"(project\(EquiliserProAPO\s+VERSION\s+){ANY_SEMVER_PATTERN}", rf"\g<1>{version}")],
+        check_only=check_only,
+        changed=changed,
+    )
+    update_text_file(
+        "core-dsp/CMakeLists.txt",
+        [(rf"(project\(equiliser_core\s+VERSION\s+){ANY_SEMVER_PATTERN}", rf"\g<1>{version}")],
+        check_only=check_only,
+        changed=changed,
+    )
 
     # 4. Safari manifest, extension manifest, shared constants, i18n, popup HTML
     def mutate_safari_manifest(manifest: dict) -> None:
@@ -282,10 +302,16 @@ def sync_all(version: str, *, check_only: bool) -> list[str]:
             changed=changed,
         )
 
-    # 5. Root README.md release links & badges
+    # 5. Root README.md release links & badges + PRIVACY_POLICY.md version header
     update_text_file(
         "README.md",
         [(rf"(v){ANY_SEMVER_PATTERN}", rf"\g<1>{version}")],
+        check_only=check_only,
+        changed=changed,
+    )
+    update_text_file(
+        "PRIVACY_POLICY.md",
+        [(rf"(\*\*Version:\*\*\s+`){ANY_SEMVER_PATTERN}(`)", rf"\g<1>{version}\g<2>")],
         check_only=check_only,
         changed=changed,
     )
