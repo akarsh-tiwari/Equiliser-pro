@@ -66,12 +66,17 @@ android {
         )
     }
 
+    val debugKeystoreFile = rootProject.file("debug.keystore")
+    val hasDebugKeystore = debugKeystoreFile.isFile
+
     signingConfigs {
-        create("debugConfig") {
-            storeFile = file("${rootDir}/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        if (hasDebugKeystore) {
+            create("debugConfig") {
+                storeFile = debugKeystoreFile
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
         }
         create("release") {
             if (hasCompleteReleaseSigning) {
@@ -105,7 +110,9 @@ android {
             isMinifyEnabled = false
             isShrinkResources = false
             isDebuggable = true
-            signingConfig = signingConfigs.getByName("debugConfig")
+            if (hasDebugKeystore) {
+                signingConfig = signingConfigs.getByName("debugConfig")
+            }
         }
     }
 

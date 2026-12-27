@@ -205,7 +205,7 @@ public final class MacStudioHudViewModel: ObservableObject {
     }
 
     private static func extractIso10Db(from frame: VisualizerFrame) -> [Double] {
-        let bins = frame.bins
+        let bins = frame.spectrum
         if frame.isAudioActive && bins.count >= 10 {
             let groupSize = max(1, bins.count / 10)
             return (0..<10).map { bandIdx in
@@ -567,7 +567,7 @@ public struct MacFourTabStudioDeckView: View {
                 }
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 250)
-                .onChange(of: hudVm.aiMode) { newMode in
+                .onChange(of: hudVm.aiMode) { _, newMode in
                     store.toggleAiAdaptiveEq(newMode != .manualCustom)
                 }
             }
@@ -657,7 +657,7 @@ public struct MacFourTabStudioDeckView: View {
                 Slider(value: $hudVm.analogExciterDrive, in: 0...100)
             }
             Toggle("BS2B Crossfeed & SOFA HRTF", isOn: $hudVm.bs2bCrossfeedEnabled)
-                .onChange(of: hudVm.bs2bCrossfeedEnabled) { enabled in
+                .onChange(of: hudVm.bs2bCrossfeedEnabled) { _, enabled in
                     hudVm.bindHardwareCallbacksIfNeeded(store: store)
                     headTracking.setBs2bCrossfeedEnabled(enabled)
                     store.setHeadTrackingPose(headTracking.pose)
@@ -665,7 +665,7 @@ public struct MacFourTabStudioDeckView: View {
                 }
             HStack {
                 Toggle("AirPods CoreMotion Head-Tracking", isOn: $hudVm.headTrackingEnabled)
-                    .onChange(of: hudVm.headTrackingEnabled) { enabled in
+                    .onChange(of: hudVm.headTrackingEnabled) { _, enabled in
                         hudVm.bindHardwareCallbacksIfNeeded(store: store)
                         headTracking.setHeadTrackingEnabled(enabled)
                         store.setHeadTrackingPose(headTracking.pose)
@@ -696,7 +696,7 @@ public struct MacFourTabStudioDeckView: View {
                 }
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 240)
-                .onChange(of: hudVm.hardwareSampleRateLock) { mode in
+                .onChange(of: hudVm.hardwareSampleRateLock) { _, mode in
                     hudVm.applySampleRateLock(mode, store: store)
                 }
             }
@@ -734,7 +734,7 @@ public struct MacFourTabStudioDeckView: View {
                         Text(anchor.displayName).tag(anchor)
                     }
                 }
-                .onChange(of: hudVm.targetMorphState.primaryAnchor) { _ in
+                .onChange(of: hudVm.targetMorphState.primaryAnchor) { _, _ in
                     hudVm.targetMorphState.enabled = true
                     hudVm.applyTargetMorphState(store: store)
                 }
@@ -743,7 +743,7 @@ public struct MacFourTabStudioDeckView: View {
                         Text(anchor.displayName).tag(anchor)
                     }
                 }
-                .onChange(of: hudVm.targetMorphState.secondaryAnchor) { _ in
+                .onChange(of: hudVm.targetMorphState.secondaryAnchor) { _, _ in
                     hudVm.targetMorphState.enabled = true
                     hudVm.applyTargetMorphState(store: store)
                 }
