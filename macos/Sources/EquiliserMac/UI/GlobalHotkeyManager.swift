@@ -65,7 +65,7 @@ public final class GlobalHotkeyManager: @unchecked Sendable {
         registerSingle(shortcut: bindings.toggleSurround, action: .toggleSurround)
         registerSingle(shortcut: bindings.toggleNightMode, action: .toggleNightMode)
         registerSingle(shortcut: bindings.cyclePreset, action: .cyclePreset)
-        registerSingle(shortcut: "cmd+opt+e", action: .toggleHud)
+        registerSingle(shortcut: "cmd+opt+j", action: .toggleHud)
     }
 
     public func unregisterAll() {

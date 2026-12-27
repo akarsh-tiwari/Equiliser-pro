@@ -2,6 +2,7 @@ import CommonCrypto
 import Compression
 import CryptoKit
 import Foundation
+import Security
 
 // MARK: - Daily Power Modes (Gaming FPS & Car / Road-Noise Mode)
 
@@ -242,7 +243,7 @@ public struct MacAmbientSynthState: Sendable {
     public init() {}
 
     @inline(__always)
-    private mutating func nextWhite(_ state: inout UInt32) -> Float {
+    private static func nextWhite(_ state: inout UInt32) -> Float {
         var x = state
         x ^= x << 13
         x ^= x >> 17
@@ -273,8 +274,8 @@ public struct MacAmbientSynthState: Sendable {
         let vinylGain = Float(config.vinylCrackleLevel) * 0.65
 
         for i in 0..<count {
-            let wL = nextWhite(&rngL)
-            let wR = nextWhite(&rngR)
+            let wL = Self.nextWhite(&rngL)
+            let wR = Self.nextWhite(&rngR)
 
             brownL = min(max(brownL * 0.992 + wL * 0.035, -1.0), 1.0)
             brownR = min(max(brownR * 0.992 + wR * 0.035, -1.0), 1.0)
@@ -646,7 +647,13 @@ public enum MacEncryptedCloudCrypto {
             throw NSError(domain: "MacEncryptedCloudCrypto", code: 1, userInfo: [NSLocalizedDescriptionKey: "Passphrase must be at least 6 characters"])
         }
         var salt = Data(count: 16)
-        _ = salt.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }
+        let randStatus = salt.withUnsafeMutableBytes { ptr -> OSStatus in
+            guard let base = ptr.baseAddress else { return errSecParam }
+            return SecRandomCopyBytes(kSecRandomDefault, 16, base)
+        }
+        guard randStatus == errSecSuccess else {
+            throw NSError(domain: "MacEncryptedCloudCrypto", code: 4, userInfo: [NSLocalizedDescriptionKey: "CSPRNG salt generation failed"])
+        }
         let keyData = try derivePbkdf2Key(passphrase: passphrase, salt: salt, iterations: pbkdf2Iterations)
         let key = SymmetricKey(data: keyData)
         let nonce = AES.GCM.Nonce()

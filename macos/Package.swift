@@ -42,6 +42,7 @@ let package = Package(
                 .linkedFramework("CoreBluetooth"),
                 .linkedFramework("CoreMotion"),
                 .linkedFramework("Accelerate"),
+                .linkedFramework("Security"),
                 .linkedFramework("UniformTypeIdentifiers")
             ]
         ),

@@ -2,7 +2,7 @@ import AppKit
 import EquiliserCore
 import Foundation
 
-/// Floating non-activating macOS Global Hotkey HUD panel (`⌘⌥E`).
+/// Floating non-activating macOS Global Hotkey HUD panel (`⌘⌥J`).
 /// Lets users switch presets, tweak Bass, toggle AI Mode, and bump Volume Boost
 /// without leaving Spotify, YouTube, or fullscreen games.
 @MainActor
@@ -145,15 +145,15 @@ public final class MacGlobalHotkeyHudController: NSObject {
 
         let specs: [(String, Selector, CGFloat)] = [
             ("Preset", #selector(handleCyclePreset), 14),
-            ("Bass+", #selector(handleBassUp), 78),
-            ("AI", #selector(handleToggleAi), 142),
-            ("Vol+", #selector(handleBoostUp), 196),
-            ("Power", #selector(handleToggleDsp), 260)
+            ("Bass+", #selector(handleBassUp), 77),
+            ("AI", #selector(handleToggleAi), 140),
+            ("Vol+", #selector(handleBoostUp), 203),
+            ("Power", #selector(handleToggleDsp), 266)
         ]
         for (label, sel, x) in specs {
             let btn = NSButton(title: label, target: self, action: sel)
             btn.bezelStyle = .rounded
-            btn.frame = NSRect(x: x, y: 14, width: 60, height: 32)
+            btn.frame = NSRect(x: x, y: 14, width: 58, height: 32)
             blur.addSubview(btn)
         }
 
