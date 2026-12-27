@@ -17,6 +17,7 @@ import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.Virtualizer
 import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -357,6 +358,12 @@ class DspEngineManager(context: Context) {
         }
     }
 
+    private val delayedCallExitCheckRunnable = Runnable {
+        if (!sessionSuspended) {
+            updatePlaybackState(null)
+        }
+    }
+
     private val playbackCallback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
             if (sessionSuspended) return
@@ -367,9 +374,13 @@ class DspEngineManager(context: Context) {
     }
 
     private val modeChangedListener: Any? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        AudioManager.OnModeChangedListener {
+        AudioManager.OnModeChangedListener { mode ->
             if (!sessionSuspended) {
                 updatePlaybackState(null)
+                if (mode == AudioManager.MODE_NORMAL) {
+                    mainHandler.removeCallbacks(delayedCallExitCheckRunnable)
+                    mainHandler.postDelayed(delayedCallExitCheckRunnable, 350L)
+                }
             }
         }
     } else {
@@ -382,6 +393,10 @@ class DspEngineManager(context: Context) {
             telephonyCallState = state
             if (!sessionSuspended) {
                 updatePlaybackState(null)
+                if (state == TelephonyManager.CALL_STATE_IDLE) {
+                    mainHandler.removeCallbacks(delayedCallExitCheckRunnable)
+                    mainHandler.postDelayed(delayedCallExitCheckRunnable, 350L)
+                }
             }
         }
     }
@@ -394,12 +409,51 @@ class DspEngineManager(context: Context) {
                     telephonyCallState = state
                     if (!sessionSuspended) {
                         updatePlaybackState(null)
+                        if (state == TelephonyManager.CALL_STATE_IDLE) {
+                            mainHandler.removeCallbacks(delayedCallExitCheckRunnable)
+                            mainHandler.postDelayed(delayedCallExitCheckRunnable, 350L)
+                        }
                     }
                 }
             }
         } else {
             null
         }
+    }
+
+    private val playbackConfigIsActiveMethod: java.lang.reflect.Method? by lazy {
+        runCatching {
+            AudioPlaybackConfiguration::class.java.getMethod("isActive")
+        }.getOrNull()
+    }
+
+    internal fun isPlaybackLikelyActive(configs: List<AudioPlaybackConfiguration>? = null): Boolean {
+        val rawMusicActive = runCatching { audioManager.isMusicActive }.getOrDefault(false)
+        if (rawMusicActive) return true
+
+        val activeConfigs = configs ?: runCatching { audioManager.activePlaybackConfigurations }.getOrNull()
+        val isActiveMethod = playbackConfigIsActiveMethod
+        if (isActiveMethod != null && !activeConfigs.isNullOrEmpty()) {
+            val anyExplicitlyActive = activeConfigs.any { cfg ->
+                val usage = cfg.audioAttributes.usage
+                val isMediaLike = usage == AudioAttributes.USAGE_MEDIA ||
+                    usage == AudioAttributes.USAGE_GAME ||
+                    usage == AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
+                isMediaLike && (runCatching { isActiveMethod.invoke(cfg) as? Boolean }.getOrNull() == true)
+            }
+            if (anyExplicitlyActive) return true
+        }
+
+        val msm = mediaSessionManager
+        if (msm != null) {
+            val anySessionPlaying = runCatching {
+                msm.getActiveSessions(null).any { controller ->
+                    controller.playbackState?.state == PlaybackState.STATE_PLAYING
+                }
+            }.getOrDefault(false)
+            if (anySessionPlaying) return true
+        }
+        return false
     }
 
     private fun hasReadPhoneStatePermission(): Boolean {
@@ -411,9 +465,11 @@ class DspEngineManager(context: Context) {
 
     private fun detectVoiceCallActive(@Suppress("UNUSED_PARAMETER") configs: List<AudioPlaybackConfiguration>?): Boolean {
         val tm = telephonyManager
-        if (telephonyCallState != TelephonyManager.CALL_STATE_IDLE) {
+        if (!hasReadPhoneStatePermission()) {
+            telephonyCallState = TelephonyManager.CALL_STATE_IDLE
+        } else if (telephonyCallState != TelephonyManager.CALL_STATE_IDLE) {
             // Re-verify live call state in case a CALL_STATE_IDLE callback was missed.
-            if (tm != null && hasReadPhoneStatePermission()) {
+            if (tm != null) {
                 val liveState = runCatching {
                     @Suppress("DEPRECATION")
                     tm.callState
@@ -480,9 +536,7 @@ class DspEngineManager(context: Context) {
 
     private fun updatePlaybackStateInternal(configs: List<AudioPlaybackConfiguration>?) {
         val activeConfigs = configs ?: runCatching { audioManager.activePlaybackConfigurations }.getOrNull()
-        // Rely on AudioManager.isMusicActive rather than raw activePlaybackConfigurations for media/game,
-        // because paused or idle players/browsers often retain USAGE_MEDIA/USAGE_GAME tracks without audio.
-        val musicActive = runCatching { audioManager.isMusicActive }.getOrDefault(false)
+        val musicActive = isPlaybackLikelyActive(activeConfigs)
         val inCallNow = detectVoiceCallActive(activeConfigs)
         val activeNow = musicActive || (inCallNow && latestConfig.callClarityEnabled)
 
@@ -551,8 +605,18 @@ class DspEngineManager(context: Context) {
                 reconcileSessionsInternal()
                 if (latestConfig.dspEnabled) {
                     val targetConfig = if (!inCallNow && callChanged) {
-                        val restored = preCallMusicSnapshot ?: latestConfig
+                        val saved = preCallMusicSnapshot
                         preCallMusicSnapshot = null
+                        val current = latestConfig
+                        val restored = if (saved != null) {
+                            saved.copy(
+                                dspEnabled = current.dspEnabled,
+                                permanentBackgroundMode = current.permanentBackgroundMode,
+                                callClarityEnabled = current.callClarityEnabled
+                            )
+                        } else {
+                            current
+                        }
                         latestConfig = restored
                         restored
                     } else {
@@ -590,7 +654,7 @@ class DspEngineManager(context: Context) {
             return
         }
         if (callModeWatcherJob?.isActive == true) return
-        val pollIntervalMs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 1200L else 450L
+        val pollIntervalMs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 1000L else 450L
         callModeWatcherJob = dspScope.launch {
             while (isActive && !sessionSuspended && latestConfig.dspEnabled && latestConfig.callClarityEnabled) {
                 delay(pollIntervalMs)
@@ -663,7 +727,7 @@ class DspEngineManager(context: Context) {
             delay(timeoutMs)
             val stillSilent = !_isAudioPlayingFlow.value &&
                 !_isCallActiveFlow.value &&
-                !runCatching { audioManager.isMusicActive }.getOrDefault(false)
+                !isPlaybackLikelyActive()
             if (!sessionSuspended && stillSilent && latestConfig.dspEnabled && latestConfig.smartIdleAutoOffEnabled) {
                 _isIdleAutoSuspendedFlow.value = true
                 orbitJob?.cancel()

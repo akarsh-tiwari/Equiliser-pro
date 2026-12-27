@@ -3,7 +3,6 @@ package com.equiliser.dsp.audio
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.media.AudioManager
 import android.media.audiofx.Visualizer
 import android.os.PowerManager
 import android.os.SystemClock
@@ -60,10 +59,13 @@ class AudioVisualizerEngine(
         private const val FALLBACK_ATTACH_GRACE_MS = 850L
         private const val MUSIC_ACTIVE_POLL_INTERVAL_MS = 250L
         private const val SESSION_FALLBACK_PROBE_MS = 1_200L
+        private const val RECONNECT_FLAT_TIMEOUT_MS = 1_500L
+        private const val RECONNECT_BACKOFF_INITIAL_MS = 1_500L
+        private const val RECONNECT_BACKOFF_MAX_MS = 12_000L
+        private const val UI_IDLE_WATCHDOG_MS = 500L
     }
 
     private val appContext = context.applicationContext
-    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
     private val engineScope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, _ -> }
@@ -125,6 +127,10 @@ class AudioVisualizerEngine(
     private var forceGlobalSessionFallback: Boolean = false
     @Volatile
     private var triedAlternateSession: Boolean = false
+    @Volatile
+    private var reconnectAttemptCount: Int = 0
+    @Volatile
+    private var lastReconnectAttemptMs: Long = 0L
     private var lastMusicActiveCheckMs: Long = 0L
     private var cachedMusicActive: Boolean = false
 
@@ -138,6 +144,7 @@ class AudioVisualizerEngine(
     private var phaseAccumulator = 0f
 
     private var loopJob: Job? = null
+    private var uiIdleWatchdogJob: Job? = null
     private var lastPlayingState: Boolean = false
     private val binEdgeFrequencies: FloatArray = computeLogBinEdges(BIN_COUNT, 24f, 17500f)
 
@@ -156,6 +163,8 @@ class AudioVisualizerEngine(
                     playbackProbeStartMs = now
                     forceGlobalSessionFallback = false
                     triedAlternateSession = false
+                    reconnectAttemptCount = 0
+                    lastReconnectAttemptMs = 0L
                 }
                 reconcileState()
             }
@@ -169,6 +178,8 @@ class AudioVisualizerEngine(
         silenceSleepLatched = false
         forceGlobalSessionFallback = false
         triedAlternateSession = false
+        reconnectAttemptCount = 0
+        lastReconnectAttemptMs = 0L
         val now = SystemClock.elapsedRealtime()
         lastAttachTimeMs = now
         playbackProbeStartMs = now
@@ -228,6 +239,8 @@ class AudioVisualizerEngine(
         silenceSleepLatched = false
         forceGlobalSessionFallback = false
         triedAlternateSession = false
+        reconnectAttemptCount = 0
+        lastReconnectAttemptMs = 0L
         reconcileState()
     }
 
@@ -241,7 +254,7 @@ class AudioVisualizerEngine(
     private fun isMusicActiveThrottled(nowMs: Long): Boolean {
         if ((nowMs - lastMusicActiveCheckMs) >= MUSIC_ACTIVE_POLL_INTERVAL_MS) {
             lastMusicActiveCheckMs = nowMs
-            cachedMusicActive = runCatching { audioManager.isMusicActive }.getOrDefault(false)
+            cachedMusicActive = dspEngine.isPlaybackLikelyActive()
         }
         return cachedMusicActive
     }
@@ -257,12 +270,12 @@ class AudioVisualizerEngine(
         if (sessionSuspended || !cfg.dspEnabled) return false
         val nowMs = SystemClock.elapsedRealtime()
         val hasFreshPcm = (nowMs - lastRealSignalTimeMs) < PCM_FRESH_WINDOW_MS
-        val rawMusicActive = runCatching { audioManager.isMusicActive }.getOrDefault(false)
+        val rawMusicActive = dspEngine.isPlaybackLikelyActive()
         cachedMusicActive = rawMusicActive
         lastMusicActiveCheckMs = nowMs
         val musicActive = rawMusicActive || hasFreshPcm
 
-        // Suspend and release hardware visualizer immediately when audio pauses
+        // Suspend and release hardware visualizer immediately only when BOTH isMusicActive and AudioPlaybackConfiguration/MediaSession report idle
         if (!musicActive) {
             silenceSleepLatched = false
             sawRealPcmInSession = false
@@ -291,8 +304,14 @@ class AudioVisualizerEngine(
         val cfg = latestConfig
         if (!shouldRunVisualizer(cfg)) {
             stopLoopAndRelease()
+            if (!sessionSuspended && cfg.dspEnabled && needsVisualFps(cfg)) {
+                ensureUiIdleWatchdog()
+            } else {
+                cancelUiIdleWatchdog()
+            }
             return
         }
+        cancelUiIdleWatchdog()
 
         if (hasRecordAudioPermission()) {
             val preferredSession = dspEngine.preferredVisualizerSessionId()
@@ -319,6 +338,28 @@ class AudioVisualizerEngine(
         if (loopJob?.isActive != true) {
             startRenderLoop()
         }
+    }
+
+    private fun ensureUiIdleWatchdog() {
+        if (uiIdleWatchdogJob?.isActive == true) return
+        uiIdleWatchdogJob = engineScope.launch {
+            while (isActive) {
+                delay(UI_IDLE_WATCHDOG_MS)
+                val cfg = latestConfig
+                if (sessionSuspended || !cfg.dspEnabled || !needsVisualFps(cfg) || loopJob?.isActive == true) {
+                    break
+                }
+                if (dspEngine.isPlaybackLikelyActive()) {
+                    reconcileState()
+                    break
+                }
+            }
+        }
+    }
+
+    private fun cancelUiIdleWatchdog() {
+        uiIdleWatchdogJob?.cancel()
+        uiIdleWatchdogJob = null
     }
 
     @Synchronized
@@ -411,8 +452,13 @@ class AudioVisualizerEngine(
     private fun stopLoopAndRelease() {
         loopJob?.cancel()
         loopJob = null
+        if (sessionSuspended || !latestConfig.dspEnabled || !needsVisualFps(latestConfig)) {
+            cancelUiIdleWatchdog()
+        }
         forceGlobalSessionFallback = false
         triedAlternateSession = false
+        reconnectAttemptCount = 0
+        lastReconnectAttemptMs = 0L
         releaseHardwareVisualizer()
         _isSleepingFlow.value = true
         _frameFlow.value = VisualizerFrame()
@@ -437,6 +483,8 @@ class AudioVisualizerEngine(
             lastRealSignalTimeMs = SystemClock.elapsedRealtime()
             silenceSleepLatched = false
             sawRealPcmInSession = true
+            reconnectAttemptCount = 0
+            lastReconnectAttemptMs = 0L
         }
     }
 
@@ -477,6 +525,8 @@ class AudioVisualizerEngine(
             lastRealSignalTimeMs = SystemClock.elapsedRealtime()
             silenceSleepLatched = false
             sawRealPcmInSession = true
+            reconnectAttemptCount = 0
+            lastReconnectAttemptMs = 0L
         }
     }
 
@@ -508,6 +558,37 @@ class AudioVisualizerEngine(
                     if (attachedSessionId != 0) {
                         forceGlobalSessionFallback = true
                         attachHardwareVisualizer(0, attachedNeedWaveform, attachedRateMhz)
+                    }
+                } else if (hasHardwareCapture &&
+                    musicPlaying &&
+                    visualActive &&
+                    !hasFreshPcm
+                ) {
+                    val flatAnchorMs = max(lastRealSignalTimeMs, max(lastAttachTimeMs, playbackProbeStartMs))
+                    val flatElapsedMs = if (flatAnchorMs > 0L) nowMs - flatAnchorMs else 0L
+                    val backoffMs = min(
+                        RECONNECT_BACKOFF_MAX_MS,
+                        RECONNECT_BACKOFF_INITIAL_MS shl min(reconnectAttemptCount, 3)
+                    )
+                    val sinceLastReconnectMs = if (lastReconnectAttemptMs > 0L) nowMs - lastReconnectAttemptMs else Long.MAX_VALUE
+                    if (flatElapsedMs >= RECONNECT_FLAT_TIMEOUT_MS && sinceLastReconnectMs >= backoffMs) {
+                        reconnectAttemptCount += 1
+                        lastReconnectAttemptMs = nowMs
+                        val preferredSession = dspEngine.preferredVisualizerSessionId()
+                        val nextSession = if (preferredSession != 0 && attachedSessionId == preferredSession) {
+                            forceGlobalSessionFallback = true
+                            0
+                        } else {
+                            forceGlobalSessionFallback = false
+                            preferredSession
+                        }
+                        val needWaveform = (screenInteractive && uiVisible && cfg.visualizerEnabled) || cfg.isAutoOrAiActive
+                        val targetRateMhz = if (needsVisualFps(cfg)) {
+                            12_000.coerceAtMost(Visualizer.getMaxCaptureRate())
+                        } else {
+                            4_000.coerceAtMost(Visualizer.getMaxCaptureRate())
+                        }
+                        attachHardwareVisualizer(nextSession, needWaveform, targetRateMhz)
                     }
                 }
                 val hasActiveCapture = hasRecordAudioPermission() && visualizer != null
@@ -679,6 +760,10 @@ class AudioVisualizerEngine(
             }
             if (!sessionSuspended && loopJob === kotlin.coroutines.coroutineContext[Job]) {
                 releaseHardwareVisualizer()
+                val exitCfg = latestConfig
+                if (exitCfg.dspEnabled && needsVisualFps(exitCfg)) {
+                    ensureUiIdleWatchdog()
+                }
             }
         }
         loopJob = currentJob

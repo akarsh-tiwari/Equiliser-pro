@@ -70,34 +70,39 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
-      - name: Decode Android release keystore from GitHub Secrets (if configured)
+      - name: Decode permanent Android release keystore from GitHub Secrets (fail fast)
         id: signing
         env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 || secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
-            KEYSTORE_FILE="${RUNNER_TEMP}/equiliser-release.keystore"
-            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE_FILE"
-            echo "keystore_path=${KEYSTORE_FILE}" >> "$GITHUB_OUTPUT"
-            echo "signed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::Android signing secrets not configured; assembling unsigned release APK/AAB."
-            echo "keystore_path=" >> "$GITHUB_OUTPUT"
-            echo "signed=false" >> "$GITHUB_OUTPUT"
+          missing=()
+          [ -z "$SIGNING_KEYSTORE_BASE64" ] && missing+=("SIGNING_KEYSTORE_BASE64")
+          [ -z "$SIGNING_KEYSTORE_PASSWORD" ] && missing+=("SIGNING_KEYSTORE_PASSWORD")
+          [ -z "$SIGNING_KEY_ALIAS" ] && missing+=("SIGNING_KEY_ALIAS")
+          [ -z "$SIGNING_KEY_PASSWORD" ] && missing+=("SIGNING_KEY_PASSWORD")
+          if [ "${#missing[@]}" -ne 0 ]; then
+            echo "::error::Missing required Android release signing secret(s): ${missing[*]}. Refusing to build an unsigned or debug-signed release APK."
+            exit 1
           fi
-      - name: Run Android JUnit tests and assemble release artifacts
+          KEYSTORE_FILE="${RUNNER_TEMP}/equiliser-release.keystore"
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
+          if [ ! -s "$KEYSTORE_FILE" ]; then
+            echo "::error::Decoded Android release keystore file is empty."
+            exit 1
+          fi
+          echo "keystore_path=${KEYSTORE_FILE}" >> "$GITHUB_OUTPUT"
+      - name: Run Android JUnit tests and assemble signed release artifacts
         env:
-          KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          REQUIRE_RELEASE_SIGNING: ${{ steps.signing.outputs.signed }}
+          SIGNING_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          REQUIRE_RELEASE_SIGNING: "true"
         run: ./gradlew --no-daemon testDebugUnitTest assembleRelease bundleRelease
-      - name: Verify Android APK signature (when signed)
-        if: steps.signing.outputs.signed == 'true'
+      - name: Verify Android release APK signature
         env:
           APP_VER: ${{ needs.source-verification.outputs.version }}
         run: |

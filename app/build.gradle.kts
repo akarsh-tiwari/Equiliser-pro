@@ -1,5 +1,6 @@
 import com.android.build.gradle.internal.api.BaseVariantOutputImpl
 import java.io.File
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
@@ -40,14 +41,36 @@ android {
         }
     }
 
-    val resolveSigningSecret: (String) -> String? = { key ->
-        System.getenv(key)?.trim()?.takeIf { it.isNotEmpty() }
-            ?: (project.findProperty(key) as? String)?.trim()?.takeIf { it.isNotEmpty() }
+    val keystorePropsFile = rootProject.file("keystore.properties")
+    val keystoreProps = Properties().apply {
+        if (keystorePropsFile.isFile) {
+            keystorePropsFile.inputStream().use { load(it) }
+        }
     }
-    val keystorePath = resolveSigningSecret("KEYSTORE_PATH")
-    val keystorePassword = resolveSigningSecret("KEYSTORE_PASSWORD")
-    val keyAliasValue = resolveSigningSecret("KEY_ALIAS")
-    val keyPasswordValue = resolveSigningSecret("KEY_PASSWORD")
+    val resolveSigningSecret: (Array<String>, Array<String>) -> String? = { envKeys, propKeys ->
+        envKeys.firstNotNullOfOrNull { key ->
+            System.getenv(key)?.trim()?.takeIf { it.isNotEmpty() }
+                ?: (project.findProperty(key) as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        } ?: propKeys.firstNotNullOfOrNull { key ->
+            keystoreProps.getProperty(key)?.trim()?.takeIf { it.isNotEmpty() }
+        }
+    }
+    val keystorePath = resolveSigningSecret(
+        arrayOf("SIGNING_KEYSTORE_PATH", "KEYSTORE_PATH"),
+        arrayOf("storeFile", "keystorePath")
+    )
+    val keystorePassword = resolveSigningSecret(
+        arrayOf("SIGNING_KEYSTORE_PASSWORD", "KEYSTORE_PASSWORD"),
+        arrayOf("storePassword", "keystorePassword")
+    )
+    val keyAliasValue = resolveSigningSecret(
+        arrayOf("SIGNING_KEY_ALIAS", "KEY_ALIAS"),
+        arrayOf("keyAlias")
+    )
+    val keyPasswordValue = resolveSigningSecret(
+        arrayOf("SIGNING_KEY_PASSWORD", "KEY_PASSWORD"),
+        arrayOf("keyPassword")
+    )
     val keystoreFile = keystorePath?.let { path ->
         val candidate = File(path)
         if (candidate.isAbsolute) candidate else rootProject.file(path)
@@ -58,11 +81,18 @@ android {
         keyAliasValue != null &&
         keyPasswordValue != null
 
-    val requireReleaseSigning = resolveSigningSecret("REQUIRE_RELEASE_SIGNING")
-        ?.equals("true", ignoreCase = true) == true
+    val requireReleaseSigning = resolveSigningSecret(
+        arrayOf("REQUIRE_RELEASE_SIGNING"),
+        emptyArray()
+    )?.equals("true", ignoreCase = true) == true
     if (requireReleaseSigning && !hasCompleteReleaseSigning) {
+        val missing = mutableListOf<String>()
+        if (keystoreFile == null || !keystoreFile.isFile) missing.add("SIGNING_KEYSTORE_PATH / KEYSTORE_PATH (existing file)")
+        if (keystorePassword == null) missing.add("SIGNING_KEYSTORE_PASSWORD / KEYSTORE_PASSWORD")
+        if (keyAliasValue == null) missing.add("SIGNING_KEY_ALIAS / KEY_ALIAS")
+        if (keyPasswordValue == null) missing.add("SIGNING_KEY_PASSWORD / KEY_PASSWORD")
         throw org.gradle.api.GradleException(
-            "Release signing credentials are incomplete. Set KEYSTORE_PATH (existing file), KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD via environment variables or CI secrets."
+            "Release signing credentials are incomplete (${missing.joinToString(", ")}). Set SIGNING_* GitHub Secrets or local gitignored keystore.properties."
         )
     }
 
