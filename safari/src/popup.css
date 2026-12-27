@@ -1022,3 +1022,149 @@ select:focus,
     height: 46px;
   }
 }
+
+/* Part 5 Calibration Lab compact Safari styles */
+.p5-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.p5-stack[hidden] {
+  display: none;
+}
+
+.p5-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+  border-radius: 8px;
+  border: 1px solid #FF3B0066;
+  background: #FF3B0016;
+  font-size: 10px;
+}
+
+.p5-banner[hidden] {
+  display: none;
+}
+
+.p5-banner-copy {
+  min-width: 0;
+  flex: 1;
+  color: var(--text-main);
+  line-height: 1.3;
+}
+
+.p5-divider {
+  height: 1px;
+  background: var(--card-border);
+  margin: 7px 0;
+}
+
+.p5-row-end {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+
+.p5-band-strip {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 3px;
+  margin-top: 5px;
+}
+
+.p5-band-pill {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--card-border);
+  border-radius: 6px;
+  padding: 3px 2px;
+  text-align: center;
+  font-size: 8.5px;
+  line-height: 1.25;
+}
+
+.p5-band-pill span {
+  display: block;
+  color: var(--text-dim);
+  font-size: 8px;
+}
+
+.p5-band-pill strong {
+  color: var(--text-main);
+  font-size: 8.5px;
+}
+
+.p5-progress {
+  width: 100%;
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  margin-top: 5px;
+}
+
+.p5-progress-fill {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, #FF3B00, #ff7651);
+  transition: width 160ms linear;
+}
+
+.p5-hint {
+  font-size: 9.5px;
+  color: var(--text-dim);
+  margin-top: 4px;
+  line-height: 1.35;
+}
+
+.p5-wizard-box {
+  margin-top: 6px;
+  padding: 6px 7px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--card-border);
+}
+
+.p5-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.p5-json {
+  width: 100%;
+  margin-top: 4px;
+  padding: 6px;
+  border-radius: 7px;
+  border: 1px solid var(--card-border);
+  background: #0b0b0e;
+  color: var(--text-main);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 9.5px;
+  resize: vertical;
+}
+
+.p5-two-sliders {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.p5-three-sliders {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.p5-badges-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+

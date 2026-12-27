@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
+import { AUTOEQ_CATALOG_500 } from "../shared/autoeq_catalog_500.mjs";
 import {
   AUTOEQ_HEADPHONE_PROFILES,
   suggestAutoEqForDeviceName,
@@ -18,10 +22,17 @@ import {
   generateDiagnosticSignal,
   classifyBluetoothCodec,
   detectUsbDacProfile,
-  resolveHardwareSampleRateLock
+  resolveHardwareSampleRateLock,
+  defaultConfig,
+  sanitizeConfig,
+  computePart5EffectiveOffsets
 } from "../shared/dsp_core.mjs";
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const safariRoot = path.resolve(__dirname, "..");
+
 test("Safari Part 5: 500+ AutoEQ models and Bluetooth auto-suggest", () => {
+  assert.ok(AUTOEQ_CATALOG_500.length >= 500, `Expected >= 500 catalog profiles, got ${AUTOEQ_CATALOG_500.length}`);
   assert.ok(AUTOEQ_HEADPHONE_PROFILES.length >= 500, `Expected >= 500 profiles, got ${AUTOEQ_HEADPHONE_PROFILES.length}`);
   assert.equal(suggestAutoEqForDeviceName("WH-1000XM5")?.id, "sony_wh1000xm5");
   assert.equal(suggestAutoEqForDeviceName("Aarav's AirPods Pro 2")?.id, "apple_airpods_pro_2");
@@ -97,3 +108,81 @@ test("Safari Part 5: Head-Tracked HRTF, Diagnostic Suite & BT/USB-C DAC Hardware
   assert.equal(moondrop?.brand, "Moondrop");
   assert.equal(resolveHardwareSampleRateLock("SR_96K", [48000, 96000, 192000], moondrop.maxSampleRateHz), 96000);
 });
+
+test("Safari Part 5 Phase B: Config sanitization, effective L/R offsets & WebAudio/popup wiring", () => {
+  const base = defaultConfig();
+  const mutated = sanitizeConfig({
+    ...base,
+    targetCurveMorph: {
+      enabled: true,
+      primaryAnchor: "HARMAN_2019",
+      secondaryAnchor: "BK_5128",
+      morphAmount: 0.5,
+      tiltDbPerOct: 1.0,
+      bassShelfDb: 4.0
+    },
+    referenceMatchEq: {
+      enabled: true,
+      correctionBandDb: [2, 1, 0, -1, 0, 1, 2, 1, 0, -1],
+      capturedSeconds: 10
+    },
+    hearingProfile: {
+      enabled: true,
+      compensationStrength: 0.6,
+      leftEarThresholdsDbHl: [5, 5, 5, 10, 15, 20, 30, 45, 50, 55],
+      rightEarThresholdsDbHl: [5, 5, 5, 5, 5, 5, 5, 5, 5, 5]
+    },
+    micCalibration: {
+      enabled: true,
+      mode: "SPEAKER_RESONANCE",
+      correctivePeqDb: [-2.5, -1.5, 0, 0, 0.5, 0, 0, 0, 0, 0]
+    },
+    spatialHrtf: {
+      bs2bEnabled: true,
+      bs2bCutoffHz: 700,
+      bs2bFeedDb: 4.5,
+      hrtfEnabled: true,
+      headTrackingEnabled: true,
+      azimuthDeg: -30,
+      elevationDeg: 10,
+      wet: 0.6
+    },
+    hardwareProfile: {
+      manualCodecOverride: "LDAC_990",
+      manualDacOverride: "FiiO KA13",
+      sampleRateLock: "SR_96K",
+      manualDeviceLabel: "Sony WH-1000XM5"
+    }
+  });
+  assert.equal(mutated.hardwareProfile.manualCodecOverride, "LDAC_990");
+  assert.equal(mutated.hardwareProfile.sampleRateLock, "SR_96K");
+  assert.equal(mutated.spatialHrtf.azimuthDeg, -30);
+
+  const eff = computePart5EffectiveOffsets(mutated);
+  assert.equal(eff.morph10.length, 10);
+  assert.equal(eff.match10.length, 10);
+  assert.equal(eff.mic10.length, 10);
+  assert.equal(eff.morphCal10.length, 10);
+  assert.equal(eff.left10.length, 10);
+  assert.equal(eff.right10.length, 10);
+  assert.ok(eff.left10[7] > eff.right10[7] + 1.0, "Independent L/R audiogram gains must diverge on high bands");
+  assert.equal(eff.match10[0], 2, "Enabled Match EQ correctionBandDb must apply cleanly");
+
+  const contentDspSrc = fs.readFileSync(path.join(safariRoot, "src", "content_dsp.js"), "utf8");
+  for (const symbol of [
+    "morphCalBands",
+    "matchEqBands",
+    "leftEarBands",
+    "rightEarBands",
+    "hrtfDelayL",
+    "bs2bGainL",
+    "iso10Db",
+    "sampleRate"
+  ]) {
+    assert.ok(contentDspSrc.includes(symbol), `content_dsp.js must wire ${symbol}`);
+  }
+
+  const popupHtml = fs.readFileSync(path.join(safariRoot, "src", "popup.html"), "utf8");
+  assert.ok(popupHtml.includes("tabPanelPart5") && popupHtml.includes("sfAutoEqSuggestBanner"));
+});
+

@@ -27,14 +27,15 @@ export const EN_STRINGS = {
   btn_clear: "Clear",
 
   tab_main: "EQ & Quick",
-  tab_autoeq: "50 AutoEq",
+  tab_autoeq: "825+ AutoEq",
   tab_sites: "Per-Site EQ",
   tab_tools: "FX & Timer",
+  tab_lab: "Lab",
   tab_hub: "Share & Hub",
 
   whats_new_banner_badge: "NEW",
   whats_new_banner_title: "What's New in Equiliser Pro — v1.0.5",
-  whats_new_banner_sub: "Unity-gain earphone loudness, full-DSP Speaker presets, 50 AutoEq headphones, Per-Website EQ, Auto Call Clarity & हिंदी UI",
+  whats_new_banner_sub: "Unity-gain earphone loudness, full-DSP Speaker presets, 825+ AutoEq headphones, Target Morph, Audiogram, Spatial HRTF & हिंदी UI",
   whats_new_banner_open: "View",
 
   quick_controls_title: "QUICK CONTROLS • BASS BOOST & PREAMP GAIN",
@@ -75,13 +76,14 @@ export const EN_STRINGS = {
   limiter_label: "Additional Safe Limiter",
   edge_glow_label: "Safari Edge Glow",
 
-  autoeq_card_title: "50 AUTOEQ HEADPHONE PROFILES",
+  autoeq_card_title: "825+ AUTOEQ HEADPHONE PROFILES",
   autoeq_search_placeholder: "Search AirPods Pro 2, Sony XM5, Buds3, HD600, boAt, HyperX…",
   autoeq_none: "None (Uncalibrated)",
-  cat_all: "All (50)",
+  cat_all: "All (825+)",
   cat_tws: "TWS",
   cat_over_ear: "Over-Ear",
   cat_iem: "IEM",
+  cat_neckband: "Neckband",
   cat_gaming: "Gaming",
   cat_in_ear: "In-Ear",
 
@@ -203,14 +205,15 @@ export const HI_STRINGS = {
   btn_clear: "हटाएं",
 
   tab_main: "EQ व त्वरित",
-  tab_autoeq: "50 AutoEq",
+  tab_autoeq: "825+ AutoEq",
   tab_sites: "वेबसाइट EQ",
   tab_tools: "FX व टाइमर",
+  tab_lab: "लैब",
   tab_hub: "शेयर व हब",
 
   whats_new_banner_badge: "नया",
   whats_new_banner_title: "What's New in Equiliser Pro — v1.0.5",
-  whats_new_banner_sub: "यूनिटी-गेन ईयरफ़ोन लाउडनेस, फुल-DSP स्पीकर प्रीसेट, 50 AutoEq हेडफ़ोन, ऑटो कॉल क्लैरिटी व हिंदी UI",
+  whats_new_banner_sub: "यूनिटी-गेन ईयरफ़ोन लाउडनेस, फुल-DSP स्पीकर प्रीसेट, 825+ AutoEq हेडफ़ोन, टारगेट मॉर्फ, ऑडियोग्राम व हिंदी UI",
   whats_new_banner_open: "देखें",
 
   quick_controls_title: "त्वरित नियंत्रण • बेस बूस्ट और प्रीएम्प गेन",
@@ -251,13 +254,14 @@ export const HI_STRINGS = {
   limiter_label: "अतिरिक्त सेफ़ लिमिटर",
   edge_glow_label: "Safari एज ग्लो",
 
-  autoeq_card_title: "50 AUTOEQ हेडफ़ोन प्रोफ़ाइल",
+  autoeq_card_title: "825+ AUTOEQ हेडफ़ोन प्रोफ़ाइल",
   autoeq_search_placeholder: "AirPods Pro 2, Sony XM5, Buds3, HD600, boAt, HyperX खोजें…",
   autoeq_none: "कोई नहीं (अनकैलिब्रेटेड)",
-  cat_all: "सभी (50)",
+  cat_all: "सभी (825+)",
   cat_tws: "TWS",
   cat_over_ear: "ओवर-ईयर",
   cat_iem: "IEM",
+  cat_neckband: "नेकबैंड",
   cat_gaming: "गेमिंग",
   cat_in_ear: "इन-ईयर",
 

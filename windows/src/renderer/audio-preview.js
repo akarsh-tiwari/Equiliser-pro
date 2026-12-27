@@ -1,4 +1,10 @@
-import { computeEffectivePreampDb, getAutoEqProfile, ISO_FREQUENCIES } from "../shared/dsp-core.mjs";
+import {
+  computeEffectivePreampDb,
+  computeHrtfHeadTrackingOffsetsDb,
+  computePart5EffectiveOffsets,
+  getAutoEqProfile,
+  ISO_FREQUENCIES
+} from "../shared/dsp-core.mjs";
 
 function buildSubShaperCurve() {
   const curve = new Float32Array(257);
@@ -27,8 +33,18 @@ export class AudioPreviewController {
     this.previewSource = null;
     this.autoEqFilters = [];
     this.filters = [];
+    this.morphCalFilters = [];
+    this.matchEqFilters = [];
+    this.leftEarFilters = [];
+    this.rightEarFilters = [];
     this.preampNode = null;
     this.bassNode = null;
+    this.bs2bLpL = null;
+    this.bs2bLpR = null;
+    this.bs2bGainL = null;
+    this.bs2bGainR = null;
+    this.hrtfDelayL = null;
+    this.hrtfDelayR = null;
     this.karaokeLowMid = null;
     this.karaokeHighMid = null;
     this.fidelityShelf = null;
@@ -74,6 +90,38 @@ export class AudioPreviewController {
       this.bassNode.frequency.value = 85;
 
       this.filters = ISO_FREQUENCIES.map((f) => {
+        const node = this.ctx.createBiquadFilter();
+        node.type = "peaking";
+        node.frequency.value = f;
+        node.Q.value = 1.41;
+        node.gain.value = 0;
+        return node;
+      });
+      this.morphCalFilters = ISO_FREQUENCIES.map((f) => {
+        const node = this.ctx.createBiquadFilter();
+        node.type = "peaking";
+        node.frequency.value = f;
+        node.Q.value = 1.41;
+        node.gain.value = 0;
+        return node;
+      });
+      this.matchEqFilters = ISO_FREQUENCIES.map((f) => {
+        const node = this.ctx.createBiquadFilter();
+        node.type = "peaking";
+        node.frequency.value = f;
+        node.Q.value = 1.41;
+        node.gain.value = 0;
+        return node;
+      });
+      this.leftEarFilters = ISO_FREQUENCIES.map((f) => {
+        const node = this.ctx.createBiquadFilter();
+        node.type = "peaking";
+        node.frequency.value = f;
+        node.Q.value = 1.41;
+        node.gain.value = 0;
+        return node;
+      });
+      this.rightEarFilters = ISO_FREQUENCIES.map((f) => {
         const node = this.ctx.createBiquadFilter();
         node.type = "peaking";
         node.frequency.value = f;
@@ -208,6 +256,25 @@ export class AudioPreviewController {
       this.analyser = this.ctx.createAnalyser();
       this.analyser.fftSize = 256;
 
+      this.bs2bLpL = this.ctx.createBiquadFilter();
+      this.bs2bLpR = this.ctx.createBiquadFilter();
+      this.bs2bLpL.type = "lowpass";
+      this.bs2bLpR.type = "lowpass";
+      this.bs2bLpL.frequency.value = 700;
+      this.bs2bLpR.frequency.value = 700;
+      this.bs2bGainL = this.ctx.createGain();
+      this.bs2bGainR = this.ctx.createGain();
+      this.bs2bGainL.gain.value = 0;
+      this.bs2bGainR.gain.value = 0;
+
+      this.hrtfDelayL = this.ctx.createDelay(0.01);
+      this.hrtfDelayR = this.ctx.createDelay(0.01);
+      this.hrtfDelayL.delayTime.value = 0;
+      this.hrtfDelayR.delayTime.value = 0;
+
+      const earSplitter = this.ctx.createChannelSplitter(2);
+      const earMerger = this.ctx.createChannelMerger(2);
+
       let prev = this.preampNode;
       for (const ab of this.autoEqFilters) {
         prev.connect(ab);
@@ -219,6 +286,32 @@ export class AudioPreviewController {
         prev.connect(f);
         prev = f;
       }
+      for (const f of this.morphCalFilters) {
+        prev.connect(f);
+        prev = f;
+      }
+      for (const f of this.matchEqFilters) {
+        prev.connect(f);
+        prev = f;
+      }
+
+      prev.connect(earSplitter);
+      let prevL = this.hrtfDelayL;
+      let prevR = this.hrtfDelayR;
+      earSplitter.connect(this.hrtfDelayL, 0);
+      earSplitter.connect(this.hrtfDelayR, 1);
+      for (const lf of this.leftEarFilters) {
+        prevL.connect(lf);
+        prevL = lf;
+      }
+      for (const rf of this.rightEarFilters) {
+        prevR.connect(rf);
+        prevR = rf;
+      }
+      prevL.connect(earMerger, 0, 0);
+      prevR.connect(earMerger, 0, 1);
+      prev = earMerger;
+
       prev.connect(kSplit);
       prev = kMerge;
 
@@ -246,6 +339,8 @@ export class AudioPreviewController {
 
       splitter.connect(crossDelayR, 1); crossDelayR.connect(crossLpL); crossLpL.connect(this.crossGainL); this.crossGainL.connect(merger, 0, 0);
       splitter.connect(crossDelayL, 0); crossDelayL.connect(crossLpR); crossLpR.connect(this.crossGainR); this.crossGainR.connect(merger, 0, 1);
+      splitter.connect(this.bs2bLpL, 1); this.bs2bLpL.connect(this.bs2bGainL); this.bs2bGainL.connect(merger, 0, 0);
+      splitter.connect(this.bs2bLpR, 0); this.bs2bLpR.connect(this.bs2bGainR); this.bs2bGainR.connect(merger, 0, 1);
       splitter.connect(this.roomDelayL, 1); this.roomDelayL.connect(this.roomGainL); this.roomGainL.connect(merger, 0, 0);
       splitter.connect(this.roomDelayR, 0); this.roomDelayR.connect(this.roomGainR); this.roomGainR.connect(merger, 0, 1);
 
@@ -294,6 +389,14 @@ export class AudioPreviewController {
       this.bassNode.gain.setTargetAtTime(0, now, tau);
       for (const ab of this.autoEqFilters) ab.gain.setTargetAtTime(0, now, tau);
       for (const f of this.filters) f.gain.setTargetAtTime(0, now, tau);
+      for (const f of this.morphCalFilters) f.gain.setTargetAtTime(0, now, tau);
+      for (const f of this.matchEqFilters) f.gain.setTargetAtTime(0, now, tau);
+      for (const f of this.leftEarFilters) f.gain.setTargetAtTime(0, now, tau);
+      for (const f of this.rightEarFilters) f.gain.setTargetAtTime(0, now, tau);
+      this.bs2bGainL.gain.setTargetAtTime(0, now, tau);
+      this.bs2bGainR.gain.setTargetAtTime(0, now, tau);
+      this.hrtfDelayL.delayTime.setTargetAtTime(0, now, 0.02);
+      this.hrtfDelayR.delayTime.setTargetAtTime(0, now, 0.02);
       this.karaokeLowMid.gain.setTargetAtTime(0, now, tau);
       this.karaokeHighMid.gain.setTargetAtTime(0, now, tau);
       this.fidelityShelf.gain.setTargetAtTime(0, now, tau);
@@ -331,6 +434,37 @@ export class AudioPreviewController {
         this.filters[idx].Q.setTargetAtTime(b.qFactor || 1.41, now, tau);
       }
     });
+
+    const p5 = computePart5EffectiveOffsets(cfg);
+    const spatial = cfg.spatialHrtf || {};
+    const hrtfActive = Boolean(spatial.hrtfEnabled || spatial.headTrackingEnabled);
+    const bs2bActive = Boolean(spatial.bs2bEnabled);
+    const azDeg = Number(spatial.azimuthDeg) || 0;
+    const elDeg = Number(spatial.elevationDeg) || 0;
+    const hrtfWet = spatial.hrtfWet !== undefined ? Number(spatial.hrtfWet) : 0.55;
+
+    for (let i = 0; i < 10; i++) {
+      const morphMic = Math.max(-15, Math.min(15, p5.morphDb[i] + p5.micCalDb[i]));
+      this.morphCalFilters[i].gain.setTargetAtTime(morphMic, now, tau);
+      this.matchEqFilters[i].gain.setTargetAtTime(p5.matchEqDb[i], now, tau);
+      const hrtfOff = hrtfActive
+        ? computeHrtfHeadTrackingOffsetsDb(ISO_FREQUENCIES[i], azDeg, elDeg, true, false)
+        : { leftDb: 0, rightDb: 0 };
+      this.leftEarFilters[i].gain.setTargetAtTime(Math.max(-12, Math.min(12, p5.leftEarDb[i] + hrtfOff.leftDb * hrtfWet)), now, tau);
+      this.rightEarFilters[i].gain.setTargetAtTime(Math.max(-12, Math.min(12, p5.rightEarDb[i] + hrtfOff.rightDb * hrtfWet)), now, tau);
+    }
+
+    const azRad = (Math.max(-90, Math.min(90, azDeg)) * Math.PI) / 180;
+    const itdSec = hrtfActive ? Math.abs(Math.sin(azRad)) * 0.00066 * hrtfWet : 0;
+    this.hrtfDelayL.delayTime.setTargetAtTime(azRad > 0 ? itdSec : 0, now, 0.02);
+    this.hrtfDelayR.delayTime.setTargetAtTime(azRad < 0 ? itdSec : 0, now, 0.02);
+
+    const bs2bCutoff = Math.max(300, Math.min(2000, Number(spatial.bs2bCutoffHz) || 700));
+    const bs2bFeedLin = Math.pow(10, -(Math.max(1, Math.min(12, Number(spatial.bs2bFeedDb) || 4.5)) / 20)) * 0.42;
+    this.bs2bLpL.frequency.setTargetAtTime(bs2bCutoff, now, 0.02);
+    this.bs2bLpR.frequency.setTargetAtTime(bs2bCutoff, now, 0.02);
+    this.bs2bGainL.gain.setTargetAtTime(bs2bActive ? bs2bFeedLin : 0, now, tau);
+    this.bs2bGainR.gain.setTargetAtTime(bs2bActive ? bs2bFeedLin : 0, now, tau);
 
     const karaokeDepth = cfg.karaokeEnabled ? Math.max(0, Math.min(100, Number(cfg.karaokeVocalCutPercent) || 75)) / 100 : 0;
     this.karaokeLowMid.gain.setTargetAtTime(-20.0 * karaokeDepth, now, tau);
@@ -429,16 +563,25 @@ export class AudioPreviewController {
   pumpPreviewSpectrum() {
     if (!this.isPreviewing || !this.analyser) return;
     const data = new Uint8Array(this.analyser.frequencyBinCount);
+    const floatDb = new Float32Array(this.analyser.frequencyBinCount);
     this.analyser.getByteFrequencyData(data);
+    this.analyser.getFloatFrequencyData(floatDb);
     const bins = [];
     for (let i = 0; i < 32; i++) {
       const idx = Math.min(data.length - 1, Math.floor((i / 32) * (data.length * 0.7)));
       bins.push(data[idx] / 255);
     }
+    const nyquist = (this.ctx.sampleRate || 48000) * 0.5;
+    const iso10Db = ISO_FREQUENCIES.map((hz) => {
+      const bin = Math.max(0, Math.min(floatDb.length - 1, Math.round((hz / nyquist) * (floatDb.length - 1))));
+      const val = Number.isFinite(floatDb[bin]) ? floatDb[bin] : -80;
+      return Math.max(-96, Math.min(12, val));
+    });
     const bassEnergy = (bins[0] + bins[1] + bins[2] + bins[3]) / 4;
     const vocalEnergy = (bins[10] + bins[12] + bins[14] + bins[16]) / 4;
     const frame = {
       bins,
+      iso10Db,
       bassEnergy,
       vocalEnergy,
       rmsDbfs: -18,

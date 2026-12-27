@@ -21,6 +21,8 @@ contextBridge.exposeInMainWorld("equiliserApi", {
   exportGraphicEq: () => ipcRenderer.invoke("equiliser:export-graphic-eq"),
   exportBackupJson: () => ipcRenderer.invoke("equiliser:export-backup"),
   importBackupJson: (rawJson) => ipcRenderer.invoke("equiliser:import-backup", rawJson),
+  loadHearingProfileJson: () => ipcRenderer.invoke("equiliser:load-hearing-profile"),
+  saveHearingProfileJson: (rawJson) => ipcRenderer.invoke("equiliser:save-hearing-profile", rawJson),
   communityAction: (action, payload) => ipcRenderer.invoke("equiliser:community-action", { action, payload }),
   engagementAction: (action) => ipcRenderer.invoke("equiliser:engagement-action", action),
   listAudioDevices: () => ipcRenderer.invoke("equiliser:list-devices"),

@@ -109,9 +109,10 @@
     <!-- Navigation Tabs -->
     <nav class="nav-tabs" role="tablist">
       <button class="nav-tab active" data-tab="main" data-i18n="tab_main" type="button">EQ &amp; Quick</button>
-      <button class="nav-tab" data-tab="autoeq" data-i18n="tab_autoeq" type="button">50 AutoEq</button>
+      <button class="nav-tab" data-tab="autoeq" data-i18n="tab_autoeq" type="button">825+ AutoEq</button>
       <button class="nav-tab" data-tab="sites" data-i18n="tab_sites" type="button">Per-Site EQ</button>
       <button class="nav-tab" data-tab="tools" data-i18n="tab_tools" type="button">FX &amp; Timer</button>
+      <button class="nav-tab" data-tab="part5" data-i18n="tab_lab" type="button">Lab</button>
       <button class="nav-tab" data-tab="hub" data-i18n="tab_hub" type="button">Share &amp; Hub</button>
     </nav>
 
@@ -193,12 +194,27 @@
       </section>
     </div>
 
-    <!-- TAB 2: 50 AUTOEQ HEADPHONE PROFILES -->
+    <!-- TAB 2: 825+ AUTOEQ HEADPHONE PROFILES + DEVICE AUTO-SUGGEST -->
     <div id="tabPanelAutoeq" class="tab-panel" hidden>
       <section class="mini-card">
         <div class="card-head">
-          <span data-i18n="autoeq_card_title">50 AUTOEQ HEADPHONE PROFILES</span>
-          <button id="clearAutoEqBtn" class="ghost-btn tiny micro-btn" data-i18n="btn_clear">Clear</button>
+          <span data-i18n="autoeq_card_title">825+ AUTOEQ HEADPHONE PROFILES</span>
+          <div style="display:flex;align-items:center;gap:5px;">
+            <span id="autoEqCountBadge" class="mono">825 Profiles</span>
+            <button id="clearAutoEqBtn" class="ghost-btn tiny micro-btn" data-i18n="btn_clear">Clear</button>
+          </div>
+        </div>
+        <div class="preset-bar" style="margin-bottom:5px;">
+          <input id="sfDeviceQuickInput" class="text-input" type="text" placeholder="BT / DAC device name (e.g. AirPods Pro 2, WH-1000XM5)…" />
+          <button id="sfDetectDevicesBtn" class="ghost-btn tiny micro-btn" type="button" title="Check browser media device labels">Detect</button>
+          <button id="sfMatchDeviceBtn" class="ghost-btn tiny accent micro-btn" type="button">Match</button>
+        </div>
+        <div id="sfAutoEqSuggestBanner" class="p5-banner" hidden>
+          <div id="sfAutoEqSuggestText" class="p5-banner-copy">Suggested AutoEQ profile</div>
+          <div style="display:flex;gap:4px;">
+            <button id="sfApplyAutoEqSuggestBtn" class="ghost-btn tiny accent micro-btn" type="button">Apply</button>
+            <button id="sfDismissAutoEqSuggestBtn" class="ghost-btn tiny micro-btn" type="button">✕</button>
+          </div>
         </div>
         <input id="autoEqSearchInput" class="text-input full-w" type="text" placeholder="Search AirPods Pro 2, Sony XM5, Buds3, HD600, boAt, HyperX…" />
         <div id="autoEqCatRow" class="cat-chips-row"></div>
@@ -311,7 +327,195 @@
       </section>
     </div>
 
-    <!-- TAB 5: COMMUNITY PRESETS + .EQPRO SHARE & FULL JSON BACKUP/RESTORE -->
+    <!-- TAB 5: PART 5 CALIBRATION LAB (Target Morph, Match EQ, Audiogram, Mic Cal, Spatial HRTF/BS2B, Diagnostics, Hardware) -->
+    <div id="tabPanelPart5" class="tab-panel p5-stack" hidden>
+      <!-- 1. Target Curve Morphing & 10s Reference Track Match EQ -->
+      <section class="mini-card">
+        <div class="card-head">
+          <span>TARGET CURVE MORPH &amp; 10S REFERENCE MATCH EQ</span>
+          <label class="inline-chk"><input id="sfMorphEnableChk" type="checkbox" /><span>Morph ON</span></label>
+        </div>
+        <div class="p5-two-sliders" style="margin-bottom:4px;">
+          <select id="sfMorphPrimarySel" aria-label="Primary target anchor">
+            <option value="HARMAN_2019">Anchor A: Harman 2019</option>
+            <option value="IEF_NEUTRAL">Anchor A: IEF Neutral</option>
+            <option value="DIFFUSE_FIELD">Anchor A: Diffuse Field</option>
+            <option value="BK_5128">Anchor A: B&amp;K 5128</option>
+          </select>
+          <select id="sfMorphSecondarySel" aria-label="Secondary target anchor">
+            <option value="IEF_NEUTRAL">Anchor B: IEF Neutral</option>
+            <option value="HARMAN_2019">Anchor B: Harman 2019</option>
+            <option value="DIFFUSE_FIELD">Anchor B: Diffuse Field</option>
+            <option value="BK_5128">Anchor B: B&amp;K 5128</option>
+          </select>
+        </div>
+        <div class="slider-row"><span>Morph Blend (A ↔ B)</span><strong id="sfMorphAmountVal" class="mono">0%</strong></div>
+        <input id="sfMorphAmountSlider" type="range" min="0" max="100" step="1" value="0" />
+        <div class="slider-row"><span>Spectral Tilt (dB / oct)</span><strong id="sfMorphTiltVal" class="mono">0.00 dB/oct</strong></div>
+        <input id="sfMorphTiltSlider" type="range" min="-200" max="200" step="5" value="0" />
+        <div class="slider-row"><span>Sub-Bass Shelf (&lt;105 Hz)</span><strong id="sfMorphShelfVal" class="mono">+0.0 dB</strong></div>
+        <input id="sfMorphShelfSlider" type="range" min="-60" max="90" step="5" value="0" />
+        <div class="p5-row-end">
+          <button id="sfMorphResetBtn" class="ghost-btn tiny micro-btn" type="button">Reset Neutral</button>
+        </div>
+        <div id="sfMorphStrip" class="p5-band-strip"></div>
+
+        <div class="p5-divider"></div>
+        <div class="card-head" style="margin-bottom:4px;">
+          <span>10S REFERENCE MATCH EQ (SEPARATE BIQUAD STAGE)</span>
+          <label class="inline-chk"><input id="sfMatchEnableChk" type="checkbox" /><span>Active</span></label>
+        </div>
+        <div class="preset-bar">
+          <input id="sfMatchNameInput" class="text-input" type="text" maxlength="64" placeholder="Reference track label…" />
+          <button id="sfMatchCaptureBtn" class="ghost-btn tiny accent micro-btn" type="button">Capture 10s</button>
+          <button id="sfMatchApplyBtn" class="ghost-btn tiny micro-btn" type="button">Solve &amp; Apply</button>
+          <button id="sfMatchClearBtn" class="ghost-btn tiny danger micro-btn" type="button">Clear</button>
+        </div>
+        <div class="p5-progress"><div id="sfMatchProgressFill" class="p5-progress-fill"></div></div>
+        <div id="sfMatchStatus" class="p5-hint">Play audio in the active Safari tab, then capture 10s via AnalyserNode.</div>
+        <div id="sfMatchStrip" class="p5-band-strip"></div>
+      </section>
+
+      <!-- 2. 60s L/R Audiogram Wizard & hearing_profile.json -->
+      <section class="mini-card">
+        <div class="card-head">
+          <span>60S L/R AUDIOGRAM &amp; INDEPENDENT L/R EQ</span>
+          <label class="inline-chk"><input id="sfHearingEnableChk" type="checkbox" /><span>L/R EQ ON</span></label>
+        </div>
+        <div class="slider-row"><span>Compensation Strength</span><strong id="sfHearingStrengthVal" class="mono">75%</strong></div>
+        <input id="sfHearingStrengthSlider" type="range" min="0" max="100" step="1" value="75" />
+        <div class="p5-wizard-box">
+          <div class="card-head">
+            <span id="sfAudioWizardStep">Step 1/12 • Left Ear • 250 Hz</span>
+            <span id="sfAudioWizardLevel" class="mono">15 dB HL</span>
+          </div>
+          <div class="p5-btn-row">
+            <button id="sfAudioStartBtn" class="ghost-btn tiny accent micro-btn" type="button">Start 60s Test</button>
+            <button id="sfAudioPlayToneBtn" class="ghost-btn tiny micro-btn" type="button">Play Tone</button>
+            <button id="sfAudioDownBtn" class="ghost-btn tiny micro-btn" type="button">-5 dB</button>
+            <button id="sfAudioUpBtn" class="ghost-btn tiny micro-btn" type="button">+5 dB</button>
+            <button id="sfAudioHearBtn" class="ghost-btn tiny accent micro-btn" type="button">Barely Hear →</button>
+            <button id="sfAudioStopBtn" class="ghost-btn tiny danger micro-btn" type="button">Stop</button>
+          </div>
+        </div>
+        <div class="card-head" style="margin-top:6px;">
+          <span>hearing_profile.json (Validated)</span>
+          <div style="display:flex;gap:4px;">
+            <button id="sfHearingApplyJsonBtn" class="ghost-btn tiny accent micro-btn" type="button">Apply JSON</button>
+            <button id="sfHearingExportBtn" class="ghost-btn tiny micro-btn" type="button">Export</button>
+            <label class="ghost-btn tiny file-btn micro-btn"><span>Import</span><input id="sfHearingImportInput" type="file" accept=".json,application/json" hidden /></label>
+          </div>
+        </div>
+        <textarea id="sfHearingJsonArea" class="p5-json" rows="4" spellcheck="false" aria-label="hearing_profile.json editor"></textarea>
+        <div id="sfHearingStatus" class="p5-hint">Independent left/right WebAudio peaking filters apply per-ear thresholds.</div>
+      </section>
+
+      <!-- 3. Opt-In 5s Mic Calibration -->
+      <section class="mini-card">
+        <div class="card-head">
+          <span>OPT-IN 5S MIC SWEEP CALIBRATION</span>
+          <label class="inline-chk"><input id="sfMicEnableChk" type="checkbox" /><span>PEQ ON</span></label>
+        </div>
+        <label class="toggle-line" style="margin-bottom:4px;">
+          <span>Opt-in mic access for local 5s sweep (never recorded/uploaded)</span>
+          <input id="sfMicOptInChk" type="checkbox" />
+        </label>
+        <div class="preset-bar">
+          <select id="sfMicModeSelect" aria-label="Mic calibration mode">
+            <option value="SPEAKER_RESONANCE">Speaker Resonance</option>
+            <option value="ROOM_MODES">Room Modes (31–500 Hz)</option>
+            <option value="EAR_SEAL_CHECK">Ear-Seal Fit Check</option>
+          </select>
+          <button id="sfMicRunBtn" class="ghost-btn tiny accent micro-btn" type="button">Run 5s Sweep</button>
+          <button id="sfMicClearBtn" class="ghost-btn tiny danger micro-btn" type="button">Clear</button>
+        </div>
+        <div class="p5-progress"><div id="sfMicProgressFill" class="p5-progress-fill"></div></div>
+        <div id="sfMicStatus" class="p5-hint">Microphone stays off until you explicitly opt in and start a sweep.</div>
+        <div id="sfMicStrip" class="p5-band-strip"></div>
+      </section>
+
+      <!-- 4. Spatial HRTF / BS2B & Diagnostic Tester Suite -->
+      <section class="mini-card">
+        <div class="card-head">
+          <span>SPATIAL HRTF / BS2B &amp; DIAGNOSTIC TESTER</span>
+          <button id="sfHrtfCenterBtn" class="ghost-btn tiny micro-btn" type="button">Center 0°</button>
+        </div>
+        <div class="toggles-two-col" style="margin-bottom:4px;">
+          <label class="toggle-line"><span>BS2B Crossfeed</span><input id="sfBs2bChk" type="checkbox" /></label>
+          <label class="toggle-line"><span>Spatial HRTF</span><input id="sfHrtfChk" type="checkbox" /></label>
+          <label class="toggle-line"><span>DeviceOrientation Track</span><input id="sfHeadTrackChk" type="checkbox" /></label>
+        </div>
+        <div class="slider-row"><span>BS2B Cutoff / Feed</span><strong id="sfBs2bReadout" class="mono">700 Hz • 4.5 dB</strong></div>
+        <div class="p5-two-sliders">
+          <input id="sfBs2bCutoffSlider" type="range" min="500" max="950" step="10" value="700" aria-label="BS2B cutoff Hz" />
+          <input id="sfBs2bFeedSlider" type="range" min="1.0" max="9.5" step="0.5" value="4.5" aria-label="BS2B feed dB" />
+        </div>
+        <div class="slider-row"><span>HRTF Azimuth / Elevation / Wet</span><strong id="sfHrtfReadout" class="mono">0° / 0° • 50%</strong></div>
+        <div class="p5-three-sliders">
+          <input id="sfHrtfAzSlider" type="range" min="-90" max="90" step="5" value="0" aria-label="HRTF azimuth degrees" />
+          <input id="sfHrtfElSlider" type="range" min="-60" max="60" step="5" value="0" aria-label="HRTF elevation degrees" />
+          <input id="sfHrtfWetSlider" type="range" min="0" max="100" step="5" value="50" aria-label="HRTF wet mix" />
+        </div>
+        <div id="sfHeadTrackStatus" class="p5-hint">Adjust azimuth/elevation manually or enable DeviceOrientation where supported.</div>
+
+        <div class="p5-divider"></div>
+        <div class="card-head" style="margin-bottom:4px;">
+          <span>DIAGNOSTIC TESTER SUITE (WEBAUDIO PLAYBACK)</span>
+          <span id="sfDiagStatus" class="mono">Idle</span>
+        </div>
+        <div class="p5-btn-row">
+          <button class="ghost-btn tiny micro-btn" data-sf-diag="FREQUENCY_SWEEP" type="button">20–20k Sweep</button>
+          <button class="ghost-btn tiny micro-btn" data-sf-diag="LR_PHASE_CHECK" type="button">L/R &amp; Phase</button>
+          <button class="ghost-btn tiny micro-btn" data-sf-diag="BASS_RATTLE_TEST" type="button">Bass Rattle</button>
+          <button class="ghost-btn tiny micro-btn" data-sf-diag="PINK_NOISE" type="button">Pink</button>
+          <button class="ghost-btn tiny micro-btn" data-sf-diag="WHITE_NOISE" type="button">White</button>
+          <button class="ghost-btn tiny micro-btn" data-sf-diag="BROWN_NOISE" type="button">Brown</button>
+          <button id="sfDiagStopBtn" class="ghost-btn tiny danger micro-btn" type="button">Stop</button>
+        </div>
+      </section>
+
+      <!-- 5. Hardware, Sample Rate & DAC/Codec Profile Panel -->
+      <section class="mini-card">
+        <div class="card-head">
+          <span>HARDWARE, SAMPLE RATE &amp; DAC / CODEC PROFILE</span>
+          <span id="sfActualSampleRateBadge" class="mono">48.0 kHz</span>
+        </div>
+        <div class="p5-hint" style="margin-bottom:5px;">
+          Safari WebExtension sandbox reports real <code>AudioContext.sampleRate</code>, but does not expose raw Bluetooth codec flags or CoreAudio exclusive mixer bypass. Select profile overrides below for tailored EQ &amp; headroom guidance.
+        </div>
+        <div class="p5-two-sliders" style="margin-bottom:5px;">
+          <select id="sfHwRateSelect" aria-label="Target sample rate preference">
+            <option value="AUTO">Sample Rate: Auto (OS Mix)</option>
+            <option value="SR_48K">Target 48 kHz</option>
+            <option value="SR_96K">Target 96 kHz (Hi-Res)</option>
+            <option value="SR_192K">Target 192 kHz (Studio)</option>
+          </select>
+          <select id="sfHwCodecSelect" aria-label="Bluetooth codec profile override">
+            <option value="AUTO">BT Codec: Auto / Wired</option>
+            <option value="AirPods Pro 2 AAC">Apple AAC (256 kbps)</option>
+            <option value="Sony WH-1000XM5 LDAC">Sony LDAC (990 kbps)</option>
+            <option value="aptX Lossless Headset">aptX Lossless (1200 kbps)</option>
+            <option value="aptX Adaptive Headset">aptX Adaptive (420 kbps)</option>
+            <option value="SBC Bluetooth Headset">SBC (328 kbps)</option>
+          </select>
+        </div>
+        <div class="preset-bar">
+          <select id="sfHwDacSelect" aria-label="USB-C DAC profile override">
+            <option value="AUTO">DAC Profile: Auto / Built-in</option>
+            <option value="Apple USB-C Audio Dongle">Apple USB-C Dongle</option>
+            <option value="FiiO KA13 USB DAC">FiiO KA13 USB-C DAC</option>
+            <option value="Moondrop Dawn Pro">Moondrop Dawn Pro DAC</option>
+            <option value="Chord Mojo 2 USB DAC">Chord Mojo 2 DAC</option>
+            <option value="iFi GO link USB DAC">iFi GO link DAC</option>
+          </select>
+          <button id="sfHwApplyRecommendedBtn" class="ghost-btn tiny accent micro-btn" type="button">Apply Preset</button>
+        </div>
+        <div id="sfHwBadges" class="p5-badges-row"></div>
+        <div id="sfHwSummary" class="p5-hint"></div>
+      </section>
+    </div>
+
+    <!-- TAB 6: COMMUNITY PRESETS + .EQPRO SHARE & FULL JSON BACKUP/RESTORE -->
     <div id="tabPanelHub" class="tab-panel" hidden>
       <section class="mini-card">
         <div class="card-head">
@@ -349,7 +553,7 @@
     <!-- Popup Footer -->
     <footer class="popup-footer">
       <span id="footerVersionLabel" data-i18n="footer_version">Equiliser Pro for Safari • v1.0.5</span>
-      <span class="footer-privacy">100% Local RAM • Zero Mic • v1.0.5</span>
+      <span class="footer-privacy">100% Local RAM • Opt-in Mic Only • v1.0.5</span>
     </footer>
   </div>
 

@@ -1,6 +1,7 @@
 import {
   APP_VERSION_LABEL,
   AUTOEQ_CATEGORIES,
+  AUTOEQ_HEADPHONE_PROFILES,
   BUILT_IN_PRESETS,
   ISO_FREQUENCIES,
   ISO_SHORT_LABELS,
@@ -15,6 +16,7 @@ import {
 } from "../shared/dsp-core.mjs";
 import { translate } from "../shared/i18n.mjs";
 import { AudioPreviewController } from "./audio-preview.js";
+import { Part5CalibrationController } from "./part5-calibration.js";
 import { VisualizerRenderer, resolvePaletteColors } from "./visualizer.js";
 
 let state = null;
@@ -63,6 +65,25 @@ const preview = new AudioPreviewController((frame) => {
   latestFrame = frame;
   window.equiliserApi.reportPreviewAudio(frame);
   renderVisualizer();
+});
+
+const part5Controller = new Part5CalibrationController({
+  getConfig: () => config,
+  updateConfig: async (partial) => {
+    config = await window.equiliserApi.updateConfig(partial);
+    syncUi();
+    return config;
+  },
+  selectPreset: async (presetId) => {
+    config = await window.equiliserApi.selectPreset(presetId);
+    syncUi();
+    return config;
+  },
+  getLatestFrame: () => latestFrame,
+  getDevices: () => liveDevices,
+  showToast,
+  playPop,
+  downloadText
 });
 
 function lang() {
@@ -358,6 +379,13 @@ function renderAutoEqSection() {
   }
 
   const matches = searchAutoEqProfiles(query, selectedAutoEqCategory);
+  const countBadge = document.getElementById("autoEqCountBadge");
+  if (countBadge) {
+    countBadge.textContent = matches.length === AUTOEQ_HEADPHONE_PROFILES.length
+      ? `${AUTOEQ_HEADPHONE_PROFILES.length} Profiles`
+      : `${matches.length} / ${AUTOEQ_HEADPHONE_PROFILES.length} Matches`;
+  }
+
   sel.innerHTML = "";
   const noneOpt = document.createElement("option");
   noneOpt.value = "";
@@ -365,14 +393,15 @@ function renderAutoEqSection() {
   if (!config.autoEqProfileId) noneOpt.selected = true;
   sel.appendChild(noneOpt);
 
-  for (const p of matches) {
+  const selectMatches = matches.slice(0, 250);
+  for (const p of selectMatches) {
     const opt = document.createElement("option");
     opt.value = p.id;
     opt.textContent = `${p.brand} ${p.model} (${p.category})`;
     if (p.id === config.autoEqProfileId) opt.selected = true;
     sel.appendChild(opt);
   }
-  if (curProfile && !matches.some((m) => m.id === curProfile.id)) {
+  if (curProfile && !selectMatches.some((m) => m.id === curProfile.id)) {
     const opt = document.createElement("option");
     opt.value = curProfile.id;
     opt.textContent = `${curProfile.brand} ${curProfile.model} (${curProfile.category})`;
@@ -381,7 +410,8 @@ function renderAutoEqSection() {
   }
 
   grid.innerHTML = "";
-  for (const p of matches) {
+  const visibleCards = matches.slice(0, 80);
+  for (const p of visibleCards) {
     const card = document.createElement("button");
     card.className = `autoeq-card-item${p.id === config.autoEqProfileId ? " active" : ""}`;
     const title = document.createElement("div");
@@ -1118,6 +1148,7 @@ function syncUi({ immediateCurve = false } = {}) {
   renderEqGrid();
   renderCommunityHub();
   syncRuntimeStatusDom();
+  part5Controller.sync();
   lastPausedRendered = false;
   scheduleFrequencyCurveAnimation(immediateCurve);
   renderVisualizer();
@@ -1684,6 +1715,7 @@ async function init() {
       renderPerAppSection();
     }
     syncRuntimeStatusDom();
+    part5Controller.syncHardwarePanel();
   });
 
   window.equiliserApi.onShowWhatsNew(() => {
@@ -1703,6 +1735,7 @@ async function init() {
     } else {
       statusEl.textContent = tr("status_idle");
     }
+    part5Controller.syncHardwarePanel();
     renderVisualizer();
   });
 
@@ -1729,6 +1762,7 @@ async function init() {
     renderVisualizer();
   });
 
+  part5Controller.bind();
   visualizer.resize();
   syncUi({ immediateCurve: true });
 

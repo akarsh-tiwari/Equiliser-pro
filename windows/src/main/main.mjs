@@ -19,6 +19,7 @@ import {
   VISUALIZER_PALETTES,
   VISUALIZER_STYLES,
   classifyEndpointType,
+  computePart5EffectiveOffsets,
   createBackupPayload,
   createCustomPresetFromConfig,
   createDefaultWindowsConfig,
@@ -27,7 +28,9 @@ import {
   encodePresetToShareLink,
   evaluateEngagementPrompts,
   exportGraphicEqText,
+  exportHearingProfileJson,
   getAutoEqProfile,
+  importHearingProfileJson,
   makeBands,
   mergeBackupPayload,
   normalizeEndpointKey,
@@ -120,6 +123,10 @@ function configFilePath() {
   return path.join(app.getPath("userData"), "equiliser-config.json");
 }
 
+function hearingProfileFilePath() {
+  return path.join(app.getPath("userData"), "hearing_profile.json");
+}
+
 function communityFilePath() {
   return path.join(app.getPath("userData"), "equiliser-community.json");
 }
@@ -191,6 +198,16 @@ function loadConfigFromDisk() {
   } catch {
     config = createDefaultWindowsConfig();
   }
+  try {
+    const hpPath = hearingProfileFilePath();
+    if (fs.existsSync(hpPath)) {
+      const imported = importHearingProfileJson(fs.readFileSync(hpPath, "utf8"));
+      if (imported) {
+        config = sanitizeWindowsConfig({ ...config, hearingProfile: imported });
+      }
+    }
+  } catch {
+  }
   config = sanitizeWindowsConfig({
     ...config,
     engagement: recordEngagementLaunch(config.engagement, Date.now())
@@ -229,6 +246,9 @@ function saveConfigToDisk() {
     config.deviceProfileMemory = snapshotDeviceMemory(config);
     fs.mkdirSync(app.getPath("userData"), { recursive: true });
     fs.writeFileSync(configFilePath(), JSON.stringify(config, null, 2), "utf8");
+    if (config.hearingProfile) {
+      fs.writeFileSync(hearingProfileFilePath(), exportHearingProfileJson(config.hearingProfile), "utf8");
+    }
   } catch {
   }
 }
@@ -277,11 +297,30 @@ function applyPresetToConfig(presetId, { keepAutoMode = false, extraOverrides = 
 
 function pushConfigToNative() {
   const autoProfile = getAutoEqProfile(config.autoEqProfileId);
+  const p5 = computePart5EffectiveOffsets(config);
+  const spatial = config.spatialHrtf || {};
+  const hw = config.hardwareLock || {};
+  const srMap = { SR_48K: 48000, SR_96K: 96000, SR_192K: 192000 };
   wasapi.updateDspConfig({
     ...config,
     sleepFadeMultiplier: currentSleepState.active ? currentSleepState.fadeMultiplier : 1.0,
     autoEqGains: autoProfile ? autoProfile.bandGainsDb : new Array(10).fill(0),
-    autoEqQs: autoProfile && Array.isArray(autoProfile.bandQs) ? autoProfile.bandQs : new Array(10).fill(1.41)
+    autoEqQs: autoProfile && Array.isArray(autoProfile.bandQs) ? autoProfile.bandQs : new Array(10).fill(1.41),
+    targetMorphGains: p5.morphDb,
+    matchEqGains: p5.matchEqDb,
+    micCalGains: p5.micCalDb,
+    leftEarGains: p5.leftEarDb,
+    rightEarGains: p5.rightEarDb,
+    bs2bEnabled: Boolean(spatial.bs2bEnabled),
+    bs2bCutoffHz: Number(spatial.bs2bCutoffHz) || 700,
+    bs2bFeedDb: Number(spatial.bs2bFeedDb) || 4.5,
+    hrtfEnabled: Boolean(spatial.hrtfEnabled),
+    headTrackingEnabled: Boolean(spatial.headTrackingEnabled),
+    hrtfAzimuthDeg: Number(spatial.azimuthDeg) || 0,
+    hrtfElevationDeg: Number(spatial.elevationDeg) || 0,
+    hrtfWet: spatial.hrtfWet !== undefined ? Number(spatial.hrtfWet) : 0.55,
+    wasapiExclusiveMode: Boolean(hw.wasapiExclusiveMode),
+    hardwareSampleRateLockHz: srMap[String(hw.sampleRateLock || "AUTO").toUpperCase()] || 0
   });
 }
 
@@ -824,6 +863,13 @@ function registerIpcHandlers() {
   ipcMain.handle("equiliser:update-config", (_e, partial) => {
     const deviceChanged = partial && typeof partial.selectedDeviceId === "string" && partial.selectedDeviceId !== config.selectedDeviceId;
     const renderChanged = partial && typeof partial.renderDeviceId === "string" && partial.renderDeviceId !== config.renderDeviceId;
+    const prevHw = config.hardwareLock || {};
+    const nextHw = partial?.hardwareLock;
+    const hardwareLockChanged = Boolean(
+      nextHw &&
+      (Boolean(nextHw.wasapiExclusiveMode) !== Boolean(prevHw.wasapiExclusiveMode) ||
+        String(nextHw.sampleRateLock || "AUTO") !== String(prevHw.sampleRateLock || "AUTO"))
+    );
     const hotkeysChanged = Boolean(partial && partial.globalHotkeys);
 
     if (partial && partial.autoGenrePresetMode !== undefined) {
@@ -858,11 +904,40 @@ function registerIpcHandlers() {
     }
     broadcastConfig();
 
-    if (deviceChanged || renderChanged) {
+    if (deviceChanged || renderChanged || hardwareLockChanged) {
       wasapi.stopCapture();
       wasapi.startCapture(config.selectedDeviceId);
     }
     return config;
+  });
+
+  ipcMain.handle("equiliser:load-hearing-profile", () => {
+    try {
+      const hpPath = hearingProfileFilePath();
+      if (fs.existsSync(hpPath)) {
+        const raw = fs.readFileSync(hpPath, "utf8");
+        const parsed = importHearingProfileJson(raw);
+        if (parsed) {
+          return { ok: true, profile: parsed, json: exportHearingProfileJson(parsed) };
+        }
+      }
+    } catch {
+    }
+    return {
+      ok: true,
+      profile: config.hearingProfile,
+      json: exportHearingProfileJson(config.hearingProfile)
+    };
+  });
+
+  ipcMain.handle("equiliser:save-hearing-profile", (_e, rawJson) => {
+    const parsed = importHearingProfileJson(rawJson);
+    if (!parsed) {
+      return { ok: false, error: "Invalid hearing_profile.json schema or threshold arrays." };
+    }
+    config = sanitizeWindowsConfig({ ...config, hearingProfile: parsed });
+    broadcastConfig();
+    return { ok: true, profile: config.hearingProfile, json: exportHearingProfileJson(config.hearingProfile), config };
   });
 
   ipcMain.handle("equiliser:select-preset", (_e, presetId) => {

@@ -14,6 +14,8 @@ import {
   classifyTabAudioContext,
   computeMidSideKaraokeMatrix,
   computeSleepTimerFadeGain,
+  computePart5EffectiveOffsets,
+  computeHrtfHeadTrackingOffsetsDb,
   SmartAutoPresetTracker
 } from "../shared/dsp_core.mjs";
 
@@ -332,6 +334,26 @@ import {
         return node;
       });
 
+      // Part 5 Stage A: Target Curve Morph + Mic Calibration peaking filters
+      const morphCalBands = ISO_FREQUENCIES.map((freq) => {
+        const node = ctx.createBiquadFilter();
+        node.type = "peaking";
+        node.frequency.value = freq;
+        node.Q.value = DEFAULT_Q;
+        node.gain.value = 0;
+        return node;
+      });
+
+      // Part 5 Stage B: Separate Reference Track Match EQ biquad stage
+      const matchEqBands = ISO_FREQUENCIES.map((freq) => {
+        const node = ctx.createBiquadFilter();
+        node.type = "peaking";
+        node.frequency.value = freq;
+        node.Q.value = DEFAULT_Q;
+        node.gain.value = 0;
+        return node;
+      });
+
       const fidelityShelf = ctx.createBiquadFilter();
       fidelityShelf.type = "highshelf";
       fidelityShelf.frequency.value = 4200;
@@ -468,6 +490,14 @@ import {
         prev.connect(b);
         prev = b;
       }
+      for (const mb of morphCalBands) {
+        prev.connect(mb);
+        prev = mb;
+      }
+      for (const meq of matchEqBands) {
+        prev.connect(meq);
+        prev = meq;
+      }
 
       prev.connect(fidelityShelf);
       fidelityShelf.connect(sumBus);
@@ -522,11 +552,87 @@ import {
       roomDelayR.connect(roomGainR);
       roomGainR.connect(merger, 0, 1);
 
+      // Part 5 Stage C: Independent L/R Audiogram + HRTF Pinna EQ, HRTF ITD Delay & BS2B Crossfeed
+      const earSplitter = ctx.createChannelSplitter(2);
+      const earMerger = ctx.createChannelMerger(2);
+      const leftEarBands = ISO_FREQUENCIES.map((freq) => {
+        const node = ctx.createBiquadFilter();
+        node.type = "peaking";
+        node.frequency.value = freq;
+        node.Q.value = DEFAULT_Q;
+        node.gain.value = 0;
+        return node;
+      });
+      const rightEarBands = ISO_FREQUENCIES.map((freq) => {
+        const node = ctx.createBiquadFilter();
+        node.type = "peaking";
+        node.frequency.value = freq;
+        node.Q.value = DEFAULT_Q;
+        node.gain.value = 0;
+        return node;
+      });
+      const hrtfDelayL = ctx.createDelay(0.01);
+      const hrtfDelayR = ctx.createDelay(0.01);
+      hrtfDelayL.delayTime.value = 0;
+      hrtfDelayR.delayTime.value = 0;
+
+      const bs2bLpL = ctx.createBiquadFilter();
+      const bs2bLpR = ctx.createBiquadFilter();
+      bs2bLpL.type = "lowpass";
+      bs2bLpR.type = "lowpass";
+      bs2bLpL.frequency.value = 700;
+      bs2bLpR.frequency.value = 700;
+      bs2bLpL.Q.value = 0.707;
+      bs2bLpR.Q.value = 0.707;
+      const bs2bGainL = ctx.createGain();
+      const bs2bGainR = ctx.createGain();
+      bs2bGainL.gain.value = 0;
+      bs2bGainR.gain.value = 0;
+
+      merger.connect(earSplitter);
+
+      let prevL = earSplitter;
+      let firstL = true;
+      for (const lb of leftEarBands) {
+        if (firstL) {
+          prevL.connect(lb, 0);
+          firstL = false;
+        } else {
+          prevL.connect(lb);
+        }
+        prevL = lb;
+      }
+      prevL.connect(hrtfDelayL);
+      hrtfDelayL.connect(earMerger, 0, 0);
+
+      let prevR = earSplitter;
+      let firstR = true;
+      for (const rb of rightEarBands) {
+        if (firstR) {
+          prevR.connect(rb, 1);
+          firstR = false;
+        } else {
+          prevR.connect(rb);
+        }
+        prevR = rb;
+      }
+      prevR.connect(hrtfDelayR);
+      hrtfDelayR.connect(earMerger, 0, 1);
+
+      // BS2B opposite-channel low-pass crossfeed
+      hrtfDelayR.connect(bs2bLpL);
+      bs2bLpL.connect(bs2bGainL);
+      bs2bGainL.connect(earMerger, 0, 0);
+
+      hrtfDelayL.connect(bs2bLpR);
+      bs2bLpR.connect(bs2bGainR);
+      bs2bGainR.connect(earMerger, 0, 1);
+
       if (panner) {
-        merger.connect(panner);
+        earMerger.connect(panner);
         panner.connect(boosterGain);
       } else {
-        merger.connect(boosterGain);
+        earMerger.connect(boosterGain);
       }
       boosterGain.connect(limiter);
       limiter.connect(volumeGuard);
@@ -542,11 +648,22 @@ import {
         speakerHighPass,
         preAnalyser,
         preFftBuf: new Uint8Array(preAnalyser.frequencyBinCount),
+        preFloatFreqBuf: new Float32Array(preAnalyser.frequencyBinCount),
         preTimeBuf: new Float32Array(preAnalyser.fftSize),
         autoEqBands,
         preamp,
         lowShelf,
         bands,
+        morphCalBands,
+        matchEqBands,
+        leftEarBands,
+        rightEarBands,
+        hrtfDelayL,
+        hrtfDelayR,
+        bs2bLpL,
+        bs2bLpR,
+        bs2bGainL,
+        bs2bGainR,
         fidelityShelf,
         fidelityGain,
         subPunchGain,
@@ -636,6 +753,14 @@ import {
     chain.lowShelf.gain.setTargetAtTime(0.0, now, tau);
     for (const ab of chain.autoEqBands) ab.gain.setTargetAtTime(0.0, now, tau);
     for (const node of chain.bands) node.gain.setTargetAtTime(0.0, now, tau);
+    for (const mb of chain.morphCalBands) mb.gain.setTargetAtTime(0.0, now, tau);
+    for (const meq of chain.matchEqBands) meq.gain.setTargetAtTime(0.0, now, tau);
+    for (const lb of chain.leftEarBands) lb.gain.setTargetAtTime(0.0, now, tau);
+    for (const rb of chain.rightEarBands) rb.gain.setTargetAtTime(0.0, now, tau);
+    chain.hrtfDelayL.delayTime.setTargetAtTime(0.0, now, tau);
+    chain.hrtfDelayR.delayTime.setTargetAtTime(0.0, now, tau);
+    chain.bs2bGainL.gain.setTargetAtTime(0.0, now, tau);
+    chain.bs2bGainR.gain.setTargetAtTime(0.0, now, tau);
     chain.fidelityShelf.gain.setTargetAtTime(0.0, now, tau);
     chain.fidelityGain.gain.setTargetAtTime(0.0, now, tau);
     chain.subPunchGain.gain.setTargetAtTime(0.0, now, tau);
@@ -685,6 +810,33 @@ import {
       chain.autoEqBands[i].gain.setTargetAtTime(g, now, tau);
     }
 
+    const p5 = computePart5EffectiveOffsets(cfg);
+    const sp = cfg.spatialHrtf || {};
+    const hrtfLeft10 = new Array(10).fill(0);
+    const hrtfRight10 = new Array(10).fill(0);
+    const hrtfWet = Math.max(0, Math.min(1, Number(sp.wetMix ?? 0.5)));
+    if (sp.hrtfEnabled) {
+      for (let i = 0; i < 10; i++) {
+        const res = computeHrtfHeadTrackingOffsetsDb(
+          ISO_FREQUENCIES[i],
+          sp.azimuthDeg || 0,
+          sp.elevationDeg || 0,
+          true,
+          false
+        );
+        hrtfLeft10[i] = res.leftDb * hrtfWet;
+        hrtfRight10[i] = res.rightDb * hrtfWet;
+      }
+    }
+
+    let p5PeakDb = 0;
+    for (let i = 0; i < 10; i++) {
+      const sumL = (p5.morphCal10[i] || 0) + (p5.match10[i] || 0) + (p5.left10[i] || 0) + hrtfLeft10[i];
+      const sumR = (p5.morphCal10[i] || 0) + (p5.match10[i] || 0) + (p5.right10[i] || 0) + hrtfRight10[i];
+      p5PeakDb = Math.max(p5PeakDb, sumL, sumR);
+    }
+    const p5HeadroomTrim = cfg.autoPreamp && p5PeakDb > 3.0 ? -Math.min(4.5, (p5PeakDb - 3.0) * 0.45) : 0;
+
     const preampDb = effectivePreampDb(
       cfg.preampDb,
       cfg.autoPreamp,
@@ -692,8 +844,8 @@ import {
       cfg.bassBoostPercent,
       cfg.autoEqProfileId,
       cfg.autoPreampTrimDb
-    );
-    chain.preamp.gain.setTargetAtTime(Math.pow(10, preampDb / 20), now, tau);
+    ) + p5HeadroomTrim;
+    chain.preamp.gain.setTargetAtTime(Math.pow(10, Math.max(-18, Math.min(15, preampDb)) / 20), now, tau);
 
     const shelfDb = ((Number(cfg.bassBoostPercent) || 0) / 100) * 7.5;
     chain.lowShelf.gain.setTargetAtTime(shelfDb, now, tau);
@@ -703,6 +855,36 @@ import {
       const node = chain.bands[i];
       node.Q.setTargetAtTime(Math.max(0.5, Math.min(4.0, Number(bCfg.qFactor) || DEFAULT_Q)), now, tau);
       node.gain.setTargetAtTime(bCfg.enabled !== false ? (Number(bCfg.gainDb) || 0) : 0, now, tau);
+    }
+
+    // Apply Part 5 Target Morph + Mic Cal and separate Reference Match EQ biquads
+    for (let i = 0; i < 10; i++) {
+      chain.morphCalBands[i].gain.setTargetAtTime(Math.max(-12, Math.min(12, p5.morphCal10[i] || 0)), now, tau);
+      chain.matchEqBands[i].gain.setTargetAtTime(Math.max(-12, Math.min(12, p5.match10[i] || 0)), now, tau);
+      const lGain = Math.max(-12, Math.min(12, (p5.left10[i] || 0) + hrtfLeft10[i]));
+      const rGain = Math.max(-12, Math.min(12, (p5.right10[i] || 0) + hrtfRight10[i]));
+      chain.leftEarBands[i].gain.setTargetAtTime(lGain, now, tau);
+      chain.rightEarBands[i].gain.setTargetAtTime(rGain, now, tau);
+    }
+
+    // Apply HRTF Woodworth ITD time-of-arrival delay differential
+    const azRad = (Math.max(-90, Math.min(90, Number(sp.azimuthDeg) || 0)) * Math.PI) / 180;
+    const itdSec = sp.hrtfEnabled ? Math.max(-0.00072, Math.min(0.00072, Math.sin(azRad) * 0.00068 * hrtfWet)) : 0;
+    chain.hrtfDelayL.delayTime.setTargetAtTime(itdSec > 0 ? itdSec : 0, now, tau);
+    chain.hrtfDelayR.delayTime.setTargetAtTime(itdSec < 0 ? -itdSec : 0, now, tau);
+
+    // Apply BS2B low-pass crossfeed
+    const bs2bCutoff = Math.max(500, Math.min(950, Number(sp.bs2bCutoffHz) || 700));
+    chain.bs2bLpL.frequency.setTargetAtTime(bs2bCutoff, now, tau);
+    chain.bs2bLpR.frequency.setTargetAtTime(bs2bCutoff, now, tau);
+    if (sp.bs2bEnabled) {
+      const feedDb = Math.max(1.0, Math.min(9.5, Number(sp.bs2bFeedDb) || 4.5));
+      const feedLin = Math.min(0.45, Math.pow(10, -feedDb / 20) * 0.55);
+      chain.bs2bGainL.gain.setTargetAtTime(feedLin, now, tau);
+      chain.bs2bGainR.gain.setTargetAtTime(feedLin, now, tau);
+    } else {
+      chain.bs2bGainL.gain.setTargetAtTime(0.0, now, tau);
+      chain.bs2bGainR.gain.setTargetAtTime(0.0, now, tau);
     }
 
     const fidNorm = Math.max(0, Math.min(100, Number(cfg.fidelityEnhancerPercent) || 0)) / 100;
@@ -859,6 +1041,30 @@ import {
       bins[b] = Math.round((buf[idx] / 255) * 1000) / 1000;
     }
     return bins;
+  }
+
+  function extractIso10DbFromAnalyser(analyser, floatBuf, sampleRate) {
+    analyser.getFloatFrequencyData(floatBuf);
+    const nyquist = (Number(sampleRate) || 48000) * 0.5;
+    const len = floatBuf.length;
+    const out = new Array(10).fill(-84);
+    for (let i = 0; i < 10; i++) {
+      const hz = ISO_FREQUENCIES[i];
+      const centerBin = Math.max(1, Math.min(len - 1, Math.round((hz / nyquist) * len)));
+      const span = Math.max(1, Math.round(centerBin * 0.18));
+      const start = Math.max(1, centerBin - span);
+      const end = Math.min(len - 1, centerBin + span);
+      let linSum = 0;
+      let count = 0;
+      for (let b = start; b <= end; b++) {
+        const db = Number.isFinite(floatBuf[b]) ? Math.max(-100, Math.min(0, floatBuf[b])) : -100;
+        linSum += Math.pow(10, db / 10);
+        count++;
+      }
+      const avgDb = count > 0 && linSum > 0 ? 10 * Math.log10(linSum / count) : -84;
+      out[i] = Math.round(Math.max(-96, Math.min(0, avgDb)) * 100) / 100;
+    }
+    return out;
   }
 
   function syncAutoEvalLoop() {
@@ -1103,6 +1309,8 @@ import {
           sendResponse({
             active: false,
             bins: [],
+            iso10Db: null,
+            sampleRate: sharedAudioCtx?.sampleRate || null,
             hostname: host,
             tabContext: ctxInfo,
             effectivePresetId: pageCfg.activePresetId,
@@ -1113,9 +1321,16 @@ import {
           return false;
         }
         const bins = extractBinsFromAnalyser(playing.analyser, playing.fftBuf);
+        const iso10Db = extractIso10DbFromAnalyser(
+          playing.preAnalyser,
+          playing.preFloatFreqBuf,
+          playing.ctx?.sampleRate || 48000
+        );
         sendResponse({
           active: true,
           bins,
+          iso10Db,
+          sampleRate: playing.ctx?.sampleRate || sharedAudioCtx?.sampleRate || null,
           hostname: host,
           tabContext: ctxInfo,
           effectivePresetId: pageCfg.activePresetId,

@@ -1,4 +1,24 @@
 import { AUTOEQ_CATALOG_500 } from "./autoeq_catalog_500.mjs";
+import {
+  CALIBRATION_ISO_FREQUENCIES_HZ,
+  AUDIOGRAM_TEST_FREQUENCIES_HZ,
+  TARGET_CURVE_ANCHORS,
+  computeTargetCurveMorph,
+  evaluateTargetCurveMorphAtHz,
+  ReferenceTrackMatchEqEngine,
+  interpolate6BandAudiogramTo10Iso,
+  buildHearingProfileFrom6Band,
+  computePerEarCompensationDb,
+  exportHearingProfileJson,
+  importHearingProfileJson,
+  generateLogSineSweep,
+  analyzeMicSweepResponse,
+  computeHrtfHeadTrackingOffsetsDb,
+  generateDiagnosticSignal,
+  classifyBluetoothCodec,
+  detectUsbDacProfile,
+  resolveHardwareSampleRateLock
+} from "./calibration_suite.mjs";
 export const APP_BUILD_VERSION = 302;
 
 export const APP_VERSION_STRING = "1.0.5";
@@ -942,7 +962,61 @@ export function defaultConfig() {
     },
     deviceProfileMemory: {},
     siteProfileMemory: {},
-    customPresets: []
+    customPresets: [],
+    targetCurveMorph: {
+      enabled: false,
+      primaryAnchor: "HARMAN_2019",
+      secondaryAnchor: "IEF_NEUTRAL",
+      morphAmount: 0.0,
+      tiltDbPerOct: 0.0,
+      bassShelfDb: 0.0,
+      bandOffsetsDb: new Array(10).fill(0),
+      unityPreampTrimDb: 0
+    },
+    referenceMatchEq: {
+      enabled: false,
+      referenceName: "",
+      referenceBandDb: new Array(10).fill(-30),
+      correctionBandDb: new Array(10).fill(0),
+      capturedSeconds: 0,
+      capturedAtIso: null
+    },
+    hearingProfile: {
+      schema: "equiliser_hearing_profile_v1",
+      enabled: false,
+      compensationStrength: 0.45,
+      leftEarThresholdsDbHl: new Array(10).fill(0),
+      rightEarThresholdsDbHl: new Array(10).fill(0),
+      leftCompensation10: new Array(10).fill(0),
+      rightCompensation10: new Array(10).fill(0),
+      updatedEpochMs: 0
+    },
+    micCalibration: {
+      enabled: false,
+      optInMicConsent: false,
+      mode: "SPEAKER_RESONANCE",
+      correctivePeqDb: new Array(10).fill(0),
+      detectedPeakHz: null,
+      detectedPeakExcessDb: null,
+      earSealQuality: null,
+      calibratedAtIso: null
+    },
+    spatialHrtf: {
+      bs2bEnabled: false,
+      bs2bCutoffHz: 700,
+      bs2bFeedDb: 4.5,
+      hrtfEnabled: false,
+      headTrackingEnabled: false,
+      azimuthDeg: 0,
+      elevationDeg: 0,
+      wetMix: 0.5
+    },
+    hardwareProfile: {
+      sampleRateLock: "AUTO",
+      manualCodecOverride: "AUTO",
+      manualDacOverride: "AUTO",
+      manualDeviceLabel: ""
+    }
   };
 }
 
@@ -987,6 +1061,108 @@ export function sanitizeConfig(raw) {
   const sleepEnd = Number(raw.sleepTimerEndEpochMs);
   const validSleepEnd = Number.isFinite(sleepEnd) && sleepEnd > 0 ? sleepEnd : null;
 
+  const clampArr10 = (arr, min, max, fallbackVal = 0) => {
+    const out = new Array(10);
+    for (let i = 0; i < 10; i++) {
+      const n = Array.isArray(arr) ? Number(arr[i]) : NaN;
+      out[i] = Number.isFinite(n) ? Math.round(Math.max(min, Math.min(max, n)) * 100) / 100 : fallbackVal;
+    }
+    return out;
+  };
+
+  const validAnchors = new Set(Object.keys(TARGET_CURVE_ANCHORS));
+  const rawMorph = raw.targetCurveMorph && typeof raw.targetCurveMorph === "object" ? raw.targetCurveMorph : {};
+  const primaryAnchor = validAnchors.has(rawMorph.primaryAnchor) ? rawMorph.primaryAnchor : "HARMAN_2019";
+  const secondaryAnchor = validAnchors.has(rawMorph.secondaryAnchor) ? rawMorph.secondaryAnchor : "IEF_NEUTRAL";
+  const morphAmount = Number.isFinite(Number(rawMorph.morphAmount)) ? Math.max(0, Math.min(1, Number(rawMorph.morphAmount))) : 0.0;
+  const tiltDbPerOct = Number.isFinite(Number(rawMorph.tiltDbPerOct)) ? Math.max(-2, Math.min(2, Number(rawMorph.tiltDbPerOct))) : 0.0;
+  const bassShelfDb = Number.isFinite(Number(rawMorph.bassShelfDb)) ? Math.max(-6, Math.min(9, Number(rawMorph.bassShelfDb))) : 0.0;
+  const morphEval = computeTargetCurveMorph({
+    enabled: Boolean(rawMorph.enabled),
+    primaryAnchor,
+    secondaryAnchor,
+    morphAmount,
+    tiltDbPerOct,
+    bassShelfDb
+  });
+  const targetCurveMorph = {
+    enabled: Boolean(rawMorph.enabled),
+    primaryAnchor,
+    secondaryAnchor,
+    morphAmount,
+    tiltDbPerOct,
+    bassShelfDb,
+    bandOffsetsDb: morphEval.bandOffsetsDb,
+    unityPreampTrimDb: morphEval.unityPreampTrimDb
+  };
+
+  const rawMatch = raw.referenceMatchEq && typeof raw.referenceMatchEq === "object" ? raw.referenceMatchEq : {};
+  const referenceMatchEq = {
+    enabled: Boolean(rawMatch.enabled),
+    referenceName: typeof rawMatch.referenceName === "string" ? rawMatch.referenceName.slice(0, 80) : "",
+    referenceBandDb: clampArr10(rawMatch.referenceBandDb, -96, 12, -30),
+    correctionBandDb: clampArr10(rawMatch.correctionBandDb ?? rawMatch.correctionGains10, -12, 12, 0),
+    capturedSeconds: Number.isFinite(Number(rawMatch.capturedSeconds)) ? Math.max(0, Math.min(10, Number(rawMatch.capturedSeconds))) : 0,
+    capturedAtIso: typeof rawMatch.capturedAtIso === "string" ? rawMatch.capturedAtIso : null
+  };
+
+  const rawHear = raw.hearingProfile && typeof raw.hearingProfile === "object" ? raw.hearingProfile : {};
+  const compensationStrength = Number.isFinite(Number(rawHear.compensationStrength))
+    ? Math.max(0, Math.min(1, Number(rawHear.compensationStrength)))
+    : 0.45;
+  const leftEarThresholdsDbHl = clampArr10(rawHear.leftEarThresholdsDbHl, 0, 65, 0);
+  const rightEarThresholdsDbHl = clampArr10(rawHear.rightEarThresholdsDbHl, 0, 65, 0);
+  const hearComp = computePerEarCompensationDb({
+    enabled: Boolean(rawHear.enabled),
+    compensationStrength,
+    leftEarThresholdsDbHl,
+    rightEarThresholdsDbHl
+  });
+  const hearingProfile = {
+    schema: "equiliser_hearing_profile_v1",
+    enabled: Boolean(rawHear.enabled),
+    compensationStrength,
+    leftEarThresholdsDbHl,
+    rightEarThresholdsDbHl,
+    leftCompensation10: hearComp.leftDb,
+    rightCompensation10: hearComp.rightDb,
+    updatedEpochMs: Number.isFinite(Number(rawHear.updatedEpochMs)) ? Number(rawHear.updatedEpochMs) : 0
+  };
+
+  const rawMic = raw.micCalibration && typeof raw.micCalibration === "object" ? raw.micCalibration : {};
+  const validMicModes = new Set(["SPEAKER_RESONANCE", "ROOM_MODES", "EAR_SEAL_CHECK"]);
+  const micCalibration = {
+    enabled: Boolean(rawMic.enabled),
+    optInMicConsent: Boolean(rawMic.optInMicConsent),
+    mode: validMicModes.has(rawMic.mode) ? rawMic.mode : "SPEAKER_RESONANCE",
+    correctivePeqDb: clampArr10(rawMic.correctivePeqDb ?? rawMic.correctionGains10, -12, 12, 0),
+    detectedPeakHz: Number.isFinite(Number(rawMic.detectedPeakHz)) ? Math.max(20, Math.min(20000, Math.round(Number(rawMic.detectedPeakHz)))) : null,
+    detectedPeakExcessDb: Number.isFinite(Number(rawMic.detectedPeakExcessDb)) ? Math.round(Number(rawMic.detectedPeakExcessDb) * 10) / 10 : null,
+    earSealQuality: typeof rawMic.earSealQuality === "string" ? rawMic.earSealQuality : null,
+    calibratedAtIso: typeof rawMic.calibratedAtIso === "string" ? rawMic.calibratedAtIso : null
+  };
+
+  const rawSp = raw.spatialHrtf && typeof raw.spatialHrtf === "object" ? raw.spatialHrtf : {};
+  const spatialHrtf = {
+    bs2bEnabled: Boolean(rawSp.bs2bEnabled),
+    bs2bCutoffHz: Number.isFinite(Number(rawSp.bs2bCutoffHz)) ? Math.max(500, Math.min(950, Number(rawSp.bs2bCutoffHz))) : 700,
+    bs2bFeedDb: Number.isFinite(Number(rawSp.bs2bFeedDb)) ? Math.max(1.0, Math.min(9.5, Number(rawSp.bs2bFeedDb))) : 4.5,
+    hrtfEnabled: Boolean(rawSp.hrtfEnabled),
+    headTrackingEnabled: Boolean(rawSp.headTrackingEnabled),
+    azimuthDeg: Number.isFinite(Number(rawSp.azimuthDeg)) ? Math.max(-90, Math.min(90, Number(rawSp.azimuthDeg))) : 0,
+    elevationDeg: Number.isFinite(Number(rawSp.elevationDeg)) ? Math.max(-60, Math.min(60, Number(rawSp.elevationDeg))) : 0,
+    wetMix: Number.isFinite(Number(rawSp.wetMix)) ? Math.max(0, Math.min(1, Number(rawSp.wetMix))) : 0.5
+  };
+
+  const rawHw = raw.hardwareProfile && typeof raw.hardwareProfile === "object" ? raw.hardwareProfile : {};
+  const validRates = new Set(["AUTO", "SR_48K", "SR_96K", "SR_192K"]);
+  const hardwareProfile = {
+    sampleRateLock: validRates.has(rawHw.sampleRateLock) ? rawHw.sampleRateLock : "AUTO",
+    manualCodecOverride: typeof rawHw.manualCodecOverride === "string" && rawHw.manualCodecOverride ? rawHw.manualCodecOverride.slice(0, 48) : "AUTO",
+    manualDacOverride: typeof rawHw.manualDacOverride === "string" && rawHw.manualDacOverride ? rawHw.manualDacOverride.slice(0, 64) : "AUTO",
+    manualDeviceLabel: typeof rawHw.manualDeviceLabel === "string" ? rawHw.manualDeviceLabel.slice(0, 96) : ""
+  };
+
   return {
     ...base,
     ...raw,
@@ -1030,8 +1206,44 @@ export function sanitizeConfig(raw) {
     autoEqProfileId: typeof raw.autoEqProfileId === "string" && raw.autoEqProfileId ? raw.autoEqProfileId : null,
     deviceProfileMemory: raw.deviceProfileMemory && typeof raw.deviceProfileMemory === "object" ? raw.deviceProfileMemory : {},
     siteProfileMemory: cleanSiteMemory,
-    customPresets
+    customPresets,
+    targetCurveMorph,
+    referenceMatchEq,
+    hearingProfile,
+    micCalibration,
+    spatialHrtf,
+    hardwareProfile
   };
+}
+
+export function computePart5EffectiveOffsets(cfg) {
+  const morph10 = cfg?.targetCurveMorph?.enabled
+    ? (Array.isArray(cfg.targetCurveMorph.bandOffsetsDb) && cfg.targetCurveMorph.bandOffsetsDb.length === 10
+        ? cfg.targetCurveMorph.bandOffsetsDb
+        : computeTargetCurveMorph(cfg.targetCurveMorph).bandOffsetsDb)
+    : new Array(10).fill(0);
+  const match10 = cfg?.referenceMatchEq?.enabled && Array.isArray(cfg.referenceMatchEq.correctionBandDb)
+    ? cfg.referenceMatchEq.correctionBandDb
+    : new Array(10).fill(0);
+  const mic10 = cfg?.micCalibration?.enabled && Array.isArray(cfg.micCalibration.correctivePeqDb)
+    ? cfg.micCalibration.correctivePeqDb
+    : new Array(10).fill(0);
+  const hearComp = cfg?.hearingProfile?.enabled
+    ? computePerEarCompensationDb(cfg.hearingProfile)
+    : { leftDb: new Array(10).fill(0), rightDb: new Array(10).fill(0) };
+  const left10 = hearComp.leftDb;
+  const right10 = hearComp.rightDb;
+
+  const morphCal10 = new Array(10);
+  const combinedAvg10 = new Array(10);
+  for (let i = 0; i < 10; i++) {
+    const mc = (Number(morph10[i]) || 0) + (Number(mic10[i]) || 0);
+    morphCal10[i] = Math.round(Math.max(-12, Math.min(12, mc)) * 100) / 100;
+    const avg = mc + (Number(match10[i]) || 0) + 0.5 * ((Number(left10[i]) || 0) + (Number(right10[i]) || 0));
+    combinedAvg10[i] = Math.round(Math.max(-15, Math.min(15, avg)) * 100) / 100;
+  }
+
+  return { morph10, match10, mic10, morphCal10, left10, right10, combinedAvg10 };
 }
 
 export function shouldShowRatingPrompt(cfg, nowEpochMs = Date.now()) {
@@ -2212,5 +2424,5 @@ export {
   classifyBluetoothCodec,
   detectUsbDacProfile,
   resolveHardwareSampleRateLock
-} from "./calibration_suite.mjs";
+};
 

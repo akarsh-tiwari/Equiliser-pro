@@ -41,7 +41,8 @@
     <nav class="workspace-tabs" aria-label="Workspace Sections">
       <button class="ws-tab-btn active" data-ws-tab="ALL" data-i18n="tab_all">Full Studio</button>
       <button class="ws-tab-btn" data-ws-tab="EQ_QUICK" data-i18n="tab_eq">EQ &amp; Quick</button>
-      <button class="ws-tab-btn" data-ws-tab="HEADPHONES_BT" data-i18n="tab_headphones">50 AutoEQ &amp; BT</button>
+      <button class="ws-tab-btn" data-ws-tab="HEADPHONES_BT" data-i18n="tab_headphones">825+ AutoEQ &amp; BT</button>
+      <button class="ws-tab-btn" data-ws-tab="CALIBRATION_LAB" data-i18n="tab_calibration">Calibration &amp; Lab</button>
       <button class="ws-tab-btn" data-ws-tab="APPS_CALLS" data-i18n="tab_apps">Per-App &amp; Calls</button>
       <button class="ws-tab-btn" data-ws-tab="TOOLS_HUB" data-i18n="tab_tools">Karaoke, Boost &amp; Hub</button>
       <button class="ws-tab-btn" data-ws-tab="SETTINGS_ABOUT" data-i18n="tab_settings">Settings &amp; About</button>
@@ -224,18 +225,30 @@
           <div class="eq-grid" id="eqGrid"></div>
         </section>
 
-        <!-- 50 AutoEQ Headphone Profiles + Bluetooth / USB Endpoint Auto-Preset -->
+        <!-- 825+ AutoEQ Headphone Profiles + Bluetooth / USB Endpoint Auto-Preset -->
         <section class="card ws-section" data-ws-group="HEADPHONES_BT">
           <div class="card-header">
-            <span class="card-title" data-i18n="autoeq_card_title">50 AutoEQ Headphone Profiles &amp; Endpoint Auto-Preset</span>
+            <span class="card-title" data-i18n="autoeq_card_title">825+ AutoEQ Headphone Profiles &amp; Endpoint Auto-Preset</span>
             <div class="row-wrap">
+              <span class="badge" id="autoEqCountBadge">825 Profiles</span>
               <span class="badge" id="activeAutoEqBadge">Uncalibrated</span>
               <button class="btn sm" id="clearAutoEqBtn" data-i18n="btn_clear">Clear</button>
             </div>
           </div>
 
+          <div class="p5-suggest-banner" id="autoEqSuggestBanner" style="display:none;">
+            <div>
+              <strong id="autoEqSuggestTitle">Matched AutoEQ Profile Detected</strong>
+              <div class="muted" id="autoEqSuggestSub">Detected output matches a calibrated profile.</div>
+            </div>
+            <div class="row-wrap">
+              <button class="btn sm primary" id="applySuggestedAutoEqBtn">Apply Match</button>
+              <button class="btn sm" id="dismissSuggestedAutoEqBtn">Dismiss</button>
+            </div>
+          </div>
+
           <div class="row-wrap" style="margin-bottom:8px;">
-            <input type="text" class="text-input" id="autoEqSearchInput" data-i18n-placeholder="autoeq_search_placeholder" placeholder="Search Sony XM5, AirPods Pro 2, Buds2 Pro, HD 560S, HyperX, boAt…" style="flex:1; min-width:220px;" />
+            <input type="text" class="text-input" id="autoEqSearchInput" data-i18n-placeholder="autoeq_search_placeholder" placeholder="Search 825+ profiles: Sony XM5, AirPods Pro 2, Buds2 Pro, HD 560S, Moondrop, Sennheiser…" style="flex:1; min-width:220px;" />
             <select id="autoEqProfileSelect" style="min-width:230px;"></select>
           </div>
 
@@ -253,6 +266,277 @@
           </div>
           <div class="muted" style="font-weight:700; margin-bottom:6px;" data-i18n="linked_endpoints_title">Linked Bluetooth / USB Output Endpoints</div>
           <div class="list-stack" id="linkedEndpointsList"></div>
+        </section>
+
+        <!-- Part 5: Calibration, Audiogram, Mic Sweep, Spatial HRTF, Diagnostics & Hardware Lock -->
+        <div class="two-col ws-section" data-ws-group="CALIBRATION_LAB">
+          <!-- 1. Target Curve Morphing & 10s Reference Track Match EQ -->
+          <section class="card">
+            <div class="card-header">
+              <span class="card-title">Target Curve Morphing &amp; Reference Match EQ</span>
+              <span class="badge accent-2" id="p5MorphTrimBadge">Trim 0.0 dB</span>
+            </div>
+
+            <label class="switch-row" style="margin-bottom:8px;">
+              <span>Enable Target Curve Morphing</span>
+              <input type="checkbox" id="p5MorphEnabledToggle" />
+            </label>
+
+            <div class="p5-grid-2" style="margin-bottom:8px;">
+              <div>
+                <label class="muted" style="display:block; margin-bottom:4px;">Anchor A</label>
+                <select id="p5MorphPrimarySelect" style="width:100%;">
+                  <option value="HARMAN_2019">Harman 2019</option>
+                  <option value="IEF_NEUTRAL">IEF Neutral</option>
+                  <option value="DIFFUSE_FIELD">Diffuse Field</option>
+                  <option value="BK_5128">B&amp;K 5128</option>
+                </select>
+              </div>
+              <div>
+                <label class="muted" style="display:block; margin-bottom:4px;">Anchor B</label>
+                <select id="p5MorphSecondarySelect" style="width:100%;">
+                  <option value="IEF_NEUTRAL">IEF Neutral</option>
+                  <option value="HARMAN_2019">Harman 2019</option>
+                  <option value="DIFFUSE_FIELD">Diffuse Field</option>
+                  <option value="BK_5128">B&amp;K 5128</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="slider-row">
+              <label><span>Morph Blend (A → B)</span><span id="p5MorphAmountVal">0%</span></label>
+              <input type="range" id="p5MorphAmountSlider" min="0" max="100" step="1" value="0" />
+            </div>
+            <div class="slider-row">
+              <label><span>Spectral Tilt (dB/oct)</span><span id="p5MorphTiltVal">0.0 dB/oct</span></label>
+              <input type="range" id="p5MorphTiltSlider" min="-2" max="2" step="0.1" value="0" />
+            </div>
+            <div class="slider-row">
+              <label><span>Bass Shelf Offset</span><span id="p5MorphBassVal">0.0 dB</span></label>
+              <input type="range" id="p5MorphBassSlider" min="-6" max="9" step="0.5" value="0" />
+            </div>
+            <div class="p5-band-strip" id="p5MorphPreviewStrip"></div>
+
+            <hr style="border:none; border-top:1px solid var(--border-color); margin:10px 0;" />
+
+            <div class="card-header" style="margin-bottom:6px;">
+              <span class="card-title">10s Reference Track Match EQ</span>
+              <span class="badge" id="p5MatchStatusBadge">Idle</span>
+            </div>
+            <p class="muted" style="margin-bottom:8px;">Play a reference track (or Preview), capture 10 seconds of live ISO-10 spectral energy, then apply the smoothed corrective curve to a dedicated Match EQ stage.</p>
+            <div class="row-wrap" style="margin-bottom:8px;">
+              <button class="btn sm primary" id="p5MatchStartBtn">Start 10s Capture</button>
+              <button class="btn sm" id="p5MatchStopApplyBtn" disabled>Solve &amp; Apply Now</button>
+              <button class="btn sm danger" id="p5MatchClearBtn">Clear Match EQ</button>
+            </div>
+            <div class="p5-progress-bar"><div class="p5-progress-fill" id="p5MatchProgressFill" style="width:0%;"></div></div>
+            <div class="p5-band-strip" id="p5MatchBandsStrip" style="margin-top:6px;"></div>
+          </section>
+
+          <!-- 3. 60s Independent L/R Audiogram Wizard & hearing_profile.json -->
+          <section class="card">
+            <div class="card-header">
+              <span class="card-title">60s L/R Audiogram &amp; Independent Ear EQ</span>
+              <span class="badge" id="p5HearingStatusBadge">Bypassed</span>
+            </div>
+
+            <label class="switch-row" style="margin-bottom:6px;">
+              <span>Enable Independent Left / Right Hearing Compensation</span>
+              <input type="checkbox" id="p5HearingEnabledToggle" />
+            </label>
+            <div class="slider-row">
+              <label><span>Compensation Strength</span><span id="p5HearingStrengthVal">45%</span></label>
+              <input type="range" id="p5HearingStrengthSlider" min="0" max="100" step="1" value="45" />
+            </div>
+
+            <div class="p5-wizard-box">
+              <div class="row-wrap" style="justify-content:space-between; margin-bottom:6px;">
+                <strong id="p5AudioStepTitle">Left Ear • 1000 Hz Pure Tone</strong>
+                <span class="badge accent-2" id="p5AudioStepProgress">Step 1 / 12</span>
+              </div>
+              <div class="row-wrap" style="margin-bottom:8px;">
+                <button class="btn sm primary" id="p5AudioPlayToneBtn">▶ Play Pure Tone</button>
+                <button class="btn sm" id="p5AudioStopToneBtn">■ Stop</button>
+                <button class="btn sm" id="p5AudioMinusBtn">−5 dB HL</button>
+                <span class="badge" id="p5AudioLevelReadout">15 dB HL</span>
+                <button class="btn sm" id="p5AudioPlusBtn">+5 dB HL</button>
+                <button class="btn sm primary" id="p5AudioConfirmStepBtn">I Hear It → Next</button>
+                <button class="btn sm" id="p5AudioResetWizardBtn">Reset Wizard</button>
+              </div>
+              <div class="muted" id="p5AudioSummaryText">Strict L/R channel routing via WebAudio ChannelMergerNode. Complete all 6 frequencies per ear to build hearing_profile.json.</div>
+            </div>
+
+            <div style="margin-top:8px;">
+              <div class="row-wrap" style="justify-content:space-between; margin-bottom:4px;">
+                <span class="muted" style="font-weight:700;">Editable hearing_profile.json (Validated Schema)</span>
+                <div class="row-wrap">
+                  <button class="btn sm primary" id="p5HearingApplyJsonBtn">Validate &amp; Apply JSON</button>
+                  <button class="btn sm" id="p5HearingExportBtn">Export JSON</button>
+                  <button class="btn sm" id="p5HearingImportBtn">Import File</button>
+                </div>
+              </div>
+              <textarea id="p5HearingJsonEditor" class="p5-json-editor" rows="5" spellcheck="false"></textarea>
+              <div class="muted" id="p5HearingValidationMsg" style="margin-top:4px;"></div>
+              <input type="file" id="p5HearingFileInput" accept=".json" hidden />
+            </div>
+          </section>
+        </div>
+
+        <div class="two-col ws-section" data-ws-group="CALIBRATION_LAB">
+          <!-- 4. Opt-in 5s Mic-Assisted Acoustic Calibration -->
+          <section class="card">
+            <div class="card-header">
+              <span class="card-title">Opt-In 5s Mic-Assisted Acoustic Calibration</span>
+              <span class="badge" id="p5MicStatusBadge">Opt-In Only</span>
+            </div>
+            <p class="muted" style="margin-bottom:8px;">Microphone access is strictly opt-in and only opened during the 5-second log-sine sweep (processed 100% locally in RAM, immediately closed after capture).</p>
+            <div class="row-wrap" style="margin-bottom:8px;">
+              <select id="p5MicModeSelect" style="flex:1;">
+                <option value="SPEAKER_RESONANCE">Speaker Resonance Sweep (20 Hz – 18 kHz)</option>
+                <option value="ROOM_MODES">Room Modes &amp; Standing Waves</option>
+                <option value="EAR_SEAL_CHECK">Earphone / IEM Seal Check</option>
+              </select>
+              <label class="switch-row" style="gap:6px;">
+                <span>Enable Mic PEQ</span>
+                <input type="checkbox" id="p5MicEnabledToggle" />
+              </label>
+            </div>
+            <label class="switch-row" style="margin-bottom:8px; padding:6px 8px; border-radius:8px; background:var(--bg-elevated); border:1px solid var(--border-color);">
+              <span style="font-size:11px;">I explicitly opt in to 5s local microphone capture for acoustic calibration</span>
+              <input type="checkbox" id="p5MicConsentCheckbox" />
+            </label>
+            <div class="row-wrap" style="margin-bottom:8px;">
+              <button class="btn sm primary" id="p5MicRunSweepBtn">Run 5s Mic Sweep</button>
+              <button class="btn sm" id="p5MicStopBtn" disabled>Abort</button>
+              <button class="btn sm danger" id="p5MicClearBtn">Clear Mic PEQ</button>
+            </div>
+            <div class="p5-progress-bar"><div class="p5-progress-fill" id="p5MicProgressFill" style="width:0%;"></div></div>
+            <div class="muted" id="p5MicResultSummary" style="margin-top:6px;">No sweep captured yet.</div>
+            <div class="p5-band-strip" id="p5MicBandsStrip" style="margin-top:6px;"></div>
+          </section>
+
+          <!-- 5. Spatial Audio (HRTF + BS2B) & Full Diagnostic Tester Suite -->
+          <section class="card">
+            <div class="card-header">
+              <span class="card-title">Spatial HRTF / BS2B &amp; Diagnostic Tester Suite</span>
+              <span class="badge accent-2" id="p5SpatialStatusBadge">Direct Stereo</span>
+            </div>
+
+            <div class="p5-grid-2" style="margin-bottom:6px;">
+              <label class="switch-row">
+                <span>BS2B Headphone Crossfeed</span>
+                <input type="checkbox" id="p5Bs2bToggle" />
+              </label>
+              <label class="switch-row">
+                <span>HRTF Spatial + Orientation</span>
+                <input type="checkbox" id="p5HrtfToggle" />
+              </label>
+            </div>
+            <div class="p5-grid-2">
+              <div class="slider-row">
+                <label><span>BS2B Cutoff</span><span id="p5Bs2bCutoffVal">700 Hz</span></label>
+                <input type="range" id="p5Bs2bCutoffSlider" min="300" max="2000" step="10" value="700" />
+              </div>
+              <div class="slider-row">
+                <label><span>BS2B Feed</span><span id="p5Bs2bFeedVal">4.5 dB</span></label>
+                <input type="range" id="p5Bs2bFeedSlider" min="1" max="12" step="0.5" value="4.5" />
+              </div>
+            </div>
+            <div class="p5-grid-2">
+              <div class="slider-row">
+                <label><span>Head Azimuth</span><span id="p5HrtfAzVal">0°</span></label>
+                <input type="range" id="p5HrtfAzSlider" min="-90" max="90" step="1" value="0" />
+              </div>
+              <div class="slider-row">
+                <label><span>Head Elevation</span><span id="p5HrtfElVal">0°</span></label>
+                <input type="range" id="p5HrtfElSlider" min="-45" max="60" step="1" value="0" />
+              </div>
+            </div>
+            <div class="row-wrap" style="justify-content:space-between; margin-bottom:8px;">
+              <div style="flex:1; min-width:140px;">
+                <div class="slider-row" style="margin-bottom:0;">
+                  <label><span>HRTF Wet Mix</span><span id="p5HrtfWetVal">55%</span></label>
+                  <input type="range" id="p5HrtfWetSlider" min="0" max="100" step="1" value="55" />
+                </div>
+              </div>
+              <button class="btn sm" id="p5HrtfCenterBtn">Center (0°/0°)</button>
+            </div>
+
+            <hr style="border:none; border-top:1px solid var(--border-color); margin:8px 0;" />
+
+            <div class="card-header" style="margin-bottom:6px;">
+              <span class="card-title">Diagnostic Audio Tester Suite</span>
+              <span class="badge" id="p5DiagStatusBadge">Stopped</span>
+            </div>
+            <div class="row-wrap" style="margin-bottom:6px;">
+              <select id="p5DiagModeSelect" style="flex:1;">
+                <option value="FREQUENCY_SWEEP">Log Frequency Sweep (20 Hz – 20 kHz)</option>
+                <option value="LR_PHASE_CHECK">L/R Channel &amp; Phase Polarity Check</option>
+                <option value="BASS_RATTLE_TEST">Sub-Bass Driver Rattle Test (20–100 Hz)</option>
+                <option value="NOISE_GENERATOR">Acoustic Noise Generator (Pink/White/Brown)</option>
+              </select>
+              <select id="p5DiagSubSelect">
+                <option value="IN_PHASE_0_DEG">In-Phase (0°)</option>
+                <option value="OUT_OF_PHASE_180_DEG">Out-of-Phase (180°)</option>
+                <option value="LEFT_ONLY">Left Only</option>
+                <option value="RIGHT_ONLY">Right Only</option>
+                <option value="PINK">Pink Noise</option>
+                <option value="WHITE">White Noise</option>
+                <option value="BROWN">Brown Noise</option>
+              </select>
+            </div>
+            <div class="row-wrap" style="justify-content:space-between; align-items:center;">
+              <div style="flex:1; min-width:140px;">
+                <div class="slider-row" style="margin-bottom:0;">
+                  <label><span>Bass Rattle Freq</span><span id="p5DiagBassHzVal">40 Hz</span></label>
+                  <input type="range" id="p5DiagBassHzSlider" min="20" max="100" step="1" value="40" />
+                </div>
+              </div>
+              <div class="row-wrap">
+                <button class="btn sm primary" id="p5DiagPlayBtn">▶ Play Test</button>
+                <button class="btn sm danger" id="p5DiagStopBtn">■ Stop</button>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- 6. Hardware Lock: WASAPI Exclusive Mode, Sample-Rate Lock, BT Codec & USB-C DAC Badges -->
+        <section class="card ws-section" data-ws-group="CALIBRATION_LAB">
+          <div class="card-header">
+            <span class="card-title">Hardware Lock: WASAPI Exclusive Mode, Sample-Rate Lock &amp; DAC / Bluetooth Codec</span>
+            <div class="row-wrap">
+              <span class="badge" id="p5HwModeBadge">WASAPI Shared</span>
+              <span class="badge accent-2" id="p5HwRateBadge">48 kHz</span>
+            </div>
+          </div>
+          <div class="p5-grid-2">
+            <div>
+              <label class="switch-row" style="margin-bottom:8px;">
+                <span>WASAPI Exclusive Mode (Bit-Perfect Bypass with Safe Shared Fallback)</span>
+                <input type="checkbox" id="p5WasapiExclusiveToggle" />
+              </label>
+              <div class="row-wrap" style="align-items:center; justify-content:space-between; margin-bottom:6px;">
+                <span class="muted" style="font-weight:700;">Hardware Sample-Rate Lock</span>
+                <select id="p5SampleRateLockSelect">
+                  <option value="AUTO">Auto (Device Native)</option>
+                  <option value="SR_48K">48 kHz Lock</option>
+                  <option value="SR_96K">96 kHz Hi-Res Lock</option>
+                  <option value="SR_192K">192 kHz Studio Master Lock</option>
+                </select>
+              </div>
+              <div class="muted" id="p5HwSupportedRatesText">Supported Rates: 44.1 / 48 / 96 / 192 kHz</div>
+            </div>
+            <div>
+              <div class="row-wrap" style="margin-bottom:6px;">
+                <span class="badge" id="p5BtCodecBadge">Codec: Wired / Direct</span>
+                <span class="badge" id="p5UsbDacBadge">DAC: Standard Output</span>
+              </div>
+              <div class="muted" id="p5HwDeviceSummary" style="margin-bottom:8px;">Active Output: Windows Default Audio Output</div>
+              <div class="row-wrap">
+                <button class="btn sm primary" id="p5ApplyDacRecommendedBtn" style="display:none;">Apply Recommended DAC Preset</button>
+              </div>
+            </div>
+          </div>
         </section>
 
         <!-- Per-App WASAPI Mixer, Executable EQ Bindings & Auto Call Clarity -->

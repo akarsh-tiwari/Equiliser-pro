@@ -7,6 +7,7 @@ import {
   COMMUNITY_PRESETS,
   POPULAR_DOMAIN_TEMPLATES,
   AUTOEQ_CATEGORIES,
+  AUTOEQ_HEADPHONE_PROFILES,
   BACKGROUND_THEMES,
   ISO_FREQUENCIES,
   ISO_SHORT_LABELS,
@@ -22,6 +23,7 @@ import {
   findPresetById,
   shouldShowRatingPrompt,
   computeSleepTimerFadeGain,
+  computePart5EffectiveOffsets,
   compositeResponseCurve,
   effectivePreampDb,
   encodePresetToEqProJson,
@@ -31,6 +33,7 @@ import {
   mergeBackupPayload
 } from "../shared/dsp_core.mjs";
 import { translate } from "../shared/i18n.mjs";
+import { SafariPart5Controller } from "./part5_ui.js";
 
 const api = typeof browser !== "undefined" ? browser : (typeof chrome !== "undefined" ? chrome : null);
 
@@ -44,6 +47,7 @@ let onboardingStep = 0;
 
 let activeHostname = "";
 let activeTabContext = null;
+let latestTabTelemetry = { active: false, iso10Db: null, sampleRate: null };
 let liveBins = new Array(32).fill(0);
 let smoothBins = new Array(32).fill(0);
 
@@ -94,6 +98,7 @@ const els = {
   tabPanelAutoeq: document.getElementById("tabPanelAutoeq"),
   tabPanelSites: document.getElementById("tabPanelSites"),
   tabPanelTools: document.getElementById("tabPanelTools"),
+  tabPanelPart5: document.getElementById("tabPanelPart5"),
   tabPanelHub: document.getElementById("tabPanelHub"),
 
   preampReadout: document.getElementById("preampReadout"),
@@ -119,6 +124,7 @@ const els = {
   limiterChk: document.getElementById("limiterChk"),
 
   autoEqSearchInput: document.getElementById("autoEqSearchInput"),
+  autoEqCountBadge: document.getElementById("autoEqCountBadge"),
   autoEqCatRow: document.getElementById("autoEqCatRow"),
   autoEqSelect: document.getElementById("autoEqSelect"),
   clearAutoEqBtn: document.getElementById("clearAutoEqBtn"),
@@ -247,6 +253,16 @@ async function persistState({ skipRender = false } = {}) {
     recomputeTargetCurve();
   }
 }
+
+const part5Controller = new SafariPart5Controller({
+  getState: () => state,
+  persistState: (opts) => persistState(opts),
+  selectPresetById: (presetId) => {
+    const chosen = allPresets().find((p) => p.id === presetId);
+    if (chosen) selectPresetObject(chosen);
+  },
+  getLatestTabTelemetry: () => latestTabTelemetry
+});
 
 function applyLocalization() {
   const lang = state.language === "hi" ? "hi" : "en";
@@ -436,6 +452,7 @@ function rebuildAutoEqTab() {
     TWS: "cat_tws",
     "Over-Ear": "cat_over_ear",
     IEM: "cat_iem",
+    Neckband: "cat_neckband",
     Gaming: "cat_gaming",
     "In-Ear": "cat_in_ear"
   };
@@ -453,6 +470,11 @@ function rebuildAutoEqTab() {
 
   const query = els.autoEqSearchInput.value || "";
   const matches = searchAutoEqProfiles(query, activeAutoEqCat);
+  if (els.autoEqCountBadge) {
+    els.autoEqCountBadge.textContent = matches.length === AUTOEQ_HEADPHONE_PROFILES.length
+      ? `${AUTOEQ_HEADPHONE_PROFILES.length} Profiles`
+      : `${matches.length} / ${AUTOEQ_HEADPHONE_PROFILES.length}`;
+  }
 
   els.autoEqSelect.innerHTML = "";
   const noneOpt = document.createElement("option");
@@ -461,16 +483,26 @@ function rebuildAutoEqTab() {
   if (!state.autoEqProfileId) noneOpt.selected = true;
   els.autoEqSelect.appendChild(noneOpt);
 
-  for (const p of matches) {
+  const selectMatches = matches.slice(0, 250);
+  for (const p of selectMatches) {
     const opt = document.createElement("option");
     opt.value = p.id;
     opt.textContent = `${p.brand} ${p.model} (${p.category})`;
     if (p.id === state.autoEqProfileId) opt.selected = true;
     els.autoEqSelect.appendChild(opt);
   }
+  const activeProfile = getAutoEqProfile(state.autoEqProfileId);
+  if (activeProfile && !selectMatches.some((p) => p.id === activeProfile.id)) {
+    const opt = document.createElement("option");
+    opt.value = activeProfile.id;
+    opt.textContent = `${activeProfile.brand} ${activeProfile.model} (${activeProfile.category})`;
+    opt.selected = true;
+    els.autoEqSelect.appendChild(opt);
+  }
 
   els.autoEqCardsList.innerHTML = "";
-  for (const p of matches) {
+  const visibleCards = matches.slice(0, 80);
+  for (const p of visibleCards) {
     const row = document.createElement("div");
     row.className = `list-row-card${p.id === state.autoEqProfileId ? " active" : ""}`;
 
@@ -726,7 +758,12 @@ function updateFaderDomValues() {
 }
 
 function recomputeTargetCurve() {
-  const curve = compositeResponseCurve(state.bands, state.bassBoostPercent, CURVE_POINTS, 48000, state.autoEqProfileId);
+  const p5 = computePart5EffectiveOffsets(state);
+  const effectiveBands = state.bands.map((b, idx) => ({
+    ...b,
+    gainDb: Math.max(-15, Math.min(15, (Number(b.gainDb) || 0) + (Number(p5.combinedAvg10[idx]) || 0)))
+  }));
+  const curve = compositeResponseCurve(effectiveBands, state.bassBoostPercent, CURVE_POINTS, 48000, state.autoEqProfileId);
   for (let i = 0; i < CURVE_POINTS; i++) {
     const g = state.dspEnabled ? Math.max(-15, Math.min(15, curve[i]?.gainDb || 0)) : 0;
     targetCurveDb[i] = g;
@@ -916,9 +953,13 @@ function switchTab(tabName) {
   els.tabPanelAutoeq.hidden = tabName !== "autoeq";
   els.tabPanelSites.hidden = tabName !== "sites";
   els.tabPanelTools.hidden = tabName !== "tools";
+  if (els.tabPanelPart5) els.tabPanelPart5.hidden = tabName !== "part5";
   els.tabPanelHub.hidden = tabName !== "hub";
   if (tabName === "main") {
     ensure60fpsCurveLoop();
+  }
+  if (tabName === "part5") {
+    part5Controller.sync();
   }
 }
 
@@ -983,6 +1024,7 @@ function renderUI() {
   rebuildCommunityList();
   rebuildThemeDropdown();
   rebuildFaders();
+  part5Controller.sync();
   recomputeTargetCurve();
 }
 
@@ -1624,6 +1666,15 @@ async function pollActiveTabSpectrum() {
           if (resp) {
             if (resp.hostname) activeHostname = String(resp.hostname).toLowerCase();
             if (resp.tabContext) activeTabContext = resp.tabContext;
+            const prevRate = latestTabTelemetry.sampleRate;
+            latestTabTelemetry = {
+              active: Boolean(resp.active),
+              iso10Db: Array.isArray(resp.iso10Db) ? resp.iso10Db : null,
+              sampleRate: Number.isFinite(Number(resp.sampleRate)) ? Number(resp.sampleRate) : latestTabTelemetry.sampleRate
+            };
+            if (latestTabTelemetry.sampleRate !== prevRate) {
+              part5Controller.syncHardwarePanel();
+            }
             if (resp.active && Array.isArray(resp.bins) && resp.bins.length === 32) {
               let peak = 0;
               for (let i = 0; i < 32; i++) {
@@ -1668,6 +1719,8 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("pagehide", stopSpectrumPolling);
 window.addEventListener("unload", stopSpectrumPolling);
+
+part5Controller.bind();
 
 loadState().then(async () => {
   if (!state.firstLaunchEpochMs) {

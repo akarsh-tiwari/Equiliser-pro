@@ -35,32 +35,125 @@ import {
   searchAutoEqProfiles,
   suggestAutoEqForDeviceName
 } from "./safari-dsp-core.mjs";
+import {
+  CALIBRATION_ISO_FREQUENCIES_HZ,
+  AUDIOGRAM_TEST_FREQUENCIES_HZ,
+  TARGET_CURVE_ANCHORS,
+  computeTargetCurveMorph,
+  evaluateTargetCurveMorphAtHz,
+  ReferenceTrackMatchEqEngine,
+  interpolate6BandAudiogramTo10Iso,
+  buildHearingProfileFrom6Band,
+  computePerEarCompensationDb,
+  exportHearingProfileJson,
+  importHearingProfileJson,
+  generateLogSineSweep,
+  analyzeMicSweepResponse,
+  computeHrtfHeadTrackingOffsetsDb,
+  generateDiagnosticSignal,
+  classifyBluetoothCodec,
+  detectUsbDacProfile,
+  resolveHardwareSampleRateLock
+} from "./calibration-suite.mjs";
 
 export function resolvePresetId(id) {
   return resolveCanonicalPresetId(id);
 }
 
+export function computePart5EffectiveOffsets(cfg) {
+  const morph = cfg?.targetCurveMorph?.enabled
+    ? computeTargetCurveMorph(cfg.targetCurveMorph)
+    : { bandOffsetsDb: new Array(10).fill(0), unityPreampTrimDb: 0, peakBoostDb: 0 };
+  const matchEqDb = cfg?.referenceMatchEq?.enabled && Array.isArray(cfg.referenceMatchEq.correctionBandDb)
+    ? Array.from({ length: 10 }, (_, i) => clampNum(cfg.referenceMatchEq.correctionBandDb[i], -12, 12, 0))
+    : new Array(10).fill(0);
+  const micCalDb = cfg?.micCalibration?.enabled && Array.isArray(cfg.micCalibration.correctivePeqDb)
+    ? Array.from({ length: 10 }, (_, i) => clampNum(cfg.micCalibration.correctivePeqDb[i], -12, 12, 0))
+    : new Array(10).fill(0);
+  const earComp = cfg?.hearingProfile?.enabled
+    ? computePerEarCompensationDb(cfg.hearingProfile)
+    : { leftDb: new Array(10).fill(0), rightDb: new Array(10).fill(0) };
+
+  const sharedDb = Array.from({ length: 10 }, (_, i) =>
+    Math.round(clampNum(morph.bandOffsetsDb[i] + matchEqDb[i] + micCalDb[i], -15, 15, 0) * 100) / 100
+  );
+  const avgEarDb = Array.from({ length: 10 }, (_, i) => (earComp.leftDb[i] + earComp.rightDb[i]) * 0.5);
+  return {
+    morphDb: morph.bandOffsetsDb,
+    morphPreampTrimDb: morph.unityPreampTrimDb,
+    matchEqDb,
+    micCalDb,
+    leftEarDb: earComp.leftDb,
+    rightEarDb: earComp.rightDb,
+    avgEarDb,
+    sharedDb
+  };
+}
+
 export function computeEffectivePreampDb(cfg) {
-  return effectivePreampDb(
+  const basePreamp = effectivePreampDb(
     cfg?.preampDb ?? 0,
     cfg?.autoPreamp ?? true,
     cfg?.bands || [],
     cfg?.bassBoostPercent ?? 0,
     cfg?.autoEqProfileId ?? null
   );
+  const p5 = computePart5EffectiveOffsets(cfg);
+  const hasAnyPart5 = Boolean(
+    cfg?.targetCurveMorph?.enabled ||
+    cfg?.referenceMatchEq?.enabled ||
+    cfg?.micCalibration?.enabled ||
+    cfg?.hearingProfile?.enabled
+  );
+  if (!hasAnyPart5 || !(cfg?.autoPreamp ?? true)) {
+    return basePreamp;
+  }
+  let extraPeak = 0;
+  for (let i = 0; i < 10; i++) {
+    const earMax = Math.max(p5.leftEarDb[i], p5.rightEarDb[i]);
+    const total = p5.sharedDb[i] + earMax;
+    if (total > extraPeak) extraPeak = total;
+  }
+  const trim = Math.min(0, p5.morphPreampTrimDb, -extraPeak * 0.45);
+  return Math.round(clampNum(basePreamp + trim, -18, 15, basePreamp) * 10) / 10;
 }
 
 export function computeFrequencyResponseCurve(cfg, sampleRate = 48000, pointCount = 72) {
-  return compositeResponseCurve(
+  const baseCurve = compositeResponseCurve(
     cfg?.bands || [],
     cfg?.bassBoostPercent ?? 0,
     pointCount,
     sampleRate,
     cfg?.autoEqProfileId ?? null
-  ).map((p) => ({
-    freqHz: p.freqHz,
-    gainDb: p.gainDb
-  }));
+  );
+  const hasAnyPart5 = Boolean(
+    cfg?.targetCurveMorph?.enabled ||
+    cfg?.referenceMatchEq?.enabled ||
+    cfg?.micCalibration?.enabled ||
+    cfg?.hearingProfile?.enabled
+  );
+  if (!hasAnyPart5) {
+    return baseCurve.map((p) => ({
+      freqHz: p.freqHz,
+      gainDb: p.gainDb
+    }));
+  }
+  const p5 = computePart5EffectiveOffsets(cfg);
+  return baseCurve.map((p) => {
+    let extraDb = 0;
+    const f = Math.max(20, Math.min(20000, p.freqHz));
+    const logF = Math.log2(f);
+    for (let i = 0; i < 10; i++) {
+      const bandOffset = p5.sharedDb[i] + p5.avgEarDb[i];
+      if (Math.abs(bandOffset) < 0.01) continue;
+      const dist = logF - Math.log2(CALIBRATION_ISO_FREQUENCIES_HZ[i]);
+      extraDb += bandOffset * Math.exp(-dist * dist * 2.4);
+    }
+    return {
+      freqHz: p.freqHz,
+      gainDb: Math.round((p.gainDb + extraDb) * 100) / 100
+    };
+  });
 }
 
 export function parseAutoEqProfile(rawText, suggestedName) {
@@ -752,6 +845,53 @@ export function createDefaultWindowsConfig() {
       toggleSurround: "CommandOrControl+Alt+3",
       toggleNightMode: "CommandOrControl+Alt+N",
       cyclePreset: "CommandOrControl+Alt+P"
+    },
+    targetCurveMorph: {
+      enabled: false,
+      primaryAnchor: "HARMAN_2019",
+      secondaryAnchor: "IEF_NEUTRAL",
+      morphAmount: 0,
+      tiltDbPerOct: 0,
+      bassShelfDb: 0
+    },
+    referenceMatchEq: {
+      enabled: false,
+      correctionBandDb: new Array(10).fill(0),
+      capturedSeconds: 0,
+      updatedEpochMs: 0
+    },
+    hearingProfile: {
+      schema: "equiliser_hearing_profile_v1",
+      enabled: false,
+      compensationStrength: 0.45,
+      leftEarThresholdsDbHl: new Array(10).fill(0),
+      rightEarThresholdsDbHl: new Array(10).fill(0),
+      updatedEpochMs: 0
+    },
+    micCalibration: {
+      enabled: false,
+      mode: "SPEAKER_RESONANCE",
+      correctivePeqDb: new Array(10).fill(0),
+      detectedPeakHz: 1000,
+      detectedPeakExcessDb: 0,
+      earSealQuality: null,
+      updatedEpochMs: 0
+    },
+    spatialHrtf: {
+      bs2bEnabled: false,
+      bs2bCutoffHz: 700,
+      bs2bFeedDb: 4.5,
+      hrtfEnabled: false,
+      headTrackingEnabled: false,
+      azimuthDeg: 0,
+      elevationDeg: 0,
+      hrtfWet: 0.55
+    },
+    hardwareLock: {
+      wasapiExclusiveMode: false,
+      sampleRateLock: "AUTO",
+      manualCodecOverride: "AUTO",
+      manualDacOverride: "AUTO"
     }
   };
 }
@@ -766,8 +906,11 @@ export function sanitizeWindowsConfig(raw) {
   const palIds = new Set(VISUALIZER_PALETTES.map((p) => p.id));
   const trigIds = new Set(EDGE_TRIGGER_MODES.map((m) => m.id));
   const edgeColIds = new Set(EDGE_COLOR_THEMES.map((c) => c.id));
-  const tabIds = new Set(["ALL", "EQ_QUICK", "HEADPHONES_BT", "APPS_CALLS", "TOOLS_HUB", "SETTINGS_ABOUT"]);
+  const tabIds = new Set(["ALL", "EQ_QUICK", "HEADPHONES_BT", "CALIBRATION_LAB", "APPS_CALLS", "TOOLS_HUB", "SETTINGS_ABOUT"]);
   const callModes = new Set(["OFF", "AUTO_VOIP", "ALWAYS_ON"]);
+  const anchorIds = new Set(Object.keys(TARGET_CURVE_ANCHORS));
+  const micModes = new Set(["SPEAKER_RESONANCE", "ROOM_MODES", "EAR_SEAL_CHECK"]);
+  const srLockModes = new Set(["AUTO", "SR_48K", "SR_96K", "SR_192K"]);
 
   const eg = src.edgeGlow && typeof src.edgeGlow === "object" ? src.edgeGlow : {};
   const eng = src.engagement && typeof src.engagement === "object" ? src.engagement : {};
@@ -860,8 +1003,62 @@ export function sanitizeWindowsConfig(raw) {
       toggleSurround: typeof src.globalHotkeys?.toggleSurround === "string" ? src.globalHotkeys.toggleSurround : def.globalHotkeys.toggleSurround,
       toggleNightMode: typeof src.globalHotkeys?.toggleNightMode === "string" ? src.globalHotkeys.toggleNightMode : def.globalHotkeys.toggleNightMode,
       cyclePreset: typeof src.globalHotkeys?.cyclePreset === "string" ? src.globalHotkeys.cyclePreset : def.globalHotkeys.cyclePreset
+    },
+    targetCurveMorph: {
+      enabled: Boolean(src.targetCurveMorph?.enabled),
+      primaryAnchor: anchorIds.has(src.targetCurveMorph?.primaryAnchor) ? src.targetCurveMorph.primaryAnchor : def.targetCurveMorph.primaryAnchor,
+      secondaryAnchor: anchorIds.has(src.targetCurveMorph?.secondaryAnchor) ? src.targetCurveMorph.secondaryAnchor : def.targetCurveMorph.secondaryAnchor,
+      morphAmount: clampNum(src.targetCurveMorph?.morphAmount, 0, 1, 0),
+      tiltDbPerOct: clampNum(src.targetCurveMorph?.tiltDbPerOct, -2, 2, 0),
+      bassShelfDb: clampNum(src.targetCurveMorph?.bassShelfDb, -6, 9, 0)
+    },
+    referenceMatchEq: {
+      enabled: Boolean(src.referenceMatchEq?.enabled),
+      correctionBandDb: sanitizeBandArray(src.referenceMatchEq?.correctionBandDb, -12, 12),
+      capturedSeconds: clampNum(src.referenceMatchEq?.capturedSeconds, 0, 60, 0),
+      updatedEpochMs: Math.max(0, Number(src.referenceMatchEq?.updatedEpochMs) || 0)
+    },
+    hearingProfile: {
+      schema: "equiliser_hearing_profile_v1",
+      enabled: Boolean(src.hearingProfile?.enabled),
+      compensationStrength: clampNum(src.hearingProfile?.compensationStrength, 0, 1, 0.45),
+      leftEarThresholdsDbHl: sanitizeBandArray(src.hearingProfile?.leftEarThresholdsDbHl, 0, 65),
+      rightEarThresholdsDbHl: sanitizeBandArray(src.hearingProfile?.rightEarThresholdsDbHl, 0, 65),
+      updatedEpochMs: Math.max(0, Number(src.hearingProfile?.updatedEpochMs) || 0)
+    },
+    micCalibration: {
+      enabled: Boolean(src.micCalibration?.enabled),
+      mode: micModes.has(src.micCalibration?.mode) ? src.micCalibration.mode : "SPEAKER_RESONANCE",
+      correctivePeqDb: sanitizeBandArray(src.micCalibration?.correctivePeqDb, -12, 12),
+      detectedPeakHz: clampNum(src.micCalibration?.detectedPeakHz, 20, 20000, 1000),
+      detectedPeakExcessDb: clampNum(src.micCalibration?.detectedPeakExcessDb, -24, 36, 0),
+      earSealQuality: typeof src.micCalibration?.earSealQuality === "string" ? src.micCalibration.earSealQuality : null,
+      updatedEpochMs: Math.max(0, Number(src.micCalibration?.updatedEpochMs) || 0)
+    },
+    spatialHrtf: {
+      bs2bEnabled: Boolean(src.spatialHrtf?.bs2bEnabled),
+      bs2bCutoffHz: clampNum(src.spatialHrtf?.bs2bCutoffHz, 300, 2000, 700),
+      bs2bFeedDb: clampNum(src.spatialHrtf?.bs2bFeedDb, 1, 12, 4.5),
+      hrtfEnabled: Boolean(src.spatialHrtf?.hrtfEnabled),
+      headTrackingEnabled: Boolean(src.spatialHrtf?.headTrackingEnabled),
+      azimuthDeg: clampNum(src.spatialHrtf?.azimuthDeg, -90, 90, 0),
+      elevationDeg: clampNum(src.spatialHrtf?.elevationDeg, -45, 60, 0),
+      hrtfWet: clampNum(src.spatialHrtf?.hrtfWet, 0, 1, 0.55)
+    },
+    hardwareLock: {
+      wasapiExclusiveMode: Boolean(src.hardwareLock?.wasapiExclusiveMode),
+      sampleRateLock: srLockModes.has(String(src.hardwareLock?.sampleRateLock || "").toUpperCase())
+        ? String(src.hardwareLock.sampleRateLock).toUpperCase()
+        : "AUTO",
+      manualCodecOverride: typeof src.hardwareLock?.manualCodecOverride === "string" ? src.hardwareLock.manualCodecOverride : "AUTO",
+      manualDacOverride: typeof src.hardwareLock?.manualDacOverride === "string" ? src.hardwareLock.manualDacOverride : "AUTO"
     }
   };
+}
+
+function sanitizeBandArray(rawArr, min, max) {
+  if (!Array.isArray(rawArr)) return new Array(10).fill(0);
+  return Array.from({ length: 10 }, (_, i) => Math.round(clampNum(rawArr[i], min, max, 0) * 100) / 100);
 }
 
 function clampNum(val, min, max, fallback) {
@@ -889,5 +1086,6 @@ export {
   classifyBluetoothCodec,
   detectUsbDacProfile,
   resolveHardwareSampleRateLock
-} from "./calibration-suite.mjs";
+};
+
 

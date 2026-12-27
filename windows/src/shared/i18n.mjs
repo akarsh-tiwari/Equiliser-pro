@@ -27,7 +27,8 @@ export const EN_STRINGS = {
 
   tab_all: "Full Studio",
   tab_eq: "EQ & Quick",
-  tab_headphones: "50 AutoEQ & BT",
+  tab_headphones: "825+ AutoEQ & BT",
+  tab_calibration: "Calibration & Lab",
   tab_apps: "Per-App & Calls",
   tab_tools: "Karaoke, Boost & Hub",
   tab_settings: "Settings & About",
@@ -79,7 +80,7 @@ export const EN_STRINGS = {
   eq_10band_title: "10-Band Parametric Equalizer (450ms Smooth Ramping)",
   btn_flatten: "Flatten",
 
-  autoeq_card_title: "50 AutoEQ Headphone Profiles & Endpoint Auto-Preset",
+  autoeq_card_title: "825+ AutoEQ Headphone Profiles & Endpoint Auto-Preset",
   btn_clear: "Clear",
   autoeq_search_placeholder: "Search Sony XM5, AirPods Pro 2, Buds2 Pro, HD 560S, HyperX, boAt…",
   autoeq_none: "None (Uncalibrated)",
@@ -230,7 +231,8 @@ export const HI_STRINGS = {
 
   tab_all: "पूरा स्टूडियो",
   tab_eq: "EQ और त्वरित",
-  tab_headphones: "50 AutoEQ और BT",
+  tab_headphones: "825+ AutoEQ और BT",
+  tab_calibration: "कैलिब्रेशन और लैब",
   tab_apps: "प्रति-ऐप और कॉल",
   tab_tools: "कराओके, बूस्ट और हब",
   tab_settings: "सेटिंग्स और जानकारी",
@@ -282,7 +284,7 @@ export const HI_STRINGS = {
   eq_10band_title: "10-बैंड पैरामेट्रिक इक्वलाइज़र (450ms स्मूद रैंपिंग)",
   btn_flatten: "फ़्लैट रीसेट",
 
-  autoeq_card_title: "50 AutoEQ हेडफ़ोन प्रोफ़ाइल और ब्लूटूथ ऑटो-प्रीसेट",
+  autoeq_card_title: "825+ AutoEQ हेडफ़ोन प्रोफ़ाइल और ब्लूटूथ ऑटो-प्रीसेट",
   btn_clear: "हटाएं",
   autoeq_search_placeholder: "Sony XM5, AirPods Pro 2, Buds2 Pro, HD 560S, HyperX, boAt खोजें…",
   autoeq_none: "कोई नहीं (अनकैलिब्रेटेड)",

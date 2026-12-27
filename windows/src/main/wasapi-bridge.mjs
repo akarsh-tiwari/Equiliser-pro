@@ -51,7 +51,9 @@ export class WasapiBridge {
         id: "default-windows-output",
         name: "Windows Default Audio Output (WASAPI)",
         endpointType: "SPEAKER",
-        isDefault: true
+        isDefault: true,
+        mixSampleRate: 48000,
+        supportedSampleRates: [44100, 48000, 96000, 192000]
       }
     ];
   }
@@ -118,6 +120,7 @@ export class WasapiBridge {
     }
     return {
       bins: new Array(32).fill(0),
+      iso10Db: new Array(10).fill(-80),
       bassEnergy: 0,
       vocalEnergy: 0,
       rmsDbfs: -90,
@@ -126,7 +129,9 @@ export class WasapiBridge {
       crossfading: false,
       sampleRate: 48000,
       channels: 2,
-      apoActive: false
+      apoActive: false,
+      exclusiveModeActive: false,
+      lockedSampleRate: 48000
     };
   }
 
