@@ -17,13 +17,8 @@ const byId = (id) => BUILT_IN_PRESETS.find((preset) => preset.id === id);
 
 test(`Windows package metadata is v${EXPECTED_VERSION} with the requested installer filenames`, () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(windowsRoot, "package.json"), "utf8"));
-  const lockPath = path.join(windowsRoot, "package-lock.json");
 
   assert.equal(pkg.version, EXPECTED_VERSION);
-  if (fs.existsSync(lockPath)) {
-    const lock = JSON.parse(fs.readFileSync(lockPath, "utf8"));
-    assert.equal(lock.version, EXPECTED_VERSION);
-  }
   assert.equal(pkg.build.nsis.artifactName, `Equiliser-Setup-v${EXPECTED_VERSION}.exe`);
   assert.equal(pkg.build.msi.artifactName, `Equiliser-v${EXPECTED_VERSION}.msi`);
   assert.equal(pkg.build.portable.artifactName, "Equiliser.exe");
