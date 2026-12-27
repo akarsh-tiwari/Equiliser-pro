@@ -27,6 +27,13 @@ import android.telephony.TelephonyManager
 import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import com.equiliser.dsp.audio.dsp.ai.AiRuntimeCoordinator
+import com.equiliser.dsp.audio.dsp.dynamics.DynamicsStageProcessor
+import com.equiliser.dsp.audio.dsp.eq.EqStageProcessor
+import com.equiliser.dsp.audio.dsp.spatial.SpatialStageProcessor
+import com.equiliser.dsp.audio.dsp.telemetry.BroadcastMeterSnapshot
+import com.equiliser.dsp.audio.dsp.telemetry.BroadcastTelemetryEngine
+import com.equiliser.dsp.audio.dsp.telemetry.SignalChainTelemetry
 import com.equiliser.dsp.model.ActiveSessionInfo
 import com.equiliser.dsp.model.AppEqProfile
 import com.equiliser.dsp.model.ConnectedAudioOutput
@@ -34,6 +41,7 @@ import com.equiliser.dsp.model.DspConstants
 import com.equiliser.dsp.model.EqStageMode
 import com.equiliser.dsp.model.OutputDeviceProfile
 import com.equiliser.dsp.model.PersistedDspConfig
+import com.equiliser.dsp.model.VisualizerFrame
 import com.equiliser.dsp.preset.BuiltInPresets
 import com.equiliser.dsp.security.RuntimeIntegrityGuard
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -70,7 +78,36 @@ class DspEngineManager(context: Context) {
         private const val GLOBAL_SESSION_ID = 0
         private const val EFFECT_PRIORITY = Int.MAX_VALUE
         private const val LOOKAHEAD_FRAME_MS = 5.0f
-        private val MBC_CUTOFFS_HZ = floatArrayOf(120f, 600f, 4000f, 20000f)
+        private val MBC_CUTOFFS_HZ = DynamicsStageProcessor.DEFAULT_MBC_CUTOFFS_HZ
+    }
+
+    val broadcastTelemetryEngine = BroadcastTelemetryEngine()
+
+    @Volatile
+    private var holdBypassActive: Boolean = false
+
+    fun setHoldBypassActive(active: Boolean) {
+        if (holdBypassActive == active) return
+        holdBypassActive = active
+        dspScope.launch {
+            applyParametersToAllBundles(latestConfig)
+        }
+    }
+
+    fun computeBroadcastTelemetry(
+        frame: VisualizerFrame,
+        config: PersistedDspConfig = latestConfig
+    ): Pair<BroadcastMeterSnapshot, SignalChainTelemetry> {
+        val isCall = config.callClarityEnabled && _isCallActiveFlow.value
+        val meters = broadcastTelemetryEngine.computeBroadcastMeters(frame, config, isCall)
+        val signalChain = broadcastTelemetryEngine.buildSignalChainTelemetry(
+            config = config,
+            output = currentConnectedOutput,
+            sessions = _activeSessions.value,
+            perAppOverride = _activePerAppOverrideFlow.value,
+            meters = meters
+        )
+        return meters to signalChain
     }
 
     private class SessionDspBundle(
@@ -925,29 +962,9 @@ class DspEngineManager(context: Context) {
         phaseRad: Double,
         isCallVoice: Boolean
     ): Triple<Float, Float, Float> {
-        if (!config.dspEnabled || isCallVoice) {
-            _stereoVolumesFlow.value = 1.0f to 1.0f
-            return Triple(0f, 0f, 0f)
-        }
-        val bal = (config.stereoBalance.coerceIn(-100f, 100f)) / 100f
-        val orbitPan = if (config.orbit3dEnabled) {
-            (sin(phaseRad).toFloat()) * (config.orbit3dDepthPercent.coerceIn(15f, 100f) / 100f)
-        } else {
-            0f
-        }
-        val pan = (orbitPan + bal).coerceIn(-1f, 1f)
-        if (abs(pan) < 0.01f && !config.orbit3dEnabled) {
-            _stereoVolumesFlow.value = 1.0f to 1.0f
-            return Triple(0f, 0f, 0f)
-        }
-
-        val leftDb = if (pan > 0f) (-16.5f * pan) else (-1.8f * pan)
-        val rightDb = if (pan < 0f) (16.5f * pan) else (1.8f * pan)
-
-        val leftLin = min(1.0f, max(0.08f, if (pan > 0f) 1.0f - 0.88f * pan else 1.0f))
-        val rightLin = min(1.0f, max(0.08f, if (pan < 0f) 1.0f + 0.88f * pan else 1.0f))
-        _stereoVolumesFlow.value = leftLin to rightLin
-        return Triple(leftDb, rightDb, pan)
+        val offsets = SpatialStageProcessor.computeChannelSpatialOffsets(config, phaseRad, isCallVoice)
+        _stereoVolumesFlow.value = offsets.leftLinear to offsets.rightLinear
+        return Triple(offsets.leftGainDb, offsets.rightGainDb, offsets.pan)
     }
 
     private fun applySpatialPostEqChannels(
@@ -960,63 +977,18 @@ class DspEngineManager(context: Context) {
         frontBack: Float,
         isCallVoice: Boolean
     ) {
-        val binauralActive = config.binaural3dEnabled && !isCallVoice
-        val orbitActive = config.orbit3dEnabled && !isCallVoice
-        val karaokeActive = config.karaokeVocalRemoverEnabled && !isCallVoice
-
-        if (!binauralActive && !orbitActive && !karaokeActive && abs(pan) < 0.02f) {
-            for (i in basePostGains.indices) {
-                postEqLeft.setBand(i, DynamicsProcessing.EqBand(true, postCutoffs[i], basePostGains[i]))
-            }
-            dp.setPostEqAllChannelsTo(postEqLeft)
-            return
-        }
-
-        val surroundNorm = if (binauralActive) {
-            (config.binauralSurroundIntensityPercent.coerceIn(0f, 100f) / 100f)
-        } else 0f
-        val roomNorm = if (binauralActive) {
-            (config.binauralRoomSizePercent.coerceIn(0f, 100f) / 100f)
-        } else 0f
-        val karaokeNorm = if (karaokeActive) {
-            (config.karaokeStrengthPercent.coerceIn(10f, 100f) / 100f)
-        } else 0f
-
-        for (i in basePostGains.indices) {
-            val fc = postCenters[i]
-            val hrtfWeight = if (fc >= 1600f) min(1f, (fc - 1600f) / 4400f) else 0f
-            val elevDb = if (orbitActive) frontBack * 1.4f * hrtfWeight else 0f
-            val orbitLeft = (if (pan > 0f) -5.5f * pan else -1.8f * pan) * hrtfWeight + elevDb
-            val orbitRight = (if (pan < 0f) 5.5f * pan else 1.8f * pan) * hrtfWeight + elevDb
-
-            // Binaural room early-reflection warmth + subtle L/R pinna spectral decorrelation
-            var binauralLeft = 0f
-            var binauralRight = 0f
-            if (binauralActive) {
-                val roomWarmth = if (fc in 140f..520f) roomNorm * 1.35f else 0f
-                val pinnaAir = if (fc >= 2400f) surroundNorm * 1.65f * min(1f, (fc - 2400f) / 5600f) else 0f
-                val combPhase = sin((i.toDouble() * (0.55 + roomNorm * 0.35))).toFloat()
-                val decorrelationDb = combPhase * surroundNorm * 1.15f * (if (fc >= 320f) 1f else 0.25f)
-                binauralLeft = roomWarmth + pinnaAir + decorrelationDb
-                binauralRight = roomWarmth + pinnaAir - decorrelationDb
-            }
-
-            // Karaoke / Vocal Remover: attenuate center-panned 300 Hz - 3.5 kHz vocals while preserving stereo side channels
-            var karaokeLeft = 0f
-            var karaokeRight = 0f
-            if (karaokeActive && fc in 300f..3500f) {
-                val sideComb = if (i % 2 == 0) 2.6f * karaokeNorm else -2.6f * karaokeNorm
-                karaokeLeft = sideComb
-                karaokeRight = -sideComb
-            }
-
-            val leftGain = (basePostGains[i] + orbitLeft + binauralLeft + karaokeLeft).coerceIn(-24f, 24f)
-            val rightGain = (basePostGains[i] + orbitRight + binauralRight + karaokeRight).coerceIn(-24f, 24f)
-            postEqLeft.setBand(i, DynamicsProcessing.EqBand(true, postCutoffs[i], leftGain))
-            postEqRight.setBand(i, DynamicsProcessing.EqBand(true, postCutoffs[i], rightGain))
-        }
-        dp.setPostEqByChannelIndex(0, postEqLeft)
-        dp.setPostEqByChannelIndex(1, postEqRight)
+        SpatialStageProcessor.applySpatialPostEqChannels(
+            dp = dp,
+            postEqLeft = postEqLeft,
+            postEqRight = postEqRight,
+            postCutoffs = postCutoffs,
+            postCenters = postCenters,
+            basePostGains = basePostGains,
+            config = config,
+            pan = pan,
+            frontBack = frontBack,
+            isCallVoice = isCallVoice
+        )
     }
 
     private fun reconcileOrbitLoop() {
@@ -1157,90 +1129,16 @@ class DspEngineManager(context: Context) {
     }
 
     private fun resolveEffectiveRuntimeConfig(base: PersistedDspConfig): PersistedDspConfig {
-        val integrity = RuntimeIntegrityGuard.verify(appContext)
-        if (integrity.isCompromised) {
-            return base.copy(
-                dspEnabled = false,
-                bands = PersistedDspConfig.defaultFlatBands(),
-                preampDb = 0f,
-                bassBoostPercent = 0f,
-                virtualizerPercent = 0f,
-                binaural3dEnabled = false,
-                subBassPunchPercent = 0f,
-                fidelityEnhancerPercent = 0f,
-                nightModeEnabled = false,
-                autoEqProfileId = null,
-                volumeBoostDb = 0f
-            )
-        }
-
-        val inCallClarity = base.callClarityEnabled && _isCallActiveFlow.value
-        if (inCallClarity) {
-            val callPreset = BuiltInPresets.findById(BuiltInPresets.CALL_VOICE_PRESET_ID)
-            if (callPreset != null) {
-                return base.copy(
-                    bands = callPreset.bands,
-                    preampDb = callPreset.preampDb,
-                    autoPreamp = true,
-                    bassBoostPercent = 0f,
-                    virtualizerPercent = 0f,
-                    binaural3dEnabled = false,
-                    orbit3dEnabled = false,
-                    subBassPunchPercent = 0f,
-                    fidelityEnhancerPercent = 0f,
-                    nightModeEnabled = false,
-                    karaokeVocalRemoverEnabled = false,
-                    mbcEnabled = true,
-                    limiterEnabled = true,
-                    stageMode = EqStageMode.PRE_EQ_ONLY,
-                    volumeBoostDb = 0f,
-                    speakerHighPassHz = if (callPreset.highPassHz > 0f) callPreset.highPassHz else 100f
-                )
-            }
-        }
-
-        var working = base
-        val perApp = if (base.perAppEqEnabled) _activePerAppOverrideFlow.value else null
-        if (perApp != null) {
-            val preset = BuiltInPresets.findById(perApp.presetId)
-                ?: base.customPresets.firstOrNull { it.id == perApp.presetId }
-            if (preset != null) {
-                working = base.copy(
-                    activePresetId = preset.id,
-                    bands = preset.bands,
-                    preampDb = preset.preampDb,
-                    autoPreamp = preset.autoPreamp,
-                    bassBoostPercent = preset.bassBoostPercent,
-                    virtualizerPercent = preset.virtualizerPercent,
-                    binaural3dEnabled = preset.binaural3dEnabled,
-                    binauralRoomSizePercent = preset.binauralRoomSizePercent,
-                    binauralSurroundIntensityPercent = preset.binauralSurroundIntensityPercent,
-                    subBassPunchPercent = preset.subBassPunchPercent,
-                    fidelityEnhancerPercent = preset.fidelityEnhancerPercent,
-                    nightModeEnabled = preset.nightModeEnabled,
-                    mbcEnabled = preset.mbcEnabled,
-                    volumeBoostDb = preset.volumeBoostDb,
-                    speakerHighPassHz = preset.highPassHz,
-                    limiterEnabled = preset.limiterEnabled,
-                    stageMode = preset.stageMode
-                )
-            }
-        }
-
-        if (working.isAutoOrAiActive && perApp == null) {
-            val out = currentConnectedOutput
-            val trim = SmartAutoPresetClassifier.computeOutputDeviceBandTrimDb(out.rawDeviceType, out.profile)
-            val adaptive = adaptiveBandOffsetsDb
-            val trimmedBands = working.bands.mapIndexed { idx, band ->
-                val extra = trim.getOrElse(idx) { 0f } + adaptive.getOrElse(idx) { 0f }
-                band.copy(gainDb = band.gainDb + extra).clamped()
-            }
-            val adjustedPreamp = (working.preampDb + adaptivePreampOffsetDb)
-                .coerceIn(DspConstants.MIN_PREAMP_DB, DspConstants.MAX_PREAMP_DB)
-            working = working.copy(bands = trimmedBands, preampDb = adjustedPreamp)
-        }
-
-        return working
+        return AiRuntimeCoordinator.resolveEffectiveRuntimeConfig(
+            context = appContext,
+            base = base,
+            isCallActive = _isCallActiveFlow.value,
+            activePerAppOverride = _activePerAppOverrideFlow.value,
+            connectedOutput = currentConnectedOutput,
+            adaptiveBandOffsetsDb = adaptiveBandOffsetsDb,
+            adaptivePreampOffsetDb = adaptivePreampOffsetDb,
+            isHoldBypassActive = holdBypassActive
+        )
     }
 
     private fun buildStudioMbc(
@@ -1248,76 +1146,12 @@ class DspEngineManager(context: Context) {
         isCallVoice: Boolean,
         mbcBoostDb: Float = 0f
     ): DynamicsProcessing.Mbc {
-        val punchNorm = (config.subBassPunchPercent.coerceIn(0f, 100f) / 100f)
-        val fidelityNorm = (config.fidelityEnhancerPercent.coerceIn(0f, 100f) / 100f)
-        val nightActive = config.nightModeEnabled && !isCallVoice
-        val mbcActive = isCallVoice || config.mbcEnabled || nightActive ||
-            punchNorm > 0.01f || fidelityNorm > 0.01f || mbcBoostDb > 0.05f
-
-        val mbc = DynamicsProcessing.Mbc(true, mbcActive, DspConstants.MBC_BAND_COUNT)
-        val attacksMs = when {
-            isCallVoice -> floatArrayOf(6.0f, 4.0f, 4.0f, 5.0f)
-            nightActive -> floatArrayOf(5.0f, 7.0f, 6.0f, 4.0f)
-            else -> floatArrayOf(8.0f - punchNorm * 2.5f, 12.0f, 10.0f, 6.0f)
-        }
-        val releasesMs = when {
-            isCallVoice -> floatArrayOf(90.0f, 80.0f, 75.0f, 85.0f)
-            nightActive -> floatArrayOf(120.0f, 140.0f, 125.0f, 95.0f)
-            else -> floatArrayOf(95.0f - punchNorm * 20.0f, 110.0f, 90.0f, 75.0f)
-        }
-        val ratios = when {
-            isCallVoice -> floatArrayOf(2.4f, 2.2f, 2.2f, 2.0f)
-            nightActive -> floatArrayOf(4.0f, 3.6f, 3.8f, 3.4f)
-            else -> floatArrayOf(
-                1.50f + punchNorm * 0.30f,
-                1.50f,
-                1.50f,
-                1.45f + fidelityNorm * 0.25f
-            )
-        }
-        val thresholdsDb = when {
-            isCallVoice -> floatArrayOf(-16.0f, -14.0f, -14.0f, -18.0f)
-            nightActive -> floatArrayOf(-22.0f, -20.0f, -20.0f, -22.0f)
-            else -> floatArrayOf(-1.5f, -1.5f, -1.5f, -1.5f)
-        }
-        val kneesDb = when {
-            isCallVoice -> floatArrayOf(3.5f, 4.0f, 4.0f, 3.5f)
-            nightActive -> floatArrayOf(5.0f, 5.0f, 5.0f, 5.0f)
-            else -> floatArrayOf(3.0f, 3.0f, 3.0f, 3.0f)
-        }
-        val postGainsDb = when {
-            isCallVoice -> floatArrayOf(-2.0f, 1.8f, 2.4f, 0.4f)
-            nightActive -> floatArrayOf(
-                2.2f + punchNorm * 1.4f + mbcBoostDb,
-                5.4f + mbcBoostDb,
-                5.8f + mbcBoostDb,
-                2.8f + fidelityNorm * 1.5f + mbcBoostDb
-            )
-            else -> floatArrayOf(
-                0.8f + punchNorm * 2.2f + mbcBoostDb,
-                0.6f + mbcBoostDb,
-                0.7f + mbcBoostDb,
-                0.6f + fidelityNorm * 1.8f + mbcBoostDb
-            )
-        }
-
-        for (i in 0 until DspConstants.MBC_BAND_COUNT) {
-            val band = DynamicsProcessing.MbcBand(
-                mbcActive,
-                MBC_CUTOFFS_HZ[i],
-                attacksMs[i],
-                releasesMs[i],
-                ratios[i],
-                thresholdsDb[i],
-                kneesDb[i],
-                -72.0f,
-                1.0f,
-                0.0f,
-                if (mbcActive) postGainsDb[i].coerceIn(-12f, 14f) else 0.0f
-            )
-            mbc.setBand(i, band)
-        }
-        return mbc
+        return DynamicsStageProcessor.buildStudioMbc(
+            config = config,
+            isCallVoice = isCallVoice,
+            mbcBoostDb = mbcBoostDb,
+            cutoffsHz = MBC_CUTOFFS_HZ
+        )
     }
 
     private fun attachOrUpdateSessionInternal(sessionId: Int, packageName: String) {
@@ -1596,79 +1430,23 @@ class DspEngineManager(context: Context) {
         val boostInputDb = if (mbcActiveForBoost) safeBoostDb * 0.65f else safeBoostDb
         val boostMbcDb = if (mbcActiveForBoost) safeBoostDb * 0.35f else 0f
 
-        val (rawPreGains, postGains) = BiquadMath.synthesizeStageGains(
+        val stageResult = EqStageProcessor.synthesizeStageWithSpeakerGuard(
             preCenters = preCenters,
             postCenters = postCenters,
-            bands = config.bands,
-            bassBoostPercent = config.bassBoostPercent,
-            stageMode = config.stageMode,
-            autoEqProfileId = config.autoEqProfileId,
-            subBassPunchPercent = config.subBassPunchPercent,
-            fidelityEnhancerPercent = config.fidelityEnhancerPercent,
-            nightModeEnabled = config.nightModeEnabled,
-            karaokeVocalRemoverEnabled = config.karaokeVocalRemoverEnabled && !isCallVoice,
-            karaokeStrengthPercent = config.karaokeStrengthPercent,
-            highPassHz = config.speakerHighPassHz
+            config = config,
+            outputProfile = currentConnectedOutput.profile,
+            isCallVoice = isCallVoice,
+            safeBoostDb = safeBoostDb,
+            boostInputDb = boostInputDb,
+            sleepFadeAttenuationDb = sleepFadeAttenuationDb
         )
-
-        // Speaker hardware excursion guard when Volume Booster is active on built-in micro-speakers
-        val preGains = if (!isCallVoice && safeBoostDb > 0.5f && currentConnectedOutput.profile == OutputDeviceProfile.SPEAKER) {
-            val subCutDb = -(safeBoostDb * 0.45f)
-            FloatArray(rawPreGains.size) { i ->
-                if (preCenters[i] < 65f) (rawPreGains[i] + subCutDb).coerceIn(-24f, 24f) else rawPreGains[i]
-            }
-        } else {
-            rawPreGains
-        }
-
-        val effectivePreamp = BiquadMath.effectivePreampDb(
-            manualPreampDb = config.preampDb,
-            autoPreamp = config.autoPreamp,
-            bands = config.bands,
-            bassBoostPercent = config.bassBoostPercent,
-            autoEqProfileId = config.autoEqProfileId,
-            subBassPunchPercent = config.subBassPunchPercent,
-            fidelityEnhancerPercent = config.fidelityEnhancerPercent,
-            nightModeEnabled = config.nightModeEnabled,
-            highPassHz = config.speakerHighPassHz
-        ) + boostInputDb + sleepFadeAttenuationDb
+        val preGains = stageResult.preGains
+        val postGains = stageResult.postGains
+        val effectivePreamp = stageResult.effectivePreampDb
 
         val mbc = buildStudioMbc(config, isCallVoice, boostMbcDb)
-        val limiter = DynamicsProcessing.Limiter(
-            true,
-            config.limiterEnabled || isCallVoice || safeBoostDb > 0.05f,
-            0,
-            DspConstants.LIMITER_ATTACK_MS,
-            DspConstants.LIMITER_RELEASE_MS,
-            DspConstants.LIMITER_RATIO,
-            DspConstants.LIMITER_THRESHOLD_DBFS,
-            0.0f
-        )
-
-        val baseVirt = ((config.virtualizerPercent.coerceIn(0f, 100f) / 100f) * 1000f)
-            .roundToInt()
-            .coerceIn(0, 1000)
-        val binauralVirt = if (config.binaural3dEnabled && !isCallVoice) {
-            val intensity = config.binauralSurroundIntensityPercent.coerceIn(0f, 100f) / 100f
-            val room = config.binauralRoomSizePercent.coerceIn(0f, 100f) / 100f
-            ((intensity * 0.78f + room * 0.22f) * 1000f).roundToInt().coerceIn(200, 1000)
-        } else {
-            0
-        }
-        val orbitVirt = if (config.orbit3dEnabled && !isCallVoice) 780 else 0
-        val karaokeVirt = if (config.karaokeVocalRemoverEnabled && !isCallVoice) {
-            ((config.karaokeStrengthPercent.coerceIn(10f, 100f) / 100f) * 680f).roundToInt()
-        } else 0
-        val virtStrength = max(max(baseVirt, karaokeVirt), max(binauralVirt, orbitVirt)).toShort()
-        val bassStrength = if (isCallVoice) {
-            0.toShort()
-        } else {
-            ((config.bassBoostPercent.coerceIn(0f, 100f) * 5.8f) +
-                (config.subBassPunchPercent.coerceIn(0f, 100f) * 4.2f))
-                .roundToInt()
-                .coerceIn(0, 1000)
-                .toShort()
-        }
+        val limiter = DynamicsStageProcessor.buildVolumeGuardLimiter(config, isCallVoice, safeBoostDb)
+        val (virtStrength, bassStrength) = SpatialStageProcessor.computeVirtualizerAndBassStrength(config, isCallVoice)
 
         var fallbackMb: IntArray? = null
         var fallbackMinMb = -1500

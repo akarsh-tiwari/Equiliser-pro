@@ -327,4 +327,61 @@ final class ZeroBatteryEngineTests: XCTestCase {
         let mid = memory.crossfade(from: Array(repeating: 0.0, count: 10), to: recalled!, elapsedMs: 50.0)
         XCTAssertEqual(mid[6], 2.0, accuracy: 0.05)
     }
+
+    func testBroadcastTelemetryAndStudioConsole() {
+        let telemetry = MacBroadcastTelemetryEngine()
+        let meters = telemetry.computeMeters(
+            subBassLevel: 0.50,
+            vocalMidLevel: 0.55,
+            highShimmerLevel: 0.30,
+            overallRms: 0.45,
+            peakLinear: 0.92,
+            dspEnabled: true,
+            limiterEnabled: true,
+            volumeBoostPercent: 145.0,
+            binaural3dEnabled: true,
+            virtualizerPercent: 30.0,
+            karaokeEnabled: false,
+            isAudioActive: true
+        )
+        XCTAssertTrue(meters.isActive)
+        XCTAssertGreaterThanOrEqual(meters.momentaryLufs, -60.0)
+        XCTAssertLessThanOrEqual(meters.gainReductionDb, 0.0)
+        XCTAssertGreaterThanOrEqual(meters.phaseCorrelation, -1.0)
+        XCTAssertLessThanOrEqual(meters.phaseCorrelation, 1.0)
+
+        let chain = telemetry.buildSignalChain(
+            sourceAppName: "Apple Music",
+            sampleRateHz: 96000.0,
+            dspEnabled: true,
+            outputName: "USB-C Studio DAC",
+            isBluetooth: false,
+            isUsbOrWired: true,
+            meters: meters
+        )
+        XCTAssertTrue(chain.isBitPerfectLossless)
+        XCTAssertTrue(chain.formatBadge.contains("96 kHz"))
+
+        let console = MacStudioConsoleController()
+        let flat = DspConstants.isoFrequencies.enumerated().map { EqBandConfig(index: $0.offset, frequencyHz: $0.element, gainDb: 0.0) }
+        let boosted = flat.map { $0.index == 0 ? EqBandConfig(index: 0, frequencyHz: 32.0, gainDb: 6.0) : $0 }
+
+        console.recordBeforeEdit(bands: flat, preampDb: 0.0)
+        XCTAssertTrue(console.canUndo)
+        let undone = console.undo(currentBands: boosted, currentPreampDb: -2.0)
+        XCTAssertEqual(undone?.bands[0].gainDb ?? -99.0, 0.0, accuracy: 0.01)
+        XCTAssertTrue(console.canRedo)
+
+        XCTAssertTrue(console.toggleBandLock(2))
+        XCTAssertTrue(console.isBandLocked(2))
+
+        console.saveSlot(.a, bands: flat, preampDb: 0.0, bassBoostPercent: 0.0, virtualizerPercent: 0.0)
+        console.saveSlot(.b, bands: boosted, preampDb: -3.0, bassBoostPercent: 40.0, virtualizerPercent: 20.0)
+        let snapA = console.slots[.a]!
+        let snapB = console.slots[.b]!
+        let mid = MacStudioConsoleController.interpolate(from: snapA, to: snapB, fraction: 0.5)
+        XCTAssertEqual(mid.bands[0].gainDb, 3.0, accuracy: 0.05)
+        XCTAssertEqual(mid.preampDb, -1.5, accuracy: 0.05)
+    }
 }
+

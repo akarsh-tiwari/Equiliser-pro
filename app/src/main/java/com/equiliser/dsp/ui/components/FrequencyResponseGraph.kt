@@ -9,7 +9,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,7 +63,9 @@ import com.equiliser.dsp.ui.theme.rememberReducedMotionEnabled
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.ln
+import kotlin.math.sqrt
 
 @Composable
 fun FrequencyResponseGraph(
@@ -81,6 +85,11 @@ fun FrequencyResponseGraph(
     karaokeVocalRemoverEnabled: Boolean = false,
     karaokeStrengthPercent: Float = 85f,
     visualizerFrameFlow: StateFlow<VisualizerFrame>? = null,
+    isParametricMode: Boolean = true,
+    lockedBandIndices: Set<Int> = emptySet(),
+    onDragStartRecordUndo: (() -> Unit)? = null,
+    onBandDragged: ((bandIndex: Int, newFreqHz: Float?, newGainDb: Float) -> Unit)? = null,
+    onBandQChanged: ((bandIndex: Int, newQ: Float) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val reducedMotion = rememberReducedMotionEnabled()
@@ -274,8 +283,8 @@ fun FrequencyResponseGraph(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(172.dp)
-                    .pointerInput(bands) {
+                    .height(184.dp)
+                    .pointerInput(bands, isParametricMode, lockedBandIndices) {
                         detectTapGestures { offset ->
                             val leftPad = 30.dp.toPx()
                             val rightPad = 8.dp.toPx()
@@ -284,7 +293,8 @@ fun FrequencyResponseGraph(
                             val lnMax = ln(20000f)
                             var nearestIdx = 0
                             var bestDist = Float.MAX_VALUE
-                            DspConstants.ISO_FREQUENCIES.forEachIndexed { idx, hz ->
+                            bands.forEachIndexed { idx, band ->
+                                val hz = band.frequencyHz.coerceIn(20f, 20000f)
                                 val x = leftPad + ((ln(hz) - lnMin) / (lnMax - lnMin)) * plotW
                                 val d = abs(offset.x - x)
                                 if (d < bestDist) {
@@ -293,6 +303,79 @@ fun FrequencyResponseGraph(
                                 }
                             }
                             onSelectBand(nearestIdx)
+                        }
+                    }
+                    .pointerInput(bands, isParametricMode, lockedBandIndices, onBandDragged) {
+                        if (onBandDragged == null) return@pointerInput
+                        var activeDragBand = -1
+                        detectDragGestures(
+                            onDragStart = { startOffset ->
+                                val leftPad = 30.dp.toPx()
+                                val rightPad = 8.dp.toPx()
+                                val topPad = 8.dp.toPx()
+                                val bottomPad = 18.dp.toPx()
+                                val plotW = (size.width - leftPad - rightPad).coerceAtLeast(1f)
+                                val plotH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
+                                val lnMin = ln(20f)
+                                val lnMax = ln(20000f)
+                                var nearestIdx = 0
+                                var bestDist = Float.MAX_VALUE
+                                bands.forEachIndexed { idx, band ->
+                                    val hz = band.frequencyHz.coerceIn(20f, 20000f)
+                                    val x = leftPad + ((ln(hz) - lnMin) / (lnMax - lnMin)) * plotW
+                                    val normY = (15f - band.gainDb.coerceIn(-15f, 15f)) / 30f
+                                    val y = topPad + normY * plotH
+                                    val dx = startOffset.x - x
+                                    val dy = startOffset.y - y
+                                    val dist = sqrt(dx * dx + dy * dy)
+                                    if (dist < bestDist) {
+                                        bestDist = dist
+                                        nearestIdx = idx
+                                    }
+                                }
+                                activeDragBand = nearestIdx
+                                onSelectBand(nearestIdx)
+                                if (nearestIdx !in lockedBandIndices) {
+                                    onDragStartRecordUndo?.invoke()
+                                }
+                            },
+                            onDragEnd = { activeDragBand = -1 },
+                            onDragCancel = { activeDragBand = -1 },
+                            onDrag = { change, _ ->
+                                val idx = activeDragBand
+                                if (idx < 0 || idx >= bands.size || idx in lockedBandIndices) return@detectDragGestures
+                                change.consume()
+                                val leftPad = 30.dp.toPx()
+                                val rightPad = 8.dp.toPx()
+                                val topPad = 8.dp.toPx()
+                                val bottomPad = 18.dp.toPx()
+                                val plotW = (size.width - leftPad - rightPad).coerceAtLeast(1f)
+                                val plotH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
+                                val pos = change.position
+                                val normY = ((pos.y - topPad) / plotH).coerceIn(0f, 1f)
+                                val newGain = (15f - normY * 30f)
+                                    .coerceIn(DspConstants.MIN_BAND_GAIN_DB, DspConstants.MAX_BAND_GAIN_DB)
+                                val newFreq = if (isParametricMode) {
+                                    val normX = ((pos.x - leftPad) / plotW).coerceIn(0f, 1f)
+                                    val lnMin = ln(20f)
+                                    val lnMax = ln(20000f)
+                                    exp(lnMin + normX * (lnMax - lnMin)).coerceIn(20f, 20000f)
+                                } else {
+                                    null
+                                }
+                                onBandDragged(idx, newFreq, newGain)
+                            }
+                        )
+                    }
+                    .pointerInput(selectedBandIndex, bands, lockedBandIndices, onBandQChanged) {
+                        if (onBandQChanged == null) return@pointerInput
+                        detectTransformGestures { _, _, zoom, _ ->
+                            if (abs(zoom - 1f) > 0.015f && selectedBandIndex !in lockedBandIndices) {
+                                val currentQ = bands.getOrNull(selectedBandIndex)?.qFactor ?: DspConstants.DEFAULT_Q_FACTOR
+                                val updatedQ = (currentQ / zoom)
+                                    .coerceIn(DspConstants.MIN_Q_FACTOR, DspConstants.MAX_Q_FACTOR)
+                                onBandQChanged(selectedBandIndex, updatedQ)
+                            }
                         }
                     }
             ) {
@@ -490,33 +573,42 @@ fun FrequencyResponseGraph(
                         )
                     }
 
-                    DspConstants.ISO_FREQUENCIES.forEachIndexed { idx, hz ->
+                    animatedBands.forEachIndexed { idx, band ->
+                        val hz = band.frequencyHz.coerceIn(20f, 20000f)
                         val nodeX = hzToX(hz)
-                        val nodeY = dbToY(bandCompositeDb[idx])
+                        val nodeY = dbToY(bandCompositeDb.getOrElse(idx) { band.gainDb })
                         val isSelected = idx == selectedBandIndex
-                        val mainColor = if (!dspEnabled) {
-                            textMuted
-                        } else if (idx < 4) {
-                            accentPrimary
-                        } else {
-                            accentSecondary
+                        val isLocked = idx in lockedBandIndices
+                        val mainColor = when {
+                            !dspEnabled -> textMuted
+                            isLocked -> AccentAmber
+                            idx < 4 -> accentPrimary
+                            else -> accentSecondary
                         }
 
                         if (isSelected) {
                             drawCircle(
                                 color = mainColor.copy(alpha = 0.28f),
-                                radius = 8.dp.toPx(),
+                                radius = 9.5.dp.toPx(),
                                 center = Offset(nodeX, nodeY)
+                            )
+                        }
+                        if (isLocked) {
+                            drawCircle(
+                                color = AccentAmber,
+                                radius = 6.5.dp.toPx(),
+                                center = Offset(nodeX, nodeY),
+                                style = Stroke(width = 1.4.dp.toPx())
                             )
                         }
                         drawCircle(
                             color = canvasSurface,
-                            radius = if (isSelected) 4.5.dp.toPx() else 3.2.dp.toPx(),
+                            radius = if (isSelected) 5.0.dp.toPx() else 3.4.dp.toPx(),
                             center = Offset(nodeX, nodeY)
                         )
                         drawCircle(
                             color = mainColor,
-                            radius = if (isSelected) 3.6.dp.toPx() else 2.3.dp.toPx(),
+                            radius = if (isSelected) 3.8.dp.toPx() else 2.4.dp.toPx(),
                             center = Offset(nodeX, nodeY)
                         )
                     }

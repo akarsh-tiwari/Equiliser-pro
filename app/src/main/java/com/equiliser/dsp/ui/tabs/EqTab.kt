@@ -1,0 +1,339 @@
+package com.equiliser.dsp.ui.tabs
+
+import android.view.View
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.equiliser.dsp.audio.dsp.eq.ConsoleSlot
+import com.equiliser.dsp.audio.dsp.eq.StudioEqConsoleState
+import com.equiliser.dsp.audio.dsp.telemetry.BroadcastMeterSnapshot
+import com.equiliser.dsp.audio.dsp.telemetry.SignalChainTelemetry
+import com.equiliser.dsp.model.AiControlMode
+import com.equiliser.dsp.model.DspConstants
+import com.equiliser.dsp.model.VisualizerFrame
+import com.equiliser.dsp.ui.components.BroadcastMeteringSuiteCard
+import com.equiliser.dsp.ui.components.EqualizerBandsSection
+import com.equiliser.dsp.ui.components.FrequencyResponseGraph
+import com.equiliser.dsp.ui.components.ProStudioConsoleBar
+import com.equiliser.dsp.ui.components.RoonSignalChainHudCard
+import com.equiliser.dsp.ui.theme.LocalEquiliserTokens
+import com.equiliser.dsp.viewmodel.EquiliserUiState
+import com.equiliser.dsp.viewmodel.EquiliserViewModel
+import kotlinx.coroutines.flow.StateFlow
+import java.util.Locale
+
+@Composable
+fun EqTab(
+    state: EquiliserUiState,
+    consoleState: StudioEqConsoleState,
+    meters: BroadcastMeterSnapshot,
+    signalChain: SignalChainTelemetry,
+    visualizerFrameFlow: StateFlow<VisualizerFrame>,
+    viewModel: EquiliserViewModel,
+    view: View,
+    onRequestRecordAudioRationale: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tokens = LocalEquiliserTokens.current
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("tab_eq_root"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // 1. Roon-Style Live Signal-Chain Telemetry HUD
+        RoonSignalChainHudCard(telemetry = signalChain)
+
+        // 2. Interactive Frequency Response Graph (Direct Drag Freq/Gain, Pinch Q, Per-Band Lock)
+        FrequencyResponseGraph(
+            bands = state.config.bands,
+            bassBoostPercent = state.config.bassBoostPercent,
+            effectivePreampDb = state.effectivePreampDb,
+            netOutputPeakDb = state.netOutputPeakDb,
+            limiterEnabled = state.config.limiterEnabled,
+            dspEnabled = state.config.dspEnabled && !consoleState.isHoldBypassActive,
+            stageMode = state.config.stageMode,
+            selectedBandIndex = state.selectedBandIndex,
+            onSelectBand = { viewModel.selectBand(it) },
+            autoEqProfileId = state.config.autoEqProfileId,
+            subBassPunchPercent = state.config.subBassPunchPercent,
+            fidelityEnhancerPercent = state.config.fidelityEnhancerPercent,
+            nightModeEnabled = state.config.nightModeEnabled,
+            karaokeVocalRemoverEnabled = state.config.karaokeVocalRemoverEnabled,
+            karaokeStrengthPercent = state.config.karaokeStrengthPercent,
+            visualizerFrameFlow = visualizerFrameFlow,
+            isParametricMode = consoleState.isParametricMode,
+            lockedBandIndices = consoleState.lockedBandIndices,
+            onDragStartRecordUndo = { viewModel.recordUndoCheckpoint() },
+            onBandDragged = { idx, freq, gain -> viewModel.applyBandDrag(idx, freq, gain) },
+            onBandQChanged = { idx, q -> viewModel.setBandQFactor(idx, q) }
+        )
+
+        // 3. Pro Studio Console Bar (Undo/Redo, Per-Band Lock, PEQ/Graphic, Console A/B/C/D, Hold-to-Bypass)
+        ProStudioConsoleBar(
+            consoleState = consoleState,
+            selectedBandIndex = state.selectedBandIndex,
+            onUndo = {
+                viewModel.playUiTap(view)
+                viewModel.undoEqChange()
+            },
+            onRedo = {
+                viewModel.playUiTap(view)
+                viewModel.redoEqChange()
+            },
+            onToggleBandLock = { idx ->
+                viewModel.playUiTap(view)
+                viewModel.toggleBandLock(idx)
+            },
+            onToggleParametricMode = { parametric ->
+                viewModel.playUiTap(view)
+                viewModel.setParametricMode(parametric)
+            },
+            onSelectConsoleSlot = { slot: ConsoleSlot ->
+                viewModel.playUiTap(view)
+                viewModel.selectConsoleSlot(slot)
+            },
+            onSaveConsoleSlot = { slot: ConsoleSlot ->
+                viewModel.playUiTap(view)
+                viewModel.saveConsoleSlot(slot)
+            },
+            onCrossfadeDurationChange = { ms -> viewModel.setCrossfadeDurationMs(ms) },
+            onHoldBypassChanged = { active -> viewModel.setHoldBypassActive(active) }
+        )
+
+        // 4. AI 3-Mode Switch (Autonomous Auto-Pilot / Manual Custom / Hybrid Guided AI)
+        AiThreeModeSwitchCard(
+            activeMode = state.config.aiControlMode,
+            adaptiveModeLabel = state.adaptiveModeLabel,
+            onSelectMode = { mode ->
+                viewModel.playUiTap(view)
+                if (mode != AiControlMode.MANUAL_CUSTOM && !state.permissions.hasRecordAudio) {
+                    onRequestRecordAudioRationale()
+                }
+                viewModel.setAiControlMode(mode)
+            }
+        )
+
+        // 5. Studio Preamp & Auto-Headroom Card
+        StudioPreampCard(
+            preampDb = state.config.preampDb,
+            effectivePreampDb = state.effectivePreampDb,
+            autoPreamp = state.config.autoPreamp,
+            onPreampChange = { viewModel.setPreampDb(it) },
+            onToggleAutoPreamp = {
+                viewModel.playUiTap(view)
+                viewModel.setAutoPreamp(it)
+            }
+        )
+
+        // 6. 10-Band Equalizer Sliders & Q-Factor Controls
+        EqualizerBandsSection(
+            bands = state.config.bands,
+            selectedBandIndex = state.selectedBandIndex,
+            stageMode = state.config.stageMode,
+            dspEnabled = state.config.dspEnabled && !consoleState.isHoldBypassActive,
+            onSelectBand = { viewModel.selectBand(it) },
+            onBandGainChange = { idx, db -> viewModel.setBandGain(idx, db) },
+            onBandQChange = { idx, q -> viewModel.setBandQFactor(idx, q) },
+            onStageModeChange = { mode -> viewModel.setStageMode(mode) },
+            onResetFlat = {
+                viewModel.recordUndoCheckpoint()
+                viewModel.resetAllBandsFlat()
+            }
+        )
+
+        // 7. Broadcast Metering Suite (LUFS, True Peak dBTP, GR dB, Clipping, DR, L/R Phase)
+        BroadcastMeteringSuiteCard(meters = meters)
+    }
+}
+
+@Composable
+private fun AiThreeModeSwitchCard(
+    activeMode: AiControlMode,
+    adaptiveModeLabel: String,
+    onSelectMode: (AiControlMode) -> Unit
+) {
+    val tokens = LocalEquiliserTokens.current
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("ai_three_mode_switch_card"),
+        shape = RoundedCornerShape(18.dp),
+        color = tokens.cardSurface,
+        border = BorderStroke(1.dp, tokens.accentSecondary.copy(alpha = 0.32f))
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "NEURAL AI 3-MODE ENGINE",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = tokens.accentSecondary,
+                    letterSpacing = 0.7.sp
+                )
+                Text(
+                    text = adaptiveModeLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.textMuted,
+                    maxLines = 1
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val modes = listOf(
+                    AiControlMode.AUTONOMOUS_AI_AUTOPILOT to "Auto-Pilot",
+                    AiControlMode.MANUAL_CUSTOM to "Manual",
+                    AiControlMode.HYBRID_GUIDED_AI to "Hybrid AI"
+                )
+                modes.forEach { (mode, shortLabel) ->
+                    val selected = activeMode == mode
+                    Surface(
+                        onClick = { onSelectMode(mode) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("ai_mode_${mode.name.lowercase()}"),
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) tokens.accentSecondary.copy(alpha = 0.22f) else tokens.elevatedSurface,
+                        border = BorderStroke(
+                            width = if (selected) 1.5.dp else 1.dp,
+                            color = if (selected) tokens.accentSecondary else tokens.borderSubtle
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = shortLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) tokens.accentSecondary else tokens.textPrimary
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = activeMode.subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = tokens.textSecondary
+            )
+        }
+    }
+}
+
+@Composable
+private fun StudioPreampCard(
+    preampDb: Float,
+    effectivePreampDb: Float,
+    autoPreamp: Boolean,
+    onPreampChange: (Float) -> Unit,
+    onToggleAutoPreamp: (Boolean) -> Unit
+) {
+    val tokens = LocalEquiliserTokens.current
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("studio_preamp_card"),
+        shape = RoundedCornerShape(18.dp),
+        color = tokens.cardSurface,
+        border = BorderStroke(1.dp, tokens.borderSubtle)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "PREAMP & HEADROOM",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = tokens.textPrimary
+                    )
+                    Text(
+                        text = String.format(
+                            Locale.US,
+                            "Manual %+.1f dB • Effective %+.1f dB",
+                            preampDb,
+                            effectivePreampDb
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = tokens.accentPrimary
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Auto-Trim",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.textSecondary
+                    )
+                    Switch(
+                        checked = autoPreamp,
+                        onCheckedChange = onToggleAutoPreamp,
+                        modifier = Modifier.testTag("auto_preamp_switch"),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = if (tokens.isLight) Color.White else Color.Black,
+                            checkedTrackColor = tokens.accentPrimary,
+                            uncheckedThumbColor = tokens.textSecondary,
+                            uncheckedTrackColor = tokens.elevatedSurface
+                        )
+                    )
+                }
+            }
+            Slider(
+                value = preampDb,
+                onValueChange = onPreampChange,
+                valueRange = DspConstants.MIN_PREAMP_DB..DspConstants.MAX_PREAMP_DB,
+                colors = SliderDefaults.colors(
+                    thumbColor = tokens.accentPrimary,
+                    activeTrackColor = tokens.accentPrimary,
+                    inactiveTrackColor = tokens.elevatedSurface
+                ),
+                modifier = Modifier.testTag("studio_preamp_slider")
+            )
+        }
+    }
+}

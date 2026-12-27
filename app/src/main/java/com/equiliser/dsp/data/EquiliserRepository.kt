@@ -882,11 +882,17 @@ class EquiliserRepository(private val appContext: Context) {
         }
     }
 
-    suspend fun updateBand(index: Int, gainDb: Float? = null, qFactor: Float? = null) {
+    suspend fun updateBand(
+        index: Int,
+        gainDb: Float? = null,
+        qFactor: Float? = null,
+        frequencyHz: Float? = null
+    ) {
         updateConfig { current ->
             val updatedBands = current.bands.mapIndexed { i, band ->
                 if (i == index) {
                     band.copy(
+                        frequencyHz = frequencyHz ?: band.frequencyHz,
                         gainDb = gainDb ?: band.gainDb,
                         qFactor = qFactor ?: band.qFactor
                     ).clamped()

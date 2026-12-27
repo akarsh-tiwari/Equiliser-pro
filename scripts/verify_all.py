@@ -133,11 +133,23 @@ def verify_android(expected_version: str) -> None:
     for rel in (
         "app/src/main/java/com/equiliser/dsp/audio/AiProfileIsolationStore.kt",
         "app/src/main/java/com/equiliser/dsp/audio/StudioAiAudioModules.kt",
+        "app/src/main/java/com/equiliser/dsp/audio/dsp/eq/EqStageProcessor.kt",
+        "app/src/main/java/com/equiliser/dsp/audio/dsp/dynamics/DynamicsStageProcessor.kt",
+        "app/src/main/java/com/equiliser/dsp/audio/dsp/spatial/SpatialStageProcessor.kt",
+        "app/src/main/java/com/equiliser/dsp/audio/dsp/ai/AiRuntimeCoordinator.kt",
+        "app/src/main/java/com/equiliser/dsp/audio/dsp/telemetry/BroadcastTelemetryEngine.kt",
+        "app/src/main/java/com/equiliser/dsp/ui/components/BroadcastMetersAndSignalHud.kt",
+        "app/src/main/java/com/equiliser/dsp/ui/tabs/EqTab.kt",
+        "app/src/main/java/com/equiliser/dsp/ui/tabs/FxSpatialTab.kt",
+        "app/src/main/java/com/equiliser/dsp/ui/tabs/PresetsAutoEqTab.kt",
+        "app/src/main/java/com/equiliser/dsp/ui/tabs/VisualsAutoTab.kt",
         "macos/Sources/EquiliserCore/DSP/MacLiteRtV2AutoPilot.swift",
+        "macos/Sources/EquiliserCore/DSP/MacBroadcastTelemetryAndConsole.swift",
+        "macos/Sources/EquiliserMac/UI/MacStudioTabsAndMetersView.swift",
         "windows/src/shared/litert-v2-autopilot.mjs",
         "safari/shared/litert_v2_autopilot.mjs",
     ):
-        require((ROOT / rel).is_file(), f"Missing Part 3 LiteRT v2.0 AI module: {rel}")
+        require((ROOT / rel).is_file(), f"Missing Part 3/4 modular studio module: {rel}")
 
     for speaker_id in ("speaker_unified", "speaker_home_theater", "speaker_party", "speaker_small_clarity"):
         require(f'id = "{speaker_id}"' in presets, f"Android speaker preset {speaker_id} is missing")

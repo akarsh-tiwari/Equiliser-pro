@@ -51,6 +51,7 @@ private final class SafariMainUiState: ObservableObject {
 public struct SafariTranslucentMainView: View {
     @ObservedObject public var store: EquiliserStore
     @StateObject private var uiState = SafariMainUiState()
+    @StateObject private var studioHudVm = MacStudioHudViewModel()
 
     private let categories = [
         "All", "★ Favorites", "Genres", "Gaming & Podcast", "Audiophile", "Signature", "Apple Silicon", "Bass & Club", "Cinema & Spatial", "Voice & Calls", "Custom"
@@ -103,6 +104,7 @@ public struct SafariTranslucentMainView: View {
                 ScrollView {
                     VStack(spacing: 14) {
                         safariUnifiedHeaderBar(tokens: tokens)
+                        MacFourTabStudioDeckView(store: store, hudVm: studioHudVm, tokens: tokens)
                         animatedWorkspaceTabsBar(tokens: tokens)
                         outputPresetsSection(tokens: tokens)
 

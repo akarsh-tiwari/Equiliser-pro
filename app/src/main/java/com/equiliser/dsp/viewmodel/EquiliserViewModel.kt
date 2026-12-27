@@ -22,9 +22,19 @@ import com.equiliser.dsp.audio.BluetoothPresetController
 import com.equiliser.dsp.audio.DolbyConflictDetector
 import com.equiliser.dsp.audio.PerAppAudioDetector
 import com.equiliser.dsp.audio.SleepTimerState
+import com.equiliser.dsp.audio.dsp.ai.AiRuntimeCoordinator
+import com.equiliser.dsp.audio.dsp.eq.ConsoleSlot
+import com.equiliser.dsp.audio.dsp.eq.ConsoleSnapshot
+import com.equiliser.dsp.audio.dsp.eq.EqStageProcessor
+import com.equiliser.dsp.audio.dsp.eq.StudioEqConsoleController
+import com.equiliser.dsp.audio.dsp.eq.StudioEqConsoleState
+import com.equiliser.dsp.audio.dsp.spatial.StudioSpatialFxState
+import com.equiliser.dsp.audio.dsp.telemetry.BroadcastMeterSnapshot
+import com.equiliser.dsp.audio.dsp.telemetry.SignalChainTelemetry
 import com.equiliser.dsp.community.CommunityPresetItem
 import com.equiliser.dsp.crash.CrashReporter
 import com.equiliser.dsp.model.ActiveSessionInfo
+import com.equiliser.dsp.model.AiControlMode
 import com.equiliser.dsp.model.AppBackgroundTheme
 import com.equiliser.dsp.model.AppEqProfile
 import com.equiliser.dsp.model.AutoEqHeadphoneProfile
@@ -51,12 +61,16 @@ import com.equiliser.dsp.preset.PresetShareHelper
 import com.equiliser.dsp.security.IntegrityReport
 import com.equiliser.dsp.service.EquiliserDspService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -140,8 +154,37 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
 
     val visualizerFrame: StateFlow<VisualizerFrame> = app.visualizerEngine.frameFlow
 
+    private val studioConsoleController = StudioEqConsoleController()
+    val studioConsoleState: StateFlow<StudioEqConsoleState> = studioConsoleController.state
+
+    private val _studioSpatialFx = MutableStateFlow(StudioSpatialFxState())
+    val studioSpatialFx: StateFlow<StudioSpatialFxState> = _studioSpatialFx.asStateFlow()
+
+    private val _targetCurveMorphValue = MutableStateFlow(0.33f)
+    val targetCurveMorphValue: StateFlow<Float> = _targetCurveMorphValue.asStateFlow()
+
+    private var consoleCrossfadeJob: Job? = null
+
+    val broadcastTelemetry: StateFlow<Pair<BroadcastMeterSnapshot, SignalChainTelemetry>> =
+        combine(visualizerFrame, repo.configFlow) { frame, cfg ->
+            app.dspEngine.computeBroadcastTelemetry(frame, cfg)
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = BroadcastMeterSnapshot() to SignalChainTelemetry()
+        )
+
     init {
         loadCommunityPresets(forceRefresh = false)
+        val initCfg = repo.configFlow.value
+        studioConsoleController.saveToSlot(
+            slot = ConsoleSlot.A,
+            bands = initCfg.bands,
+            preampDb = initCfg.preampDb,
+            bassBoostPercent = initCfg.bassBoostPercent,
+            virtualizerPercent = initCfg.virtualizerPercent,
+            label = "Slot A"
+        )
     }
 
     private val automationFlow = combine(
@@ -727,15 +770,249 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
         super.onCleared()
     }
 
-    fun setBandGain(index: Int, gainDb: Float) {
+    fun recordUndoCheckpoint() {
+        val cfg = repo.configFlow.value
+        studioConsoleController.recordBeforeEdit(cfg.bands, cfg.preampDb)
+    }
+
+    fun undoEqChange() {
+        val cfg = repo.configFlow.value
+        val previous = studioConsoleController.undo(cfg.bands, cfg.preampDb) ?: return
+        viewModelScope.launch {
+            repo.updateConfig {
+                it.copy(
+                    bands = previous.bands,
+                    preampDb = previous.preampDb,
+                    isModifiedFromPreset = true
+                )
+            }
+            _bannerMessage.value = "Undo applied"
+        }
+    }
+
+    fun redoEqChange() {
+        val cfg = repo.configFlow.value
+        val next = studioConsoleController.redo(cfg.bands, cfg.preampDb) ?: return
+        viewModelScope.launch {
+            repo.updateConfig {
+                it.copy(
+                    bands = next.bands,
+                    preampDb = next.preampDb,
+                    isModifiedFromPreset = true
+                )
+            }
+            _bannerMessage.value = "Redo applied"
+        }
+    }
+
+    fun toggleBandLock(index: Int) {
+        val locked = studioConsoleController.toggleBandLock(index)
+        val lbl = DspConstants.ISO_FULL_LABELS.getOrElse(index) { "Band ${index + 1}" }
+        _bannerMessage.value = if (locked) "$lbl locked" else "$lbl unlocked"
+    }
+
+    fun setParametricMode(parametric: Boolean) {
+        studioConsoleController.setParametricMode(parametric)
+        _bannerMessage.value = if (parametric) {
+            "Parametric EQ Mode — drag nodes freely on Freq & Gain, pinch for Q"
+        } else {
+            "Graphic ISO Mode — locked 10 ISO center frequencies"
+        }
+    }
+
+    fun setCrossfadeDurationMs(durationMs: Long) {
+        studioConsoleController.setCrossfadeDurationMs(durationMs)
+    }
+
+    fun setHoldBypassActive(active: Boolean) {
+        studioConsoleController.setHoldBypassActive(active)
+        app.dspEngine.setHoldBypassActive(active)
+    }
+
+    fun saveConsoleSlot(slot: ConsoleSlot) {
+        val cfg = repo.configFlow.value
+        studioConsoleController.saveToSlot(
+            slot = slot,
+            bands = cfg.bands,
+            preampDb = cfg.preampDb,
+            bassBoostPercent = cfg.bassBoostPercent,
+            virtualizerPercent = cfg.virtualizerPercent,
+            label = "Slot ${slot.label}"
+        )
+        _bannerMessage.value = "Saved current studio scene to Console Slot ${slot.label}"
+    }
+
+    fun selectConsoleSlot(slot: ConsoleSlot) {
+        val target = studioConsoleController.selectSlot(slot)
+        if (target == null) {
+            saveConsoleSlot(slot)
+            return
+        }
+        val currentCfg = repo.configFlow.value
+        studioConsoleController.recordBeforeEdit(currentCfg.bands, currentCfg.preampDb)
+        val fromSnap = ConsoleSnapshot(
+            slot = studioConsoleState.value.activeSlot,
+            bands = currentCfg.bands,
+            preampDb = currentCfg.preampDb,
+            bassBoostPercent = currentCfg.bassBoostPercent,
+            virtualizerPercent = currentCfg.virtualizerPercent,
+            isPopulated = true
+        )
+        val durationMs = studioConsoleState.value.crossfadeDurationMs.coerceIn(200L, 2000L)
+        consoleCrossfadeJob?.cancel()
+        consoleCrossfadeJob = viewModelScope.launch {
+            studioConsoleController.setCrossfading(true)
+            val steps = (durationMs / 40L).toInt().coerceIn(5, 45)
+            val delayStep = (durationMs / steps).coerceAtLeast(20L)
+            for (step in 1..steps) {
+                if (!isActive) break
+                val frac = step.toFloat() / steps.toFloat()
+                val blended = EqStageProcessor.interpolateSnapshots(fromSnap, target, frac)
+                repo.updateConfig {
+                    it.copy(
+                        bands = blended.bands,
+                        preampDb = blended.preampDb,
+                        bassBoostPercent = blended.bassBoostPercent,
+                        virtualizerPercent = blended.virtualizerPercent,
+                        isModifiedFromPreset = true
+                    )
+                }
+                if (step < steps) delay(delayStep)
+            }
+            studioConsoleController.setCrossfading(false)
+            _bannerMessage.value = "Console Slot ${slot.label} recalled (${durationMs} ms crossfade)"
+        }
+    }
+
+    fun setAiControlMode(mode: AiControlMode) {
+        viewModelScope.launch {
+            app.ensureSessionActive()
+            repo.updateConfig {
+                it.copy(
+                    aiControlMode = mode,
+                    aiAdaptivePresetMode = mode != AiControlMode.MANUAL_CUSTOM,
+                    autoGenrePresetMode = mode == AiControlMode.AUTONOMOUS_AI_AUTOPILOT
+                )
+            }
+            _bannerMessage.value = "AI Engine: ${mode.title}"
+        }
+    }
+
+    fun updateStudioSpatialFx(transform: (StudioSpatialFxState) -> StudioSpatialFxState) {
+        val next = transform(_studioSpatialFx.value)
+        _studioSpatialFx.value = next
+        viewModelScope.launch {
+            repo.updateConfig { cfg ->
+                cfg.copy(
+                    binaural3dEnabled = next.hrtfEnabled || cfg.binaural3dEnabled,
+                    fidelityEnhancerPercent = if (next.analogExciterEnabled) {
+                        maxOf(cfg.fidelityEnhancerPercent, next.analogExciterDrivePercent)
+                    } else {
+                        cfg.fidelityEnhancerPercent
+                    },
+                    mbcEnabled = next.dynamicEqEnabled || cfg.mbcEnabled
+                )
+            }
+        }
+    }
+
+    fun applyTargetCurveMorph(morphValue: Float) {
+        val clamped = morphValue.coerceIn(0f, 1f)
+        _targetCurveMorphValue.value = clamped
+        val (gains, label) = AiRuntimeCoordinator.targetCurveMorphGains(clamped)
+        viewModelScope.launch {
+            recordUndoCheckpoint()
+            repo.updateConfig { current ->
+                val updated = current.bands.mapIndexed { idx, band ->
+                    if (studioConsoleController.isBandLocked(idx)) band
+                    else band.copy(gainDb = gains.getOrElse(idx) { 0f }).clamped()
+                }
+                current.copy(bands = updated, isModifiedFromPreset = true)
+            }
+            _bannerMessage.value = "Target Curve Morph: $label"
+        }
+    }
+
+    fun applyAiSoundPrompt(prompt: String) {
+        if (prompt.isBlank()) return
+        val synthesis = AiRuntimeCoordinator.synthesizePromptEqCurve(prompt)
+        viewModelScope.launch {
+            recordUndoCheckpoint()
+            repo.updateConfig { current ->
+                val updated = current.bands.mapIndexed { idx, band ->
+                    if (studioConsoleController.isBandLocked(idx)) band
+                    else band.copy(gainDb = synthesis.gainsDb.getOrElse(idx) { 0f }).clamped()
+                }
+                current.copy(
+                    bands = updated,
+                    bassBoostPercent = if (synthesis.bassBoostPercent > 0f) synthesis.bassBoostPercent else current.bassBoostPercent,
+                    virtualizerPercent = if (synthesis.virtualizerPercent > 0f) synthesis.virtualizerPercent else current.virtualizerPercent,
+                    isModifiedFromPreset = true
+                )
+            }
+            _bannerMessage.value = "AI Sound Prompt applied: ${synthesis.summary}"
+        }
+    }
+
+    fun exportEditableStudioFileJson(fileType: String): String {
+        val cfg = repo.configFlow.value
+        return when (fileType) {
+            "hearing_profile.json" -> """{
+  "schema": "equiliser_hearing_profile_v1",
+  "earHealthSafeCeilingDb": ${DspConstants.SAFE_VOLUME_BOOST_THRESHOLD_DB},
+  "autoPreampHeadroom": ${cfg.autoPreamp},
+  "leftEarTrimDb": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+  "rightEarTrimDb": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+  "stereoBalance": ${cfg.stereoBalance}
+}"""
+            "ai_rules.json" -> """{
+  "schema": "equiliser_ai_rules_v2",
+  "aiControlMode": "${cfg.aiControlMode.name}",
+  "maxDeltaDb": 4.5,
+  "perBandLockedIndices": ${studioConsoleState.value.lockedBandIndices.sorted()},
+  "callNeuralDenoiseEnabled": ${cfg.callNeuralDenoiseEnabled},
+  "cinemaNightDialogueBoostEnabled": ${cfg.cinemaNightDialogueBoostEnabled},
+  "adaptiveNoiseCompensationOptIn": ${cfg.adaptiveNoiseCompensationOptIn},
+  "trackSmartMemoryEnabled": ${cfg.trackSmartMemoryEnabled}
+}"""
+            else -> {
+                val active = uiState.value.activePreset ?: EqPreset(
+                    id = "custom_active",
+                    name = "Active Studio Curve",
+                    subtitle = "Exported from Equiliser Pro",
+                    category = "Custom",
+                    isBuiltIn = false,
+                    bands = cfg.bands,
+                    preampDb = cfg.preampDb,
+                    bassBoostPercent = cfg.bassBoostPercent,
+                    virtualizerPercent = cfg.virtualizerPercent
+                )
+                PresetShareHelper.encodeToEqProJson(active)
+            }
+        }
+    }
+
+    fun applyBandDrag(index: Int, newFreqHz: Float?, newGainDb: Float) {
+        if (studioConsoleController.isBandLocked(index)) return
         _selectedBandIndex.value = index.coerceIn(0, 9)
         viewModelScope.launch {
+            repo.updateBand(index = index, gainDb = newGainDb, frequencyHz = newFreqHz)
+            app.recordUserManualEqTweak(updatedBands = repo.configFlow.value.bands)
+        }
+    }
+
+    fun setBandGain(index: Int, gainDb: Float) {
+        if (studioConsoleController.isBandLocked(index)) return
+        _selectedBandIndex.value = index.coerceIn(0, 9)
+        viewModelScope.launch {
+            recordUndoCheckpoint()
             repo.updateBand(index = index, gainDb = gainDb)
             app.recordUserManualEqTweak(updatedBands = repo.configFlow.value.bands)
         }
     }
 
     fun setBandQFactor(index: Int, qFactor: Float) {
+        if (studioConsoleController.isBandLocked(index)) return
         viewModelScope.launch {
             repo.updateBand(index = index, qFactor = qFactor)
         }
