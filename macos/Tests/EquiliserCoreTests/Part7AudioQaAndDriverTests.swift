@@ -36,8 +36,10 @@ final class Part7AudioQaAndDriverTests: XCTestCase {
         kernel.updateConfig(cfg, sampleRate: sampleRate)
 
         // Coherent bin-centered sine wave: bin 88 / 4096 @ 48 kHz = 1031.25 Hz at -6 dBFS
+        // AccelerateDspKernel performs a click-free 0.650 s (31,200-frame @ 48 kHz) raised-cosine crossfade
+        // when transitioning from default PersistedDspConfig() to flat unity; warm up 40,960 frames first.
         let nFft = 4096
-        let warmup = 4096
+        let warmup = 40_960
         let total = warmup + nFft
         let binIndex = 88
         let freqHz = Double(binIndex) * sampleRate / Double(nFft)
