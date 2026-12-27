@@ -1028,7 +1028,7 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
             for (step in 1..totalSteps) {
                 if (!isActive) break
                 val frame = app.visualizerEngine.frameFlow.value
-                if (frame.bins.isNotEmpty() && (frame.isAudioActive || frame.overallRms > 0.002f)) {
+                if (frame.spectrum.isNotEmpty() && (frame.isAudioActive || frame.overallRms > 0.002f)) {
                     app.referenceMatchEqEngine.feedVisualizerFrame(frame)
                     framesCollected++
                 } else {
@@ -1299,6 +1299,28 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
                 )
                 PresetShareHelper.encodeToEqProJson(active)
             }
+        }
+    }
+
+    fun importEditableHearingProfileJson(rawJson: String): Result<com.equiliser.dsp.audio.HearingProfile> {
+        return runCatching {
+            val trimmed = rawJson.trim()
+            require(trimmed.startsWith("{") && trimmed.endsWith("}")) {
+                "hearing_profile.json must be a valid JSON object"
+            }
+            val parsed = app.aiProfileIsolationStore.importHearingProfileJson(trimmed)
+            val sanitized = parsed.copy(
+                leftEarThresholdDbHl = parsed.leftEarThresholdDbHl.map { it.coerceIn(0f, 65f) },
+                rightEarThresholdDbHl = parsed.rightEarThresholdDbHl.map { it.coerceIn(0f, 65f) },
+                compensationStrength = parsed.compensationStrength.coerceIn(0f, 1f),
+                maxCompensationDb = parsed.maxCompensationDb.coerceIn(0f, 9f),
+                updatedEpochMs = System.currentTimeMillis()
+            )
+            app.aiProfileIsolationStore.setHearingProfile(sanitized)
+            _activeHearingProfile.value = sanitized
+            app.dspEngine.setHearingProfile(sanitized)
+            _bannerMessage.value = "Saved & applied edited hearing_profile.json"
+            sanitized
         }
     }
 

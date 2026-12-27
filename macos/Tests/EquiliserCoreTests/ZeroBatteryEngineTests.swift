@@ -392,7 +392,7 @@ final class ZeroBatteryEngineTests: XCTestCase {
         XCTAssertEqual(AutoEqDatabase.suggest(forDeviceName: "boAt Nirvana Ion")?.id, "boat_nirvana_ion")
         XCTAssertEqual(AutoEqDatabase.suggest(forDeviceName: "Moondrop Chu 2")?.id, "moondrop_chu_2")
 
-        // 2. Target Curve Morphing + Tilt + Bass Shelf + 10s Reference Match EQ
+        // 2. Unified Cross-Platform Target Curve Morphing + Tilt + Bass Shelf + 10s Reference Match EQ
         let morph = MacTargetCurveMorphEngine.computeOffsets(
             state: MacTargetCurveMorphState(
                 enabled: true,
@@ -404,8 +404,31 @@ final class ZeroBatteryEngineTests: XCTestCase {
             )
         )
         XCTAssertEqual(morph.bandOffsetsDb.count, 10)
-        XCTAssertGreaterThan(morph.bandOffsetsDb[0], 3.0)
+        // Cross-platform golden vector: Harman<->B&K5128 @ 50%, tilt +1.0 dB/oct, bass shelf +4.0 dB
+        XCTAssertEqual(morph.bandOffsetsDb[0], 1.74, accuracy: 0.02)
+        XCTAssertEqual(morph.bandOffsetsDb[9], 5.30, accuracy: 0.02)
         XCTAssertLessThanOrEqual(morph.unityPreampTrimDb, 0.0)
+
+        let neutralBass = MacTargetCurveMorphEngine.computeOffsets(
+            state: MacTargetCurveMorphState(
+                enabled: true,
+                primaryAnchor: .harman2019,
+                secondaryAnchor: .bk5128,
+                morphAmount: 0.5,
+                tiltDbPerOct: 0.0,
+                bassShelfDb: 4.5
+            )
+        )
+        XCTAssertGreaterThan(neutralBass.bandOffsetsDb[0], 7.0)
+
+        // Verify 4-anchor linear morphPosition parity with dual-anchor mode
+        let posIef = MacTargetCurveMorphEngine.computeOffsets(
+            state: MacTargetCurveMorphState(enabled: true, morphPosition: 1.0 / 3.0)
+        )
+        let dualIef = MacTargetCurveMorphEngine.computeOffsets(
+            state: MacTargetCurveMorphState(enabled: true, primaryAnchor: .iefNeutral, secondaryAnchor: .iefNeutral, morphAmount: 0.0)
+        )
+        XCTAssertEqual(posIef.bandOffsetsDb, dualIef.bandOffsetsDb)
 
         let matchEngine = MacReferenceMatchEqEngine()
         for _ in 0..<100 {
@@ -415,15 +438,47 @@ final class ZeroBatteryEngineTests: XCTestCase {
         XCTAssertEqual(matchRes.correctionBandDb.count, 10)
         XCTAssertEqual(matchRes.capturedSeconds, 10.0, accuracy: 0.01)
 
-        // 3. 60s Audiogram L/R Profile & JSON roundtrip
+        // 3. 60s Audiogram L/R Profile, JSON roundtrip, & unified compatibility with MacAiProfileIsolationStore
         let hearing = MacHearingProfile.from6BandThresholds(
             left6DbHl: [5, 5, 10, 20, 40, 50],
             right6DbHl: [5, 5, 5, 5, 5, 5]
         )
         let (leftComp, rightComp) = hearing.computePerEarCompensationDb()
         XCTAssertGreaterThan(leftComp[7], rightComp[7] + 1.0)
+        XCTAssertEqual(hearing.averageCompensationDb().count, 10)
         let roundtrip = MacHearingProfile.importJson(hearing.exportJson())
         XCTAssertEqual(roundtrip?.leftEarThresholdsDbHl.count, 10)
+        XCTAssertNil(MacHearingProfile.importJson("{ \"invalid\": true }"))
+
+        // 3b. Verify AccelerateDspKernel applies per-channel L/R audiogram + HRTF without modifying user EQ sliders
+        let calKernel = AccelerateDspKernel(sampleRate: 48_000.0)
+        var flatCfg = PersistedDspConfig()
+        flatCfg.dspEnabled = true
+        flatCfg.limiterEnabled = false
+        calKernel.updateConfig(flatCfg, sampleRate: 48_000.0)
+        calKernel.updateCalibrationState(
+            targetMorph: MacTargetCurveMorphState(enabled: true, primaryAnchor: .harman2019, secondaryAnchor: .harman2019),
+            hearingProfile: hearing,
+            headTrackingPose: MacHeadTrackingPose(enabled: true, bs2bCrossfeedEnabled: false, yawDeg: 45.0, pitchDeg: 0.0)
+        )
+        let calFrames = 1024
+        var calL = [Float](repeating: 0.0, count: calFrames)
+        var calR = [Float](repeating: 0.0, count: calFrames)
+        for i in 0..<calFrames {
+            let s = Float(0.2 * sin(2.0 * Double.pi * 4000.0 * Double(i) / 48_000.0))
+            calL[i] = s
+            calR[i] = s
+        }
+        calL.withUnsafeMutableBufferPointer { lBuf in
+            calR.withUnsafeMutableBufferPointer { rBuf in
+                calKernel.processStereoInPlace(left: lBuf.baseAddress!, right: rBuf.baseAddress!, frameCount: calFrames)
+            }
+        }
+        var rmsL: Float = 0.0
+        var rmsR: Float = 0.0
+        vDSP_rmsqv(calL, 1, &rmsL, vDSP_Length(calFrames))
+        vDSP_rmsqv(calR, 1, &rmsR, vDSP_Length(calFrames))
+        XCTAssertNotEqual(rmsL, rmsR, accuracy: 0.002)
 
         // 4. Acoustic Sweep & Diagnostics
         let sweep = MacAcousticSweepAnalyzer.generateLogSineSweep(durationSec: 0.5, sampleRate: 48000.0)

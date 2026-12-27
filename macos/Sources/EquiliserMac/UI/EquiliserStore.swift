@@ -2291,6 +2291,38 @@ public final class EquiliserStore: ObservableObject {
         }
     }
 
+    // MARK: - Part 5 Calibration, Per-Ear Audiogram, Spatial Pose & Hardware Sample-Rate Query
+
+    public func setTargetCurveMorphState(_ state: MacTargetCurveMorphState) {
+        audioEngine.updateCalibrationState(targetMorph: state)
+    }
+
+    public func setHearingProfile(_ profile: MacHearingProfile) {
+        audioEngine.updateCalibrationState(hearingProfile: profile)
+    }
+
+    public func setHeadTrackingPose(_ pose: MacHeadTrackingPose) {
+        audioEngine.updateCalibrationState(headTrackingPose: pose)
+    }
+
+    public func applyCorrectiveBandDeltas(_ deltasDb: [Double], lockedIndices: Set<Int> = [], sourceLabel: String) {
+        guard deltasDb.count >= 10 else { return }
+        persistAndSync { cfg in
+            for i in 0..<min(10, cfg.bands.count) {
+                if lockedIndices.contains(i) { continue }
+                let updated = min(max(cfg.bands[i].gainDb + deltasDb[i], -12.0), 12.0)
+                cfg.bands[i].gainDb = (updated * 10.0).rounded() / 10.0
+            }
+            cfg.isModifiedFromPreset = true
+        }
+        bannerMessage = "Applied \(sourceLabel)"
+    }
+
+    public func activeHardwareSampleRateHz() -> Double {
+        let rate = audioEngine.activeHardwareSampleRateHz()
+        return rate > 8000.0 ? rate : (connectedOutput.sampleRateHz > 8000.0 ? connectedOutput.sampleRateHz : 48000.0)
+    }
+
     public func shutdownForTermination() {
         displayTimer?.invalidate()
         displayTimer = nil

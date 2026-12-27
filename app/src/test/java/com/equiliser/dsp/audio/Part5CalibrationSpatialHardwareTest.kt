@@ -28,8 +28,8 @@ class Part5CalibrationSpatialHardwareTest {
 
     @Test
     fun expandedAutoEqDatabaseHas500PlusModelsAndBluetoothAutoSuggest() {
-        assertTrue("Expected >= 500 AutoEq models, got ${AutoEqDatabase.allProfiles.size}", AutoEqDatabase.allProfiles.size >= 500)
-        val brands = AutoEqDatabase.allProfiles.map { it.brand.lowercase() }.toSet()
+        assertTrue("Expected >= 500 AutoEq models, got ${AutoEqDatabase.profiles.size}", AutoEqDatabase.profiles.size >= 500)
+        val brands = AutoEqDatabase.profiles.map { it.brand.lowercase() }.toSet()
         for (requiredBrand in listOf("boat", "oneplus", "nothing", "realme", "sony", "moondrop", "kz", "sennheiser", "apple")) {
             assertTrue("Missing brand $requiredBrand in AutoEqDatabase", brands.any { it.contains(requiredBrand) })
         }
@@ -69,6 +69,33 @@ class Part5CalibrationSpatialHardwareTest {
         assertTrue("IEF Neutral should reduce sub-bass relative to Harman", ief.isoOffsetsDb[0] < harman.isoOffsetsDb[0])
         assertTrue("Diffuse Field should brighten 4 kHz upper midrange", df.isoOffsetsDb[7] > ief.isoOffsetsDb[7])
         assertTrue("B&K 5128 should elevate 16 kHz air", bk.isoOffsetsDb[9] > harman.isoOffsetsDb[9])
+
+        // Cross-platform golden vector check (identical on Android, macOS, Windows, Safari)
+        val golden = TargetCurveMorphEngine.computeOffsets(
+            TargetCurveMorphState(
+                enabled = true,
+                primaryAnchor = TargetCurveAnchor.HARMAN_2019,
+                secondaryAnchor = TargetCurveAnchor.BK_5128,
+                morphAmount = 0.5f,
+                tiltDbPerOctave = 1.0f,
+                bassShelfDb = 4.0f
+            )
+        )
+        assertEquals(1.74f, golden.isoOffsetsDb[0], 0.02f)
+        assertEquals(5.30f, golden.isoOffsetsDb[9], 0.02f)
+        assertTrue("Unity preamp trim should guard positive boost headroom", golden.unityPreampTrimDb <= 0f)
+
+        val dualIef = TargetCurveMorphEngine.computeOffsets(
+            TargetCurveMorphState(
+                enabled = true,
+                primaryAnchor = TargetCurveAnchor.IEF_NEUTRAL,
+                secondaryAnchor = TargetCurveAnchor.IEF_NEUTRAL,
+                morphAmount = 0f
+            )
+        )
+        for (i in 0 until 10) {
+            assertEquals(ief.isoOffsetsDb[i], dualIef.isoOffsetsDb[i], 0.01f)
+        }
 
         val tilted = TargetCurveMorphEngine.computeOffsets(
             TargetCurveMorphState(enabled = true, morphPosition = 0f, tiltDbPerOctave = 1.5f, bassShelfDb = 5.0f)

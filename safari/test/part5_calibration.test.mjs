@@ -42,6 +42,20 @@ test("Safari Part 5: Target Curve Morphing, Tilt, Bass Shelf & 10s Reference Mat
   });
   assert.equal(morph.bandOffsetsDb.length, 10);
   assert.ok(morph.unityPreampTrimDb <= 0);
+  const golden = computeTargetCurveMorph({
+    enabled: true,
+    primaryAnchor: "HARMAN_2019",
+    secondaryAnchor: "BK_5128",
+    morphAmount: 0.5,
+    tiltDbPerOct: 1.0,
+    bassShelfDb: 4.0
+  });
+  assert.ok(Math.abs(golden.bandOffsetsDb[0] - 1.74) < 0.02);
+  assert.ok(Math.abs(golden.bandOffsetsDb[9] - 5.3) < 0.02);
+  const posIef = computeTargetCurveMorph({ enabled: true, morphPosition: 1 / 3 });
+  const dualIef = computeTargetCurveMorph({ enabled: true, primaryAnchor: "IEF_NEUTRAL", secondaryAnchor: "IEF_NEUTRAL", morphAmount: 0 });
+  assert.deepEqual(posIef.bandOffsetsDb, dualIef.bandOffsetsDb);
+
   const at2k = evaluateTargetCurveMorphAtHz(2000, { enabled: true, primaryAnchor: "HARMAN_2019", secondaryAnchor: "DIFFUSE_FIELD", morphAmount: 1.0 });
   assert.ok(at2k > 1.0);
 

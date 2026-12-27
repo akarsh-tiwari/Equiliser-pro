@@ -821,6 +821,42 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
         adaptiveOffsetsDb = Array(repeating: 0.0, count: 10)
     }
 
+    public func updateCalibrationState(
+        targetMorph: MacTargetCurveMorphState? = nil,
+        hearingProfile: MacHearingProfile? = nil,
+        headTrackingPose: MacHeadTrackingPose? = nil
+    ) {
+        kernel.updateCalibrationState(
+            targetMorph: targetMorph,
+            hearingProfile: hearingProfile,
+            headTrackingPose: headTrackingPose
+        )
+        auditionKernel.updateCalibrationState(
+            targetMorph: targetMorph,
+            hearingProfile: hearingProfile,
+            headTrackingPose: headTrackingPose
+        )
+        if #available(macOS 14.2, *) {
+            for (_, obj) in perAppTapBridges {
+                (obj as? CoreAudioProcessTapBridge)?.kernel.updateCalibrationState(
+                    targetMorph: targetMorph,
+                    hearingProfile: hearingProfile,
+                    headTrackingPose: headTrackingPose
+                )
+            }
+        }
+    }
+
+    public func activeHardwareSampleRateHz() -> Double {
+        if #available(macOS 14.2, *), let tap = processTapBridge as? CoreAudioProcessTapBridge, tap.sampleRate > 8000.0 {
+            return tap.sampleRate
+        }
+        if let physicalId = findPhysicalOutputDevice() ?? defaultOutputDeviceId() {
+            return nominalSampleRate(for: physicalId)
+        }
+        return MacHardwareAudioLockController.currentDefaultOutputNominalSampleRateHz()
+    }
+
     public func syncParameters(_ rawConfig: PersistedDspConfig) {
         lastAppliedConfig = rawConfig
         let config = effectiveDspConfig(for: rawConfig)

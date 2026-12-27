@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 // MARK: - 1. Target Curve Morphing Engine (Sonarworks / AutoEq Pro Style)
 
@@ -19,6 +20,7 @@ public enum MacTargetCurveAnchor: String, CaseIterable, Identifiable, Codable, S
         }
     }
 
+    /// Unified cross-platform IEF-Neutral reference offsets across ISO 10 bands (31.25..16000 Hz).
     public var iso10OffsetsDb: [Double] {
         switch self {
         case .harman2019:
@@ -28,7 +30,7 @@ public enum MacTargetCurveAnchor: String, CaseIterable, Identifiable, Codable, S
         case .diffuseField:
             return [-1.6, -1.2, -0.6, 0.0, 0.4, 1.0, 2.2, 2.8, 1.6, 0.8]
         case .bk5128:
-            return [2.2, 1.8, 0.6, -0.2, 0.0, 0.4, 1.0, 1.4, 0.6, 0.2]
+            return [2.2, 1.8, 0.6, -0.2, 0.0, 0.4, 0.8, 1.2, 1.6, 2.2]
         }
     }
 }
@@ -38,6 +40,9 @@ public struct MacTargetCurveMorphState: Equatable, Codable, Sendable {
     public var primaryAnchor: MacTargetCurveAnchor
     public var secondaryAnchor: MacTargetCurveAnchor
     public var morphAmount: Double
+    /// Optional 4-anchor linear chain position (0.00 Harman -> 0.33 IEF Neutral -> 0.66 Diffuse Field -> 1.00 B&K 5128).
+    /// When set, takes precedence over primaryAnchor/secondaryAnchor/morphAmount.
+    public var morphPosition: Double?
     public var tiltDbPerOct: Double
     public var bassShelfDb: Double
 
@@ -46,6 +51,7 @@ public struct MacTargetCurveMorphState: Equatable, Codable, Sendable {
         primaryAnchor: MacTargetCurveAnchor = .harman2019,
         secondaryAnchor: MacTargetCurveAnchor = .iefNeutral,
         morphAmount: Double = 0.0,
+        morphPosition: Double? = nil,
         tiltDbPerOct: Double = 0.0,
         bassShelfDb: Double = 0.0
     ) {
@@ -53,12 +59,14 @@ public struct MacTargetCurveMorphState: Equatable, Codable, Sendable {
         self.primaryAnchor = primaryAnchor
         self.secondaryAnchor = secondaryAnchor
         self.morphAmount = min(max(morphAmount, 0.0), 1.0)
+        self.morphPosition = morphPosition.map { min(max($0, 0.0), 1.0) }
         self.tiltDbPerOct = min(max(tiltDbPerOct, -2.0), 2.0)
         self.bassShelfDb = min(max(bassShelfDb, -6.0), 9.0)
     }
 
     public var isAudiblyActive: Bool {
         guard enabled else { return false }
+        if morphPosition != nil { return true }
         return primaryAnchor != .iefNeutral
             || secondaryAnchor != .iefNeutral
             || abs(tiltDbPerOct) > 0.02
@@ -83,6 +91,10 @@ public enum MacTargetCurveMorphEngine {
         31.25, 62.5, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0
     ]
 
+    private static let anchorChain: [MacTargetCurveAnchor] = [
+        .harman2019, .iefNeutral, .diffuseField, .bk5128
+    ]
+
     public static func computeOffsets(state: MacTargetCurveMorphState) -> MacTargetCurveMorphResult {
         if !state.enabled {
             return MacTargetCurveMorphResult(
@@ -91,25 +103,39 @@ public enum MacTargetCurveMorphEngine {
                 peakBoostDb: 0.0
             )
         }
-        let m = min(max(state.morphAmount, 0.0), 1.0)
+        let a: [Double]
+        let b: [Double]
+        let frac: Double
+        if let pos = state.morphPosition {
+            let scaled = min(max(pos, 0.0), 1.0) * 3.0
+            let idx = min(2, Int(scaled))
+            frac = scaled - Double(idx)
+            a = anchorChain[idx].iso10OffsetsDb
+            b = anchorChain[idx + 1].iso10OffsetsDb
+        } else {
+            frac = min(max(state.morphAmount, 0.0), 1.0)
+            a = state.primaryAnchor.iso10OffsetsDb
+            b = state.secondaryAnchor.iso10OffsetsDb
+        }
+
         let tilt = min(max(state.tiltDbPerOct, -2.0), 2.0)
         let shelf = min(max(state.bassShelfDb, -6.0), 9.0)
-        let a = state.primaryAnchor.iso10OffsetsDb
-        let b = state.secondaryAnchor.iso10OffsetsDb
 
         var offsets = [Double](repeating: 0.0, count: 10)
         for i in 0..<10 {
             let f = isoFrequenciesHz[i]
-            let morphed = a[i] + (b[i] - a[i]) * m
+            let morphed = a[i] + (b[i] - a[i]) * frac
             let octaves = log2(max(f, 20.0) / 1000.0)
             let tiltDb = tilt * octaves
             let shelfWeight = 1.0 / (1.0 + pow(f / 105.0, 2.2))
             let shelfDb = shelf * shelfWeight
-            offsets[i] = min(max(morphed + tiltDb + shelfDb, -12.0), 12.0)
+            let raw = min(max(morphed + tiltDb + shelfDb, -12.0), 12.0)
+            offsets[i] = (raw * 100.0).rounded() / 100.0
         }
-        let peakBoost = max(0.0, offsets.max() ?? 0.0)
+        let peakBoost = ((max(0.0, offsets.max() ?? 0.0)) * 100.0).rounded() / 100.0
         let midAvg = (offsets[4] + offsets[5] + offsets[6]) / 3.0
-        let unityTrim = min(0.0, max(-9.0, -max(peakBoost * 0.55, midAvg)))
+        let rawTrim = min(0.0, max(-9.0, -max(peakBoost * 0.55, midAvg)))
+        let unityTrim = (rawTrim * 100.0).rounded() / 100.0
         return MacTargetCurveMorphResult(
             bandOffsetsDb: offsets,
             unityPreampTrimDb: unityTrim,
@@ -160,38 +186,67 @@ public struct MacReferenceMatchEqResult: Equatable, Sendable {
     }
 }
 
-public final class MacReferenceMatchEqEngine {
+public final class MacReferenceMatchEqEngine: @unchecked Sendable {
     public static let captureDurationSec: Double = 10.0
 
+    private let stateLock: UnsafeMutablePointer<os_unfair_lock>
     private var energySum = [Double](repeating: 0.0, count: 10)
     private var frameCount: Int = 0
     private var elapsedSec: Double = 0.0
 
-    public init() {}
+    public init() {
+        self.stateLock = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
+        self.stateLock.initialize(to: os_unfair_lock())
+    }
+
+    deinit {
+        stateLock.deallocate()
+    }
+
+    public var capturedSeconds: Double {
+        os_unfair_lock_lock(stateLock)
+        defer { os_unfair_lock_unlock(stateLock) }
+        return elapsedSec
+    }
+
+    public var progress: Double {
+        min(max(capturedSeconds / Self.captureDurationSec, 0.0), 1.0)
+    }
 
     public func reset() {
+        os_unfair_lock_lock(stateLock)
         energySum = Array(repeating: 0.0, count: 10)
         frameCount = 0
         elapsedSec = 0.0
+        os_unfair_lock_unlock(stateLock)
     }
 
     public func feedSpectrumFrame(bandDb10: [Double], deltaSec: Double = 0.1) {
         guard bandDb10.count >= 10 else { return }
+        os_unfair_lock_lock(stateLock)
         for i in 0..<10 {
             let clamped = min(max(bandDb10[i], -96.0), 12.0)
             energySum[i] += pow(10.0, clamped / 10.0)
         }
         frameCount += 1
-        elapsedSec = min(Self.captureDurationSec, elapsedSec + max(0.01, deltaSec))
+        let nextElapsed = min(Self.captureDurationSec, elapsedSec + max(0.01, deltaSec))
+        elapsedSec = (nextElapsed * 1000.0).rounded() / 1000.0
+        os_unfair_lock_unlock(stateLock)
     }
 
     public func solveMatchEq(
         currentPlaybackDb10: [Double] = [1.0, 0.8, 0.4, 0.0, 0.0, 0.0, 0.2, 0.4, 0.0, -0.4],
         maxCorrectionDb: Double = 6.0
     ) -> MacReferenceMatchEqResult {
-        let count = max(1, frameCount)
+        os_unfair_lock_lock(stateLock)
+        let localEnergy = energySum
+        let localFrameCount = frameCount
+        let localElapsed = elapsedSec
+        os_unfair_lock_unlock(stateLock)
+
+        let count = max(1, localFrameCount)
         let refDb: [Double] = (0..<10).map { i in
-            let avgLin = max(1e-9, energySum[i] / Double(count))
+            let avgLin = max(1e-9, localEnergy[i] / Double(count))
             return 10.0 * log10(avgLin)
         }
         let targetDb: [Double] = (0..<10).map { i in
@@ -222,8 +277,8 @@ public final class MacReferenceMatchEqEngine {
             referenceBandDb: refDb,
             targetBandDb: targetDb,
             correctionBandDb: zeroMean,
-            capturedSeconds: elapsedSec,
-            frameCount: frameCount
+            capturedSeconds: localElapsed,
+            frameCount: localFrameCount
         )
     }
 }
@@ -234,16 +289,32 @@ public struct MacHearingProfile: Codable, Equatable, Sendable {
     public var schema: String
     public var enabled: Bool
     public var compensationStrength: Double
+    public var maxCompensationDb: Double
     public var leftEarThresholdsDbHl: [Double]
     public var rightEarThresholdsDbHl: [Double]
     public var updatedEpochMs: Int64
 
+    /// Compatibility aliases for callers referencing singular threshold names.
+    public var leftEarThresholdDbHl: [Double] { leftEarThresholdsDbHl }
+    public var rightEarThresholdDbHl: [Double] { rightEarThresholdsDbHl }
+
     public static let audiogramTestFrequenciesHz: [Double] = [250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0]
+
+    private enum CodingKeys: String, CodingKey {
+        case schema
+        case enabled
+        case compensationStrength
+        case maxCompensationDb
+        case leftEarThresholdsDbHl
+        case rightEarThresholdsDbHl
+        case updatedEpochMs
+    }
 
     public init(
         schema: String = "equiliser_hearing_profile_v1",
         enabled: Bool = true,
         compensationStrength: Double = 0.45,
+        maxCompensationDb: Double = 9.0,
         leftEarThresholdsDbHl: [Double] = Array(repeating: 0.0, count: 10),
         rightEarThresholdsDbHl: [Double] = Array(repeating: 0.0, count: 10),
         updatedEpochMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000.0)
@@ -251,9 +322,65 @@ public struct MacHearingProfile: Codable, Equatable, Sendable {
         self.schema = schema
         self.enabled = enabled
         self.compensationStrength = min(max(compensationStrength, 0.0), 1.0)
-        self.leftEarThresholdsDbHl = leftEarThresholdsDbHl.count == 10 ? leftEarThresholdsDbHl : Array(repeating: 0.0, count: 10)
-        self.rightEarThresholdsDbHl = rightEarThresholdsDbHl.count == 10 ? rightEarThresholdsDbHl : Array(repeating: 0.0, count: 10)
+        self.maxCompensationDb = min(max(maxCompensationDb, 0.0), 9.0)
+        self.leftEarThresholdsDbHl = Self.sanitizeThresholds(leftEarThresholdsDbHl)
+        self.rightEarThresholdsDbHl = Self.sanitizeThresholds(rightEarThresholdsDbHl)
         self.updatedEpochMs = updatedEpochMs
+    }
+
+    public init(
+        leftEarThresholdDbHl: [Double],
+        rightEarThresholdDbHl: [Double],
+        compensationStrength: Double = 0.55,
+        maxCompensationDb: Double = 6.0
+    ) {
+        self.init(
+            schema: "equiliser_hearing_profile_v1",
+            enabled: true,
+            compensationStrength: compensationStrength,
+            maxCompensationDb: maxCompensationDb,
+            leftEarThresholdsDbHl: leftEarThresholdDbHl,
+            rightEarThresholdsDbHl: rightEarThresholdDbHl
+        )
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedSchema = try container.decodeIfPresent(String.self, forKey: .schema) ?? "equiliser_hearing_profile_v1"
+        let decodedEnabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        let decodedStrength = try container.decodeIfPresent(Double.self, forKey: .compensationStrength) ?? 0.45
+        let decodedMax = try container.decodeIfPresent(Double.self, forKey: .maxCompensationDb) ?? 9.0
+        let decodedLeft = try container.decode([Double].self, forKey: .leftEarThresholdsDbHl)
+        let decodedRight = try container.decode([Double].self, forKey: .rightEarThresholdsDbHl)
+        let decodedEpoch = try container.decodeIfPresent(Int64.self, forKey: .updatedEpochMs)
+            ?? Int64(Date().timeIntervalSince1970 * 1000.0)
+
+        guard decodedLeft.count == 10, decodedRight.count == 10,
+              decodedLeft.allSatisfy({ $0.isFinite }),
+              decodedRight.allSatisfy({ $0.isFinite }),
+              decodedStrength.isFinite, decodedMax.isFinite else {
+            throw DecodingError.dataCorrupted(
+                DecodingError.Context(
+                    codingPath: decoder.codingPath,
+                    debugDescription: "hearing_profile.json requires 10 finite dB HL values per ear."
+                )
+            )
+        }
+
+        self.init(
+            schema: decodedSchema,
+            enabled: decodedEnabled,
+            compensationStrength: decodedStrength,
+            maxCompensationDb: decodedMax,
+            leftEarThresholdsDbHl: decodedLeft,
+            rightEarThresholdsDbHl: decodedRight,
+            updatedEpochMs: decodedEpoch
+        )
+    }
+
+    private static func sanitizeThresholds(_ raw: [Double]) -> [Double] {
+        guard raw.count == 10 else { return Array(repeating: 0.0, count: 10) }
+        return raw.map { v in v.isFinite ? min(max(v, 0.0), 65.0) : 0.0 }
     }
 
     public static func from6BandThresholds(
@@ -294,15 +421,23 @@ public struct MacHearingProfile: Codable, Equatable, Sendable {
             return (Array(repeating: 0.0, count: 10), Array(repeating: 0.0, count: 10))
         }
         let s = min(max(compensationStrength, 0.0), 1.0)
+        let cap = min(max(maxCompensationDb, 0.0), 9.0)
         let left = leftEarThresholdsDbHl.map { t -> Double in
             let boost = min(max(t, 0.0), 65.0) * 0.30 * s
-            return min(boost, 9.0)
+            return min(boost, cap)
         }
         let right = rightEarThresholdsDbHl.map { t -> Double in
             let boost = min(max(t, 0.0), 65.0) * 0.30 * s
-            return min(boost, 9.0)
+            return min(boost, cap)
         }
         return (left, right)
+    }
+
+    public func averageCompensationDb() -> [Double] {
+        let (left, right) = computePerEarCompensationDb()
+        return (0..<10).map { i in
+            min((left[i] + right[i]) * 0.5, maxCompensationDb)
+        }
     }
 
     public func exportJson() -> String {

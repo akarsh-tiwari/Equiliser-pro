@@ -145,6 +145,10 @@ object AutoEqDatabase {
     }
 
     private fun normalizeMatchKey(raw: String): String {
-        return raw.lowercase().replace(Regex("[^a-z0-9]"), "")
+        return raw.lowercase()
+            .replace(Regex("\\biii\\b"), "3")
+            .replace(Regex("\\bii\\b"), "2")
+            .replace(Regex("\\biv\\b"), "4")
+            .replace(Regex("[^a-z0-9]"), "")
     }
 }

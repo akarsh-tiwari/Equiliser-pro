@@ -53,6 +53,7 @@ fun VisualsAutoTab(
     onOpenOemBatteryGuide: () -> Unit,
     onOpenBluetoothRules: () -> Unit,
     onOpenPerAppRules: () -> Unit,
+    onOpenDiagnosticSheet: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalEquiliserTokens.current
@@ -156,15 +157,14 @@ fun VisualsAutoTab(
                     Button(
                         onClick = {
                             viewModel.playUiTap(view)
-                            if (state.isPreviewPlaying) viewModel.stopPresetPreview()
-                            else viewModel.triggerPresetPreview()
+                            onOpenDiagnosticSheet()
                         },
                         modifier = Modifier
                             .weight(1f)
                             .defaultMinSize(minHeight = 48.dp)
                             .testTag("diagnostic_test_tone_btn")
                     ) {
-                        Text(if (state.isPreviewPlaying) "Stop Test Tone" else "Diagnostic Sweep")
+                        Text("Diagnostic Sweep")
                     }
                     OutlinedButton(
                         onClick = {

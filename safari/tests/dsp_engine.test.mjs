@@ -109,17 +109,17 @@ test("28 Built-in Presets include signature genres, 4 full-DSP speaker profiles,
   }
 });
 
-test("50 AutoEq Headphone Profiles with instant search, category filters & headroom compensation", () => {
-  assert.equal(AUTOEQ_HEADPHONE_PROFILES.length, 50);
-  assert.deepEqual(AUTOEQ_CATEGORIES, ["All", "TWS", "Over-Ear", "IEM", "Gaming", "In-Ear"]);
+test("500+ AutoEq Headphone Profiles with instant search, category filters & headroom compensation", () => {
+  assert.ok(AUTOEQ_HEADPHONE_PROFILES.length >= 500, `Expected >= 500 AutoEq profiles, got ${AUTOEQ_HEADPHONE_PROFILES.length}`);
+  assert.deepEqual(AUTOEQ_CATEGORIES, ["All", "TWS", "Over-Ear", "IEM", "Neckband", "Gaming", "In-Ear"]);
 
   const uniqueIds = new Set(AUTOEQ_HEADPHONE_PROFILES.map((p) => p.id));
-  assert.equal(uniqueIds.size, 50);
+  assert.equal(uniqueIds.size, AUTOEQ_HEADPHONE_PROFILES.length);
 
   const sony = searchAutoEqProfiles("Sony XM5", "All");
   assert.ok(sony.length >= 2);
   const gamingOnly = searchAutoEqProfiles("", "Gaming");
-  assert.equal(gamingOnly.length, 4);
+  assert.ok(gamingOnly.length >= 4);
   const iemOnly = searchAutoEqProfiles("", "IEM");
   assert.ok(iemOnly.length >= 4);
 

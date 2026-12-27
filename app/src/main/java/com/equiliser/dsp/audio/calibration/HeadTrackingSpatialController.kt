@@ -90,9 +90,10 @@ class HeadTrackingSpatialController(
         var avail = false
         var enabled = false
         var earbudHt = false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && audioManager != null) {
+        val am = audioManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && am != null) {
             runCatching {
-                val sp = audioManager.spatializer
+                val sp = am.spatializer
                 avail = sp.isAvailable
                 enabled = sp.isEnabled
                 earbudHt = sp.isHeadTrackerAvailable
@@ -168,7 +169,8 @@ class HeadTrackingSpatialController(
         smoothedElevationDeg = 0f
         smoothedRollDeg = 0f
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && audioManager != null && headTrackerListener == null) {
+        val am = audioManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && am != null && headTrackerListener == null) {
             runCatching {
                 val listener = Spatializer.OnHeadTrackerAvailableListener { _, available ->
                     val cur = _state.value
@@ -177,7 +179,7 @@ class HeadTrackingSpatialController(
                         trackingSourceLabel = buildSourceLabel(cur.enabled, available, cur.imuSensorAvailable, activeSensor),
                     )
                 }
-                audioManager.spatializer.addOnHeadTrackerAvailableListener(
+                am.spatializer.addOnHeadTrackerAvailableListener(
                     ContextCompat.getMainExecutor(appContext),
                     listener,
                 )
@@ -187,9 +189,10 @@ class HeadTrackingSpatialController(
 
         val sensor = resolveBestImuSensor()
         activeSensor = sensor
-        if (sensor != null && sensorManager != null && !sensorRegistered) {
+        val sm = sensorManager
+        if (sensor != null && sm != null && !sensorRegistered) {
             runCatching {
-                sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
+                sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
                 sensorRegistered = true
             }
         }
@@ -205,14 +208,16 @@ class HeadTrackingSpatialController(
     }
 
     private fun stopTracking() {
-        if (sensorRegistered && sensorManager != null) {
-            runCatching { sensorManager.unregisterListener(this) }
+        val sm = sensorManager
+        if (sensorRegistered && sm != null) {
+            runCatching { sm.unregisterListener(this) }
             sensorRegistered = false
         }
         activeSensor = null
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && audioManager != null) {
+        val am = audioManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && am != null) {
             (headTrackerListener as? Spatializer.OnHeadTrackerAvailableListener)?.let { listener ->
-                runCatching { audioManager.spatializer.removeOnHeadTrackerAvailableListener(listener) }
+                runCatching { am.spatializer.removeOnHeadTrackerAvailableListener(listener) }
             }
             headTrackerListener = null
         }

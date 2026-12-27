@@ -22,9 +22,16 @@ export const TARGET_CURVE_ANCHORS = Object.freeze({
   BK_5128: {
     id: "BK_5128",
     label: "B&K 5128",
-    iso10OffsetsDb: [2.2, 1.8, 0.6, -0.2, 0.0, 0.4, 1.0, 1.4, 0.6, 0.2]
+    iso10OffsetsDb: [2.2, 1.8, 0.6, -0.2, 0.0, 0.4, 0.8, 1.2, 1.6, 2.2]
   }
 });
+
+const TARGET_CURVE_ANCHOR_CHAIN = [
+  TARGET_CURVE_ANCHORS.HARMAN_2019,
+  TARGET_CURVE_ANCHORS.IEF_NEUTRAL,
+  TARGET_CURVE_ANCHORS.DIFFUSE_FIELD,
+  TARGET_CURVE_ANCHORS.BK_5128
+];
 
 function clamp(v, lo, hi) {
   const n = Number(v);
@@ -41,10 +48,22 @@ export function computeTargetCurveMorph(state = {}) {
       peakBoostDb: 0
     };
   }
-  const primary = TARGET_CURVE_ANCHORS[state.primaryAnchor] || TARGET_CURVE_ANCHORS.HARMAN_2019;
-  const secondary = TARGET_CURVE_ANCHORS[state.secondaryAnchor] || TARGET_CURVE_ANCHORS.IEF_NEUTRAL;
-  const m = clamp(state.morphAmount ?? 0, 0, 1);
-  const tilt = clamp(state.tiltDbPerOct ?? 0, -2, 2);
+  let primary;
+  let secondary;
+  let m;
+  if (typeof state.morphPosition === "number" && !state.primaryAnchor && !state.secondaryAnchor) {
+    const pos = clamp(state.morphPosition, 0, 1);
+    const scaled = pos * 3;
+    const leftIdx = Math.max(0, Math.min(2, Math.floor(scaled)));
+    primary = TARGET_CURVE_ANCHOR_CHAIN[leftIdx];
+    secondary = TARGET_CURVE_ANCHOR_CHAIN[leftIdx + 1];
+    m = clamp(scaled - leftIdx, 0, 1);
+  } else {
+    primary = TARGET_CURVE_ANCHORS[state.primaryAnchor] || TARGET_CURVE_ANCHORS.HARMAN_2019;
+    secondary = TARGET_CURVE_ANCHORS[state.secondaryAnchor] || TARGET_CURVE_ANCHORS.IEF_NEUTRAL;
+    m = clamp(state.morphAmount ?? 0, 0, 1);
+  }
+  const tilt = clamp(state.tiltDbPerOct ?? state.tiltDbPerOctave ?? 0, -2, 2);
   const shelf = clamp(state.bassShelfDb ?? 0, -6, 9);
 
   const offsets = new Array(10);
@@ -107,7 +126,8 @@ export class ReferenceTrackMatchEqEngine {
       this.energySum[i] += Math.pow(10, db / 10);
     }
     this.frameCount += 1;
-    this.elapsedSec = Math.min(ReferenceTrackMatchEqEngine.CAPTURE_DURATION_SEC, this.elapsedSec + Math.max(0.01, deltaSec));
+    const nextElapsed = Math.min(ReferenceTrackMatchEqEngine.CAPTURE_DURATION_SEC, this.elapsedSec + Math.max(0.01, deltaSec));
+    this.elapsedSec = Math.round(nextElapsed * 1000) / 1000;
   }
 
   solveMatchEq(currentPlaybackDb10 = [1.0, 0.8, 0.4, 0, 0, 0, 0.2, 0.4, 0, -0.4], maxCorrectionDb = 6.0) {

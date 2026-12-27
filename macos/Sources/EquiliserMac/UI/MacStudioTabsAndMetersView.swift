@@ -28,9 +28,12 @@ public final class MacStudioHudViewModel: ObservableObject {
     @Published public var aiMode: MacStudioAiMode = .manualCustom
     @Published public var meters: MacBroadcastMeterSnapshot = MacBroadcastMeterSnapshot()
     @Published public var signalChain: MacSignalChainTelemetry = MacSignalChainTelemetry()
-    @Published public var targetCurveMorph: Double = 0.33
+    @Published public var targetCurveMorph: Double = 0.0
     @Published public var soundPromptText: String = ""
     @Published public var selectedEditableFile: String = "hearing_profile.json"
+    @Published public var editableHearingJson: String = ""
+    @Published public var hearingJsonError: String? = nil
+    @Published public var hearingJsonStatus: String? = nil
     @Published public var dynamicEqEnabled: Bool = false
     @Published public var suppressor24BandDepth: Double = 35.0
     @Published public var midSideEqEnabled: Bool = false
@@ -39,27 +42,47 @@ public final class MacStudioHudViewModel: ObservableObject {
     @Published public var analogExciterDrive: Double = 25.0
     @Published public var firConvolverIr: String = "Studio Reference Room (48 kHz .wav)"
     @Published public var crossfeedHrtfEnabled: Bool = false
-    @Published public var targetMorphState: MacTargetCurveMorphState = MacTargetCurveMorphState(enabled: true)
-    @Published public var hearingProfile: MacHearingProfile = MacHearingProfile()
+    @Published public var targetMorphState: MacTargetCurveMorphState = MacTargetCurveMorphState(enabled: false)
+    @Published public var targetMorphUnityTrimDb: Double = 0.0
+    @Published public var hearingProfile: MacHearingProfile = MacHearingProfile(enabled: false)
     @Published public var headTrackingEnabled: Bool = false
     @Published public var bs2bCrossfeedEnabled: Bool = false
     @Published public var hardwareSampleRateLock: MacSampleRateLockMode = .auto
-    @Published public var hardwareLockStatus: String = "Auto • 48 kHz"
+    @Published public var hogModeEnabled: Bool = false
+    @Published public var hardwareLockStatus: String = "Auto • CoreAudio"
     @Published public var referenceMatchStatus: String = "Ready (10s LTAS)"
+    @Published public var isCapturingReferenceMatch: Bool = false
+    @Published public var referenceMatchProgress: Double = 0.0
+    @Published public var lastReferenceMatchResult: MacReferenceMatchEqResult? = nil
+    @Published public var diagnosticBassRattleHz: Double = 45.0
 
     public let headTrackingController: MacHeadTrackingController = MacHeadTrackingController()
     public let referenceMatchEngine: MacReferenceMatchEqEngine = MacReferenceMatchEqEngine()
+    public let calibrationRunner: MacCalibrationAudioRunner = MacCalibrationAudioRunner()
 
     public let consoleController: MacStudioConsoleController
     public let telemetryEngine: MacBroadcastTelemetryEngine
     private var previousDspEnabledBeforeHold: Bool = true
+    private var referenceMatchTask: Task<Void, Never>? = nil
+    private var isPoseCallbackBound: Bool = false
 
     public init() {
         self.consoleController = MacStudioConsoleController()
         self.telemetryEngine = MacBroadcastTelemetryEngine()
+        self.editableHearingJson = self.hearingProfile.exportJson()
+    }
+
+    public func bindHardwareCallbacksIfNeeded(store: EquiliserStore) {
+        guard !isPoseCallbackBound else { return }
+        isPoseCallbackBound = true
+        headTrackingController.onPoseChanged = { [weak store] pose in
+            store?.setHeadTrackingPose(pose)
+        }
+        hogModeEnabled = MacHardwareAudioLockController.isHogModeActiveOnDefaultOutput()
     }
 
     public func refreshTelemetry(store: EquiliserStore) {
+        bindHardwareCallbacksIfNeeded(store: store)
         let frame = store.visualizerModel.frame
         let peakLin = frame.waveform.reduce(0.0) { max($0, abs(Double($1))) }
         let updatedMeters = telemetryEngine.computeMeters(
@@ -71,7 +94,7 @@ public final class MacStudioHudViewModel: ObservableObject {
             dspEnabled: store.config.dspEnabled && !consoleController.isHoldBypassActive,
             limiterEnabled: store.config.limiterEnabled,
             volumeBoostPercent: store.config.volumeBoostPercent,
-            binaural3dEnabled: store.config.binaural3dEnabled,
+            binaural3dEnabled: store.config.binaural3dEnabled || headTrackingEnabled || bs2bCrossfeedEnabled,
             virtualizerPercent: store.config.virtualizerPercent,
             karaokeEnabled: store.config.karaokeEnabled,
             isAudioActive: frame.isAudioActive
@@ -81,9 +104,10 @@ public final class MacStudioHudViewModel: ObservableObject {
         let out = store.connectedOutput
         let isBt = out.profile == .BLUETOOTH
         let isWired = out.profile == .WIRED_HEADPHONES
+        let liveSampleRateHz = store.activeHardwareSampleRateHz()
         signalChain = telemetryEngine.buildSignalChain(
             sourceAppName: firstProcess,
-            sampleRateHz: 48000.0,
+            sampleRateHz: liveSampleRateHz,
             dspEnabled: store.config.dspEnabled && !consoleController.isHoldBypassActive,
             outputName: out.deviceName,
             isBluetooth: isBt,
@@ -103,6 +127,8 @@ public final class MacStudioHudViewModel: ObservableObject {
         }
     }
 
+    /// Applies Target Curve Morphing as a dedicated unity-trimmed DSP calibration stage
+    /// without overwriting the user's 10-band EQ sliders.
     public func applyTargetMorph(value: Double, store: EquiliserStore) {
         targetCurveMorph = min(max(value, 0.0), 1.0)
         targetMorphState.enabled = true
@@ -111,39 +137,138 @@ public final class MacStudioHudViewModel: ObservableObject {
     }
 
     public func applyTargetMorphState(store: EquiliserStore) {
-        consoleController.recordBeforeEdit(bands: store.config.bands, preampDb: store.config.preampDb)
         let res = MacTargetCurveMorphEngine.computeOffsets(state: targetMorphState)
-        for i in 0..<10 {
-            if consoleController.isBandLocked(i) { continue }
-            store.updateBandGain(index: i, gainDb: res.bandOffsetsDb[i])
+        targetMorphUnityTrimDb = res.unityPreampTrimDb
+        store.setTargetCurveMorphState(targetMorphState)
+    }
+
+    public func resetTargetMorph(store: EquiliserStore) {
+        targetCurveMorph = 0.0
+        targetMorphState = MacTargetCurveMorphState(enabled: false)
+        targetMorphUnityTrimDb = 0.0
+        store.setTargetCurveMorphState(targetMorphState)
+    }
+
+    /// Runs a real 10-second LTAS spectrum capture (50 x 200 ms) with live progress and cancel support.
+    public func startReferenceMatchCapture(store: EquiliserStore) {
+        cancelReferenceMatchCapture()
+        referenceMatchEngine.reset()
+        isCapturingReferenceMatch = true
+        referenceMatchProgress = 0.0
+        lastReferenceMatchResult = nil
+        referenceMatchStatus = "Capturing 10s Reference LTAS (0.0s / 10.0s)..."
+
+        referenceMatchTask = Task { @MainActor [weak self, weak store] in
+            guard let self, let store else { return }
+            let totalSteps = 50
+            let stepSec = 0.2
+            for step in 1...totalSteps {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                if Task.isCancelled { return }
+                let frame = store.visualizerModel.frame
+                let bandDb10 = Self.extractIso10Db(from: frame)
+                self.referenceMatchEngine.feedSpectrumFrame(bandDb10: bandDb10, deltaSec: stepSec)
+                self.referenceMatchProgress = Double(step) / Double(totalSteps)
+                self.referenceMatchStatus = String(
+                    format: "Capturing Reference LTAS (%.1fs / 10.0s)...",
+                    self.referenceMatchEngine.capturedSeconds
+                )
+            }
+            if Task.isCancelled { return }
+            let result = self.referenceMatchEngine.solveMatchEq()
+            self.lastReferenceMatchResult = result
+            self.isCapturingReferenceMatch = false
+            self.referenceMatchProgress = 1.0
+            self.referenceMatchStatus = "Captured 10.0s LTAS (\(result.frameCount) frames) — Ready to Apply"
         }
     }
 
-    public func captureAndApplyReferenceMatch(store: EquiliserStore) {
-        referenceMatchEngine.reset()
-        let frame = store.visualizerModel.frame
-        let baseBand: [Double] = [
-            Double(frame.subBassLevel) * 10.0 - 4.0,
-            Double(frame.subBassLevel) * 8.0 - 3.0,
-            Double(frame.vocalMidLevel) * 4.0 - 2.0,
-            -1.0,
-            Double(frame.vocalMidLevel) * 5.0 - 1.5,
-            Double(frame.vocalMidLevel) * 6.0 - 1.5,
-            Double(frame.highShimmerLevel) * 6.0 - 2.0,
-            Double(frame.highShimmerLevel) * 5.0 - 2.0,
-            Double(frame.highShimmerLevel) * 4.0 - 2.5,
-            Double(frame.highShimmerLevel) * 3.0 - 3.0
-        ]
-        for _ in 0..<100 {
-            referenceMatchEngine.feedSpectrumFrame(bandDb10: baseBand, deltaSec: 0.1)
+    public func cancelReferenceMatchCapture() {
+        referenceMatchTask?.cancel()
+        referenceMatchTask = nil
+        if isCapturingReferenceMatch {
+            isCapturingReferenceMatch = false
+            referenceMatchProgress = 0.0
+            referenceMatchStatus = "Capture cancelled"
         }
-        let res = referenceMatchEngine.solveMatchEq()
+    }
+
+    public func applyLastReferenceMatch(store: EquiliserStore) {
+        guard let res = lastReferenceMatchResult else { return }
         consoleController.recordBeforeEdit(bands: store.config.bands, preampDb: store.config.preampDb)
-        for i in 0..<10 {
-            if consoleController.isBandLocked(i) { continue }
-            store.updateBandGain(index: i, gainDb: res.correctionBandDb[i])
-        }
+        store.applyCorrectiveBandDeltas(
+            res.correctionBandDb,
+            lockedIndices: consoleController.lockedBandIndices,
+            sourceLabel: "10s Auto-Master Match EQ"
+        )
         referenceMatchStatus = "Applied 10s Auto-Master Match EQ"
+    }
+
+    private static func extractIso10Db(from frame: VisualizerFrame) -> [Double] {
+        let bins = frame.bins
+        if frame.isAudioActive && bins.count >= 10 {
+            let groupSize = max(1, bins.count / 10)
+            return (0..<10).map { bandIdx in
+                let start = min(bins.count - 1, bandIdx * groupSize)
+                let end = min(bins.count, start + groupSize)
+                var sum = 0.0
+                for j in start..<end { sum += Double(bins[j]) }
+                let avg = sum / Double(max(1, end - start))
+                return min(max(20.0 * log10(max(1e-4, avg)), -60.0), 6.0)
+            }
+        }
+        // Safe deterministic spectral fallback when playback is silent/idle.
+        let sub = max(0.08, Double(frame.subBassLevel))
+        let mid = max(0.08, Double(frame.vocalMidLevel))
+        let hi = max(0.06, Double(frame.highShimmerLevel))
+        return [
+            sub * 10.0 - 16.0,
+            sub * 8.0 - 15.0,
+            mid * 4.0 - 14.0,
+            -14.0,
+            mid * 5.0 - 13.5,
+            mid * 6.0 - 13.5,
+            hi * 6.0 - 14.0,
+            hi * 5.0 - 14.5,
+            hi * 4.0 - 15.5,
+            hi * 3.0 - 16.5
+        ]
+    }
+
+    public func applySoundPrompt(store: EquiliserStore) {
+        let trimmed = soundPromptText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let deltas = MacStudioAiModules.synthesizeSoundPrompt(trimmed)
+        consoleController.recordBeforeEdit(bands: store.config.bands, preampDb: store.config.preampDb)
+        store.applyCorrectiveBandDeltas(
+            deltas,
+            lockedIndices: consoleController.lockedBandIndices,
+            sourceLabel: "Sound Prompt EQ"
+        )
+    }
+
+    public func applyHearingProfile(_ profile: MacHearingProfile, store: EquiliserStore) {
+        hearingProfile = profile
+        editableHearingJson = profile.exportJson()
+        hearingJsonError = nil
+        hearingJsonStatus = "L/R Hearing Profile active (strength \(Int(profile.compensationStrength * 100))%)"
+        store.setHearingProfile(profile)
+    }
+
+    public func validateAndApplyEditableHearingJson(store: EquiliserStore) {
+        guard let decoded = MacHearingProfile.importJson(editableHearingJson) else {
+            hearingJsonError = "Invalid hearing_profile.json — requires valid JSON with 10 finite dB HL numbers per ear."
+            hearingJsonStatus = nil
+            return
+        }
+        applyHearingProfile(decoded, store: store)
+        hearingJsonStatus = "Validated & applied hearing_profile.json to L/R DSP channels"
+    }
+
+    public func reloadEditableHearingJson() {
+        editableHearingJson = hearingProfile.exportJson()
+        hearingJsonError = nil
+        hearingJsonStatus = "Reloaded active hearing_profile.json"
     }
 
     public func applySampleRateLock(_ mode: MacSampleRateLockMode, store: EquiliserStore) {
@@ -152,14 +277,30 @@ public final class MacStudioHudViewModel: ObservableObject {
         let dac = MacHardwareAudioLockController.detectUsbDacProfile(deviceName: out.deviceName)
         let targetRate = MacHardwareAudioLockController.resolveLockedSampleRate(mode: mode, dacProfile: dac)
         let locked = MacHardwareAudioLockController.applyNominalSampleRateToDefaultOutput(targetSampleRateHz: targetRate)
+        let actualRate = MacHardwareAudioLockController.currentDefaultOutputNominalSampleRateHz()
         let codec = MacHardwareAudioLockController.classifyBluetoothCodec(deviceName: out.deviceName, isBluetooth: out.profile == .BLUETOOTH)
-        let rateLabel = "\(Int(targetRate / 1000.0)) kHz"
+        let rateLabel = String(format: "%.1f kHz", actualRate / 1000.0)
+        let hogTag = hogModeEnabled ? " • Hog Mode" : ""
         if let dac {
-            hardwareLockStatus = "\(dac.brand) USB DAC • \(rateLabel)\(locked ? " Locked" : "")"
+            hardwareLockStatus = "\(dac.brand) USB DAC • \(rateLabel)\(locked ? " Locked" : "")\(hogTag)"
         } else if out.profile == .BLUETOOTH {
-            hardwareLockStatus = "\(codec.rawValue) • \(rateLabel)"
+            hardwareLockStatus = "\(codec.rawValue) • \(rateLabel)\(hogTag)"
         } else {
-            hardwareLockStatus = "\(mode.rawValue) • \(rateLabel)"
+            hardwareLockStatus = "\(mode.rawValue) • \(rateLabel)\(hogTag)"
+        }
+    }
+
+    public func setHogModeEnabled(_ enabled: Bool, store: EquiliserStore) {
+        let applied = MacHardwareAudioLockController.setHogModeOnDefaultOutput(enabled: enabled)
+        hogModeEnabled = enabled ? applied : false
+        let actualRate = MacHardwareAudioLockController.currentDefaultOutputNominalSampleRateHz()
+        let rateLabel = String(format: "%.1f kHz", actualRate / 1000.0)
+        if enabled && !applied {
+            hardwareLockStatus = "Hog Mode unavailable on current device • \(rateLabel)"
+        } else {
+            hardwareLockStatus = hogModeEnabled
+                ? "CoreAudio Hog Mode Active (Bit-Perfect) • \(rateLabel)"
+                : "Shared Mixer • \(rateLabel)"
         }
     }
 
@@ -327,12 +468,16 @@ public struct MacFourTabStudioDeckView: View {
     @ObservedObject public var store: EquiliserStore
     @ObservedObject public var hudVm: MacStudioHudViewModel
     @ObservedObject public var console: MacStudioConsoleController
+    @ObservedObject public var headTracking: MacHeadTrackingController
+    @ObservedObject public var calibrationRunner: MacCalibrationAudioRunner
     public let tokens: MacThemeTokens
 
     public init(store: EquiliserStore, hudVm: MacStudioHudViewModel, tokens: MacThemeTokens) {
         self.store = store
         self.hudVm = hudVm
         self.console = hudVm.consoleController
+        self.headTracking = hudVm.headTrackingController
+        self.calibrationRunner = hudVm.calibrationRunner
         self.tokens = tokens
     }
 
@@ -513,19 +658,32 @@ public struct MacFourTabStudioDeckView: View {
             }
             Toggle("BS2B Crossfeed & SOFA HRTF", isOn: $hudVm.bs2bCrossfeedEnabled)
                 .onChange(of: hudVm.bs2bCrossfeedEnabled) { enabled in
-                    hudVm.headTrackingController.setBs2bCrossfeedEnabled(enabled)
+                    hudVm.bindHardwareCallbacksIfNeeded(store: store)
+                    headTracking.setBs2bCrossfeedEnabled(enabled)
+                    store.setHeadTrackingPose(headTracking.pose)
                     store.setBinaural3dEnabled(enabled || hudVm.headTrackingEnabled)
                 }
             HStack {
                 Toggle("AirPods CoreMotion Head-Tracking", isOn: $hudVm.headTrackingEnabled)
                     .onChange(of: hudVm.headTrackingEnabled) { enabled in
-                        hudVm.headTrackingController.setHeadTrackingEnabled(enabled)
+                        hudVm.bindHardwareCallbacksIfNeeded(store: store)
+                        headTracking.setHeadTrackingEnabled(enabled)
+                        store.setHeadTrackingPose(headTracking.pose)
                         store.setBinaural3dEnabled(enabled || hudVm.bs2bCrossfeedEnabled)
                     }
                 Button("Recenter") {
-                    hudVm.headTrackingController.recenter()
+                    headTracking.recenter()
+                    store.setHeadTrackingPose(headTracking.pose)
                 }
+                Spacer()
+                Text(String(format: "%@ • Yaw %+.0f° Pitch %+.0f°", headTracking.pose.sourceLabel, headTracking.pose.yawDeg, headTracking.pose.pitchDeg))
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(tokens.textSecondary)
             }
+            Toggle("CoreAudio Hog Mode (Direct DAC Bit-Perfect Bypass)", isOn: Binding(
+                get: { hudVm.hogModeEnabled },
+                set: { hudVm.setHogModeEnabled($0, store: store) }
+            ))
             HStack {
                 Text("Hardware Lock: \(hudVm.hardwareLockStatus)")
                     .font(.system(size: 10, design: .monospaced))
@@ -550,9 +708,26 @@ public struct MacFourTabStudioDeckView: View {
 
     private var presetsAndPromptCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("TARGET CURVE MORPH (HARMAN 2019 ↔ IEF ↔ DF ↔ B&K 5128) • MATCH EQ")
-                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                .foregroundStyle(tokens.accentSecondary)
+            HStack {
+                Text("TARGET CURVE MORPH (UNITY-TRIMMED DSP STAGE) • MATCH EQ")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundStyle(tokens.accentSecondary)
+                Spacer()
+                Text(String(format: "Unity Trim: %+.2f dB", hudVm.targetMorphUnityTrimDb))
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(tokens.textSecondary)
+                Toggle("Enable", isOn: Binding(
+                    get: { hudVm.targetMorphState.enabled },
+                    set: {
+                        hudVm.targetMorphState.enabled = $0
+                        hudVm.applyTargetMorphState(store: store)
+                    }
+                ))
+                .labelsHidden()
+                Button("Reset") {
+                    hudVm.resetTargetMorph(store: store)
+                }
+            }
             HStack(spacing: 6) {
                 Picker("Anchor A", selection: $hudVm.targetMorphState.primaryAnchor) {
                     ForEach(MacTargetCurveAnchor.allCases) { anchor in
@@ -560,6 +735,7 @@ public struct MacFourTabStudioDeckView: View {
                     }
                 }
                 .onChange(of: hudVm.targetMorphState.primaryAnchor) { _ in
+                    hudVm.targetMorphState.enabled = true
                     hudVm.applyTargetMorphState(store: store)
                 }
                 Picker("Anchor B", selection: $hudVm.targetMorphState.secondaryAnchor) {
@@ -568,6 +744,7 @@ public struct MacFourTabStudioDeckView: View {
                     }
                 }
                 .onChange(of: hudVm.targetMorphState.secondaryAnchor) { _ in
+                    hudVm.targetMorphState.enabled = true
                     hudVm.applyTargetMorphState(store: store)
                 }
             }
@@ -589,6 +766,7 @@ public struct MacFourTabStudioDeckView: View {
                     value: Binding(
                         get: { hudVm.targetMorphState.tiltDbPerOct },
                         set: {
+                            hudVm.targetMorphState.enabled = true
                             hudVm.targetMorphState.tiltDbPerOct = $0
                             hudVm.applyTargetMorphState(store: store)
                         }
@@ -601,6 +779,7 @@ public struct MacFourTabStudioDeckView: View {
                     value: Binding(
                         get: { hudVm.targetMorphState.bassShelfDb },
                         set: {
+                            hudVm.targetMorphState.enabled = true
                             hudVm.targetMorphState.bassShelfDb = $0
                             hudVm.applyTargetMorphState(store: store)
                         }
@@ -608,22 +787,91 @@ public struct MacFourTabStudioDeckView: View {
                     in: -6.0...9.0
                 )
             }
-            HStack {
-                Button("10s Auto-Master Match EQ") {
-                    hudVm.captureAndApplyReferenceMatch(store: store)
+
+            // Real 10-second Reference Track Match EQ Capture
+            HStack(spacing: 8) {
+                if hudVm.isCapturingReferenceMatch {
+                    Button("Cancel Capture") {
+                        hudVm.cancelReferenceMatchCapture()
+                    }
+                    ProgressView(value: hudVm.referenceMatchProgress)
+                        .frame(width: 110)
+                } else {
+                    Button("Start 10s Reference Match EQ") {
+                        hudVm.startReferenceMatchCapture(store: store)
+                    }
+                }
+                if hudVm.lastReferenceMatchResult != nil && !hudVm.isCapturingReferenceMatch {
+                    Button("Apply Match EQ") {
+                        hudVm.applyLastReferenceMatch(store: store)
+                    }
+                    .buttonStyle(.borderedProminent)
                 }
                 Text(hudVm.referenceMatchStatus)
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(tokens.textSecondary)
                 Spacer()
             }
+
             HStack {
                 TextField("Describe Your Sound (e.g., Warm vocals & deep 808)", text: $hudVm.soundPromptText)
                     .textFieldStyle(.roundedBorder)
                 Button("Apply") {
-                    hudVm.applyTargetMorph(value: 0.45, store: store)
+                    hudVm.applySoundPrompt(store: store)
                 }
             }
+
+            Divider()
+
+            // 60-Second L/R Audiogram Test Wizard
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("60s L/R EAR AUDIOGRAM TEST")
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundStyle(tokens.accentPrimary)
+                    Spacer()
+                    Text(calibrationRunner.audiogramStatus)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(tokens.textSecondary)
+                }
+                if calibrationRunner.isAudiogramActive {
+                    HStack(spacing: 8) {
+                        Text("\(calibrationRunner.audiogramCurrentEarLabel) • \(Int(calibrationRunner.audiogramCurrentFreqHz)) Hz • \(Int(calibrationRunner.audiogramCurrentLevelDbHl)) dB HL")
+                            .font(.caption)
+                        Slider(value: $calibrationRunner.audiogramCurrentLevelDbHl, in: 0.0...65.0, step: 5.0)
+                        Button("Replay Tone") {
+                            calibrationRunner.playCurrentAudiogramTone()
+                        }
+                        Button("Confirm & Next") {
+                            if let finished = calibrationRunner.confirmAudiogramStep(
+                                compensationStrength: hudVm.hearingProfile.compensationStrength
+                            ) {
+                                hudVm.applyHearingProfile(finished, store: store)
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        Button("Cancel") {
+                            calibrationRunner.cancelAudiogram()
+                        }
+                    }
+                } else {
+                    HStack(spacing: 8) {
+                        Button("Start 60s L/R Audiogram") {
+                            calibrationRunner.startAudiogramWizard()
+                        }
+                        Toggle("L/R Compensation Active", isOn: Binding(
+                            get: { hudVm.hearingProfile.enabled },
+                            set: { enabled in
+                                var next = hudVm.hearingProfile
+                                next.enabled = enabled
+                                hudVm.applyHearingProfile(next, store: store)
+                            }
+                        ))
+                    }
+                }
+            }
+
+            // Editable Studio Profile Files (Live Editable hearing_profile.json with validation)
             Picker("Editable File", selection: $hudVm.selectedEditableFile) {
                 Text("hearing_profile.json").tag("hearing_profile.json")
                 Text(".eqpro").tag(".eqpro")
@@ -631,13 +879,41 @@ public struct MacFourTabStudioDeckView: View {
             }
             .pickerStyle(.segmented)
 
-            Text(hudVm.editableFilePreview(store: store))
-                .font(.system(size: 10, design: .monospaced))
-                .foregroundStyle(tokens.textSecondary)
-                .padding(8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(tokens.elevatedSurface)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            if hudVm.selectedEditableFile == "hearing_profile.json" {
+                TextEditor(text: $hudVm.editableHearingJson)
+                    .font(.system(size: 10, design: .monospaced))
+                    .frame(minHeight: 110, maxHeight: 160)
+                    .padding(6)
+                    .background(tokens.elevatedSurface)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                if let err = hudVm.hearingJsonError {
+                    Text(err)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(Color.red)
+                } else if let ok = hudVm.hearingJsonStatus {
+                    Text(ok)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(Color.green)
+                }
+                HStack(spacing: 8) {
+                    Button("Validate & Apply JSON") {
+                        hudVm.validateAndApplyEditableHearingJson(store: store)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Button("Reload") {
+                        hudVm.reloadEditableHearingJson()
+                    }
+                    Spacer()
+                }
+            } else {
+                Text(hudVm.editableFilePreview(store: store))
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(tokens.textSecondary)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(tokens.elevatedSurface)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
         }
         .padding(12)
         .background(tokens.cardSurface)
@@ -645,14 +921,94 @@ public struct MacFourTabStudioDeckView: View {
     }
 
     private var visualsAndDiagnosticCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("VISUALS, DIAGNOSTICS & EAR HEALTH")
+        VStack(alignment: .leading, spacing: 10) {
+            Text("VISUALS, DIAGNOSTICS & OPT-IN ACOUSTIC CALIBRATION")
                 .font(.system(size: 11, weight: .bold, design: .monospaced))
                 .foregroundStyle(tokens.accentPrimary)
             HStack(spacing: 8) {
                 Button("Gaming FPS") { store.selectPreset("competitive_gaming_fps") }
                 Button("Night Mode") { store.setNightModeEnabled(!store.config.nightModeEnabled) }
                 Button("Ear Health: -0.5 dBFS Guard") { store.requestVolumeBoost(100.0) }
+            }
+
+            Divider()
+
+            // Opt-In 5-Second Mic-Assisted Speaker / Room / Ear-Seal Calibration
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("OPT-IN 5s MIC ACOUSTIC CALIBRATION")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundStyle(tokens.accentSecondary)
+                    Spacer()
+                    Picker("Mode", selection: $calibrationRunner.calibrationMode) {
+                        Text("Speaker").tag(MacAcousticCalibrationMode.speakerResonance)
+                        Text("Room").tag(MacAcousticCalibrationMode.roomModes)
+                        Text("Ear-Seal").tag(MacAcousticCalibrationMode.earSealCheck)
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 220)
+                }
+                HStack(spacing: 8) {
+                    if calibrationRunner.isCalibrating {
+                        Button("Cancel 5s Sweep") {
+                            calibrationRunner.cancelMicCalibration()
+                        }
+                        ProgressView(value: calibrationRunner.calibrationProgress)
+                            .frame(width: 110)
+                    } else {
+                        Button("Start 5s Calibration Sweep") {
+                            calibrationRunner.startOptInMicCalibration(mode: calibrationRunner.calibrationMode)
+                        }
+                    }
+                    if let res = calibrationRunner.lastCalibrationResult, !calibrationRunner.isCalibrating {
+                        Button("Apply Corrective PEQ") {
+                            console.recordBeforeEdit(bands: store.config.bands, preampDb: store.config.preampDb)
+                            store.applyCorrectiveBandDeltas(
+                                res.correctivePeqDb,
+                                lockedIndices: console.lockedBandIndices,
+                                sourceLabel: "5s Acoustic Calibration PEQ"
+                            )
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    Text(calibrationRunner.calibrationStatus)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(tokens.textSecondary)
+                }
+            }
+
+            Divider()
+
+            // Headphone & Speaker Diagnostic Suite (Real Audio Playback)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("HEADPHONE & SPEAKER DIAGNOSTIC SUITE")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundStyle(tokens.accentPrimary)
+                    Spacer()
+                    Text(calibrationRunner.activeDiagnosticLabel)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(calibrationRunner.isPlayingDiagnostic ? tokens.accentPrimary : tokens.textSecondary)
+                }
+                HStack(spacing: 6) {
+                    Button("20–20k Sweep") { calibrationRunner.playLogSineSweep() }
+                    Button("L Only") { calibrationRunner.playPhaseCheck(.leftOnly) }
+                    Button("R Only") { calibrationRunner.playPhaseCheck(.rightOnly) }
+                    Button("0° Mono") { calibrationRunner.playPhaseCheck(.inPhaseMono) }
+                    Button("180° Phase") { calibrationRunner.playPhaseCheck(.outOfPhase180) }
+                    Button("Stop") { calibrationRunner.stopPlayback() }
+                        .disabled(!calibrationRunner.isPlayingDiagnostic)
+                }
+                HStack(spacing: 8) {
+                    Text("Bass Rattle \(Int(hudVm.diagnosticBassRattleHz)) Hz")
+                        .font(.caption)
+                    Slider(value: $hudVm.diagnosticBassRattleHz, in: 20.0...100.0, step: 5.0)
+                        .frame(maxWidth: 130)
+                    Button("Play Bass") { calibrationRunner.playBassRattle(freqHz: hudVm.diagnosticBassRattleHz) }
+                    Button("Pink") { calibrationRunner.playDiagnosticNoise(.pink) }
+                    Button("White") { calibrationRunner.playDiagnosticNoise(.white) }
+                    Button("Brown") { calibrationRunner.playDiagnosticNoise(.brown) }
+                }
             }
         }
         .padding(12)

@@ -81,6 +81,7 @@ fun PresetsAutoEqTab(
     var filePreviewJson by remember(selectedEditableFile, state.config, activeHearingProfile) {
         mutableStateOf(viewModel.exportEditableStudioFileJson(selectedEditableFile))
     }
+    var jsonValidationError by remember(selectedEditableFile) { mutableStateOf<String?>(null) }
 
     Column(
         modifier = modifier
@@ -109,7 +110,7 @@ fun PresetsAutoEqTab(
                         color = AccentEmerald
                     )
                     Text(
-                        text = "${suggested.brand} ${suggested.model} (${suggested.formFactor})",
+                        text = "${suggested.brand} ${suggested.model} (${suggested.category})",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = tokens.textPrimary
@@ -182,7 +183,7 @@ fun PresetsAutoEqTab(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "ACTIVE PRESET & AUTOEQ (${AutoEqDatabase.ALL.size} MODELS)",
+                            text = "ACTIVE PRESET & AUTOEQ (${AutoEqDatabase.profiles.size} MODELS)",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = tokens.textMuted
@@ -230,7 +231,7 @@ fun PresetsAutoEqTab(
                             .defaultMinSize(minHeight = 48.dp)
                             .testTag("open_autoeq_browser_btn")
                     ) {
-                        Text("AutoEq ${AutoEqDatabase.ALL.size}")
+                        Text("AutoEq ${AutoEqDatabase.profiles.size}")
                     }
                     OutlinedButton(
                         onClick = {
@@ -684,19 +685,86 @@ fun PresetsAutoEqTab(
                     }
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = tokens.elevatedSurface,
-                    border = BorderStroke(1.dp, tokens.borderSubtle),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = filePreviewJson.take(420),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = tokens.textSecondary,
-                        modifier = Modifier.padding(10.dp)
+                if (selectedEditableFile == "hearing_profile.json") {
+                    OutlinedTextField(
+                        value = filePreviewJson,
+                        onValueChange = {
+                            filePreviewJson = it
+                            jsonValidationError = null
+                        },
+                        label = { Text("Edit hearing_profile.json (10 ISO dB HL thresholds per ear)") },
+                        textStyle = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            color = tokens.textPrimary
+                        ),
+                        minLines = 6,
+                        maxLines = 12,
+                        isError = jsonValidationError != null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("hearing_profile_json_editor")
                     )
+
+                    jsonValidationError?.let { err ->
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("hearing_profile_json_error")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                viewModel.playUiTap(view)
+                                val result = viewModel.importEditableHearingProfileJson(filePreviewJson)
+                                result.onSuccess {
+                                    jsonValidationError = null
+                                    filePreviewJson = viewModel.exportEditableStudioFileJson("hearing_profile.json")
+                                }.onFailure { ex ->
+                                    jsonValidationError = ex.message ?: "Invalid hearing_profile.json format"
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("save_hearing_profile_json_btn"),
+                            colors = ButtonDefaults.buttonColors(containerColor = AccentEmerald)
+                        ) {
+                            Text("Validate & Apply", fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.playUiTap(view)
+                                jsonValidationError = null
+                                filePreviewJson = viewModel.exportEditableStudioFileJson("hearing_profile.json")
+                            },
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("reset_hearing_profile_json_btn")
+                        ) {
+                            Text("Reload")
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = tokens.elevatedSurface,
+                        border = BorderStroke(1.dp, tokens.borderSubtle),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = filePreviewJson.take(420),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = tokens.textSecondary,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
                 }
 
                 OutlinedButton(

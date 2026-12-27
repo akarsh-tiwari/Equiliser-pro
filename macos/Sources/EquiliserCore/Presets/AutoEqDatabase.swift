@@ -16,6 +16,12 @@ public enum AutoEqDatabase {
 
     public static let profiles: [AutoEqHeadphoneProfile] = AutoEqCatalogData.loadAll()
 
+    public static var allProfiles: [AutoEqHeadphoneProfile] { profiles }
+
+    public static func suggest(forDeviceName rawName: String?) -> AutoEqHeadphoneProfile? {
+        suggestForDeviceName(rawName)
+    }
+
     public static let brands: [String] = {
         Array(Set(profiles.map { $0.brand })).sorted()
     }()
@@ -47,6 +53,7 @@ public enum AutoEqDatabase {
         if cleaned.lowercased().hasPrefix("le-") || cleaned.lowercased().hasPrefix("le_") {
             cleaned = String(cleaned.dropFirst(3))
         }
+        cleaned = stripPossessivePrefix(cleaned)
         let cleanKey = normalizeKey(cleaned)
         guard cleanKey.count >= 3 else { return nil }
 
@@ -150,12 +157,36 @@ public enum AutoEqDatabase {
         )
     }
 
+    private static func stripPossessivePrefix(_ raw: String) -> String {
+        let range = NSRange(raw.startIndex..., in: raw)
+        if let regex = try? NSRegularExpression(pattern: "^[A-Za-z0-9]+['’]s\\s+", options: []) {
+            let stripped = regex.stringByReplacingMatches(in: raw, options: [], range: range, withTemplate: "")
+            return stripped.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return raw
+    }
+
     private static func tokenize(_ raw: String) -> Set<String> {
-        let parts = raw.unicodeScalars.split { !CharacterSet.alphanumerics.contains($0) }
+        let normalized = normalizeRomanTokens(raw.lowercased())
+        let parts = normalized.unicodeScalars.split { !CharacterSet.alphanumerics.contains($0) }
         return Set(parts.map { String(String.UnicodeScalarView($0)) }.filter { !$0.isEmpty })
     }
 
+    private static func normalizeRomanTokens(_ lower: String) -> String {
+        let parts = lower.unicodeScalars.split { !CharacterSet.alphanumerics.contains($0) }
+        let mapped = parts.map { slice -> String in
+            let token = String(String.UnicodeScalarView(slice))
+            switch token {
+            case "ii": return "2"
+            case "iii": return "3"
+            case "iv": return "4"
+            default: return token
+            }
+        }
+        return mapped.joined(separator: " ")
+    }
+
     private static func normalizeKey(_ raw: String) -> String {
-        raw.lowercased().filter { $0.isLetter || $0.isNumber }
+        normalizeRomanTokens(raw.lowercased()).filter { $0.isLetter || $0.isNumber }
     }
 }

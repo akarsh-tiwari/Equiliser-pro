@@ -11,7 +11,7 @@ import kotlin.math.roundToInt
 
 /**
  * Sonarworks / AutoEq Pro style Target Curve Anchors defined as 10-band ISO offsets (dB)
- * relative to Harman Over-Ear/In-Ear 2019 (since AutoEq database profiles target Harman 2019).
+ * on the unified cross-platform IEF-Neutral reference baseline (identical across Android, macOS, Windows, Safari).
  */
 enum class TargetCurveAnchor(
     val id: String,
@@ -25,28 +25,28 @@ enum class TargetCurveAnchor(
         displayName = "Harman 2019",
         shortLabel = "Harman",
         morphPosition = 0.0f,
-        isoOffsetsDb = floatArrayOf(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f)
+        isoOffsetsDb = floatArrayOf(3.8f, 3.2f, 1.4f, -0.4f, -0.2f, 0.2f, 1.4f, 2.2f, 1.0f, 0.4f)
     ),
     IEF_NEUTRAL(
         id = "ief_neutral",
         displayName = "IEF Neutral",
         shortLabel = "IEF",
         morphPosition = 1f / 3f,
-        isoOffsetsDb = floatArrayOf(-3.8f, -3.2f, -1.6f, -0.4f, 0.0f, 0.2f, -0.4f, -0.8f, 0.6f, 1.2f)
+        isoOffsetsDb = floatArrayOf(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, -0.4f, -0.8f)
     ),
     DIFFUSE_FIELD(
         id = "diffuse_field",
         displayName = "Diffuse Field",
         shortLabel = "Diffuse",
         morphPosition = 2f / 3f,
-        isoOffsetsDb = floatArrayOf(-4.8f, -3.8f, -2.0f, -0.8f, -0.2f, 0.6f, 1.8f, 2.2f, 1.4f, 0.8f)
+        isoOffsetsDb = floatArrayOf(-1.6f, -1.2f, -0.6f, 0.0f, 0.4f, 1.0f, 2.2f, 2.8f, 1.6f, 0.8f)
     ),
     BK_5128(
         id = "bk_5128",
         displayName = "B&K 5128",
         shortLabel = "B&K 5128",
         morphPosition = 1.0f,
-        isoOffsetsDb = floatArrayOf(-1.2f, -0.8f, -0.4f, 0.2f, 0.1f, 0.3f, -0.6f, -1.2f, 1.6f, 2.2f)
+        isoOffsetsDb = floatArrayOf(2.2f, 1.8f, 0.6f, -0.2f, 0.0f, 0.4f, 0.8f, 1.2f, 1.6f, 2.2f)
     )
 }
 
@@ -54,19 +54,31 @@ data class TargetCurveMorphState(
     val enabled: Boolean = false,
     val morphPosition: Float = 0.0f, // 0.0 Harman 2019 -> 0.333 IEF Neutral -> 0.667 Diffuse Field -> 1.0 B&K 5128
     val tiltDbPerOctave: Float = 0.0f, // -2.0 (warm/dark) to +2.0 (bright/airy), pivoted at 1 kHz
-    val bassShelfDb: Float = 0.0f // -6.0 to +9.0 dB below 105 Hz
+    val bassShelfDb: Float = 0.0f, // -6.0 to +9.0 dB below 105 Hz
+    val primaryAnchor: TargetCurveAnchor? = null,
+    val secondaryAnchor: TargetCurveAnchor? = null,
+    val morphAmount: Float = 0.0f
 ) {
     val activeLabel: String
-        get() = TargetCurveMorphEngine.describeMorphPosition(morphPosition)
+        get() = if (primaryAnchor != null && secondaryAnchor != null) {
+            TargetCurveMorphEngine.describeDualAnchorMorph(primaryAnchor, secondaryAnchor, morphAmount)
+        } else {
+            TargetCurveMorphEngine.describeMorphPosition(morphPosition)
+        }
 }
 
 data class TargetCurveMorphResult(
     val isoOffsetsDb: FloatArray,
     val unityPreampTrimDb: Float,
-    val label: String
+    val label: String,
+    val peakBoostDb: Float = 0f
 )
 
 object TargetCurveMorphEngine {
+
+    val ISO_FREQUENCIES_HZ: FloatArray = floatArrayOf(
+        31.25f, 62.5f, 125.0f, 250.0f, 500.0f, 1000.0f, 2000.0f, 4000.0f, 8000.0f, 16000.0f
+    )
 
     private val ANCHORS = listOf(
         TargetCurveAnchor.HARMAN_2019,
@@ -75,13 +87,8 @@ object TargetCurveMorphEngine {
         TargetCurveAnchor.BK_5128
     )
 
-    fun describeMorphPosition(morphPosition: Float): String {
-        val m = morphPosition.coerceIn(0f, 1f)
-        val scaled = m * 3f
-        val leftIdx = scaled.toInt().coerceIn(0, 2)
-        val frac = (scaled - leftIdx).coerceIn(0f, 1f)
-        val a = ANCHORS[leftIdx]
-        val b = ANCHORS[leftIdx + 1]
+    fun describeDualAnchorMorph(a: TargetCurveAnchor, b: TargetCurveAnchor, amount: Float): String {
+        val frac = amount.coerceIn(0f, 1f)
         return when {
             frac < 0.08f -> a.displayName
             frac > 0.92f -> b.displayName
@@ -89,61 +96,81 @@ object TargetCurveMorphEngine {
         }
     }
 
+    fun describeMorphPosition(morphPosition: Float): String {
+        val m = morphPosition.coerceIn(0f, 1f)
+        val scaled = m * 3f
+        val leftIdx = scaled.toInt().coerceIn(0, 2)
+        val frac = (scaled - leftIdx).coerceIn(0f, 1f)
+        return describeDualAnchorMorph(ANCHORS[leftIdx], ANCHORS[leftIdx + 1], frac)
+    }
+
     /**
      * Computes 10-band ISO delta gains (dB) for live morphing across
      * Harman 2019 <-> IEF Neutral <-> Diffuse Field <-> B&K 5128
      * plus real-time Spectral Tilt (dB/octave @ 1 kHz pivot) and Bass Shelf (< 105 Hz).
      *
-     * Unity-gain parity: returns a compensating preamp trim so midband loudness remains stable
-     * and positive peaks never clip the -0.5 dBFS soft limiter.
+     * Uses identical math across Android, macOS, Windows, and Safari.
      */
     fun computeOffsets(state: TargetCurveMorphState): TargetCurveMorphResult {
-        val m = state.morphPosition.coerceIn(0f, 1f)
-        val tilt = state.tiltDbPerOctave.coerceIn(-2.0f, 2.0f)
-        val bassShelf = state.bassShelfDb.coerceIn(-6.0f, 9.0f)
-
-        if (!state.enabled && m < 0.005f && abs(tilt) < 0.01f && abs(bassShelf) < 0.01f) {
+        if (!state.enabled) {
             return TargetCurveMorphResult(
                 isoOffsetsDb = FloatArray(10) { 0f },
                 unityPreampTrimDb = 0f,
-                label = TargetCurveAnchor.HARMAN_2019.displayName
+                label = state.activeLabel,
+                peakBoostDb = 0f
             )
         }
 
-        val scaled = m * 3f
-        val leftIdx = scaled.toInt().coerceIn(0, 2)
-        val frac = (scaled - leftIdx).coerceIn(0f, 1f)
-        val a = ANCHORS[leftIdx].isoOffsetsDb
-        val b = ANCHORS[leftIdx + 1].isoOffsetsDb
+        val tilt = state.tiltDbPerOctave.coerceIn(-2.0f, 2.0f).toDouble()
+        val bassShelf = state.bassShelfDb.coerceIn(-6.0f, 9.0f).toDouble()
 
-        val out = FloatArray(10)
-        var maxPositive = 0f
-        var midSum = 0f
-
-        for (i in 0 until 10) {
-            val freq = DspConstants.ISO_FREQUENCIES[i]
-            val curveOffset = a[i] + (b[i] - a[i]) * frac
-            val octavesFrom1k = (ln(freq.toDouble() / 1000.0) / ln(2.0)).toFloat()
-            val tiltOffset = tilt * octavesFrom1k
-            // Smooth 2nd-order low-shelf transition centered at 105 Hz
-            val shelfWeight = (1.0 / (1.0 + (freq.toDouble() / 105.0).pow(2.2))).toFloat()
-            val shelfOffset = bassShelf * shelfWeight
-
-            val combined = (curveOffset + tiltOffset + shelfOffset).coerceIn(-10.0f, 10.0f)
-            out[i] = (combined * 10f).roundToInt() / 10f
-            if (out[i] > maxPositive) maxPositive = out[i]
-            if (i in 3..6) midSum += out[i]
+        val anchorA: TargetCurveAnchor
+        val anchorB: TargetCurveAnchor
+        val frac: Double
+        if (state.primaryAnchor != null && state.secondaryAnchor != null) {
+            anchorA = state.primaryAnchor
+            anchorB = state.secondaryAnchor
+            frac = state.morphAmount.coerceIn(0f, 1f).toDouble()
+        } else {
+            val m = state.morphPosition.coerceIn(0f, 1f)
+            val scaled = m * 3f
+            val leftIdx = scaled.toInt().coerceIn(0, 2)
+            anchorA = ANCHORS[leftIdx]
+            anchorB = ANCHORS[leftIdx + 1]
+            frac = (scaled - leftIdx).coerceIn(0f, 1f).toDouble()
         }
 
-        // Preserve unity-gain perceived loudness and protect headroom
-        val midMean = midSum / 4f
-        val peakGuard = if (maxPositive > 0.5f) -(maxPositive * 0.55f) else 0f
-        val unityTrim = min(peakGuard, -midMean * 0.35f).coerceIn(-6.0f, 2.0f)
+        val a = anchorA.isoOffsetsDb
+        val b = anchorB.isoOffsetsDb
+
+        val out = FloatArray(10)
+        var peakBoost = 0.0
+
+        for (i in 0 until 10) {
+            val freq = ISO_FREQUENCIES_HZ[i].toDouble()
+            val curveOffset = a[i].toDouble() + (b[i].toDouble() - a[i].toDouble()) * frac
+            val octavesFrom1k = ln(max(freq, 20.0) / 1000.0) / ln(2.0)
+            val tiltOffset = tilt * octavesFrom1k
+            // Smooth 2nd-order low-shelf transition centered at 105 Hz
+            val shelfWeight = 1.0 / (1.0 + (freq / 105.0).pow(2.2))
+            val shelfOffset = bassShelf * shelfWeight
+
+            val combined = (curveOffset + tiltOffset + shelfOffset).coerceIn(-12.0, 12.0)
+            val rounded = kotlin.math.round(combined * 100.0) / 100.0
+            out[i] = rounded.toFloat()
+            if (rounded > peakBoost) peakBoost = rounded
+        }
+
+        // Preserve unity-gain perceived loudness and protect headroom identically across all 4 platforms
+        val midAvg = (out[4].toDouble() + out[5].toDouble() + out[6].toDouble()) / 3.0
+        val unityTrimRaw = min(0.0, max(-9.0, -max(peakBoost * 0.55, midAvg)))
+        val unityTrim = (kotlin.math.round(unityTrimRaw * 100.0) / 100.0).toFloat()
 
         return TargetCurveMorphResult(
             isoOffsetsDb = out,
-            unityPreampTrimDb = (unityTrim * 10f).roundToInt() / 10f,
-            label = describeMorphPosition(m)
+            unityPreampTrimDb = unityTrim,
+            label = describeDualAnchorMorph(anchorA, anchorB, frac.toFloat()),
+            peakBoostDb = (kotlin.math.round(peakBoost * 100.0) / 100.0).toFloat()
         )
     }
 
@@ -154,7 +181,7 @@ object TargetCurveMorphEngine {
     fun evaluateAtFrequencyDb(freqHz: Float, state: TargetCurveMorphState): Float {
         if (!state.enabled) return 0f
         val res = computeOffsets(state)
-        val freqs = DspConstants.ISO_FREQUENCIES
+        val freqs = ISO_FREQUENCIES_HZ
         val f = freqHz.coerceIn(20f, 20000f)
         if (f <= freqs.first()) return res.isoOffsetsDb.first()
         if (f >= freqs.last()) return res.isoOffsetsDb.last()
@@ -212,7 +239,7 @@ class ReferenceTrackMatchEqEngine {
 
     @Synchronized
     fun feedVisualizerFrame(frame: VisualizerFrame) {
-        val bins = frame.bins
+        val bins = frame.spectrum
         if (bins.isEmpty()) return
         val binCount = bins.size
         for (band in 0 until 10) {

@@ -160,7 +160,11 @@ def main() -> int:
     assert pl["CURRENT_PROJECT_VERSION"] == expected_build, f"Expected CURRENT_PROJECT_VERSION='{expected_build}' in {plist_path}"
     assert pl.get("LSUIElement") is True, "Expected LSUIElement = true in macos/Resources/Info.plist for ultra-light Menu Bar Agent"
     assert "1.0.2" not in plist_path.read_text(encoding="utf-8"), f"Legacy 1.0.2 found in {plist_path}"
-    assert "NSMicrophoneUsageDescription" not in pl, f"NSMicrophoneUsageDescription must not exist in {plist_path}"
+    if "NSMicrophoneUsageDescription" in pl:
+        mic_desc = str(pl["NSMicrophoneUsageDescription"]).lower()
+        assert "opt-in" in mic_desc and "calibration" in mic_desc, (
+            f"NSMicrophoneUsageDescription in {plist_path} must explicitly scope usage to opt-in acoustic calibration"
+        )
     assert pl.get("CFBundleLocalizations") == ["en", "hi"], f"Expected ['en', 'hi'] localizations in {plist_path}"
 
     xc_txt = (macos_dir / "Resources" / "Version.xcconfig").read_text(encoding="utf-8")

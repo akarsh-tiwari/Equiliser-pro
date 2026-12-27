@@ -37,12 +37,30 @@ test("Windows Part 5: Target Curve Morphing, Tilt, Bass Shelf & 10s Reference Ma
     primaryAnchor: "HARMAN_2019",
     secondaryAnchor: "BK_5128",
     morphAmount: 0.5,
-    tiltDbPerOct: 1.2,
-    bassShelfDb: 4.5
+    tiltDbPerOct: 1.0,
+    bassShelfDb: 4.0
   });
   assert.equal(morph.bandOffsetsDb.length, 10);
-  assert.ok(morph.bandOffsetsDb[0] > 4.0);
+  // Golden cross-platform vector: Harman<->B&K5128 (50%), tilt +1.0 dB/oct, bassShelf +4.0 dB
+  assert.ok(Math.abs(morph.bandOffsetsDb[0] - 1.74) < 0.02, `Expected 31Hz ~ 1.74 dB, got ${morph.bandOffsetsDb[0]}`);
+  assert.ok(Math.abs(morph.bandOffsetsDb[9] - 5.3) < 0.02, `Expected 16kHz ~ 5.30 dB, got ${morph.bandOffsetsDb[9]}`);
+  assert.ok(morph.bandOffsetsDb[9] > morph.bandOffsetsDb[5], "Positive tilt must elevate 16 kHz above 1 kHz");
   assert.ok(morph.unityPreampTrimDb <= 0);
+
+  const flatShelf = computeTargetCurveMorph({
+    enabled: true,
+    primaryAnchor: "HARMAN_2019",
+    secondaryAnchor: "BK_5128",
+    morphAmount: 0.5,
+    tiltDbPerOct: 0.0,
+    bassShelfDb: 4.5
+  });
+  assert.ok(flatShelf.bandOffsetsDb[0] > 7.0, "Bass shelf with neutral tilt must strongly lift 31 Hz");
+
+  const posIef = computeTargetCurveMorph({ enabled: true, morphPosition: 1 / 3 });
+  const dualIef = computeTargetCurveMorph({ enabled: true, primaryAnchor: "IEF_NEUTRAL", secondaryAnchor: "IEF_NEUTRAL", morphAmount: 0 });
+  assert.deepEqual(posIef.bandOffsetsDb, dualIef.bandOffsetsDb);
+
   const at1k = evaluateTargetCurveMorphAtHz(1000, { enabled: true, primaryAnchor: "HARMAN_2019", secondaryAnchor: "IEF_NEUTRAL", morphAmount: 0.5 });
   assert.ok(Number.isFinite(at1k));
 

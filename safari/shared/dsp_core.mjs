@@ -1092,7 +1092,12 @@ export function searchAutoEqProfiles(query = "", category = "All") {
 }
 
 function normalizeDeviceMatchKey(raw) {
-  return String(raw || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  return String(raw || "")
+    .toLowerCase()
+    .replace(/\biii\b/g, "3")
+    .replace(/\bii\b/g, "2")
+    .replace(/\biv\b/g, "4")
+    .replace(/[^a-z0-9]/g, "");
 }
 
 function tokenizeDeviceName(raw) {

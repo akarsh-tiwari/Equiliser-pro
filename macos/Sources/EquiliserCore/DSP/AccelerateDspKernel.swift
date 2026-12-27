@@ -46,7 +46,7 @@ public struct PreEqAudioFeatures: Equatable, Sendable {
 /// - C11 atomic SPSC ring buffers (`LockFreeSpscAudioRingBuffer`) for visualizer & AI analysis.
 public final class AccelerateDspKernel: @unchecked Sendable {
 
-    private static let totalCascadeSections = 22
+    private static let totalCascadeSections = 32
     private static let fftLength = 512
     private static let maxFrames = 4096
     private static let lookaheadFrames = 64
@@ -73,6 +73,9 @@ public final class AccelerateDspKernel: @unchecked Sendable {
         var binaural3dEnabled: Bool = false
         var binauralSurroundIntensityPercent: Double = 0.0
         var binauralRoomSizePercent: Double = 45.0
+        var bs2bCrossfeedEnabled: Bool = false
+        var headTrackingEnabled: Bool = false
+        var headTrackingYawDeg: Double = 0.0
         var subBassPunchPercent: Double = 0.0
         var fidelityEnhancerPercent: Double = 0.0
         var cachedAttackCoeff: Double = 0.979
@@ -92,7 +95,8 @@ public final class AccelerateDspKernel: @unchecked Sendable {
 
     private struct PendingKernelUpdate {
         var params: RtParameterSnapshot?
-        var newSetup: vDSP_biquad_SetupD?
+        var newSetupLeft: vDSP_biquad_SetupD?
+        var newSetupRight: vDSP_biquad_SetupD?
         var shouldCrossfade: Bool = false
         var nextLinearPreamp: Double = 1.0
         var hasSetupUpdate: Bool = false
@@ -108,6 +112,9 @@ public final class AccelerateDspKernel: @unchecked Sendable {
     // UI/config-thread protected state (never touched by RT audio thread).
     private let configLock: UnsafeMutablePointer<os_unfair_lock>
     private var config: PersistedDspConfig = PersistedDspConfig()
+    private var targetCurveMorphState: MacTargetCurveMorphState = MacTargetCurveMorphState(enabled: false)
+    private var hearingProfile: MacHearingProfile = MacHearingProfile(enabled: false)
+    private var headTrackingPose: MacHeadTrackingPose = MacHeadTrackingPose()
     private var configuredSampleRate: Double = 48000.0
     private var hasInitializedSetup: Bool = false
     private var visualizerSmoothingSetting: Double = 0.45
@@ -124,12 +131,14 @@ public final class AccelerateDspKernel: @unchecked Sendable {
     private var targetSleepFadeMultiplier: Double = 1.0
     private var currentSleepFadeMultiplier: Double = 1.0
 
-    private var biquadSetup: vDSP_biquad_SetupD?
+    private var biquadSetupLeft: vDSP_biquad_SetupD?
+    private var biquadSetupRight: vDSP_biquad_SetupD?
     private let delayLeft: UnsafeMutablePointer<Double>
     private let delayRight: UnsafeMutablePointer<Double>
     private var linearPreamp: Double = 1.0
 
-    private var prevBiquadSetup: vDSP_biquad_SetupD?
+    private var prevBiquadSetupLeft: vDSP_biquad_SetupD?
+    private var prevBiquadSetupRight: vDSP_biquad_SetupD?
     private let prevDelayLeft: UnsafeMutablePointer<Double>
     private let prevDelayRight: UnsafeMutablePointer<Double>
     private var prevLinearPreamp: Double = 1.0
@@ -286,9 +295,12 @@ public final class AccelerateDspKernel: @unchecked Sendable {
             return exp(lnMin + t * (lnMax - lnMin))
         }
 
+        self.retiredSetups.reserveCapacity(64)
         let initialParams = buildRtSnapshot(for: config, sampleRate: clampedRate, karaokeDirty: true)
         self.rtParams = initialParams
-        self.biquadSetup = buildBiquadSetup(for: config, sampleRate: clampedRate)
+        let initialSetups = buildStereoBiquadSetups(for: config, sampleRate: clampedRate)
+        self.biquadSetupLeft = initialSetups.left
+        self.biquadSetupRight = initialSetups.right
         self.karaokeLowDeq22.update(section: initialParams.karaokeLowSection)
         self.karaokeHighDeq22.update(section: initialParams.karaokeHighSection)
         self.hasInitializedSetup = true
@@ -302,14 +314,23 @@ public final class AccelerateDspKernel: @unchecked Sendable {
 
     deinit {
         drainRetiredSetups()
-        if let pending = pendingUpdate.newSetup {
-            vDSP_biquad_DestroySetupD(pending)
+        if let pendingL = pendingUpdate.newSetupLeft {
+            vDSP_biquad_DestroySetupD(pendingL)
         }
-        if let prev = prevBiquadSetup {
-            vDSP_biquad_DestroySetupD(prev)
+        if let pendingR = pendingUpdate.newSetupRight {
+            vDSP_biquad_DestroySetupD(pendingR)
         }
-        if let setup = biquadSetup {
-            vDSP_biquad_DestroySetupD(setup)
+        if let prevL = prevBiquadSetupLeft {
+            vDSP_biquad_DestroySetupD(prevL)
+        }
+        if let prevR = prevBiquadSetupRight {
+            vDSP_biquad_DestroySetupD(prevR)
+        }
+        if let setupL = biquadSetupLeft {
+            vDSP_biquad_DestroySetupD(setupL)
+        }
+        if let setupR = biquadSetupRight {
+            vDSP_biquad_DestroySetupD(setupR)
         }
         if let dft = dftRealSetup {
             vDSP_DFT_DestroySetup(dft)
@@ -374,6 +395,47 @@ public final class AccelerateDspKernel: @unchecked Sendable {
         os_unfair_lock_unlock(handoffLock)
     }
 
+    public func updateCalibrationState(
+        targetMorph: MacTargetCurveMorphState? = nil,
+        hearingProfile newHearing: MacHearingProfile? = nil,
+        headTrackingPose newPose: MacHeadTrackingPose? = nil
+    ) {
+        drainRetiredSetups()
+
+        os_unfair_lock_lock(configLock)
+        if let morph = targetMorph {
+            targetCurveMorphState = morph
+        }
+        if let hearing = newHearing {
+            hearingProfile = hearing
+        }
+        if let pose = newPose {
+            headTrackingPose = pose
+        }
+        let cfg = config
+        let sampleRate = configuredSampleRate
+        let snapshot = buildRtSnapshot(for: cfg, sampleRate: sampleRate, karaokeDirty: false)
+        let setups = buildStereoBiquadSetups(for: cfg, sampleRate: sampleRate)
+        let shouldCrossfade = hasInitializedSetup && cfg.dspEnabled
+        os_unfair_lock_unlock(configLock)
+
+        var overwrittenLeft: vDSP_biquad_SetupD?
+        var overwrittenRight: vDSP_biquad_SetupD?
+        os_unfair_lock_lock(handoffLock)
+        pendingUpdate.params = snapshot
+        overwrittenLeft = pendingUpdate.newSetupLeft
+        overwrittenRight = pendingUpdate.newSetupRight
+        pendingUpdate.newSetupLeft = setups.left
+        pendingUpdate.newSetupRight = setups.right
+        pendingUpdate.shouldCrossfade = shouldCrossfade
+        pendingUpdate.nextLinearPreamp = snapshot.targetLinearPreamp
+        pendingUpdate.hasSetupUpdate = true
+        os_unfair_lock_unlock(handoffLock)
+
+        if let staleL = overwrittenLeft { vDSP_biquad_DestroySetupD(staleL) }
+        if let staleR = overwrittenRight { vDSP_biquad_DestroySetupD(staleR) }
+    }
+
     public func updateConfig(_ newConfig: PersistedDspConfig, sampleRate newRate: Double? = nil) {
         drainRetiredSetups()
 
@@ -404,25 +466,27 @@ public final class AccelerateDspKernel: @unchecked Sendable {
         edgeSpeedSetting = newConfig.edgeSpeed
 
         let snapshot = buildRtSnapshot(for: newConfig, sampleRate: sampleRate, karaokeDirty: karaokeChanged)
-        let createdSetup = eqCurveChanged ? buildBiquadSetup(for: newConfig, sampleRate: sampleRate) : nil
+        let createdSetups = eqCurveChanged ? buildStereoBiquadSetups(for: newConfig, sampleRate: sampleRate) : (left: nil, right: nil)
         let shouldCrossfade = eqCurveChanged && hasInitializedSetup && !rateChanged && newConfig.dspEnabled
         os_unfair_lock_unlock(configLock)
 
-        var overwrittenPendingSetup: vDSP_biquad_SetupD?
+        var overwrittenLeft: vDSP_biquad_SetupD?
+        var overwrittenRight: vDSP_biquad_SetupD?
         os_unfair_lock_lock(handoffLock)
         pendingUpdate.params = snapshot
         if eqCurveChanged {
-            overwrittenPendingSetup = pendingUpdate.newSetup
-            pendingUpdate.newSetup = createdSetup
+            overwrittenLeft = pendingUpdate.newSetupLeft
+            overwrittenRight = pendingUpdate.newSetupRight
+            pendingUpdate.newSetupLeft = createdSetups.left
+            pendingUpdate.newSetupRight = createdSetups.right
             pendingUpdate.shouldCrossfade = shouldCrossfade
             pendingUpdate.nextLinearPreamp = snapshot.targetLinearPreamp
             pendingUpdate.hasSetupUpdate = true
         }
         os_unfair_lock_unlock(handoffLock)
 
-        if let stale = overwrittenPendingSetup {
-            vDSP_biquad_DestroySetupD(stale)
-        }
+        if let staleL = overwrittenLeft { vDSP_biquad_DestroySetupD(staleL) }
+        if let staleR = overwrittenRight { vDSP_biquad_DestroySetupD(staleR) }
     }
 
     private func buildRtSnapshot(
@@ -430,13 +494,16 @@ public final class AccelerateDspKernel: @unchecked Sendable {
         sampleRate: Double,
         karaokeDirty: Bool
     ) -> RtParameterSnapshot {
+        let morphTrimDb = targetCurveMorphState.enabled
+            ? MacTargetCurveMorphEngine.computeOffsets(state: targetCurveMorphState).unityPreampTrimDb
+            : 0.0
         let effDb = BiquadTransferMath.effectivePreampDb(
             manualPreampDb: cfg.preampDb,
             autoPreamp: cfg.autoPreamp,
             bands: cfg.bands,
             bassBoostPercent: cfg.bassBoostPercent,
             autoEqProfileId: cfg.autoEqProfileId
-        )
+        ) + morphTrimDb
         let nextPreamp = pow(10.0, effDb / 20.0)
         let karaokePair: (lowMid: BiquadTransferMath.NormalizedSection, highMid: BiquadTransferMath.NormalizedSection)
         if cfg.karaokeEnabled {
@@ -465,6 +532,9 @@ public final class AccelerateDspKernel: @unchecked Sendable {
             binaural3dEnabled: cfg.binaural3dEnabled,
             binauralSurroundIntensityPercent: cfg.binauralSurroundIntensityPercent,
             binauralRoomSizePercent: cfg.binauralRoomSizePercent,
+            bs2bCrossfeedEnabled: headTrackingPose.bs2bCrossfeedEnabled,
+            headTrackingEnabled: headTrackingPose.enabled,
+            headTrackingYawDeg: headTrackingPose.yawDeg,
             subBassPunchPercent: cfg.subBassPunchPercent,
             fidelityEnhancerPercent: cfg.fidelityEnhancerPercent,
             cachedAttackCoeff: exp(-1.0 / (DspConstants.limiterAttackSec * sampleRate)),
@@ -483,20 +553,23 @@ public final class AccelerateDspKernel: @unchecked Sendable {
         )
     }
 
-    private func buildBiquadSetup(for cfg: PersistedDspConfig, sampleRate: Double) -> vDSP_biquad_SetupD? {
-        var flatCoeffs = [Double]()
-        flatCoeffs.reserveCapacity(5 * Self.totalCascadeSections)
+    private func buildStereoBiquadSetups(
+        for cfg: PersistedDspConfig,
+        sampleRate: Double
+    ) -> (left: vDSP_biquad_SetupD?, right: vDSP_biquad_SetupD?) {
+        var sharedCoeffs = [Double]()
+        sharedCoeffs.reserveCapacity(5 * 22)
 
         let highPass = cfg.speakerHighPassHz > 20.0
             ? BiquadTransferMath.highPassSection(cutoffHz: cfg.speakerHighPassHz, sampleRate: sampleRate)
             : .identity
-        flatCoeffs.append(contentsOf: [highPass.b0, highPass.b1, highPass.b2, highPass.a1, highPass.a2])
+        sharedCoeffs.append(contentsOf: [highPass.b0, highPass.b1, highPass.b2, highPass.a1, highPass.a2])
 
         let shelf = BiquadTransferMath.subBassShelfSection(
             bassBoostPercent: cfg.bassBoostPercent,
             sampleRate: sampleRate
         )
-        flatCoeffs.append(contentsOf: [shelf.b0, shelf.b1, shelf.b2, shelf.a1, shelf.a2])
+        sharedCoeffs.append(contentsOf: [shelf.b0, shelf.b1, shelf.b2, shelf.a1, shelf.a2])
 
         let autoProfile = AutoEqDatabase.profile(forId: cfg.autoEqProfileId)
         for i in 0..<10 {
@@ -512,7 +585,7 @@ public final class AccelerateDspKernel: @unchecked Sendable {
             } else {
                 section = .identity
             }
-            flatCoeffs.append(contentsOf: [section.b0, section.b1, section.b2, section.a1, section.a2])
+            sharedCoeffs.append(contentsOf: [section.b0, section.b1, section.b2, section.a1, section.a2])
         }
 
         for i in 0..<10 {
@@ -528,13 +601,63 @@ public final class AccelerateDspKernel: @unchecked Sendable {
             } else {
                 section = .identity
             }
-            flatCoeffs.append(contentsOf: [section.b0, section.b1, section.b2, section.a1, section.a2])
+            sharedCoeffs.append(contentsOf: [section.b0, section.b1, section.b2, section.a1, section.a2])
         }
 
-        return flatCoeffs.withUnsafeBufferPointer { ptr -> vDSP_biquad_SetupD? in
+        // Dedicated 10-band per-channel calibration stage:
+        // Target Curve Morph (unity-trimmed) + L/R Audiogram Compensation + SOFA HRTF & BS2B offsets.
+        let morphOffsets = targetCurveMorphState.enabled
+            ? MacTargetCurveMorphEngine.computeOffsets(state: targetCurveMorphState).bandOffsetsDb
+            : Array(repeating: 0.0, count: 10)
+        let (hearingLeft, hearingRight) = hearingProfile.computePerEarCompensationDb()
+
+        var leftCoeffs = sharedCoeffs
+        var rightCoeffs = sharedCoeffs
+        leftCoeffs.reserveCapacity(5 * Self.totalCascadeSections)
+        rightCoeffs.reserveCapacity(5 * Self.totalCascadeSections)
+
+        for i in 0..<10 {
+            let freqHz = MacTargetCurveMorphEngine.isoFrequenciesHz[i]
+            let (hrtfL, hrtfR) = MacHeadTrackingController.computeHrtfChannelOffsetsDb(
+                freqHz: freqHz,
+                azimuthDeg: headTrackingPose.yawDeg,
+                elevationDeg: headTrackingPose.pitchDeg,
+                headTrackingEnabled: headTrackingPose.enabled,
+                bs2bCrossfeedEnabled: headTrackingPose.bs2bCrossfeedEnabled
+            )
+            let totalLeftDb = min(max(morphOffsets[i] + hearingLeft[i] + hrtfL, -15.0), 15.0)
+            let totalRightDb = min(max(morphOffsets[i] + hearingRight[i] + hrtfR, -15.0), 15.0)
+
+            let secL: BiquadTransferMath.NormalizedSection = abs(totalLeftDb) > 0.02
+                ? BiquadTransferMath.peakingSection(
+                    centerHz: freqHz,
+                    gainDb: totalLeftDb,
+                    qFactor: DspConstants.defaultQFactor,
+                    sampleRate: sampleRate
+                )
+                : .identity
+            let secR: BiquadTransferMath.NormalizedSection = abs(totalRightDb) > 0.02
+                ? BiquadTransferMath.peakingSection(
+                    centerHz: freqHz,
+                    gainDb: totalRightDb,
+                    qFactor: DspConstants.defaultQFactor,
+                    sampleRate: sampleRate
+                )
+                : .identity
+
+            leftCoeffs.append(contentsOf: [secL.b0, secL.b1, secL.b2, secL.a1, secL.a2])
+            rightCoeffs.append(contentsOf: [secR.b0, secR.b1, secR.b2, secR.a1, secR.a2])
+        }
+
+        let setupL = leftCoeffs.withUnsafeBufferPointer { ptr -> vDSP_biquad_SetupD? in
             guard let base = ptr.baseAddress else { return nil }
             return vDSP_biquad_CreateSetupD(base, vDSP_Length(Self.totalCascadeSections))
         }
+        let setupR = rightCoeffs.withUnsafeBufferPointer { ptr -> vDSP_biquad_SetupD? in
+            guard let base = ptr.baseAddress else { return nil }
+            return vDSP_biquad_CreateSetupD(base, vDSP_Length(Self.totalCascadeSections))
+        }
+        return (setupL, setupR)
     }
 
     /// Real-time safe parameter latch using non-blocking `os_unfair_lock_trylock`.
@@ -545,7 +668,8 @@ public final class AccelerateDspKernel: @unchecked Sendable {
 
         let nextParams = pendingUpdate.params
         let hasSetupUpdate = pendingUpdate.hasSetupUpdate
-        let newSetup = pendingUpdate.newSetup
+        let newSetupL = pendingUpdate.newSetupLeft
+        let newSetupR = pendingUpdate.newSetupRight
         let shouldCrossfade = pendingUpdate.shouldCrossfade
         let nextLinearPreamp = pendingUpdate.nextLinearPreamp
         let pendingGain = pendingUpdate.pendingOutputGain
@@ -553,12 +677,15 @@ public final class AccelerateDspKernel: @unchecked Sendable {
 
         pendingUpdate.params = nil
         pendingUpdate.hasSetupUpdate = false
-        pendingUpdate.newSetup = nil
+        pendingUpdate.newSetupLeft = nil
+        pendingUpdate.newSetupRight = nil
         pendingUpdate.pendingOutputGain = nil
         pendingUpdate.pendingSleepFade = nil
 
         var retire1: vDSP_biquad_SetupD?
         var retire2: vDSP_biquad_SetupD?
+        var retire3: vDSP_biquad_SetupD?
+        var retire4: vDSP_biquad_SetupD?
 
         if let params = nextParams {
             let karaokeChanged = params.karaokeDirty
@@ -574,25 +701,32 @@ public final class AccelerateDspKernel: @unchecked Sendable {
         }
 
         if hasSetupUpdate {
-            if shouldCrossfade, let currentSetup = biquadSetup {
-                retire1 = prevBiquadSetup
-                prevBiquadSetup = currentSetup
+            if shouldCrossfade, let currentL = biquadSetupLeft, let currentR = biquadSetupRight {
+                retire1 = prevBiquadSetupLeft
+                retire2 = prevBiquadSetupRight
+                prevBiquadSetupLeft = currentL
+                prevBiquadSetupRight = currentR
                 memcpy(prevDelayLeft, delayLeft, Self.delayCount * MemoryLayout<Double>.size)
                 memcpy(prevDelayRight, delayRight, Self.delayCount * MemoryLayout<Double>.size)
                 memset(delayLeft, 0, Self.delayCount * MemoryLayout<Double>.size)
                 memset(delayRight, 0, Self.delayCount * MemoryLayout<Double>.size)
                 prevLinearPreamp = linearPreamp
-                biquadSetup = newSetup
+                biquadSetupLeft = newSetupL
+                biquadSetupRight = newSetupR
                 linearPreamp = nextLinearPreamp
                 rtParams.targetLinearPreamp = nextLinearPreamp
                 let fadeFrames = max(64, Int(DspConstants.crossfadeDurationSec * rtParams.sampleRate))
                 crossfadeTotalFrames = fadeFrames
                 crossfadeRemainingFrames = fadeFrames
             } else {
-                retire1 = prevBiquadSetup
-                prevBiquadSetup = nil
-                retire2 = biquadSetup
-                biquadSetup = newSetup
+                retire1 = prevBiquadSetupLeft
+                retire2 = prevBiquadSetupRight
+                prevBiquadSetupLeft = nil
+                prevBiquadSetupRight = nil
+                retire3 = biquadSetupLeft
+                retire4 = biquadSetupRight
+                biquadSetupLeft = newSetupL
+                biquadSetupRight = newSetupR
                 linearPreamp = nextLinearPreamp
                 rtParams.targetLinearPreamp = nextLinearPreamp
                 crossfadeTotalFrames = 0
@@ -600,12 +734,10 @@ public final class AccelerateDspKernel: @unchecked Sendable {
             }
         }
 
-        if let retired = retire1 {
-            retiredSetups.append(retired)
-        }
-        if let retired = retire2 {
-            retiredSetups.append(retired)
-        }
+        if let retired = retire1 { retiredSetups.append(retired) }
+        if let retired = retire2 { retiredSetups.append(retired) }
+        if let retired = retire3 { retiredSetups.append(retired) }
+        if let retired = retire4 { retiredSetups.append(retired) }
 
         if let target = pendingGain, abs(target - targetOutputGainMultiplier) > 0.0001 {
             outputGainRampStart = outputGainMultiplier
@@ -683,10 +815,10 @@ public final class AccelerateDspKernel: @unchecked Sendable {
             vDSP_vsmulD(rawDoubleRight, 1, &gainNew, rightDoubleIn, 1, vDSP_Length(count))
         }
 
-        // 4. 22-section cascaded biquad EQ via Accelerate vDSP_biquadD.
-        if let setup = biquadSetup {
-            vDSP_biquadD(setup, delayLeft, leftDoubleIn, 1, leftDoubleOut, 1, vDSP_Length(count))
-            vDSP_biquadD(setup, delayRight, rightDoubleIn, 1, rightDoubleOut, 1, vDSP_Length(count))
+        // 4. 32-section independent L/R cascaded biquad EQ + Calibration via Accelerate vDSP_biquadD.
+        if let setupL = biquadSetupLeft, let setupR = biquadSetupRight {
+            vDSP_biquadD(setupL, delayLeft, leftDoubleIn, 1, leftDoubleOut, 1, vDSP_Length(count))
+            vDSP_biquadD(setupR, delayRight, rightDoubleIn, 1, rightDoubleOut, 1, vDSP_Length(count))
         } else {
             let bytes = count * MemoryLayout<Double>.size
             memcpy(leftDoubleOut, leftDoubleIn, bytes)
@@ -694,12 +826,12 @@ public final class AccelerateDspKernel: @unchecked Sendable {
         }
 
         // 5. Equal-power raised-cosine crossfade during live preset transitions (0.650s).
-        if crossfadeRemainingFrames > 0, let oldSetup = prevBiquadSetup, crossfadeTotalFrames > 0 {
+        if crossfadeRemainingFrames > 0, let oldL = prevBiquadSetupLeft, let oldR = prevBiquadSetupRight, crossfadeTotalFrames > 0 {
             var gainOld = prevLinearPreamp
             vDSP_vsmulD(rawDoubleLeft, 1, &gainOld, xfadeLeftIn, 1, vDSP_Length(count))
             vDSP_vsmulD(rawDoubleRight, 1, &gainOld, xfadeRightIn, 1, vDSP_Length(count))
-            vDSP_biquadD(oldSetup, prevDelayLeft, xfadeLeftIn, 1, xfadeLeftOut, 1, vDSP_Length(count))
-            vDSP_biquadD(oldSetup, prevDelayRight, xfadeRightIn, 1, xfadeRightOut, 1, vDSP_Length(count))
+            vDSP_biquadD(oldL, prevDelayLeft, xfadeLeftIn, 1, xfadeLeftOut, 1, vDSP_Length(count))
+            vDSP_biquadD(oldR, prevDelayRight, xfadeRightIn, 1, xfadeRightOut, 1, vDSP_Length(count))
 
             let invTotal = 1.0 / Double(crossfadeTotalFrames)
             for i in 0..<count where crossfadeRemainingFrames > 0 {
@@ -747,8 +879,10 @@ public final class AccelerateDspKernel: @unchecked Sendable {
         let staticBalance = min(max(rtParams.stereoBalance, -100.0), 100.0) / 100.0
         let useSpatialPan = orbitEnabled || abs(staticBalance) > 0.01
 
-        let binauralEnabled = rtParams.binaural3dEnabled
-        let surroundMix = min(max(rtParams.binauralSurroundIntensityPercent, 0.0), 100.0) / 100.0
+        let binauralEnabled = rtParams.binaural3dEnabled || rtParams.bs2bCrossfeedEnabled
+        let surroundMix = rtParams.binaural3dEnabled
+            ? min(max(rtParams.binauralSurroundIntensityPercent, 0.0), 100.0) / 100.0
+            : (rtParams.bs2bCrossfeedEnabled ? 0.45 : 0.0)
         let roomNorm = min(max(rtParams.binauralRoomSizePercent, 0.0), 100.0) / 100.0
         let crossfeedTapSamples = max(8, Int(0.00028 * sampleRate))
         let roomTapSamples = max(32, min(Self.binauralDelayCapacity - 2, Int((0.003 + roomNorm * 0.021) * sampleRate)))

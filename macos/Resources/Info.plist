@@ -43,6 +43,8 @@
     <false/>
     <key>NSAudioCaptureUsageDescription</key>
     <string>Equiliser Pro captures system audio streams locally on Apple Silicon to apply 64-bit vDSP equalization and real-time spectrum visualization.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Strictly opt-in: Equiliser Pro uses the microphone only during user-initiated 5-second Speaker, Room, and Ear-Seal acoustic calibration sweeps. Audio is analyzed transiently in RAM and never recorded or stored.</string>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>

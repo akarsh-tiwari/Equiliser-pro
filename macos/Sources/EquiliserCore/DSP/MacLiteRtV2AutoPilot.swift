@@ -212,32 +212,7 @@ public enum MacAiControlMode: String, Codable, Sendable {
     case hybridGuidedAi = "HYBRID_GUIDED_AI"
 }
 
-public struct MacHearingProfile: Equatable, Codable, Sendable {
-    public let leftEarThresholdDbHl: [Double]
-    public let rightEarThresholdDbHl: [Double]
-    public let compensationStrength: Double
-    public let maxCompensationDb: Double
-
-    public init(
-        leftEarThresholdDbHl: [Double] = Array(repeating: 0.0, count: 10),
-        rightEarThresholdDbHl: [Double] = Array(repeating: 0.0, count: 10),
-        compensationStrength: Double = 0.55,
-        maxCompensationDb: Double = 6.0
-    ) {
-        self.leftEarThresholdDbHl = leftEarThresholdDbHl.count == 10 ? leftEarThresholdDbHl : Array(repeating: 0.0, count: 10)
-        self.rightEarThresholdDbHl = rightEarThresholdDbHl.count == 10 ? rightEarThresholdDbHl : Array(repeating: 0.0, count: 10)
-        self.compensationStrength = min(max(compensationStrength, 0.0), 1.0)
-        self.maxCompensationDb = min(max(maxCompensationDb, 0.0), 9.0)
-    }
-
-    public func averageCompensationDb() -> [Double] {
-        return (0..<10).map { i in
-            let l = min(max(leftEarThresholdDbHl[i], 0.0), 60.0) * 0.25 * compensationStrength
-            let r = min(max(rightEarThresholdDbHl[i], 0.0), 60.0) * 0.25 * compensationStrength
-            return min((l + r) * 0.5, maxCompensationDb)
-        }
-    }
-}
+// MacHearingProfile is unified in MacHeadphoneCalibrationSuite.swift.
 
 public struct MacAiRulesProfile: Equatable, Codable, Sendable {
     public let vocalPriority: Double

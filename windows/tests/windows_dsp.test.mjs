@@ -121,9 +121,9 @@ test(`Windows v${EXPECTED_VERSION} includes 27 built-in presets (100% parity wit
   assert.equal(afterDelete.length, 0);
 });
 
-test("50 AutoEQ headphone profiles with category tabs, instant search & device auto-suggestion", () => {
-  assert.equal(AUTOEQ_HEADPHONE_PROFILES.length, 50);
-  assert.deepEqual(AUTOEQ_CATEGORIES, ["All", "TWS", "Over-Ear", "IEM", "Gaming", "In-Ear"]);
+test("500+ AutoEQ headphone profiles with category tabs, instant search & device auto-suggestion", () => {
+  assert.ok(AUTOEQ_HEADPHONE_PROFILES.length >= 500, `Expected >= 500 AutoEQ profiles, got ${AUTOEQ_HEADPHONE_PROFILES.length}`);
+  assert.deepEqual(AUTOEQ_CATEGORIES, ["All", "TWS", "Over-Ear", "IEM", "Neckband", "Gaming", "In-Ear"]);
 
   const requiredIds = [
     "sony_wh1000xm5",

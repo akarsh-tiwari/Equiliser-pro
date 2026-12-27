@@ -492,7 +492,8 @@ fun EquiliserScreen(
                             onOpenPerAppRules = {
                                 viewModel.loadInstalledAppsAsync(context)
                                 showPerAppSheet = true
-                            }
+                            },
+                            onOpenDiagnosticSheet = { showDiagnosticSheet = true }
                         )
                     }
                 }

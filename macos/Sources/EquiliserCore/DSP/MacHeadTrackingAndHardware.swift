@@ -34,8 +34,10 @@ public struct MacHeadTrackingPose: Equatable, Sendable {
     }
 }
 
+@MainActor
 public final class MacHeadTrackingController: ObservableObject {
     @Published public private(set) var pose: MacHeadTrackingPose = MacHeadTrackingPose()
+    public var onPoseChanged: ((MacHeadTrackingPose) -> Void)?
 
     private var refYawRad: Double = 0.0
     private var refPitchRad: Double = 0.0
@@ -66,8 +68,13 @@ public final class MacHeadTrackingController: ObservableObject {
             if enabled && mgr.isDeviceMotionAvailable {
                 pose.sourceLabel = "AirPods CoreMotion IMU"
                 mgr.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
-                    guard let self, let att = motion?.attitude else { return }
-                    self.updateRawAttitude(yawRad: att.yaw, pitchRad: att.pitch, rollRad: att.roll)
+                    guard let att = motion?.attitude else { return }
+                    let yaw = att.yaw
+                    let pitch = att.pitch
+                    let roll = att.roll
+                    Task { @MainActor [weak self] in
+                        self?.updateRawAttitude(yawRad: yaw, pitchRad: pitch, rollRad: roll)
+                    }
                 }
             } else {
                 mgr.stopDeviceMotionUpdates()
@@ -77,10 +84,12 @@ public final class MacHeadTrackingController: ObservableObject {
         #else
         pose.sourceLabel = enabled ? "SOFA HRTF Static" : "CoreMotion Idle"
         #endif
+        onPoseChanged?(pose)
     }
 
     public func setBs2bCrossfeedEnabled(_ enabled: Bool) {
         pose.bs2bCrossfeedEnabled = enabled
+        onPoseChanged?(pose)
     }
 
     public func recenter() {
@@ -90,6 +99,7 @@ public final class MacHeadTrackingController: ObservableObject {
         pose.yawDeg = 0.0
         pose.pitchDeg = 0.0
         pose.rollDeg = 0.0
+        onPoseChanged?(pose)
     }
 
     public func updateRawAttitude(yawRad: Double, pitchRad: Double, rollRad: Double) {
@@ -99,9 +109,10 @@ public final class MacHeadTrackingController: ObservableObject {
         pose.yawDeg = min(max((yawRad - refYawRad) * 180.0 / Double.pi, -90.0), 90.0)
         pose.pitchDeg = min(max((pitchRad - refPitchRad) * 180.0 / Double.pi, -60.0), 60.0)
         pose.rollDeg = min(max((rollRad - refRollRad) * 180.0 / Double.pi, -45.0), 45.0)
+        onPoseChanged?(pose)
     }
 
-    public static func computeHrtfChannelOffsetsDb(
+    public nonisolated static func computeHrtfChannelOffsetsDb(
         freqHz: Double,
         azimuthDeg: Double,
         elevationDeg: Double,
@@ -267,7 +278,7 @@ public enum MacHardwareAudioLockController {
         return valid.last(where: { $0 <= target }) ?? 48000.0
     }
 
-    public static func applyNominalSampleRateToDefaultOutput(targetSampleRateHz: Double) -> Bool {
+    public static func currentDefaultOutputDeviceId() -> AudioDeviceID? {
         var deviceId = AudioObjectID(kAudioObjectUnknown)
         var size = UInt32(MemoryLayout<AudioObjectID>.size)
         var addr = AudioObjectPropertyAddress(
@@ -283,8 +294,32 @@ public enum MacHardwareAudioLockController {
             &size,
             &deviceId
         )
-        guard status == noErr, deviceId != kAudioObjectUnknown else { return false }
+        guard status == noErr, deviceId != kAudioObjectUnknown else { return nil }
+        return deviceId
+    }
 
+    public static func currentDefaultOutputNominalSampleRateHz() -> Double {
+        guard let deviceId = currentDefaultOutputDeviceId() else { return 48000.0 }
+        var rate: Float64 = 48000.0
+        var size = UInt32(MemoryLayout<Float64>.size)
+        var rateAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyNominalSampleRate,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let status = AudioObjectGetPropertyData(
+            deviceId,
+            &rateAddr,
+            0,
+            nil,
+            &size,
+            &rate
+        )
+        return (status == noErr && rate > 8000.0) ? rate : 48000.0
+    }
+
+    public static func applyNominalSampleRateToDefaultOutput(targetSampleRateHz: Double) -> Bool {
+        guard let deviceId = currentDefaultOutputDeviceId() else { return false }
         var rate = targetSampleRateHz
         var rateAddr = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyNominalSampleRate,
@@ -300,5 +335,48 @@ public enum MacHardwareAudioLockController {
             &rate
         )
         return setStatus == noErr
+    }
+
+    /// Acquires or releases CoreAudio Hog Mode (`kAudioDevicePropertyHogMode`) on the active output DAC
+    /// for exclusive bit-perfect mixer bypass.
+    public static func setHogModeOnDefaultOutput(enabled: Bool) -> Bool {
+        guard let deviceId = currentDefaultOutputDeviceId() else { return false }
+        var hogPid: pid_t = enabled ? getpid() : pid_t(-1)
+        var hogAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyHogMode,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectHasProperty(deviceId, &hogAddr) else { return false }
+        let setStatus = AudioObjectSetPropertyData(
+            deviceId,
+            &hogAddr,
+            0,
+            nil,
+            UInt32(MemoryLayout<pid_t>.size),
+            &hogPid
+        )
+        return setStatus == noErr
+    }
+
+    public static func isHogModeActiveOnDefaultOutput() -> Bool {
+        guard let deviceId = currentDefaultOutputDeviceId() else { return false }
+        var hogPid: pid_t = -1
+        var size = UInt32(MemoryLayout<pid_t>.size)
+        var hogAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyHogMode,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectHasProperty(deviceId, &hogAddr) else { return false }
+        let status = AudioObjectGetPropertyData(
+            deviceId,
+            &hogAddr,
+            0,
+            nil,
+            &size,
+            &hogPid
+        )
+        return status == noErr && hogPid == getpid()
     }
 }
