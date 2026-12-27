@@ -521,7 +521,9 @@ void testBs2bAndHrtf() {
     eq_core_process_planar_f64(h, l.data(), r.data(), static_cast<uint32_t>(l.size()));
     const double leftDb = rmsDb(l, 2048);
     const double rightDb = rmsDb(r, 2048);
-    expect(allFinite(l, r) && (rightDb > leftDb + 2.0), "BS2B & SOFA HRTF +60 deg azimuth creates natural ILD");
+    char msg[128];
+    std::snprintf(msg, sizeof(msg), "(left=%.2f dB, right=%.2f dB, ild=%.2f dB)", leftDb, rightDb, rightDb - leftDb);
+    expect(allFinite(l, r) && (rightDb > leftDb + 2.0), "BS2B & SOFA HRTF +60 deg azimuth creates natural ILD", msg);
     eq_core_destroy(h);
 }
 

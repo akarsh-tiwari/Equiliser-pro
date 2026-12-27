@@ -536,14 +536,20 @@ private:
         pinnaL.setCoeffs(StereoBiquadD::makeFilter(EQ_FILTER_PEAK, sampleRate_, pinnaNotchHz, pinnaDepth, 3.2));
         pinnaR.setCoeffs(StereoBiquadD::makeFilter(EQ_FILTER_PEAK, sampleRate_, pinnaNotchHz, pinnaDepth, 3.2));
 
+        constexpr double kHalfWidth = 12.0;
         for (uint32_t n = 0; n < kHrirLen; ++n) {
             const double tL = static_cast<double>(n) - delayL;
             const double tR = static_cast<double>(n) - delayR;
             const double sincL = (std::fabs(tL) < 1.0e-7) ? 1.0 : (std::sin(kPi * tL) / (kPi * tL));
             const double sincR = (std::fabs(tR) < 1.0e-7) ? 1.0 : (std::sin(kPi * tR) / (kPi * tR));
-            const double win = 0.5 * (1.0 - std::cos(kTwoPi * static_cast<double>(n) / static_cast<double>(kHrirLen - 1u)));
-            const double impL = (std::fabs(tL) <= 12.0) ? (sincL * win * gainL) : 0.0;
-            const double impR = (std::fabs(tR) <= 12.0) ? (sincR * win * gainR) : 0.0;
+            const double winL = (std::fabs(tL) <= kHalfWidth)
+                ? (0.5 * (1.0 + std::cos(kPi * tL / kHalfWidth)))
+                : 0.0;
+            const double winR = (std::fabs(tR) <= kHalfWidth)
+                ? (0.5 * (1.0 + std::cos(kPi * tR / kHalfWidth)))
+                : 0.0;
+            const double impL = sincL * winL * gainL;
+            const double impR = sincR * winR * gainR;
             parametricHrir_.irL[n] = sanitizeSample(pinnaL.process(lpL.process(impL)));
             parametricHrir_.irR[n] = sanitizeSample(pinnaR.process(lpR.process(impR)));
         }
