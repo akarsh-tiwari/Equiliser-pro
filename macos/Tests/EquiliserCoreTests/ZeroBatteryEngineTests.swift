@@ -101,10 +101,15 @@ final class ZeroBatteryEngineTests: XCTestCase {
         XCTAssertTrue(left.allSatisfy { $0.isFinite })
         XCTAssertTrue(right.allSatisfy { $0.isFinite })
 
-        // Feed > 500 ms of digital silence (50 * 512 = 25,600 frames)
+        // Feed > 500 ms of digital silence (50 * 512 = 25,600 frames).
+        // Zero buffers before each in-place call so prior IIR/limiter tails are never fed back as input.
         var silentL = [Float](repeating: 0.0, count: frameCount)
         var silentR = [Float](repeating: 0.0, count: frameCount)
         for _ in 0..<50 {
+            for i in 0..<frameCount {
+                silentL[i] = 0.0
+                silentR[i] = 0.0
+            }
             silentL.withUnsafeMutableBufferPointer { lBuf in
                 silentR.withUnsafeMutableBufferPointer { rBuf in
                     kernel.processStereoInPlace(left: lBuf.baseAddress!, right: rBuf.baseAddress!, frameCount: frameCount)
