@@ -140,7 +140,15 @@ def main() -> int:
         assert "@Observable" not in content, f"Avoid @Observable macro in {sf} for CLT compatibility"
         assert not re.search(r"@State\s+", content), f"Use @StateObject instead of @State in {sf}"
 
-    # 2. Requirement 1: Version Bump (v1.0.4, build 5, stable bundle identifiers)
+    # 2. Requirement 1: Version Sync from root VERSION and Version.xcconfig
+    expected_version = (REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    xc_match = re.search(
+        r"CURRENT_PROJECT_VERSION\s*=\s*(\d+)",
+        (macos_dir / "Resources" / "Version.xcconfig").read_text(encoding="utf-8"),
+    )
+    assert xc_match is not None, "Missing CURRENT_PROJECT_VERSION in macos/Resources/Version.xcconfig"
+    expected_build = xc_match.group(1)
+
     for plist_path, expected_bundle_id in [
         (macos_dir / "Resources" / "Info.plist", "com.equiliser.dsp.mac"),
         (menubar_dir / "Resources" / "Info.plist", "com.equiliser.pro.menubar"),
@@ -148,10 +156,10 @@ def main() -> int:
         with plist_path.open("rb") as fp:
             pl = plistlib.load(fp)
         assert pl["CFBundleIdentifier"] == expected_bundle_id
-        assert pl["CFBundleShortVersionString"] == "1.0.4", f"Expected CFBundleShortVersionString='1.0.4' in {plist_path}"
-        assert pl["CFBundleVersion"] == "7", f"Expected CFBundleVersion='7' in {plist_path}"
-        assert pl["MARKETING_VERSION"] == "1.0.4", f"Expected MARKETING_VERSION='1.0.4' in {plist_path}"
-        assert pl["CURRENT_PROJECT_VERSION"] == "7", f"Expected CURRENT_PROJECT_VERSION='7' in {plist_path}"
+        assert pl["CFBundleShortVersionString"] == expected_version, f"Expected CFBundleShortVersionString='{expected_version}' in {plist_path}"
+        assert pl["CFBundleVersion"] == expected_build, f"Expected CFBundleVersion='{expected_build}' in {plist_path}"
+        assert pl["MARKETING_VERSION"] == expected_version, f"Expected MARKETING_VERSION='{expected_version}' in {plist_path}"
+        assert pl["CURRENT_PROJECT_VERSION"] == expected_build, f"Expected CURRENT_PROJECT_VERSION='{expected_build}' in {plist_path}"
         assert "1.0.2" not in plist_path.read_text(encoding="utf-8"), f"Legacy 1.0.2 found in {plist_path}"
         assert "NSMicrophoneUsageDescription" not in pl, f"NSMicrophoneUsageDescription must not exist in {plist_path}"
         assert pl.get("CFBundleLocalizations") == ["en", "hi"], f"Expected ['en', 'hi'] localizations in {plist_path}"
@@ -161,15 +169,15 @@ def main() -> int:
         menubar_dir / "Resources" / "Version.xcconfig",
     ]:
         xc_txt = xcconfig.read_text(encoding="utf-8")
-        assert "MARKETING_VERSION = 1.0.4" in xc_txt
-        assert "CURRENT_PROJECT_VERSION = 7" in xc_txt
+        assert f"MARKETING_VERSION = {expected_version}" in xc_txt
+        assert f"CURRENT_PROJECT_VERSION = {expected_build}" in xc_txt
 
     with (menubar_dir / "Resources" / "Info.plist").open("rb") as mfp:
         assert plistlib.load(mfp).get("LSUIElement") is True
 
     models_txt = (macos_dir / "Sources/EquiliserMac/Models/MacDspModels.swift").read_text(encoding="utf-8")
     main_ui_txt = (macos_dir / "Sources/EquiliserMac/UI/SafariTranslucentMainView.swift").read_text(encoding="utf-8")
-    assert 'aboutVersionDisplay: String = "v1.0.4"' in models_txt
+    assert f'aboutVersionDisplay: String = "v{expected_version}"' in models_txt
     assert "Equiliser Pro" in main_ui_txt and "DspConstants.aboutVersionDisplay" in main_ui_txt
 
     # 3. Requirement 2: Menu Bar Persistence, Launch at Login, 15-min Idle Auto-Suspend & 650ms Ramps
@@ -370,7 +378,7 @@ def main() -> int:
     assert set(en_keys.keys()) == set(hi_keys.keys()), f"EN vs HI key mismatch: {set(en_keys.keys()) ^ set(hi_keys.keys())}"
     devanagari_count = sum(1 for val in hi_keys.values() if re.search(r"[\u0900-\u097F]", val))
     assert devanagari_count >= 90, f"Expected Devanagari Hindi translations across catalog, found {devanagari_count}"
-    assert en_keys["wn_title"] == "What's New in Equiliser Pro — v1.0.4"
+    assert en_keys["wn_title"] == f"What's New in Equiliser Pro — v{expected_version}"
 
     assert (macos_dir / "Resources/en.lproj/Localizable.strings").is_file()
     assert (macos_dir / "Resources/hi.lproj/Localizable.strings").is_file()
@@ -392,7 +400,7 @@ def main() -> int:
 
     build_dmg_txt = (macos_dir / "scripts" / "build_dmg.sh").read_text(encoding="utf-8")
     gatekeeper_txt = (macos_dir / "Resources" / "GATEKEEPER_INSTRUCTIONS.txt").read_text(encoding="utf-8")
-    assert 'DMG_OUT="${RELEASES_DIR}/Equiliser-Pro-v1.0.4-macOS.dmg"' in build_dmg_txt
+    assert 'DMG_OUT="${RELEASES_DIR}/Equiliser-Pro-v${EXPECTED_VER}-macOS.dmg"' in build_dmg_txt
     assert "GATEKEEPER_INSTRUCTIONS.txt" in build_dmg_txt
     assert "xattr -cr" in gatekeeper_txt and "Gatekeeper" in gatekeeper_txt
 
@@ -400,15 +408,15 @@ def main() -> int:
         json.dumps(
             {
                 "status": "PASS",
-                "marketing_version": "1.0.4",
-                "current_project_version": "7",
+                "marketing_version": expected_version,
+                "current_project_version": expected_build,
                 "macos_swift_files_verified": len(swift_files) + 1,
                 "menubar_swift_files_verified": len(menubar_swift) + 1,
                 "builtin_presets_synced": len(swift_presets),
                 "autoeq_profiles_verified": len(autoeq_ids),
                 "community_presets_bundled": len(comm_json["presets"]),
                 "bilingual_en_hi_keys": len(en_keys),
-                "dmg_target": "releases/Equiliser-Pro-v1.0.4-macOS.dmg",
+                "dmg_target": f"releases/Equiliser-Pro-v{expected_version}-macOS.dmg",
             }
         )
     )

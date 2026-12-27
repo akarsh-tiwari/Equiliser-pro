@@ -72,9 +72,13 @@ async function bundleAndObfuscate({ entry, outFile, format = "esm", selfDefend =
   execFileSync(process.execPath, ["--check", outFile], { stdio: "pipe" });
 }
 
-function packageReleaseZip() {
+function readCanonicalVersion() {
+  return fs.readFileSync(path.join(repoRoot, "VERSION"), "utf8").trim();
+}
+
+function packageReleaseZip(version) {
   fs.mkdirSync(releasesDir, { recursive: true });
-  const zipPath = path.join(releasesDir, "Equiliser-Pro-v1.0.4-Safari-Extension.zip");
+  const zipPath = path.join(releasesDir, `Equiliser-Pro-v${version}-Safari-Extension.zip`);
   if (fs.existsSync(zipPath)) {
     fs.unlinkSync(zipPath);
   }
@@ -104,11 +108,12 @@ async function main() {
     }
   }
 
+  const expectedVersion = readCanonicalVersion();
   const manifestPath = path.join(safariDir, "manifest.json");
   const extensionManifestPath = path.join(extDir, "manifest.json");
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-  if (manifest.version !== "1.0.4") {
-    throw new Error(`Expected safari/manifest.json version === "1.0.4", got "${manifest.version}"`);
+  if (manifest.version !== expectedVersion) {
+    throw new Error(`Expected safari/manifest.json version === "${expectedVersion}", got "${manifest.version}"`);
   }
   fs.copyFileSync(manifestPath, extensionManifestPath);
 
@@ -172,7 +177,7 @@ async function main() {
     throw new Error(`Unexpected source map files generated: ${mapFiles.join(", ")}`);
   }
 
-  const zipOut = extensionOnly ? null : packageReleaseZip();
+  const zipOut = extensionOnly ? null : packageReleaseZip(expectedVersion);
 
   console.log(JSON.stringify({
     status: "OK",

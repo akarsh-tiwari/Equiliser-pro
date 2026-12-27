@@ -7,9 +7,12 @@ REPO_ROOT="$(cd "${MACOS_DIR}/.." && pwd)"
 RELEASES_DIR="${REPO_ROOT}/releases"
 BUNDLE_APP="${MACOS_DIR}/.build/bundle/Equiliser DSP.app"
 DMG_STAGING="${MACOS_DIR}/.build/dmg_staging"
-DMG_OUT="${RELEASES_DIR}/Equiliser-Pro-v1.0.4-macOS.dmg"
 
-echo "==> Building stripped Release .app bundle for Equiliser Pro v1.0.4..."
+EXPECTED_VER="$(tr -d '[:space:]' < "${REPO_ROOT}/VERSION")"
+EXPECTED_BUILD="$(grep -E '^CURRENT_PROJECT_VERSION[[:space:]]*=' "${MACOS_DIR}/Resources/Version.xcconfig" | awk -F'=' '{print $2}' | tr -d '[:space:]')"
+DMG_OUT="${RELEASES_DIR}/Equiliser-Pro-v${EXPECTED_VER}-macOS.dmg"
+
+echo "==> Building stripped Release .app bundle for Equiliser Pro v${EXPECTED_VER}..."
 EQUILISER_NO_LAUNCH=1 EQUILISER_SKIP_INSTALL=1 bash "${SCRIPT_DIR}/install_m4_mac.sh"
 
 if [[ ! -d "${BUNDLE_APP}" ]]; then
@@ -17,11 +20,11 @@ if [[ ! -d "${BUNDLE_APP}" ]]; then
   exit 1
 fi
 
-# Verify v1.0.4 metadata (build 5)
+# Verify synced version & build metadata from VERSION and Version.xcconfig
 SHORT_VER="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${BUNDLE_APP}/Contents/Info.plist")"
 BUILD_VER="$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "${BUNDLE_APP}/Contents/Info.plist")"
-if [[ "${SHORT_VER}" != "1.0.4" || "${BUILD_VER}" != "7" ]]; then
-  echo "ERROR: Expected CFBundleShortVersionString=1.0.4 and CFBundleVersion=7, got ${SHORT_VER} (${BUILD_VER})" >&2
+if [[ "${SHORT_VER}" != "${EXPECTED_VER}" || "${BUILD_VER}" != "${EXPECTED_BUILD}" ]]; then
+  echo "ERROR: Expected CFBundleShortVersionString=${EXPECTED_VER} and CFBundleVersion=${EXPECTED_BUILD}, got ${SHORT_VER} (${BUILD_VER})" >&2
   exit 1
 fi
 
@@ -50,7 +53,7 @@ fi
 
 echo "==> Creating compressed drag-to-Applications DMG at ${DMG_OUT}..."
 hdiutil create \
-  -volname "Equiliser Pro v1.0.4" \
+  -volname "Equiliser Pro v${EXPECTED_VER}" \
   -srcfolder "${DMG_STAGING}" \
   -ov \
   -format UDZO \
@@ -58,6 +61,6 @@ hdiutil create \
 
 rm -rf "${DMG_STAGING}"
 ls -lh "${DMG_OUT}"
-echo "==> macOS v1.0.4 DMG ready: ${DMG_OUT}"
+echo "==> macOS v${EXPECTED_VER} DMG ready: ${DMG_OUT}"
 echo "==> Gatekeeper First-Open Note: Right-click -> Open (or System Settings -> Privacy & Security -> Open Anyway), or run:"
 echo "    xattr -cr \"/Applications/Equiliser DSP.app\""

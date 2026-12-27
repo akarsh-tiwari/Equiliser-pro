@@ -11,19 +11,21 @@ import {
 } from "../src/shared/dsp-core.mjs";
 
 const windowsRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const repoRoot = path.resolve(windowsRoot, "..");
+const EXPECTED_VERSION = fs.readFileSync(path.join(repoRoot, "VERSION"), "utf8").trim();
 const byId = (id) => BUILT_IN_PRESETS.find((preset) => preset.id === id);
 
-test("Windows package metadata is v1.0.4 with the requested installer filenames", () => {
+test(`Windows package metadata is v${EXPECTED_VERSION} with the requested installer filenames`, () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(windowsRoot, "package.json"), "utf8"));
   const lockPath = path.join(windowsRoot, "package-lock.json");
 
-  assert.equal(pkg.version, "1.0.4");
+  assert.equal(pkg.version, EXPECTED_VERSION);
   if (fs.existsSync(lockPath)) {
     const lock = JSON.parse(fs.readFileSync(lockPath, "utf8"));
-    assert.equal(lock.version, "1.0.4");
+    assert.equal(lock.version, EXPECTED_VERSION);
   }
-  assert.equal(pkg.build.nsis.artifactName, "Equiliser-Setup-v1.0.4.exe");
-  assert.equal(pkg.build.msi.artifactName, "Equiliser-v1.0.4.msi");
+  assert.equal(pkg.build.nsis.artifactName, `Equiliser-Setup-v${EXPECTED_VERSION}.exe`);
+  assert.equal(pkg.build.msi.artifactName, `Equiliser-v${EXPECTED_VERSION}.msi`);
   assert.equal(pkg.build.portable.artifactName, "Equiliser.exe");
 });
 

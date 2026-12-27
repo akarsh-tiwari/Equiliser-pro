@@ -6,10 +6,10 @@ import SwiftUI
 #if !DEBUG
 private enum BundleIntegrityVerifier {
     private typealias PtraceFn = @convention(c) (CInt, pid_t, UnsafeMutablePointer<Int8>?, CInt) -> CInt
-    private static let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
     private static let ptDenyAttach: CInt = 31
 
     static func enforce() {
+        let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
         if let sym = dlsym(rtldDefault, "ptrace") {
             let fn = unsafeBitCast(sym, to: PtraceFn.self)
             _ = fn(ptDenyAttach, 0, nil, 0)
@@ -51,7 +51,7 @@ struct EquiliserMenuBarApp: App {
 
     var body: some Scene {
         MenuBarExtra(
-            "Equiliser Pro v1.0.4",
+            "Equiliser Pro v1.0.5",
             systemImage: viewModel.isAutoCallActive
                 ? "phone.wave.2.fill"
                 : (viewModel.config.dspEnabled ? "slider.vertical.3" : "slider.horizontal.2.square")

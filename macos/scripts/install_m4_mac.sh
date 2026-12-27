@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Native Apple Silicon release builder and bundle installer for Equiliser Pro v1.0.1.
+# Native Apple Silicon release builder and bundle installer for Equiliser Pro.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MACOS_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${MACOS_DIR}/.." && pwd)"
+APP_VERSION="$(tr -d '[:space:]' < "${REPO_ROOT}/VERSION")"
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
   echo "Error: install_m4_mac.sh requires macOS (Darwin) with Xcode Command Line Tools."
@@ -19,18 +20,21 @@ if ! command -v swift >/dev/null 2>&1; then
 fi
 
 ARCH="$(uname -m)"
-echo "==> Building Equiliser Pro v1.0.1 for macOS (${ARCH} Release)..."
+echo "==> Building Equiliser Pro v${APP_VERSION} for macOS (${ARCH} Release)..."
 cd "${MACOS_DIR}"
 
 if [[ "${ARCH}" == "arm64" ]]; then
   swift build -c release --arch arm64 -Xswiftc -O -Xswiftc -whole-module-optimization -Xswiftc -gnone -Xlinker -dead_strip
-  BIN_PATH="${MACOS_DIR}/.build/arm64-apple-macosx/release/EquiliserMac"
-  if [[ ! -f "${BIN_PATH}" ]]; then
-    BIN_PATH="${MACOS_DIR}/.build/release/EquiliserMac"
-  fi
+  BIN_DIR="$(swift build -c release --arch arm64 --show-bin-path)"
 else
   swift build -c release -Xswiftc -O -Xswiftc -whole-module-optimization -Xswiftc -gnone -Xlinker -dead_strip
-  BIN_PATH="${MACOS_DIR}/.build/release/EquiliserMac"
+  BIN_DIR="$(swift build -c release --show-bin-path)"
+fi
+
+BIN_PATH="${BIN_DIR}/EquiliserMac"
+if [[ ! -f "${BIN_PATH}" ]]; then
+  echo "ERROR: Built EquiliserMac binary not found at ${BIN_PATH}" >&2
+  exit 1
 fi
 
 APP_NAME="Equiliser DSP.app"
@@ -94,7 +98,7 @@ if [[ -w "/Applications" ]]; then
   cp -R "${APP_BUNDLE}" "${INSTALL_TARGET}"
   xattr -cr "${INSTALL_TARGET}" >/dev/null 2>&1 || true
   touch "${INSTALL_TARGET}"
-  echo "==> Installed Equiliser Pro v1.0.1 to: ${INSTALL_TARGET}"
+  echo "==> Installed Equiliser Pro v${APP_VERSION} to: ${INSTALL_TARGET}"
 else
   USER_APPS="${HOME}/Applications"
   mkdir -p "${USER_APPS}"
@@ -102,10 +106,10 @@ else
   rm -rf "${INSTALL_TARGET}"
   cp -R "${APP_BUNDLE}" "${INSTALL_TARGET}"
   xattr -cr "${INSTALL_TARGET}" >/dev/null 2>&1 || true
-  echo "==> Installed Equiliser Pro v1.0.1 to: ${INSTALL_TARGET}"
+  echo "==> Installed Equiliser Pro v${APP_VERSION} to: ${INSTALL_TARGET}"
 fi
 
 if [[ "${EQUILISER_NO_LAUNCH:-0}" != "1" ]]; then
-  echo "==> Launching Equiliser Pro v1.0.1..."
+  echo "==> Launching Equiliser Pro v${APP_VERSION}..."
   open "${INSTALL_TARGET}"
 fi

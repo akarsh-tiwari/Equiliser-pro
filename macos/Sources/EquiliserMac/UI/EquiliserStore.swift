@@ -435,8 +435,9 @@ public final class EquiliserStore: ObservableObject {
         reconcileDisplayTimer()
         refreshCommunityPresets()
 
-        // First-install onboarding vs v1.0.1 What's New vs Delayed 3d/5-session Rating.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+        // First-install onboarding vs What's New vs Delayed 3d/5-session Rating.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
             guard let self = self else { return }
             if !self.config.hasCompletedOnboarding {
                 self.showOnboardingModal = true
@@ -1836,10 +1837,12 @@ public final class EquiliserStore: ObservableObject {
 
     public func refreshCommunityPresets() {
         communityService.refreshFromRemote { [weak self] items, isLive, updatedAt in
-            guard let self = self else { return }
-            self.communityPresets = items
-            self.isCommunityFromLiveNetwork = isLive
-            self.communityUpdatedAt = updatedAt
+            Task { @MainActor in
+                guard let self = self else { return }
+                self.communityPresets = items
+                self.isCommunityFromLiveNetwork = isLive
+                self.communityUpdatedAt = updatedAt
+            }
         }
     }
 
@@ -1886,7 +1889,7 @@ public final class EquiliserStore: ObservableObject {
         return EqPreset(
             id: "custom_live",
             name: (activePreset?.name ?? "Studio Curve") + " (Custom)",
-            subtitle: "Exported from Equiliser Pro for macOS — v1.0.4",
+            subtitle: "Exported from Equiliser Pro for macOS — v1.0.5",
             category: "Custom",
             isBuiltIn: false,
             bands: config.bands,
@@ -2014,7 +2017,7 @@ public final class EquiliserStore: ObservableObject {
 
     public func exportCrossPlatformBackupPanel() {
         let panel = NSSavePanel()
-        panel.title = "Export Full Equiliser Pro JSON Backup (v1.0.4)"
+        panel.title = "Export Full Equiliser Pro JSON Backup (v1.0.5)"
         panel.nameFieldStringValue = "equiliser_pro_v3_full_backup.json"
         panel.allowedContentTypes = [.json]
         if panel.runModal() == .OK, let url = panel.url {
@@ -2092,7 +2095,7 @@ public final class EquiliserStore: ObservableObject {
         if let url = URL(string: "https://github.com/akarsh-tiwari/Equiliser/releases") {
             NSWorkspace.shared.open(url)
         }
-        bannerMessage = "Thank you for supporting Equiliser Pro v1.0.4!"
+        bannerMessage = "Thank you for supporting Equiliser Pro v1.0.5!"
     }
 
     public func snoozeRatingBanner() {
@@ -2162,7 +2165,8 @@ public final class EquiliserStore: ObservableObject {
         let cfg = NSWorkspace.OpenConfiguration()
         cfg.createsNewApplicationInstance = true
         NSWorkspace.shared.openApplication(at: bundleURL, configuration: cfg) { _, _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 150_000_000)
                 NSApp.terminate(nil)
             }
         }
@@ -2189,7 +2193,8 @@ public final class EquiliserStore: ObservableObject {
         ]
         for raw in urls {
             if let url = URL(string: raw), NSWorkspace.shared.open(url) {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 250_000_000)
                     if let settingsApp = NSRunningApplication.runningApplications(
                         withBundleIdentifier: "com.apple.systempreferences"
                     ).first {

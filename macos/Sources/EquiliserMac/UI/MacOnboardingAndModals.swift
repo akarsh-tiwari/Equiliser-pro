@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 
+@MainActor
 private final class OnboardingWizardState: ObservableObject {
     @Published var step: Int = 0
 }
@@ -304,7 +305,7 @@ public struct MacInteractiveOnboardingSheet: View {
     }
 }
 
-/// One-time "What's New in Equiliser Pro v1.0.4" modal shown on update (and accessible anytime from About).
+/// One-time "What's New in Equiliser Pro v1.0.5" modal shown on update (and accessible anytime from About).
 public struct MacWhatsNewVersion3Sheet: View {
     @ObservedObject public var store: EquiliserStore
     public let tokens: MacThemeTokens

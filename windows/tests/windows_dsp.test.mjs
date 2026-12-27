@@ -48,20 +48,22 @@ import { EN_STRINGS, HI_STRINGS, hasCompleteTranslationParity, translate } from 
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const winRoot = path.resolve(__dirname, "..");
+const repoRoot = path.resolve(winRoot, "..");
+const EXPECTED_VERSION = fs.readFileSync(path.join(repoRoot, "VERSION"), "utf8").trim();
 
-test("Version 1.0.4 metadata, installer artifact names, and zero '1.0.2' strings in Windows app", () => {
+test(`Version ${EXPECTED_VERSION} metadata, installer artifact names, and zero '1.0.2' strings in Windows app`, () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(winRoot, "package.json"), "utf8"));
-  assert.equal(pkg.version, "1.0.4");
+  assert.equal(pkg.version, EXPECTED_VERSION);
   assert.equal(pkg.buildVersion, "5");
-  assert.equal(pkg.build.nsis.artifactName, "Equiliser-Setup-v1.0.4.exe");
-  assert.equal(pkg.build.msi.artifactName, "Equiliser-v1.0.4.msi");
+  assert.equal(pkg.build.nsis.artifactName, `Equiliser-Setup-v${EXPECTED_VERSION}.exe`);
+  assert.equal(pkg.build.msi.artifactName, `Equiliser-v${EXPECTED_VERSION}.msi`);
   assert.equal(pkg.build.portable.artifactName, "Equiliser.exe");
 
-  assert.equal(APP_VERSION_SEMVER, "1.0.4");
+  assert.equal(APP_VERSION_SEMVER, EXPECTED_VERSION);
   assert.equal(APP_BUILD_VERSION, 5);
-  assert.equal(APP_VERSION_LABEL, "Version 1.0.4");
-  assert.equal(translate("version_label", "en"), "Version 1.0.4");
-  assert.equal(translate("version_label", "hi"), "Version 1.0.4");
+  assert.equal(APP_VERSION_LABEL, `Version ${EXPECTED_VERSION}`);
+  assert.equal(translate("version_label", "en"), `Version ${EXPECTED_VERSION}`);
+  assert.equal(translate("version_label", "hi"), `Version ${EXPECTED_VERSION}`);
 
   const checkFiles = [
     "package.json",
@@ -78,7 +80,7 @@ test("Version 1.0.4 metadata, installer artifact names, and zero '1.0.2' strings
   }
 });
 
-test("Windows v1.0.4 includes 27 built-in presets (100% parity with Safari + unified Speaker) & Custom CRUD", () => {
+test(`Windows v${EXPECTED_VERSION} includes 27 built-in presets (100% parity with Safari + unified Speaker) & Custom CRUD`, () => {
   assert.equal(BUILT_IN_PRESETS.length, 28);
   const winIds = new Set(BUILT_IN_PRESETS.map((p) => p.id));
   for (const safariPreset of safariCore.BUILT_IN_PRESETS) {

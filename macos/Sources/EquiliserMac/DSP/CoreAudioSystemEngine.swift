@@ -6,9 +6,9 @@ import CoreBluetooth
 import Foundation
 import os
 
-public final class MacBluetoothRouteMonitor: NSObject, CBCentralManagerDelegate {
+public final class MacBluetoothRouteMonitor: NSObject, CBCentralManagerDelegate, @unchecked Sendable {
     private var centralManager: CBCentralManager?
-    public var onBluetoothStateUpdated: (() -> Void)?
+    public var onBluetoothStateUpdated: (@Sendable () -> Void)?
 
     public override init() {
         super.init()
@@ -100,7 +100,7 @@ private struct CoreAudioTruePeakLimiter {
 }
 
 @available(macOS 14.2, *)
-private final class CoreAudioProcessTapBridge {
+private final class CoreAudioProcessTapBridge: @unchecked Sendable {
     private static let maxFrames = 4096
 
     let kernel: AccelerateDspKernel
@@ -378,7 +378,7 @@ private final class CoreAudioProcessTapBridge {
     }
 }
 
-public struct AudioDeviceDescriptor: Identifiable, Equatable {
+public struct AudioDeviceDescriptor: Identifiable, Equatable, Sendable {
     public let id: AudioDeviceID
     public let name: String
     public let isInput: Bool
@@ -386,7 +386,7 @@ public struct AudioDeviceDescriptor: Identifiable, Equatable {
     public let isBluetooth: Bool
 }
 
-public final class CoreAudioSystemEngine {
+public final class CoreAudioSystemEngine: @unchecked Sendable {
 
     public static let defaultAutoIdleSilenceThresholdSec: TimeInterval = DspConstants.defaultIdleAutoSuspendSec
 
@@ -411,13 +411,13 @@ public final class CoreAudioSystemEngine {
     public private(set) var isAutoIdleSleeping: Bool = false
     public private(set) var loadedTrackName: String?
 
-    public var onIdleSleepChanged: ((Bool) -> Void)?
-    public var onAudioProcessesChanged: (() -> Void)?
-    public var onTapHealthFailure: ((String) -> Void)?
-    public var onAudioCapturePermissionRequired: (() -> Void)?
-    public var onActiveAudioSignalConfirmed: (() -> Void)?
+    public var onIdleSleepChanged: (@Sendable (Bool) -> Void)?
+    public var onAudioProcessesChanged: (@Sendable () -> Void)?
+    public var onTapHealthFailure: (@Sendable (String) -> Void)?
+    public var onAudioCapturePermissionRequired: (@Sendable () -> Void)?
+    public var onActiveAudioSignalConfirmed: (@Sendable () -> Void)?
 
-    private var onOutputChanged: ((ConnectedMacOutput) -> Void)?
+    private var onOutputChanged: (@Sendable (ConnectedMacOutput) -> Void)?
     private var propertyListenerBlock: AudioObjectPropertyListenerBlock?
     private var devicesListListenerBlock: AudioObjectPropertyListenerBlock?
     private var sampleRateListenerBlock: AudioObjectPropertyListenerBlock?
@@ -435,7 +435,7 @@ public final class CoreAudioSystemEngine {
     private var isMixerTapInstalled: Bool = false
     private var adaptiveOffsetsDb: [Double] = Array(repeating: 0.0, count: 10)
 
-    public init(onOutputChanged: ((ConnectedMacOutput) -> Void)? = nil) {
+    public init(onOutputChanged: (@Sendable (ConnectedMacOutput) -> Void)? = nil) {
         self.onOutputChanged = onOutputChanged
         setupAudioGraph()
         setupAuditionGraph()

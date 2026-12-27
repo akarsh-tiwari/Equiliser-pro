@@ -3,6 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+APP_VERSION="$(tr -d '[:space:]' < "$REPO_ROOT/VERSION")"
 APP_NAME="Equiliser Pro"
 EXEC_NAME="EquiliserMenuBar"
 BUILD_ROOT="$SCRIPT_DIR/build"
@@ -11,9 +12,9 @@ CONTENTS_DIR="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RES_DIR="$CONTENTS_DIR/Resources"
 DMG_STAGING="$BUILD_ROOT/dmg_staging"
-DMG_OUT="$BUILD_ROOT/Equiliser-Pro-v1.0.4-macOS-MenuBar.dmg"
+DMG_OUT="$BUILD_ROOT/Equiliser-Pro-v${APP_VERSION}-macOS-MenuBar.dmg"
 
-echo "Building Equiliser Pro v1.0.4 Menu Bar companion for Apple Silicon (arm64)..."
+echo "Building Equiliser Pro v${APP_VERSION} Menu Bar companion for Apple Silicon (arm64)..."
 cd "$SCRIPT_DIR"
 swift build -c release --arch arm64 -Xswiftc -O -Xswiftc -whole-module-optimization -Xswiftc -gnone -Xlinker -dead_strip
 
@@ -61,10 +62,10 @@ if [[ -f "$REPO_ROOT/macos/Resources/GATEKEEPER_INSTRUCTIONS.txt" ]]; then
     cp "$REPO_ROOT/macos/Resources/GATEKEEPER_INSTRUCTIONS.txt" "$DMG_STAGING/README - Gatekeeper & First Launch.txt"
 fi
 
-hdiutil create -volname "$APP_NAME v1.0.4" -srcfolder "$DMG_STAGING" -ov -format UDZO "$DMG_OUT"
+hdiutil create -volname "$APP_NAME v${APP_VERSION}" -srcfolder "$DMG_STAGING" -ov -format UDZO "$DMG_OUT"
 rm -rf "$DMG_STAGING"
 
-echo "Successfully built Equiliser Pro Menu Bar v1.0.4:"
+echo "Successfully built Equiliser Pro Menu Bar v${APP_VERSION}:"
 echo "  App Bundle: $APP_BUNDLE"
 echo "  Disk Image: $DMG_OUT"
 echo "  Gatekeeper Note: Control-click -> Open or run: xattr -cr \"/Applications/$APP_NAME.app\""

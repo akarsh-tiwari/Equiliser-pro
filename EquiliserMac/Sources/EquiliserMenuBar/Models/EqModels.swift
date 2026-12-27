@@ -2,9 +2,9 @@ import Foundation
 import SwiftUI
 
 public enum MenuBarDspConstants {
-    public static let marketingVersion: String = "1.0.4"
+    public static let marketingVersion: String = "1.0.5"
     public static let projectVersion: Int = 5
-    public static let versionDisplay: String = "v1.0.4"
+    public static let versionDisplay: String = "v1.0.5"
     public static let crossfadeDurationSec: Double = 0.650
     public static let smartAutoStabilityDurationSec: TimeInterval = 4.0
     public static let defaultIdleAutoSuspendSec: Double = 15.0 * 60.0
@@ -19,7 +19,7 @@ public enum MenuBarDspConstants {
     public static let defaultQ: Double = 1.2
 }
 
-public enum MenuBarLanguage: String, Codable, CaseIterable, Identifiable {
+public enum MenuBarLanguage: String, Codable, CaseIterable, Identifiable, Sendable {
     case english = "en"
     case hindi = "hi"
 
@@ -32,8 +32,8 @@ public enum MenuBarL10n {
         switch (key, lang) {
         case ("title", .hindi): return "इक्वलाइज़र प्रो"
         case ("title", _): return "Equiliser Pro"
-        case ("version", .hindi): return "v1.0.4 (संस्करण 1.0.4)"
-        case ("version", _): return "v1.0.4"
+        case ("version", .hindi): return "v1.0.5 (संस्करण 1.0.5)"
+        case ("version", _): return "v1.0.5"
         case ("bass_boost", .hindi): return "बेस बूस्ट"
         case ("bass_boost", _): return "Bass Boost"
         case ("preamp", .hindi): return "प्रीएम्प गेन"
@@ -52,8 +52,8 @@ public enum MenuBarL10n {
         case ("community", _): return "Community & .eqpro"
         case ("eq_tab", .hindi): return "10-बैंड EQ"
         case ("eq_tab", _): return "10-Band EQ"
-        case ("whats_new", .hindi): return "Equiliser Pro — v1.0.4 में नया क्या है"
-        case ("whats_new", _): return "What's New in Equiliser Pro — v1.0.4"
+        case ("whats_new", .hindi): return "Equiliser Pro — v1.0.5 में नया क्या है"
+        case ("whats_new", _): return "What's New in Equiliser Pro — v1.0.5"
         case ("launch_login", .hindi): return "लॉगिन पर शुरू करें"
         case ("launch_login", _): return "Launch at Login"
         case ("quit", .hindi): return "बंद करें"
@@ -63,7 +63,7 @@ public enum MenuBarL10n {
     }
 }
 
-public enum MenuBarPopoverTab: String, CaseIterable, Identifiable {
+public enum MenuBarPopoverTab: String, CaseIterable, Identifiable, Sendable {
     case eq = "EQ"
     case autoEqBt = "AUTOEQ_BT"
     case perAppCalls = "APPS_CALLS"
@@ -81,14 +81,14 @@ public enum MenuBarPopoverTab: String, CaseIterable, Identifiable {
     }
 }
 
-public enum MenuBarOutputRouteKind: String, Codable {
+public enum MenuBarOutputRouteKind: String, Codable, Sendable {
     case builtInSpeakers = "Built-in Speakers"
     case bluetoothHeadphones = "Bluetooth Headphones"
     case usbDac = "USB DAC"
     case wiredHeadphones = "Wired Headphones"
 }
 
-public enum MenuBarTheme: String, Codable, CaseIterable, Identifiable {
+public enum MenuBarTheme: String, Codable, CaseIterable, Identifiable, Sendable {
     case amoledPitchBlack = "AMOLED_PITCH_BLACK"
     case frostedTranslucentGlass = "FROSTED_TRANSLUCENT_GLASS"
     case midnightCyberpunkNeon = "MIDNIGHT_CYBERPUNK_NEON"
@@ -147,7 +147,7 @@ public enum MenuBarTheme: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-public enum CallClarityMode: String, Codable, CaseIterable, Identifiable {
+public enum CallClarityMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case off = "OFF"
     case autoVoip = "AUTO_VOIP"
     case alwaysOn = "ALWAYS_ON"
@@ -163,7 +163,7 @@ public enum CallClarityMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-public struct MenuBarBand: Codable, Hashable, Identifiable {
+public struct MenuBarBand: Codable, Hashable, Identifiable, Sendable {
     public let index: Int
     public let frequencyHz: Double
     public var gainDb: Double
@@ -181,7 +181,7 @@ public struct MenuBarBand: Codable, Hashable, Identifiable {
     }
 }
 
-public struct MenuBarPreset: Codable, Hashable, Identifiable {
+public struct MenuBarPreset: Codable, Hashable, Identifiable, Sendable {
     public let id: String
     public var name: String
     public var subtitle: String
@@ -252,7 +252,7 @@ public struct MenuBarPreset: Codable, Hashable, Identifiable {
     }
 }
 
-public struct MenuBarAutoEqProfile: Codable, Hashable, Identifiable {
+public struct MenuBarAutoEqProfile: Codable, Hashable, Identifiable, Sendable {
     public let id: String
     public let brand: String
     public let model: String
@@ -263,7 +263,7 @@ public struct MenuBarAutoEqProfile: Codable, Hashable, Identifiable {
     public var displayName: String { "\(brand) \(model)" }
 }
 
-public struct MenuBarConfig: Codable, Hashable {
+public struct MenuBarConfig: Codable, Hashable, Sendable {
     public var dspEnabled: Bool = true
     public var activePresetId: String = "m4_air_speakers_master"
     public var isModifiedFromPreset: Bool = false
@@ -361,14 +361,14 @@ public struct MenuBarConfig: Codable, Hashable {
     }
 }
 
-public struct MenuBarEqProSharePayload: Codable {
+public struct MenuBarEqProSharePayload: Codable, Sendable {
     public var format: String = "equiliser_pro_preset"
     public var version: Int = 1
     public var exportedAtEpochMs: Int64
     public var preset: MenuBarPreset
 }
 
-public struct CrossPlatformBackupPayload: Codable {
+public struct CrossPlatformBackupPayload: Codable, Sendable {
     public var version: Int = 3
     public var exportedAtEpochMs: Int64
     public var activePresetId: String

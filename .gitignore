@@ -23,3 +23,12 @@ windows/dist/
 windows/dist-app/
 windows/build/
 safari/node_modules/
+releases/*.dmg
+releases/*.zip
+releases/*.apk
+releases/*.aab
+releases/*.exe
+releases/*.msi
+releases/*.sha256
+releases/SHA256SUMS.txt
+

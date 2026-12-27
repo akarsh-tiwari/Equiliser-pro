@@ -16,11 +16,13 @@ import {
 } from "../shared/dsp_core.mjs";
 
 const safariDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const repoRoot = path.resolve(safariDir, "..");
+const EXPECTED_VERSION = fs.readFileSync(path.join(repoRoot, "VERSION"), "utf8").trim();
 
-test("Safari manifests declare version 1.0.4", () => {
+test(`Safari manifests declare version ${EXPECTED_VERSION}`, () => {
   for (const manifestPath of ["manifest.json", "extension/manifest.json"]) {
     const manifest = JSON.parse(fs.readFileSync(path.join(safariDir, manifestPath), "utf8"));
-    assert.equal(manifest.version, "1.0.4", `${manifestPath} must be version 1.0.4`);
+    assert.equal(manifest.version, EXPECTED_VERSION, `${manifestPath} must be version ${EXPECTED_VERSION}`);
   }
 });
 

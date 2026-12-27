@@ -1,7 +1,7 @@
 import Accelerate
 import Foundation
 
-public struct PreEqAudioFeatures: Equatable {
+public struct PreEqAudioFeatures: Equatable, Sendable {
     public let sub: Float
     public let midBass: Float
     public let vocal: Float
@@ -13,7 +13,7 @@ public struct PreEqAudioFeatures: Equatable {
     public let isActive: Bool
 }
 
-public final class AccelerateDspKernel {
+public final class AccelerateDspKernel: @unchecked Sendable {
 
     private static let totalCascadeSections = 22
     private static let fftLength = 512

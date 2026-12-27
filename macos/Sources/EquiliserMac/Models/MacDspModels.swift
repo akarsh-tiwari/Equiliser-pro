@@ -1,9 +1,9 @@
 import Foundation
 
 public enum DspConstants {
-    public static let appMarketingVersion: String = "1.0.4"
+    public static let appMarketingVersion: String = "1.0.5"
     public static let appBuildVersion: Int = 6
-    public static let aboutVersionDisplay: String = "v1.0.4"
+    public static let aboutVersionDisplay: String = "v1.0.5"
 
     public static let isoFrequencies: [Double] = [
         32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000
@@ -39,7 +39,7 @@ public enum DspConstants {
     public static let visualizerWavePoints: Int = 64
 }
 
-public enum StudioWorkspaceTab: String, Codable, CaseIterable, Identifiable {
+public enum StudioWorkspaceTab: String, Codable, CaseIterable, Identifiable, Sendable {
     case home = "HOME"
     case presets = "PRESETS"
     case speakers = "SPEAKERS"
@@ -69,7 +69,7 @@ public enum StudioWorkspaceTab: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-public enum MacCallClarityMode: String, Codable, CaseIterable, Identifiable {
+public enum MacCallClarityMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case off = "OFF"
     case autoVoip = "AUTO_VOIP"
     case alwaysOn = "ALWAYS_ON"
@@ -88,7 +88,7 @@ public enum MacCallClarityMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-public enum EqStageMode: String, Codable, CaseIterable, Identifiable {
+public enum EqStageMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case DUAL_PRE_POST
     case POST_EQ_ONLY
     case PRE_EQ_ONLY
@@ -115,7 +115,7 @@ public enum EqStageMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-public enum VisualizerStyle: String, Codable, CaseIterable, Identifiable {
+public enum VisualizerStyle: String, Codable, CaseIterable, Identifiable, Sendable {
     case CLASSIC_BARS
     case CIRCULAR_HALO
     case SUB_BASS_EARTHQUAKE
@@ -154,7 +154,7 @@ public enum VisualizerStyle: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-public enum VisualizerPalette: String, Codable, CaseIterable, Identifiable {
+public enum VisualizerPalette: String, Codable, CaseIterable, Identifiable, Sendable {
     case MATCH_THEME
     case CYAN_EMERALD
     case NEON_PURPLE_PINK
@@ -174,7 +174,7 @@ public enum VisualizerPalette: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-public enum AppBackgroundTheme: String, Codable, CaseIterable, Identifiable {
+public enum AppBackgroundTheme: String, Codable, CaseIterable, Identifiable, Sendable {
     case AMOLED_PITCH_BLACK
     case FROSTED_TRANSLUCENT_GLASS
     case MIDNIGHT_CYBERPUNK_NEON
@@ -218,7 +218,7 @@ public enum AppBackgroundTheme: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-public enum EdgeTriggerMode: String, Codable, CaseIterable, Identifiable {
+public enum EdgeTriggerMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case FULL_SPECTRUM
     case BASS_ONLY
     case VOCALS_ONLY
@@ -234,7 +234,7 @@ public enum EdgeTriggerMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-public enum EdgeColorTheme: String, Codable, CaseIterable, Identifiable {
+public enum EdgeColorTheme: String, Codable, CaseIterable, Identifiable, Sendable {
     case ADAPTIVE_THEME
     case VOICE_FLOW_LINE
     case CYBER_CYAN
@@ -258,7 +258,7 @@ public enum EdgeColorTheme: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-public enum MacOutputProfile: String, Codable, CaseIterable, Identifiable {
+public enum MacOutputProfile: String, Codable, CaseIterable, Identifiable, Sendable {
     case SPEAKER = "SPEAKER"
     case WIRED_HEADPHONES = "WIRED_HEADPHONES"
     case BLUETOOTH = "BLUETOOTH"
@@ -285,7 +285,7 @@ public enum MacOutputProfile: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-public struct EqBandConfig: Codable, Equatable, Identifiable {
+public struct EqBandConfig: Codable, Equatable, Identifiable, Sendable {
     public var index: Int
     public var frequencyHz: Double
     public var gainDb: Double
@@ -315,7 +315,7 @@ public struct EqBandConfig: Codable, Equatable, Identifiable {
     }
 }
 
-public struct EqPreset: Codable, Equatable, Identifiable {
+public struct EqPreset: Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var name: String
     public var subtitle: String
@@ -394,7 +394,7 @@ public struct EqPreset: Codable, Equatable, Identifiable {
     }
 }
 
-public struct ConnectedMacOutput: Equatable {
+public struct ConnectedMacOutput: Equatable, Sendable {
     public var profile: MacOutputProfile
     public var deviceName: String
     public var deviceUID: String
@@ -416,7 +416,7 @@ public struct ConnectedMacOutput: Equatable {
     }
 }
 
-public struct VisualizerFrame: Equatable {
+public struct VisualizerFrame: Equatable, Sendable {
     public var spectrum: [Float]
     public var peakHold: [Float]
     public var waveform: [Float]
@@ -450,7 +450,7 @@ public struct VisualizerFrame: Equatable {
     }
 }
 
-public struct AutoEqHeadphoneProfile: Identifiable, Codable, Equatable {
+public struct AutoEqHeadphoneProfile: Identifiable, Codable, Equatable, Sendable {
     public let id: String
     public let brand: String
     public let model: String
@@ -480,7 +480,7 @@ public struct AutoEqHeadphoneProfile: Identifiable, Codable, Equatable {
     }
 }
 
-public struct BluetoothDeviceBinding: Codable, Equatable, Identifiable {
+public struct BluetoothDeviceBinding: Codable, Equatable, Identifiable, Sendable {
     public var id: String { deviceKey }
     public var deviceKey: String
     public var deviceName: String
@@ -500,7 +500,7 @@ public struct BluetoothDeviceBinding: Codable, Equatable, Identifiable {
     }
 }
 
-public struct AudioAppProcessInfo: Identifiable, Equatable {
+public struct AudioAppProcessInfo: Identifiable, Equatable, Sendable {
     public let id: UInt32
     public let pid: pid_t
     public let bundleId: String
@@ -525,7 +525,7 @@ public struct AudioAppProcessInfo: Identifiable, Equatable {
     }
 }
 
-public struct KnownMacAppCatalogItem: Identifiable, Equatable {
+public struct KnownMacAppCatalogItem: Identifiable, Equatable, Sendable {
     public var id: String { bundleId }
     public let bundleId: String
     public let displayName: String
@@ -569,7 +569,7 @@ public struct KnownMacAppCatalogItem: Identifiable, Equatable {
     ]
 }
 
-public struct PerAppAudioRule: Codable, Equatable, Identifiable {
+public struct PerAppAudioRule: Codable, Equatable, Identifiable, Sendable {
     public var id: String { key }
     public var key: String
     public var displayName: String
@@ -598,7 +598,7 @@ public struct PerAppAudioRule: Codable, Equatable, Identifiable {
     }
 }
 
-public struct DeviceAudioMemory: Codable, Equatable {
+public struct DeviceAudioMemory: Codable, Equatable, Sendable {
     public var deviceKey: String
     public var activePresetId: String
     public var bands: [EqBandConfig]
@@ -673,7 +673,7 @@ public struct DeviceAudioMemory: Codable, Equatable {
     }
 }
 
-public struct GlobalHotkeyBindings: Codable, Equatable {
+public struct GlobalHotkeyBindings: Codable, Equatable, Sendable {
     public var enabled: Bool
     public var toggleBypass: String
     public var toggleSurround: String
@@ -695,7 +695,7 @@ public struct GlobalHotkeyBindings: Codable, Equatable {
     }
 }
 
-public struct PersistedDspConfig: Codable, Equatable {
+public struct PersistedDspConfig: Codable, Equatable, Sendable {
     public var dspEnabled: Bool
     public var attachGlobalMix: Bool
     public var activePresetId: String
@@ -988,7 +988,7 @@ public struct PersistedDspConfig: Codable, Equatable {
     }
 }
 
-public struct EquiliserPresetSharePayload: Codable, Equatable {
+public struct EquiliserPresetSharePayload: Codable, Equatable, Sendable {
     public var format: String
     public var version: Int
     public var exportedAtEpochMs: Int64
@@ -1007,7 +1007,7 @@ public struct EquiliserPresetSharePayload: Codable, Equatable {
     }
 }
 
-public struct CommunityPresetItem: Codable, Equatable, Identifiable {
+public struct CommunityPresetItem: Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var name: String
     public var author: String
@@ -1054,7 +1054,7 @@ public struct CommunityPresetItem: Codable, Equatable, Identifiable {
     }
 }
 
-public struct CommunityPresetsFeed: Codable, Equatable {
+public struct CommunityPresetsFeed: Codable, Equatable, Sendable {
     public var schemaVersion: Int
     public var updatedAt: String
     public var presets: [CommunityPresetItem]
@@ -1066,7 +1066,7 @@ public struct CommunityPresetsFeed: Codable, Equatable {
     }
 }
 
-public struct EquiliserBackupPayload: Codable {
+public struct EquiliserBackupPayload: Codable, Sendable {
     public var version: Int
     public var exportedAtEpochMs: Int64
     public var activePresetId: String

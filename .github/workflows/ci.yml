@@ -1,0 +1,112 @@
+name: Equiliser Pro CI
+
+on:
+  push:
+    branches:
+      - v1.0.5
+      - main
+  pull_request:
+    branches:
+      - v1.0.5
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Version Sync & Cross-Platform Verification
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Check single-source-of-truth VERSION sync
+        run: python3 scripts/sync_version.py --check
+      - name: Run cross-platform source verification and Node test suites
+        run: python3 scripts/verify_all.py
+
+  android:
+    name: Android Build & Unit Tests
+    needs: [verify]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run Android JUnit tests and assemble debug APK
+        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ci-android-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+  macos:
+    name: macOS Apple Silicon Swift Build
+    needs: [verify]
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify macOS sources and packaging scripts
+        run: python3 macos/scripts/verify_macos_sources.py
+      - name: Build EquiliserMac Studio Swift package
+        run: swift build --package-path macos
+      - name: Build EquiliserMac Menu Bar Swift package
+        run: swift build --package-path EquiliserMac
+
+  windows:
+    name: Windows Native WASAPI C++20 & DSP Tests
+    needs: [verify]
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install Windows dependencies
+        run: npm install --no-audit --no-fund
+      - name: Compile native WASAPI C++20 addon
+        run: npm run build:native
+      - name: Run Windows DSP tests
+        run: npm test
+
+  safari:
+    name: Safari Extension Build & Tests
+    needs: [verify]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Run Safari DSP tests
+        working-directory: safari
+        run: node --test
+      - name: Install bundler dependencies
+        run: npm install --prefix windows --ignore-scripts --no-audit --no-fund
+      - name: Build Safari extension and release archive
+        run: node safari/scripts/build_safari.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ci-safari-extension
+          path: releases/Equiliser-Pro-v*-Safari-Extension.zip
+          if-no-files-found: error

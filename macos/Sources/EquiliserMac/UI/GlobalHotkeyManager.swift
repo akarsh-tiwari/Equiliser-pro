@@ -2,9 +2,9 @@ import Carbon
 import Foundation
 
 /// System-wide Carbon `RegisterEventHotKey` shortcut controller requiring no Accessibility prompt.
-public final class GlobalHotkeyManager {
+public final class GlobalHotkeyManager: @unchecked Sendable {
 
-    public enum Action: UInt32, CaseIterable {
+    public enum Action: UInt32, CaseIterable, Sendable {
         case toggleBypass = 1
         case toggleSurround = 2
         case toggleNightMode = 3
@@ -13,7 +13,7 @@ public final class GlobalHotkeyManager {
 
     private var hotKeyRefs: [EventHotKeyRef?] = []
     private var eventHandlerRef: EventHandlerRef?
-    private var onTrigger: ((Action) -> Void)?
+    private var onTrigger: (@Sendable (Action) -> Void)?
 
     public init() {}
 
@@ -21,7 +21,7 @@ public final class GlobalHotkeyManager {
         unregisterAll()
     }
 
-    public func register(bindings: GlobalHotkeyBindings, onTrigger: @escaping (Action) -> Void) {
+    public func register(bindings: GlobalHotkeyBindings, onTrigger: @escaping @Sendable (Action) -> Void) {
         unregisterAll()
         self.onTrigger = onTrigger
         guard bindings.enabled else { return }

@@ -7,10 +7,10 @@ import SwiftUI
 #if !DEBUG
 private enum BundleIntegrityVerifier {
     private typealias PtraceFn = @convention(c) (CInt, pid_t, UnsafeMutablePointer<Int8>?, CInt) -> CInt
-    private static let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
     private static let ptDenyAttach: CInt = 31
 
     static func enforce() {
+        let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
         if let sym = dlsym(rtldDefault, "ptrace") {
             let fn = unsafeBitCast(sym, to: PtraceFn.self)
             _ = fn(ptDenyAttach, 0, nil, 0)
@@ -244,7 +244,7 @@ struct EquiliserMacApp: App {
     }
 
     var body: some Scene {
-        Window("Equiliser Pro v1.0.4 (Apple Silicon vDSP)", id: "studio") {
+        Window("Equiliser Pro v1.0.5 (Apple Silicon vDSP)", id: "studio") {
             SafariTranslucentMainView(store: store)
                 .frame(minWidth: 1020, minHeight: 700)
                 .onAppear {
@@ -264,7 +264,7 @@ struct EquiliserMacApp: App {
                 get: { store.config.permanentBackgroundMode },
                 set: { newValue in
                     guard store.config.permanentBackgroundMode != newValue else { return }
-                    DispatchQueue.main.async {
+                    Task { @MainActor in
                         store.setKeepAliveInMenuBar(newValue)
                     }
                 }

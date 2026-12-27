@@ -8,15 +8,15 @@ import Foundation
 
 /// Apple Silicon AVAudioEngine graph combining 10-band parametric EQ with kAudioUnitSubType_DynamicsProcessor,
 /// 650ms smooth click-free EQ crossfading, 15-minute Smart Idle Auto-Suspend, and CoreAudio/Bluetooth route detection.
-public final class M4AudioDspEngine: NSObject, ObservableObject, CBCentralManagerDelegate {
+public final class M4AudioDspEngine: NSObject, ObservableObject, CBCentralManagerDelegate, @unchecked Sendable {
     @Published public private(set) var spectrumLevels: [Float] = Array(repeating: 0, count: 16)
     @Published public private(set) var activeOutputDevice: String = "MacBook Air M4 Speakers"
     @Published public private(set) var activeRouteKind: MenuBarOutputRouteKind = .builtInSpeakers
     @Published public private(set) var engineRunning: Bool = false
     @Published public private(set) var isIdleSuspended: Bool = false
 
-    public var onRouteChanged: ((String, MenuBarOutputRouteKind) -> Void)?
-    public var onActiveAppsUpdated: (([String], Bool) -> Void)?
+    public var onRouteChanged: (@Sendable (String, MenuBarOutputRouteKind) -> Void)?
+    public var onActiveAppsUpdated: (@Sendable ([String], Bool) -> Void)?
 
     private let engine = AVAudioEngine()
     private let eqNode = AVAudioUnitEQ(numberOfBands: 11)
@@ -43,6 +43,7 @@ public final class M4AudioDspEngine: NSObject, ObservableObject, CBCentralManage
     private var lastAudioActivityUptime: TimeInterval = ProcessInfo.processInfo.systemUptime
     private var currentBandGains: [Float] = Array(repeating: 0.0, count: 10)
     private var currentGlobalGain: Float = 0.0
+    private var crossfadeStep: Int = 0
     private var cachedConfig: MenuBarConfig = MenuBarConfig()
 
     public override init() {
@@ -153,15 +154,16 @@ public final class M4AudioDspEngine: NSObject, ObservableObject, CBCentralManage
         let startPreamp = currentGlobalGain
         let totalSteps = 65
         let stepInterval = MenuBarDspConstants.crossfadeDurationSec / Double(totalSteps)
-        var step = 0
+        crossfadeStep = 0
 
         crossfadeTimer = Timer.scheduledTimer(withTimeInterval: stepInterval, repeats: true) { [weak self] timer in
             guard let self = self else {
                 timer.invalidate()
                 return
             }
-            step += 1
-            let progress = Float(min(Double(step) / Double(totalSteps), 1.0))
+            self.crossfadeStep += 1
+            let currentStep = self.crossfadeStep
+            let progress = Float(min(Double(currentStep) / Double(totalSteps), 1.0))
             let smooth = 0.5 - 0.5 * cosf(Float.pi * progress)
 
             let interpPreamp = startPreamp + (targetPreamp - startPreamp) * smooth
@@ -174,7 +176,7 @@ public final class M4AudioDspEngine: NSObject, ObservableObject, CBCentralManage
                 self.currentBandGains[idx] = g
             }
 
-            if step >= totalSteps {
+            if currentStep >= totalSteps {
                 timer.invalidate()
             }
         }

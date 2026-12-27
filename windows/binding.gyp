@@ -9,17 +9,23 @@
       "defines": [ "NAPI_DISABLE_CPP_EXCEPTIONS" ],
       "conditions": [
         ["OS=='win'", {
+          "defines": [
+            "WIN32_LEAN_AND_MEAN",
+            "NOMINMAX",
+            "_UNICODE",
+            "UNICODE"
+          ],
           "libraries": [
-            "-lole32",
-            "-lavrt",
-            "-luuid"
+            "ole32.lib",
+            "avrt.lib",
+            "uuid.lib"
           ],
           "msvs_settings": {
             "VCCLCompilerTool": {
-              "ExceptionHandling": 0,
+              "ExceptionHandling": 1,
               "Optimization": 2,
               "DebugInformationFormat": 0,
-              "AdditionalOptions": [ "/std:c++17", "/Gw", "/Gy" ]
+              "AdditionalOptions": [ "/std:c++20", "/Zc:__cplusplus", "/Gw", "/Gy", "/W3" ]
             },
             "VCLinkerTool": {
               "GenerateDebugInformation": "false",
@@ -30,7 +36,7 @@
         }],
         ["OS=='mac'", {
           "xcode_settings": {
-            "CLANG_CXX_LANGUAGE_STANDARD": "c++17",
+            "CLANG_CXX_LANGUAGE_STANDARD": "c++20",
             "GCC_ENABLE_CPP_EXCEPTIONS": "NO",
             "GCC_ENABLE_CPP_RTTI": "NO",
             "GCC_GENERATE_DEBUGGING_SYMBOLS": "NO",
@@ -42,7 +48,7 @@
           }
         }],
         ["OS=='linux' or OS=='android'", {
-          "cflags_cc": [ "-std=c++17", "-O3", "-fno-exceptions", "-fvisibility=hidden", "-Wall", "-Wextra" ],
+          "cflags_cc": [ "-std=c++20", "-O3", "-fno-exceptions", "-fvisibility=hidden", "-Wall", "-Wextra" ],
           "ldflags": [ "-Wl,-s", "-Wl,--gc-sections" ]
         }]
       ]

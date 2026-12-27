@@ -74,7 +74,7 @@ public struct MacAcousticFeatures: Equatable, Sendable {
 }
 
 /// Extracts real-PCM acoustic features using Accelerate vDSP.
-public final class MacAudioFeatureExtractor {
+public final class MacAudioFeatureExtractor: @unchecked Sendable {
     private var previousSpectrum: [Float] = []
 
     public init() {}
@@ -189,7 +189,7 @@ public struct MacAiClassificationResult: Equatable, Sendable {
 }
 
 /// On-device v1.0.3 AI Adaptive Classifier with 3.0s stability debounce.
-public final class MacAiAudioClassifier {
+public final class MacAiAudioClassifier: @unchecked Sendable {
     public static let stabilityDebounceSeconds: TimeInterval = 3.0
     public static let confidenceThreshold: Double = 0.68
 
@@ -278,7 +278,7 @@ public final class MacAiAudioClassifier {
 }
 
 /// Persists on-device user EQ preference offsets per detected AI content class.
-public final class MacAdaptivePersonalizationEngine {
+public final class MacAdaptivePersonalizationEngine: @unchecked Sendable {
     private static let storageKey = "equiliser_mac_ai_personalization_v103"
     private var learnedOffsets: [String: [Double]] = [:]
 
