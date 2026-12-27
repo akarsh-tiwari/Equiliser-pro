@@ -5,8 +5,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -224,14 +222,9 @@ fun EquiliserScreen(
         }
     }
     var showLaunchLoader by remember { mutableStateOf(true) }
-    val launchProgress = remember { Animatable(0f) }
 
     LaunchedEffect(Unit) {
-        launchProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 850, easing = FastOutSlowInEasing)
-        )
-        delay(120)
+        delay(450)
         showLaunchLoader = false
     }
 
@@ -291,11 +284,8 @@ fun EquiliserScreen(
     }
 
     LaunchedEffect(state.config.hasCompletedOnboarding) {
-        if (!state.config.hasCompletedOnboarding && !autoOpenedOnboarding) {
-            showOnboarding = true
-            autoOpenedOnboarding = true
-        } else if (state.config.hasCompletedOnboarding) {
-            if (autoOpenedOnboarding) showOnboarding = false
+        if (autoOpenedOnboarding) showOnboarding = false
+        if (state.config.hasCompletedOnboarding) {
             if (!checkedWhatsNew) {
                 checkedWhatsNew = true
                 if (app.engagementPrefs.shouldShowWhatsNewForUpdate3()) {
@@ -556,12 +546,9 @@ fun EquiliserScreen(
 
         AnimatedVisibility(
             visible = showLaunchLoader,
-            exit = fadeOut(animationSpec = tween(durationMillis = 260))
+            exit = fadeOut(animationSpec = tween(durationMillis = 220))
         ) {
-            LaunchLoadingOverlay(
-                progress = launchProgress.value,
-                accentColor = tokens.accentPrimary
-            )
+            LaunchLoadingOverlay()
         }
     }
 
@@ -1952,117 +1939,23 @@ private fun PresetAndOutputCard(
 }
 
 @Composable
-private fun LaunchLoadingOverlay(
-    progress: Float,
-    accentColor: Color
-) {
-    val clamped = progress.coerceIn(0f, 1f)
+private fun LaunchLoadingOverlay() {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF0F0F11), Color(0xFF161618))
-                )
-            )
+            .background(Color(0xFF0F0F11))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = {}
             )
     ) {
-        Column(
+        Image(
+            painter = painterResource(id = R.drawable.ic_splash_logo),
+            contentDescription = stringResource(R.string.app_name),
             modifier = Modifier
                 .align(Alignment.Center)
-                .padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Image(
-                painter = painterResource(id = R.drawable.ic_splash_logo),
-                contentDescription = "Equiliser Pro",
-                modifier = Modifier.size(92.dp)
-            )
-            Text(
-                text = "Equiliser Pro",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.ExtraBold,
-                color = Color(0xFFF2F7FA)
-            )
-            Text(
-                text = "v${com.equiliser.dsp.BuildConfig.VERSION_NAME} • Offline Adaptive DSP",
-                style = MaterialTheme.typography.labelMedium,
-                color = Color(0xFF8EA0B2)
-            )
-        }
-
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 28.dp, vertical = 34.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Initializing DSP Engine...",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color(0xFFB6C2CF)
-                )
-                Text(
-                    text = "${(clamped * 100).toInt()}%",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = accentColor
-                )
-            }
-
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(14.dp),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                val thumbSize = 14.dp
-                val travelWidth = (maxWidth - thumbSize).coerceAtLeast(0.dp)
-                val thumbOffset = travelWidth * clamped
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0xFF26262B))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(clamped.coerceAtLeast(0.02f))
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(accentColor, Color(0xFFFF7A33))
-                                )
-                            )
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .offset(x = thumbOffset)
-                        .size(thumbSize)
-                        .clip(CircleShape)
-                        .background(Color.White)
-                        .padding(3.dp)
-                        .clip(CircleShape)
-                        .background(accentColor)
-                )
-            }
-        }
+                .size(112.dp)
+        )
     }
 }

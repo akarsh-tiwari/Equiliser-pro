@@ -1,5 +1,7 @@
 package com.equiliser.dsp.ui.components
 
+import android.content.Context
+import android.os.PowerManager
 import android.view.View
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -31,13 +33,22 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.equiliser.dsp.BuildConfig
 import com.equiliser.dsp.R
 import com.equiliser.dsp.model.ActiveSessionInfo
@@ -138,6 +149,29 @@ fun DynamicsAndSpatialSection(
 ) {
     val tokens = LocalEquiliserTokens.current
     val view = LocalView.current
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    fun checkBatteryUnrestricted(): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        return pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+    }
+
+    var liveBatteryUnrestricted by remember(context, isBatteryUnrestricted) {
+        mutableStateOf(checkBatteryUnrestricted())
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                liveBatteryUnrestricted = checkBatteryUnrestricted()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val effectiveBatteryUnrestricted = liveBatteryUnrestricted
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -1137,66 +1171,57 @@ fun DynamicsAndSpatialSection(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = if (isBatteryUnrestricted) tokens.elevatedSurface else Color(0xFF141005),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        if (isBatteryUnrestricted) AccentEmerald.copy(alpha = 0.55f) else AccentAmber.copy(alpha = 0.55f)
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                if (!effectiveBatteryUnrestricted) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = Color(0xFF141005),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.55f))
                     ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text(
-                                text = if (isBatteryUnrestricted) {
-                                    "Unrestricted Battery Active"
-                                } else {
-                                    "Grant Unrestricted Background Permission"
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (isBatteryUnrestricted) AccentEmerald else AccentAmber,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = if (isBatteryUnrestricted) {
-                                    "OEM kill guard & Moto/Xiaomi/Samsung setup guide"
-                                } else {
-                                    "Prevent OEM battery savers (Moto/Xiaomi/Samsung) from killing DSP service"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isBatteryUnrestricted) tokens.textMuted else Color(0xFFE0C890)
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                onUiTap(view)
-                                if (isBatteryUnrestricted) onOpenOemBatteryGuide() else onRequestBatteryWhitelist()
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isBatteryUnrestricted) tokens.accentSecondary else AccentAmber,
-                                contentColor = Color.Black
-                            ),
-                            shape = RoundedCornerShape(8.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(AppIcons.Bolt, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text(
-                                text = if (isBatteryUnrestricted) "Guide" else "Allow",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = "Grant Unrestricted Background Permission",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = AccentAmber,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Prevent OEM battery savers (Moto/Xiaomi/Samsung) from killing DSP service",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFE0C890)
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    onUiTap(view)
+                                    onRequestBatteryWhitelist()
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = AccentAmber,
+                                    contentColor = Color.Black
+                                ),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Icon(AppIcons.Bolt, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = "Allow",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
-                }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

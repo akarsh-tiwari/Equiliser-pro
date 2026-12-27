@@ -162,7 +162,9 @@ fun PresetsAutoEqTab(
             onOpenBluetooth = {
                 viewModel.playUiTap(view)
                 onOpenBluetoothSheet()
-            }
+            },
+            connectedOutputProfile = state.connectedOutput.profile,
+            activeAutoEqProfileId = state.config.autoEqProfileId
         )
 
         // 2. Quick Actions Bar (Preset Manager, AutoEq 800+ DB, Community Hub, QR Share, Save)

@@ -1,5 +1,7 @@
 package com.equiliser.dsp.audio
 
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
@@ -13,19 +15,167 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+private const val ANONYMIZED_BT_MAC_ADDRESS = "02:00:00:00:00:00"
+
 fun ConnectedAudioOutput.memoryKey(): String =
     "${profile.key}:${deviceName.trim().lowercase()}"
 
+fun ConnectedAudioOutput.macMemoryKey(): String? {
+    val cleanMac = bluetoothAddress
+        ?.trim()
+        ?.uppercase()
+        ?.takeIf { it.isNotBlank() && it != ANONYMIZED_BT_MAC_ADDRESS && !it.startsWith("NAME:") }
+        ?: return null
+    return "${profile.key}:MAC:$cleanMac"
+}
+
+fun ConnectedAudioOutput.nameMemoryKey(): String {
+    val cleanName = rawProductName
+        .ifBlank { deviceName }
+        .removePrefix("Bluetooth • ")
+        .removePrefix("USB-C • ")
+        .trim()
+        .lowercase()
+    return "${profile.key}:NAME:$cleanName"
+}
+
+/**
+ * Pure-Kotlin route-to-preset resolver using AudioDeviceInfo.getType(),
+ * BluetoothClass.Device constants, and word-boundary device name keywords.
+ */
+object OutputRoutePresetResolver {
+    // AudioDeviceInfo.TYPE_* constants
+    const val TYPE_BUILTIN_SPEAKER = 2
+    const val TYPE_WIRED_HEADSET = 3
+    const val TYPE_WIRED_HEADPHONES = 4
+    const val TYPE_LINE_ANALOG = 5
+    const val TYPE_LINE_DIGITAL = 6
+    const val TYPE_BLUETOOTH_SCO = 7
+    const val TYPE_BLUETOOTH_A2DP = 8
+    const val TYPE_HDMI = 9
+    const val TYPE_HDMI_ARC = 10
+    const val TYPE_USB_DEVICE = 11
+    const val TYPE_USB_ACCESSORY = 12
+    const val TYPE_USB_HEADSET = 22
+    const val TYPE_BUILTIN_SPEAKER_SAFE = 24
+    const val TYPE_BLE_HEADSET = 26
+    const val TYPE_BLE_SPEAKER = 27
+    const val TYPE_HDMI_EARC = 29
+    const val TYPE_BLE_BROADCAST = 30
+
+    // BluetoothClass.Device constants
+    const val BT_CLASS_WEARABLE_HEADSET = 0x0404
+    const val BT_CLASS_LOUDSPEAKER = 0x0414
+    const val BT_CLASS_HEADPHONES = 0x0418
+    const val BT_CLASS_PORTABLE_AUDIO = 0x041C
+    const val BT_CLASS_CAR_AUDIO = 0x0420
+    const val BT_CLASS_HIFI_AUDIO = 0x0428
+
+    // Built-in output preset IDs
+    const val PRESET_SPEAKER = "speaker_unified"
+    const val PRESET_HOME_THEATER = "speaker_home_theater"
+    const val PRESET_PARTY_SPEAKER = "speaker_party"
+    const val PRESET_SMALL_SPEAKER = "speaker_small_clarity"
+    const val PRESET_OVER_EAR_HEADPHONES = "harman_over_ear_2018"
+    const val PRESET_BT_EARBUDS = "harman_ie_tws"
+
+    private val HOME_THEATER_NAME_REGEX = Regex(
+        """\b(sound\s?bar|home\s?theat(er|re)|theat(er|re)|cinema|tv|arc|earc|avr|receiver|surround|dolby|atmos|beam|ht-[a-z0-9]+)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val PARTY_SPEAKER_NAME_REGEX = Regex(
+        """\b(party\s?box|party|boom\s?box|boom|dj|xtreme|megaboom|karaoke|pa\s?system|subwoofer|sub|w-king|bass\s?box|gig)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val SMALL_SPEAKER_NAME_REGEX = Regex(
+        """\b(mini|clip|pocket|micro|nano|tiny|small|compact|pill|wonderboom|go\s?\d?|flip\s?\d?|travel)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val BUILTIN_SPEAKER_NAME_REGEX = Regex(
+        """\b(built-in|builtin|phone\s?speaker|internal\s?speaker)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val OVER_EAR_NAME_REGEX = Regex(
+        """\b(headphone(s)?|over-?ear|wh-\d+|hd\s?\d{3}|m\d0x|qc\s?\d+|studio\s?pro|monitor)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun resolvePresetId(output: ConnectedAudioOutput): String {
+        val candidateName = output.rawProductName.ifBlank { output.deviceName }
+        return resolvePresetId(
+            profile = output.profile,
+            rawDeviceType = output.rawDeviceType,
+            deviceName = candidateName,
+            bluetoothDeviceClass = output.bluetoothDeviceClass
+        )
+    }
+
+    fun resolvePresetId(
+        profile: OutputDeviceProfile,
+        rawDeviceType: Int,
+        deviceName: String?,
+        bluetoothDeviceClass: Int? = null
+    ): String {
+        val normalizedName = deviceName
+            ?.removePrefix("Bluetooth • ")
+            ?.removePrefix("USB-C • ")
+            ?.trim()
+            .orEmpty()
+
+        // 1. Explicit device-name keywords take highest precedence for automatic classification
+        if (normalizedName.isNotEmpty()) {
+            when {
+                HOME_THEATER_NAME_REGEX.containsMatchIn(normalizedName) -> return PRESET_HOME_THEATER
+                PARTY_SPEAKER_NAME_REGEX.containsMatchIn(normalizedName) -> return PRESET_PARTY_SPEAKER
+                SMALL_SPEAKER_NAME_REGEX.containsMatchIn(normalizedName) -> return PRESET_SMALL_SPEAKER
+                BUILTIN_SPEAKER_NAME_REGEX.containsMatchIn(normalizedName) -> return PRESET_SPEAKER
+                profile != OutputDeviceProfile.SPEAKER &&
+                    OVER_EAR_NAME_REGEX.containsMatchIn(normalizedName) -> return PRESET_OVER_EAR_HEADPHONES
+            }
+        }
+
+        // 2. HDMI ARC / eARC / HDMI always routes to HOME THEATER
+        if (rawDeviceType == TYPE_HDMI_ARC || rawDeviceType == TYPE_HDMI_EARC || rawDeviceType == TYPE_HDMI) {
+            return PRESET_HOME_THEATER
+        }
+
+        // 3. BluetoothClass.Device hint for Bluetooth audio routes
+        if (bluetoothDeviceClass != null) {
+            when (bluetoothDeviceClass) {
+                BT_CLASS_HIFI_AUDIO -> return PRESET_HOME_THEATER
+                BT_CLASS_PORTABLE_AUDIO -> return PRESET_SMALL_SPEAKER
+                BT_CLASS_LOUDSPEAKER -> return PRESET_SPEAKER
+                BT_CLASS_CAR_AUDIO -> return PRESET_SPEAKER
+                BT_CLASS_HEADPHONES -> return PRESET_OVER_EAR_HEADPHONES
+                BT_CLASS_WEARABLE_HEADSET -> return PRESET_BT_EARBUDS
+            }
+        }
+
+        // 4. AudioDeviceInfo.getType() fallback
+        return when (rawDeviceType) {
+            TYPE_BUILTIN_SPEAKER, TYPE_BUILTIN_SPEAKER_SAFE -> PRESET_SPEAKER
+            TYPE_BLE_SPEAKER -> PRESET_SPEAKER
+            TYPE_WIRED_HEADSET, TYPE_WIRED_HEADPHONES,
+            TYPE_USB_HEADSET, TYPE_USB_DEVICE, TYPE_USB_ACCESSORY,
+            TYPE_LINE_ANALOG, TYPE_LINE_DIGITAL -> PRESET_OVER_EAR_HEADPHONES
+            TYPE_BLUETOOTH_A2DP, TYPE_BLUETOOTH_SCO,
+            TYPE_BLE_HEADSET, TYPE_BLE_BROADCAST -> PRESET_BT_EARBUDS
+            else -> profile.defaultPresetId
+        }
+    }
+}
+
 /**
  * Real-time output routing monitor for Bluetooth (A2DP / LE Audio),
- * wired 3.5mm / USB-C DAC headphones, and built-in stereo speakers.
+ * HDMI ARC/eARC, wired 3.5mm / USB-C DAC headphones, and built-in stereo speakers.
  */
 class AudioDeviceMonitor(
     context: Context,
     private val onOutputChanged: ((previous: ConnectedAudioOutput?, current: ConnectedAudioOutput) -> Unit)? = null
 ) {
 
-    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val appContext = context.applicationContext
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val _currentOutput = MutableStateFlow(resolveActiveOutput())
@@ -61,7 +211,12 @@ class AudioDeviceMonitor(
         val resolved = resolveActiveOutput()
         _currentOutput.value = resolved
         val previous = lastDispatchedOutput
-        if (previous?.memoryKey() != resolved.memoryKey()) {
+        val changed = previous == null ||
+            previous.macMemoryKey() != resolved.macMemoryKey() ||
+            previous.memoryKey() != resolved.memoryKey() ||
+            previous.rawDeviceType != resolved.rawDeviceType ||
+            previous.bluetoothDeviceClass != resolved.bluetoothDeviceClass
+        if (changed) {
             lastDispatchedOutput = resolved
             if (previous != null) {
                 onOutputChanged?.invoke(previous, resolved)
@@ -79,11 +234,12 @@ class AudioDeviceMonitor(
             val productName = runCatching { btDevice.productName?.toString()?.trim() }.getOrNull().orEmpty()
             val btAddress = runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    btDevice.address?.takeIf { it.isNotBlank() && it != "02:00:00:00:00:00" }
+                    btDevice.address?.takeIf { it.isNotBlank() && it != ANONYMIZED_BT_MAC_ADDRESS }
                 } else {
                     null
                 }
             }.getOrNull()
+            val btDeviceClass = lookupBluetoothDeviceClass(btAddress, productName)
             val label = if (productName.isNotBlank() && !productName.equals(Build.MODEL, ignoreCase = true)) {
                 "Bluetooth • $productName"
             } else {
@@ -94,7 +250,32 @@ class AudioDeviceMonitor(
                 deviceName = label,
                 rawDeviceType = btDevice.type,
                 rawProductName = productName,
-                bluetoothAddress = btAddress
+                bluetoothAddress = btAddress,
+                bluetoothDeviceClass = btDeviceClass
+            )
+        }
+
+        val hdmiDevice = outputs.firstOrNull { isHdmiOutput(it.type) }
+        if (hdmiDevice != null) {
+            val productName = runCatching { hdmiDevice.productName?.toString()?.trim() }.getOrNull().orEmpty()
+            val baseLabel = when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    hdmiDevice.type == AudioDeviceInfo.TYPE_HDMI_EARC -> "HDMI eARC / Home Theater"
+                hdmiDevice.type == AudioDeviceInfo.TYPE_HDMI_ARC -> "HDMI ARC / Soundbar"
+                else -> "HDMI Audio / TV"
+            }
+            val label = if (productName.isNotBlank() && !productName.equals(Build.MODEL, ignoreCase = true)) {
+                "HDMI • $productName"
+            } else {
+                baseLabel
+            }
+            return ConnectedAudioOutput(
+                profile = OutputDeviceProfile.SPEAKER,
+                deviceName = label,
+                rawDeviceType = hdmiDevice.type,
+                rawProductName = productName,
+                bluetoothAddress = null,
+                bluetoothDeviceClass = null
             )
         }
 
@@ -114,7 +295,8 @@ class AudioDeviceMonitor(
                 deviceName = label,
                 rawDeviceType = wiredDevice.type,
                 rawProductName = productName,
-                bluetoothAddress = null
+                bluetoothAddress = null,
+                bluetoothDeviceClass = null
             )
         }
 
@@ -123,8 +305,27 @@ class AudioDeviceMonitor(
             deviceName = "Built-in Stereo Speaker",
             rawDeviceType = AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
             rawProductName = "Built-in Stereo Speaker",
-            bluetoothAddress = null
+            bluetoothAddress = null,
+            bluetoothDeviceClass = null
         )
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun lookupBluetoothDeviceClass(address: String?, productName: String): Int? {
+        if (!BluetoothPresetController.hasBluetoothConnectPermission(appContext)) return null
+        return runCatching {
+            val bm = appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+            val bonded = bm?.adapter?.bondedDevices ?: return@runCatching null
+            val cleanAddr = address?.trim()?.takeIf {
+                it.isNotBlank() && !it.equals(ANONYMIZED_BT_MAC_ADDRESS, ignoreCase = true)
+            }
+            val cleanName = productName.trim()
+            val matched = bonded.firstOrNull { dev ->
+                (cleanAddr != null && dev.address.equals(cleanAddr, ignoreCase = true)) ||
+                    (cleanName.isNotBlank() && dev.name?.trim().equals(cleanName, ignoreCase = true))
+            }
+            matched?.bluetoothClass?.deviceClass
+        }.getOrNull()
     }
 
     private fun isBluetoothOutput(type: Int): Boolean {
@@ -140,6 +341,16 @@ class AudioDeviceMonitor(
             if (type == AudioDeviceInfo.TYPE_BLE_BROADCAST) {
                 return true
             }
+        }
+        return false
+    }
+
+    private fun isHdmiOutput(type: Int): Boolean {
+        if (type == AudioDeviceInfo.TYPE_HDMI || type == AudioDeviceInfo.TYPE_HDMI_ARC) {
+            return true
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && type == AudioDeviceInfo.TYPE_HDMI_EARC) {
+            return true
         }
         return false
     }

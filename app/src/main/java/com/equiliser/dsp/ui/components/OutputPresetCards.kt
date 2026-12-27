@@ -17,6 +17,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.equiliser.dsp.model.OutputDeviceProfile
 import com.equiliser.dsp.ui.theme.LocalEquiliserTokens
 
 @Composable
@@ -24,7 +25,9 @@ fun OutputPresetCards(
     activePresetId: String?,
     onSelectPreset: (String) -> Unit,
     onOpenAutoEq: () -> Unit,
-    onOpenBluetooth: () -> Unit
+    onOpenBluetooth: () -> Unit,
+    connectedOutputProfile: OutputDeviceProfile? = null,
+    activeAutoEqProfileId: String? = null
 ) {
     val tokens = LocalEquiliserTokens.current
     val speakerPresets = listOf(
@@ -62,16 +65,21 @@ fun OutputPresetCards(
                         onClick = { onSelectPreset(id) }
                     )
                 }
+                val isSpeakerPresetSelected = speakerPresets.any { it.first == activePresetId }
+                val isAutoEqActive = !activeAutoEqProfileId.isNullOrBlank() ||
+                    (!isSpeakerPresetSelected && connectedOutputProfile == OutputDeviceProfile.WIRED_HEADPHONES)
+                val isBluetoothActive = !isSpeakerPresetSelected &&
+                    connectedOutputProfile == OutputDeviceProfile.BLUETOOTH
                 OutputPresetCard(
                     title = "AUTOEQ HEADPHONES",
                     subtitle = "50+ headphone profiles",
-                    selected = false,
+                    selected = isAutoEqActive,
                     onClick = onOpenAutoEq
                 )
                 OutputPresetCard(
                     title = "BLUETOOTH DEVICE",
                     subtitle = "Device auto-preset",
-                    selected = false,
+                    selected = isBluetoothActive,
                     onClick = onOpenBluetooth
                 )
             }

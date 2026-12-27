@@ -9,7 +9,10 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.equiliser.dsp.audio.BlendedAdaptiveCurve
 import com.equiliser.dsp.audio.BluetoothPresetController
+import com.equiliser.dsp.audio.OutputRoutePresetResolver
+import com.equiliser.dsp.audio.macMemoryKey
 import com.equiliser.dsp.audio.memoryKey
+import com.equiliser.dsp.audio.nameMemoryKey
 import com.equiliser.dsp.model.AppBackgroundTheme
 import com.equiliser.dsp.model.AppEqProfile
 import com.equiliser.dsp.model.BackupRestoreSummary
@@ -461,11 +464,27 @@ class EquiliserRepository(private val appContext: Context) {
 
     fun withSavedDeviceMemory(cfg: PersistedDspConfig, output: ConnectedAudioOutput?): PersistedDspConfig {
         if (output == null) return cfg
-        val key = output.memoryKey()
+        val snapshot = snapshotDeviceMemory(cfg)
+        val updatedMemory = cfg.deviceProfileMemory.toMutableMap().apply {
+            put(output.memoryKey(), snapshot)
+            put(output.nameMemoryKey(), snapshot)
+            output.macMemoryKey()?.let { put(it, snapshot) }
+        }
         return cfg.copy(
             devicePresetMap = cfg.devicePresetMap + (output.profile.key to cfg.activePresetId),
-            deviceProfileMemory = cfg.deviceProfileMemory + (key to snapshotDeviceMemory(cfg))
+            deviceProfileMemory = updatedMemory
         )
+    }
+
+    private fun resolveSavedDeviceMemory(
+        cfg: PersistedDspConfig,
+        output: ConnectedAudioOutput
+    ): DeviceAudioMemory? {
+        output.macMemoryKey()?.let { macKey ->
+            cfg.deviceProfileMemory[macKey]?.let { return it }
+        }
+        cfg.deviceProfileMemory[output.nameMemoryKey()]?.let { return it }
+        return cfg.deviceProfileMemory[output.memoryKey()]
     }
 
     suspend fun updateConfig(transform: (PersistedDspConfig) -> PersistedDspConfig): PersistedDspConfig {
@@ -694,18 +713,23 @@ class EquiliserRepository(private val appContext: Context) {
                 return@updateConfig baseAfterBtRevert
             }
 
-            val savedMemory = baseAfterBtRevert.deviceProfileMemory[newOutput.memoryKey()]
+            val savedMemory = resolveSavedDeviceMemory(baseAfterBtRevert, newOutput)
+            val routePresetId = OutputRoutePresetResolver.resolvePresetId(newOutput)
             val targetId = savedMemory?.presetId
-                ?: baseAfterBtRevert.devicePresetMap[newOutput.profile.key]
-                ?: newOutput.profile.defaultPresetId
+                ?: routePresetId.ifBlank { newOutput.profile.defaultPresetId }
             val preset = findPreset(targetId, baseAfterBtRevert.customPresets)
                 ?: BuiltInPresets.findById(newOutput.profile.defaultPresetId)
                 ?: return@updateConfig baseAfterBtRevert
 
-            val resolvedAutoEq = if (newOutput.profile == OutputDeviceProfile.SPEAKER) {
-                null
-            } else {
-                savedMemory?.autoEqProfileId
+            val isSpeakerPreset = preset.id == OutputRoutePresetResolver.PRESET_SPEAKER ||
+                preset.id == OutputRoutePresetResolver.PRESET_HOME_THEATER ||
+                preset.id == OutputRoutePresetResolver.PRESET_PARTY_SPEAKER ||
+                preset.id == OutputRoutePresetResolver.PRESET_SMALL_SPEAKER
+            val resolvedAutoEq = when {
+                newOutput.profile == OutputDeviceProfile.SPEAKER -> null
+                savedMemory != null -> savedMemory.autoEqProfileId
+                isSpeakerPreset -> null
+                else -> null
             }
 
             baseAfterBtRevert.copy(

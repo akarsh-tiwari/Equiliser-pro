@@ -383,7 +383,8 @@ data class ConnectedAudioOutput(
     val deviceName: String = "Built-in Stereo Speaker",
     val rawDeviceType: Int = 2,
     val rawProductName: String = "",
-    val bluetoothAddress: String? = null
+    val bluetoothAddress: String? = null,
+    val bluetoothDeviceClass: Int? = null
 )
 
 data class ActiveSessionInfo(
