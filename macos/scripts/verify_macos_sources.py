@@ -205,7 +205,9 @@ def main() -> int:
     assert "vDSP_rmsqv" in primitives_txt, "Missing vDSP_rmsqv silence detector"
     assert "vDSP_deq22" in primitives_txt, "Missing vDSP_deq22 biquad filter"
     assert "LockFreeSpscAudioRingBuffer" in primitives_txt and "LockFreeSpscAudioRingBuffer" in kernel_txt
-    assert "kAudioDevicePropertyIOThreadOSWorkgroup" in engine_txt and "os_workgroup_join" in engine_txt
+    atomics_c_txt = (macos_dir / "Sources" / "CEquiliserAtomics" / "CEquiliserAtomics.c").read_text(encoding="utf-8")
+    assert "kAudioDevicePropertyIOThreadOSWorkgroup" in engine_txt and "eq_workgroup_join" in engine_txt
+    assert "os_workgroup_join" in atomics_c_txt and "os_workgroup_leave" in atomics_c_txt
     assert "willSleepNotification" in engine_txt and "didWakeNotification" in engine_txt
     assert "RouteSwitchDebouncer" in primitives_txt and "RouteSwitchDebouncer" in engine_txt
     assert "QOS_CLASS_BACKGROUND" in ai_txt and "MacBackgroundAiCoordinator" in ai_txt

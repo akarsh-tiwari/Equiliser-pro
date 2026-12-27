@@ -2,11 +2,11 @@ import Accelerate
 import AppKit
 import AVFoundation
 import AudioToolbox
+import CEquiliserAtomics
 import CoreAudio
 import CoreBluetooth
 import Foundation
 import os
-import os.workgroup
 
 public final class MacBluetoothRouteMonitor: NSObject, CBCentralManagerDelegate, @unchecked Sendable {
     private var centralManager: CBCentralManager?
@@ -144,7 +144,7 @@ private final class CoreAudioProcessTapBridge: @unchecked Sendable {
     private var tapID: AudioObjectID = AudioObjectID(kAudioObjectUnknown)
     private var aggregateDeviceID: AudioDeviceID = AudioObjectID(kAudioObjectUnknown)
     private var ioProcID: AudioDeviceIOProcID?
-    private var audioWorkgroup: os_workgroup_t?
+    private var audioWorkgroup: AnyObject?
 
     private let scratchLeft: UnsafeMutablePointer<Float>
     private let scratchRight: UnsafeMutablePointer<Float>
@@ -204,7 +204,7 @@ private final class CoreAudioProcessTapBridge: @unchecked Sendable {
 
     /// Queries the real-time `AUDIO_WORKGROUP` (`kAudioDevicePropertyIOThreadOSWorkgroup`)
     /// from the aggregate device so real-time audio work cooperates with Apple Silicon scheduling.
-    private func fetchAudioWorkgroup(for deviceID: AudioDeviceID) -> os_workgroup_t? {
+    private func fetchAudioWorkgroup(for deviceID: AudioDeviceID) -> AnyObject? {
         var addr = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyIOThreadOSWorkgroup,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -218,17 +218,18 @@ private final class CoreAudioProcessTapBridge: @unchecked Sendable {
         guard status == noErr, let retained = rawWorkgroup?.takeRetainedValue() else {
             return nil
         }
-        return retained as? os_workgroup_t
+        return retained
     }
 
     /// Joins the CoreAudio IO thread workgroup (`AUDIO_WORKGROUP`) if a helper RT worker executes.
     func withAudioWorkgroup<T>(_ body: () -> T) -> T {
         guard let wg = audioWorkgroup else { return body() }
-        var token = os_workgroup_join_token_s()
-        let joined = os_workgroup_join(wg, &token)
+        let wgPtr = Unmanaged.passUnretained(wg).toOpaque()
+        var token = EqWorkgroupToken()
+        let joined = eq_workgroup_join(wgPtr, &token)
         defer {
             if joined == 0 {
-                os_workgroup_leave(wg, &token)
+                eq_workgroup_leave(wgPtr, &token)
             }
         }
         return body()

@@ -45,6 +45,13 @@ static inline void eq_atomic_u32_store_release(EqAtomicUInt32 *a, uint32_t v) {
     atomic_store_explicit(&a->value, v, memory_order_release);
 }
 
+typedef struct {
+    uint64_t opaque[12];
+} EqWorkgroupToken;
+
+int32_t eq_workgroup_join(void *wg, EqWorkgroupToken *token);
+void eq_workgroup_leave(void *wg, EqWorkgroupToken *token);
+
 uint32_t eq_atomics_abi_version(void);
 
 #ifdef __cplusplus
