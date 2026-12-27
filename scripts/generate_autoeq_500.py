@@ -678,7 +678,7 @@ def write_swift(profiles: List[Tuple[str, str, str, str, float, List[float], Lis
         lines.append(f'    private static let chunk{ci}: String = """')
         for r in chunk:
             safe = r.replace("\\", "\\\\").replace('"', '\\"')
-            lines.append(safe)
+            lines.append(f"    {safe}")
         lines.append('    """')
         lines.append("")
 

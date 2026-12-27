@@ -40,10 +40,6 @@ android {
         }
     }
 
-    base {
-        archivesName.set("Equiliser-Pro-v${defaultConfig.versionName}")
-    }
-
     val resolveSigningSecret: (String) -> String? = { key ->
         System.getenv(key)?.trim()?.takeIf { it.isNotEmpty() }
             ?: (project.findProperty(key) as? String)?.trim()?.takeIf { it.isNotEmpty() }
@@ -71,6 +67,12 @@ android {
     }
 
     signingConfigs {
+        create("debugConfig") {
+            storeFile = file("${rootDir}/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         create("release") {
             if (hasCompleteReleaseSigning) {
                 storeFile = keystoreFile
@@ -103,14 +105,17 @@ android {
             isMinifyEnabled = false
             isShrinkResources = false
             isDebuggable = true
+            signingConfig = signingConfigs.getByName("debugConfig")
         }
     }
 
     applicationVariants.all {
         val ver = versionName ?: "1.0.5"
         val bt = buildType.name
-        outputs.all {
-            (this as? BaseVariantOutputImpl)?.outputFileName = "Equiliser-Pro-v${ver}-${bt}.apk"
+        if (bt != "debug") {
+            outputs.all {
+                (this as? BaseVariantOutputImpl)?.outputFileName = "Equiliser-Pro-v${ver}-${bt}.apk"
+            }
         }
     }
 
