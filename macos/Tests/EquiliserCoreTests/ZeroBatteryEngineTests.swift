@@ -462,16 +462,22 @@ final class ZeroBatteryEngineTests: XCTestCase {
             headTrackingPose: MacHeadTrackingPose(enabled: true, bs2bCrossfeedEnabled: false, yawDeg: 45.0, pitchDeg: 0.0)
         )
         let calFrames = 1024
+        // AccelerateDspKernel uses a click-free 0.650 s (31,200-frame @ 48 kHz) raised-cosine crossfade
+        // when calibration state changes; run 36 blocks (36,864 frames = 768 ms) to measure settled steady state.
+        let settleBlocks = 36
         var calL = [Float](repeating: 0.0, count: calFrames)
         var calR = [Float](repeating: 0.0, count: calFrames)
-        for i in 0..<calFrames {
-            let s = Float(0.2 * sin(2.0 * Double.pi * 4000.0 * Double(i) / 48_000.0))
-            calL[i] = s
-            calR[i] = s
-        }
-        calL.withUnsafeMutableBufferPointer { lBuf in
-            calR.withUnsafeMutableBufferPointer { rBuf in
-                calKernel.processStereoInPlace(left: lBuf.baseAddress!, right: rBuf.baseAddress!, frameCount: calFrames)
+        for block in 0..<settleBlocks {
+            let baseFrame = block * calFrames
+            for i in 0..<calFrames {
+                let s = Float(0.2 * sin(2.0 * Double.pi * 4000.0 * Double(baseFrame + i) / 48_000.0))
+                calL[i] = s
+                calR[i] = s
+            }
+            calL.withUnsafeMutableBufferPointer { lBuf in
+                calR.withUnsafeMutableBufferPointer { rBuf in
+                    calKernel.processStereoInPlace(left: lBuf.baseAddress!, right: rBuf.baseAddress!, frameCount: calFrames)
+                }
             }
         }
         var rmsL: Float = 0.0
