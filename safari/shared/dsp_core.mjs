@@ -1,4 +1,6 @@
+import { AUTOEQ_CATALOG_500 } from "./autoeq_catalog_500.mjs";
 export const APP_BUILD_VERSION = 302;
+
 export const APP_VERSION_STRING = "1.0.5";
 export const APP_VERSION_LABEL = "v1.0.5";
 
@@ -1059,96 +1061,17 @@ export function computeSleepTimerFadeGain(sleepTimerEndEpochMs, nowEpochMs = Dat
   return { active: true, expired: false, remainingMs, gain: 1.0, isFading: false };
 }
 
-export const AUTOEQ_CATEGORIES = ["All", "TWS", "Over-Ear", "IEM", "Gaming", "In-Ear"];
+export const AUTOEQ_CATEGORIES = ["All", "TWS", "Over-Ear", "IEM", "Neckband", "Gaming", "In-Ear"];
 
-function aq(id, brand, model, category, preampDb, bandGainsDb, bandQs = null) {
-  return {
-    id,
-    brand,
-    model,
-    category,
-    preampDb,
-    bandGainsDb,
-    bandQs: Array.isArray(bandQs) && bandQs.length === 10 ? bandQs : new Array(10).fill(DEFAULT_Q)
-  };
-}
-
-// Exactly 50 calibrated Harman-target AutoEq Headphone Profiles for Version 3
-export const AUTOEQ_HEADPHONE_PROFILES = [
-  // 1–6: Apple (6)
-  aq("apple_airpods_pro_2", "Apple", "AirPods Pro 2 (USB-C / Lightning)", "TWS", -2.5, [1.8, 0.6, -1.4, -1.8, 0.2, 1.4, 2.2, 2.0, -1.2, 1.4], [0.95, 1.20, 1.40, 1.50, 1.40, 1.35, 1.25, 1.35, 1.95, 1.05]),
-  aq("apple_airpods_pro_3", "Apple", "AirPods Pro 3 (H3 Adaptive)", "TWS", -2.2, [1.5, 0.4, -1.1, -1.4, 0.2, 1.2, 1.9, 1.8, -0.9, 1.2], [0.95, 1.20, 1.42, 1.52, 1.41, 1.35, 1.25, 1.35, 1.90, 1.05]),
-  aq("apple_airpods_pro_1", "Apple", "AirPods Pro (1st Gen)", "TWS", -3.2, [3.2, 1.4, -1.2, -1.6, 0.5, 1.8, 2.6, 2.2, -1.6, 1.8], [0.90, 1.15, 1.35, 1.45, 1.40, 1.30, 1.25, 1.35, 1.90, 1.00]),
-  aq("apple_airpods_max", "Apple", "AirPods Max", "Over-Ear", -3.6, [2.2, 0.8, -1.6, -1.4, 0.6, 1.6, 3.2, 3.4, -0.8, 2.0], [0.90, 1.15, 1.35, 1.45, 1.40, 1.30, 1.20, 1.25, 1.70, 1.00]),
-  aq("apple_airpods_4", "Apple", "AirPods 4 (ANC)", "TWS", -3.0, [3.4, 1.6, -1.8, -1.2, 0.4, 1.2, 2.4, 2.1, -1.0, 1.5], [0.90, 1.15, 1.35, 1.50, 1.40, 1.35, 1.25, 1.35, 1.85, 1.00]),
-  aq("apple_earpods", "Apple", "EarPods (USB-C / 3.5mm)", "In-Ear", -4.2, [4.6, 2.4, -1.4, -2.0, 0.8, 1.6, 2.8, 2.2, -1.4, 2.4], [0.85, 1.10, 1.35, 1.45, 1.40, 1.30, 1.25, 1.35, 1.80, 0.95]),
-
-  // 7–12: Sony (6)
-  aq("sony_wh1000xm5", "Sony", "WH-1000XM5", "Over-Ear", -4.5, [1.2, -1.8, -4.2, -3.4, 0.6, 2.2, 3.8, 3.4, -0.6, 2.6], [0.90, 1.10, 1.30, 1.40, 1.40, 1.30, 1.20, 1.30, 1.70, 1.00]),
-  aq("sony_wh1000xm4", "Sony", "WH-1000XM4", "Over-Ear", -5.2, [0.6, -2.6, -5.0, -3.8, 0.8, 2.4, 4.2, 3.6, -1.0, 2.8], [0.90, 1.10, 1.25, 1.35, 1.40, 1.30, 1.20, 1.30, 1.80, 1.00]),
-  aq("sony_wf1000xm5", "Sony", "WF-1000XM5", "TWS", -3.8, [1.8, -0.6, -2.8, -2.4, 0.5, 1.8, 3.2, 3.0, -1.2, 2.2], [0.95, 1.20, 1.35, 1.45, 1.40, 1.30, 1.25, 1.35, 1.90, 1.05]),
-  aq("sony_wf1000xm4", "Sony", "WF-1000XM4", "TWS", -4.0, [1.4, -1.2, -3.2, -2.6, 0.4, 1.6, 3.6, 3.4, -0.8, 2.4], [0.95, 1.15, 1.30, 1.40, 1.40, 1.30, 1.20, 1.30, 1.80, 1.00]),
-  aq("sony_linkbuds_s", "Sony", "LinkBuds S", "TWS", -3.4, [1.6, -0.8, -2.6, -2.2, 0.6, 1.8, 2.8, 2.4, -1.4, 1.8], [0.95, 1.20, 1.35, 1.45, 1.40, 1.30, 1.25, 1.35, 1.90, 1.05]),
-  aq("sony_wh_ch720n", "Sony", "WH-CH720N", "Over-Ear", -4.4, [0.8, -2.0, -4.0, -3.0, 0.6, 2.0, 3.4, 3.0, -1.2, 2.0], [0.90, 1.15, 1.30, 1.40, 1.40, 1.30, 1.25, 1.35, 1.80, 1.00]),
-
-  // 13–15: Samsung (3)
-  aq("samsung_buds2_pro", "Samsung", "Galaxy Buds2 Pro", "TWS", -2.6, [1.6, 0.4, -1.4, -1.6, 0.4, 1.4, 2.0, 1.2, -2.2, 1.2], [0.95, 1.20, 1.40, 1.50, 1.40, 1.35, 1.30, 1.40, 2.10, 1.05]),
-  aq("samsung_buds3_pro", "Samsung", "Galaxy Buds3 Pro", "TWS", -2.8, [1.2, 0.2, -1.8, -1.8, 0.4, 1.6, 2.4, 1.8, -1.6, 1.4], [0.95, 1.20, 1.40, 1.50, 1.40, 1.30, 1.25, 1.35, 1.95, 1.05]),
-  aq("samsung_buds_fe", "Samsung", "Galaxy Buds FE", "TWS", -3.2, [1.2, -0.8, -2.4, -2.2, 0.4, 1.6, 2.8, 2.4, -1.6, 1.6], [0.95, 1.20, 1.35, 1.45, 1.40, 1.30, 1.25, 1.35, 1.90, 1.05]),
-
-  // 16–21: Sennheiser (6)
-  aq("sennheiser_hd600", "Sennheiser", "HD 600", "Over-Ear", -4.8, [5.2, 3.6, 0.4, -1.2, -0.6, 0.4, 0.2, -1.4, 0.8, 2.4], [0.82, 1.05, 1.40, 1.50, 1.40, 1.40, 1.40, 1.70, 1.50, 0.95]),
-  aq("sennheiser_hd650", "Sennheiser", "HD 650 / HD 6XX", "Over-Ear", -4.6, [5.0, 3.2, -0.4, -1.6, -0.4, 0.6, 1.2, 1.4, 1.6, 2.8], [0.82, 1.05, 1.40, 1.50, 1.40, 1.35, 1.30, 1.35, 1.40, 0.95]),
-  aq("sennheiser_hd560s", "Sennheiser", "HD 560S", "Over-Ear", -3.2, [3.4, 2.0, 0.2, -0.6, 0.0, 0.4, -0.8, -1.8, 0.4, 1.4], [0.85, 1.10, 1.40, 1.50, 1.40, 1.40, 1.50, 1.80, 1.50, 1.00]),
-  aq("sennheiser_momentum_4", "Sennheiser", "Momentum 4 Wireless", "Over-Ear", -4.2, [0.4, -2.0, -3.8, -2.6, 0.6, 2.0, 3.2, 2.8, -0.8, 2.0], [0.95, 1.15, 1.30, 1.40, 1.40, 1.30, 1.20, 1.30, 1.80, 1.00]),
-  aq("sennheiser_mtw4", "Sennheiser", "Momentum True Wireless 4", "TWS", -3.2, [1.0, -0.8, -2.4, -2.0, 0.4, 1.8, 2.6, 2.2, -1.4, 1.8], [0.95, 1.15, 1.35, 1.45, 1.40, 1.30, 1.25, 1.35, 1.90, 1.05]),
-  aq("sennheiser_ie200", "Sennheiser", "IE 200", "IEM", -2.8, [2.4, 1.2, -1.0, -1.2, 0.4, 1.4, 2.2, 1.6, -2.0, 1.4], [0.95, 1.20, 1.40, 1.50, 1.40, 1.35, 1.30, 1.40, 2.10, 1.05]),
-
-  // 22–27: Bose, JBL & Beats (6)
-  aq("bose_qc_ultra", "Bose", "QuietComfort Ultra Headphones", "Over-Ear", -3.4, [1.0, -1.2, -2.8, -2.2, 0.4, 1.8, 2.8, 2.6, -1.2, 1.8], [0.95, 1.15, 1.35, 1.45, 1.40, 1.30, 1.25, 1.35, 1.85, 1.05]),
-  aq("bose_qc45", "Bose", "QuietComfort 45", "Over-Ear", -3.8, [2.4, 0.8, -1.8, -1.6, 0.2, 1.4, 2.4, -1.6, -2.4, 1.6], [0.90, 1.15, 1.35, 1.45, 1.40, 1.30, 1.25, 1.60, 2.00, 1.00]),
-  aq("bose_qc_earbuds_2", "Bose", "QuietComfort Earbuds II", "TWS", -3.6, [0.8, -1.4, -3.2, -2.6, 0.6, 2.0, 3.0, 2.4, -1.0, 1.8], [0.95, 1.15, 1.35, 1.45, 1.40, 1.30, 1.25, 1.35, 1.85, 1.05]),
-  aq("jbl_tune_760nc", "JBL", "Tune 760NC / 770NC", "Over-Ear", -3.0, [1.4, -0.4, -2.0, -1.8, 0.4, 1.6, 2.4, 2.0, -1.2, 1.4], [0.95, 1.15, 1.35, 1.45, 1.40, 1.30, 1.25, 1.35, 1.85, 1.05]),
-  aq("jbl_live_pro_2", "JBL", "Live Pro 2 TWS", "TWS", -3.6, [1.0, -1.2, -3.0, -2.4, 0.4, 1.8, 2.8, 2.2, -1.6, 1.6], [0.95, 1.15, 1.35, 1.45, 1.40, 1.30, 1.25, 1.35, 1.95, 1.05]),
-  aq("beats_studio_pro", "Beats", "Studio Pro", "Over-Ear", -3.2, [1.8, 0.4, -1.8, -1.6, 0.6, 1.8, 2.8, 2.4, -0.8, 1.6], [0.95, 1.15, 1.35, 1.45, 1.40, 1.30, 1.25, 1.35, 1.85, 1.05]),
-
-  // 28–30: Audio-Technica & Beyerdynamic (3)
-  aq("ath_m50x", "Audio-Technica", "ATH-M50x", "Over-Ear", -3.4, [1.4, -0.8, -2.6, -1.8, 0.8, 1.4, 2.2, 1.6, -2.0, 1.2], [0.95, 1.20, 1.35, 1.45, 1.35, 1.30, 1.25, 1.35, 2.05, 1.05]),
-  aq("beyerdynamic_dt770_80", "Beyerdynamic", "DT 770 Pro (80 Ohm)", "Over-Ear", -3.6, [2.8, 0.6, -1.4, 0.8, 1.4, 1.2, 1.8, -1.2, -3.6, -1.2], [0.90, 1.15, 1.35, 1.40, 1.35, 1.30, 1.30, 1.70, 2.40, 1.10]),
-  aq("beyerdynamic_dt990_250", "Beyerdynamic", "DT 990 Pro (250 Ohm)", "Over-Ear", -4.2, [4.0, 1.8, -1.6, -1.4, 0.8, 1.4, 2.0, -1.8, -4.4, -1.6], [0.85, 1.10, 1.35, 1.45, 1.35, 1.30, 1.30, 1.80, 2.50, 1.10]),
-
-  // 31–34: Gaming Headsets (4)
-  aq("hyperx_cloud_2", "HyperX", "Cloud II / Cloud Alpha", "Gaming", -3.6, [2.4, 0.4, -2.2, -1.4, 0.8, 1.6, 2.6, 1.2, -2.4, 1.4], [0.90, 1.15, 1.35, 1.45, 1.35, 1.30, 1.25, 1.40, 2.10, 1.05]),
-  aq("razer_blackshark_v2", "Razer", "BlackShark V2 Pro", "Gaming", -3.8, [1.6, -1.2, -3.4, -2.2, 0.6, 1.8, 2.8, 2.0, -1.6, 1.6], [0.95, 1.15, 1.30, 1.40, 1.40, 1.30, 1.25, 1.35, 1.90, 1.05]),
-  aq("steelseries_arctis_nova_pro", "SteelSeries", "Arctis Nova Pro Wireless", "Gaming", -3.4, [1.8, -0.6, -2.4, -1.8, 0.4, 1.6, 2.4, 2.2, -1.4, 1.8], [0.95, 1.15, 1.35, 1.45, 1.40, 1.30, 1.25, 1.35, 1.85, 1.05]),
-  aq("logitech_g_pro_x", "Logitech", "G PRO X 2 Lightspeed", "Gaming", -3.5, [2.0, -0.4, -2.6, -1.6, 0.6, 1.4, 2.2, 1.8, -1.8, 1.4], [0.95, 1.15, 1.35, 1.45, 1.40, 1.30, 1.25, 1.35, 1.95, 1.05]),
-
-  // 35–38: OnePlus (4)
-  aq("oneplus_buds_pro_2", "OnePlus", "Buds Pro 2", "TWS", -4.0, [0.6, -1.6, -3.6, -2.8, 0.6, 2.0, 3.4, 2.8, -1.8, 1.6], [0.95, 1.15, 1.30, 1.40, 1.40, 1.30, 1.20, 1.30, 2.00, 1.00]),
-  aq("oneplus_buds_3", "OnePlus", "Buds 3", "TWS", -3.8, [0.8, -1.4, -3.2, -2.6, 0.8, 2.2, 3.2, 2.6, -1.4, 1.8], [0.95, 1.15, 1.30, 1.40, 1.40, 1.30, 1.20, 1.30, 1.90, 1.00]),
-  aq("oneplus_nord_buds_2", "OnePlus", "Nord Buds 2", "TWS", -4.6, [-0.4, -2.4, -4.2, -3.4, 0.8, 2.4, 3.6, 3.0, -1.6, 2.0], [0.90, 1.15, 1.25, 1.35, 1.40, 1.25, 1.20, 1.30, 1.90, 1.00]),
-  aq("oneplus_bullets_z2", "OnePlus", "Bullets Wireless Z2", "In-Ear", -4.8, [-0.6, -2.8, -4.6, -3.6, 0.8, 2.4, 3.8, 3.2, -1.4, 2.2], [0.90, 1.10, 1.25, 1.35, 1.40, 1.25, 1.20, 1.30, 1.85, 1.00]),
-
-  // 39–42: Nothing & CMF (4)
-  aq("nothing_ear_2024", "Nothing", "Ear (2024)", "TWS", -3.4, [0.8, -1.0, -2.6, -2.2, 0.6, 1.8, 2.8, 2.4, -1.6, 1.8], [0.95, 1.15, 1.35, 1.45, 1.40, 1.30, 1.25, 1.35, 1.95, 1.05]),
-  aq("nothing_ear_2", "Nothing", "Ear (2)", "TWS", -3.4, [1.0, -1.0, -2.8, -2.4, 0.6, 2.0, 2.8, 2.2, -1.8, 1.6], [0.95, 1.15, 1.35, 1.45, 1.40, 1.30, 1.25, 1.35, 2.00, 1.05]),
-  aq("nothing_ear_a", "Nothing", "Ear (a)", "TWS", -3.8, [0.8, -1.4, -3.4, -2.8, 0.6, 2.0, 3.0, 2.4, -1.4, 1.8], [0.95, 1.15, 1.30, 1.40, 1.40, 1.30, 1.25, 1.35, 1.90, 1.05]),
-  aq("cmf_buds_pro_2", "CMF", "Buds Pro 2", "TWS", -4.6, [-0.4, -2.6, -4.4, -3.4, 0.8, 2.2, 3.6, 3.0, -1.6, 2.0], [0.90, 1.10, 1.25, 1.35, 1.40, 1.25, 1.20, 1.30, 1.90, 1.00]),
-
-  // 43–46: boAt & Realme (4)
-  aq("boat_nirvana_ion", "boAt", "Nirvana Ion / Airdopes", "TWS", -5.0, [-0.8, -2.8, -4.6, -3.6, 0.8, 2.6, 4.0, 3.4, -1.6, 2.2], [0.90, 1.10, 1.25, 1.35, 1.35, 1.25, 1.20, 1.30, 1.90, 1.00]),
-  aq("boat_airdopes_141", "boAt", "Airdopes 141 / 161", "TWS", -5.2, [-1.0, -3.2, -5.0, -3.8, 1.0, 2.8, 4.2, 3.4, -1.8, 2.4], [0.90, 1.10, 1.25, 1.35, 1.35, 1.25, 1.20, 1.30, 1.95, 1.00]),
-  aq("boat_rockerz_450", "boAt", "Rockerz 450 / 550", "Over-Ear", -5.4, [-1.0, -3.2, -5.0, -4.0, 1.0, 2.8, 4.2, 3.6, -1.2, 2.4], [0.90, 1.10, 1.20, 1.35, 1.35, 1.25, 1.20, 1.30, 1.85, 1.00]),
-  aq("realme_buds_air_5_pro", "Realme", "Buds Air 5 Pro", "TWS", -3.8, [0.8, -1.4, -3.4, -2.6, 0.6, 2.0, 3.2, 2.6, -1.8, 1.6], [0.95, 1.15, 1.30, 1.40, 1.40, 1.30, 1.25, 1.35, 2.00, 1.05]),
-
-  // 47–50: Audiophile IEMs (4)
-  aq("moondrop_chu_2", "Moondrop", "Chu II", "IEM", -2.2, [1.4, 0.4, -1.2, -1.0, 0.4, 1.2, 1.8, 1.2, -1.4, 1.0], [0.95, 1.20, 1.40, 1.50, 1.40, 1.35, 1.30, 1.40, 1.95, 1.10]),
-  aq("moondrop_blessing_3", "Moondrop", "Blessing 3", "IEM", -2.4, [2.2, 1.2, -0.4, -0.6, 0.2, 0.8, 1.2, 0.6, -1.2, 1.0], [0.90, 1.15, 1.40, 1.45, 1.40, 1.35, 1.30, 1.40, 1.85, 1.05]),
-  aq("truthear_hexa", "Truthear", "HEXA", "IEM", -2.4, [2.2, 1.2, -0.4, -0.6, 0.2, 0.8, 1.4, 1.0, -0.8, 1.2], [0.90, 1.15, 1.40, 1.45, 1.40, 1.35, 1.30, 1.40, 1.85, 1.05]),
-  aq("kz_zs10_pro", "KZ", "ZS10 Pro", "IEM", -4.2, [1.2, -1.0, -2.6, -1.8, 1.2, 2.4, 1.6, -1.4, -3.4, 1.2], [0.95, 1.20, 1.35, 1.45, 1.35, 1.30, 1.35, 1.75, 2.20, 1.05])
-];
+export const AUTOEQ_HEADPHONE_PROFILES = AUTOEQ_CATALOG_500;
 
 const AUTOEQ_BY_ID = new Map(AUTOEQ_HEADPHONE_PROFILES.map((p) => [p.id, p]));
+
+const AUTOEQ_STOP_TOKENS = new Set([
+  "pro", "buds", "air", "ear", "tws", "anc", "gen", "wireless", "bluetooth",
+  "headphones", "headset", "earbuds", "audio", "the", "plus", "max", "mini",
+  "edition", "le", "usb", "usbc", "lightning", "ohm", "series", "stereo"
+]);
 
 export function getAutoEqProfile(id) {
   return id ? AUTOEQ_BY_ID.get(id) || null : null;
@@ -1166,6 +1089,72 @@ export function searchAutoEqProfiles(query = "", category = "All") {
     const hay = `${p.brand} ${p.model} ${p.category}`.toLowerCase();
     return tokens.every((t) => hay.includes(t));
   });
+}
+
+function normalizeDeviceMatchKey(raw) {
+  return String(raw || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function tokenizeDeviceName(raw) {
+  return new Set(String(raw || "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+}
+
+export function suggestAutoEqForDeviceName(rawName) {
+  if (!rawName) return null;
+  const cleaned = String(rawName)
+    .replace(/^LE[-_\s]+/i, "")
+    .replace(/^[A-Za-z0-9]+['’]s\s+/, "")
+    .trim();
+  const cleanKey = normalizeDeviceMatchKey(cleaned);
+  if (cleanKey.length < 3) return null;
+  const lower = cleaned.toLowerCase();
+  const inputTokens = tokenizeDeviceName(lower);
+
+  let bestProfile = null;
+  let bestScore = 0;
+  for (const p of AUTOEQ_HEADPHONE_PROFILES) {
+    const brandKey = normalizeDeviceMatchKey(p.brand);
+    const baseModel = p.model.split("(")[0].split("/")[0].trim();
+    const modelKey = normalizeDeviceMatchKey(baseModel);
+    const fullKey = brandKey + modelKey;
+
+    let score = 0;
+    if (cleanKey === fullKey || cleanKey === modelKey) {
+      score = 120;
+    } else if (fullKey.length >= 6 && cleanKey.includes(fullKey)) {
+      score = 95 + Math.min(fullKey.length, 20);
+    } else if (modelKey.length >= 5 && cleanKey.includes(modelKey)) {
+      score = 75 + Math.min(modelKey.length, 18) + (cleanKey.includes(brandKey) ? 20 : 0);
+    } else if (cleanKey.length >= 6 && modelKey.includes(cleanKey)) {
+      score = 60;
+    }
+
+    if (score === 0) {
+      const brandMatched = lower.includes(p.brand.toLowerCase()) || (brandKey.length >= 4 && cleanKey.includes(brandKey));
+      if (brandMatched) {
+        const distinctive = Array.from(tokenizeDeviceName(p.model)).filter((t) => t.length >= 2 && !AUTOEQ_STOP_TOKENS.has(t));
+        const hits = distinctive.filter((t) => inputTokens.has(t) || (t.length >= 4 && lower.includes(t))).length;
+        if (hits > 0) {
+          score = 35 + hits * 18 + (hits === distinctive.length ? 20 : 0);
+        }
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestProfile = p;
+    }
+  }
+  if (bestProfile && bestScore >= 45) return bestProfile;
+  if (lower.includes("airpods pro")) return lower.includes("3") ? getAutoEqProfile("apple_airpods_pro_3") : getAutoEqProfile("apple_airpods_pro_2");
+  if (lower.includes("airpods max")) return getAutoEqProfile("apple_airpods_max");
+  if (lower.includes("airpods")) return getAutoEqProfile("apple_airpods_4");
+  if (lower.includes("1000xm5") || lower.includes("xm5")) return lower.includes("wf") ? getAutoEqProfile("sony_wf1000xm5") : getAutoEqProfile("sony_wh1000xm5");
+  if (lower.includes("1000xm4") || lower.includes("xm4")) return lower.includes("wf") ? getAutoEqProfile("sony_wf1000xm4") : getAutoEqProfile("sony_wh1000xm4");
+  if (lower.includes("oneplus")) return getAutoEqProfile("oneplus_buds_pro_2");
+  if (lower.includes("nothing")) return getAutoEqProfile("nothing_ear_2024");
+  if (lower.includes("boat") || lower.includes("airdopes")) return getAutoEqProfile("boat_airdopes_141");
+  if (lower.includes("rockerz")) return getAutoEqProfile("boat_rockerz_450");
+  return bestScore >= 35 ? bestProfile : null;
 }
 
 // Browser Web Call, Streaming Media & Speech/Podcast Tab Context Classification
@@ -2198,3 +2187,25 @@ export class SmartAutoPresetTracker {
     return null;
   }
 }
+
+export {
+  CALIBRATION_ISO_FREQUENCIES_HZ,
+  AUDIOGRAM_TEST_FREQUENCIES_HZ,
+  TARGET_CURVE_ANCHORS,
+  computeTargetCurveMorph,
+  evaluateTargetCurveMorphAtHz,
+  ReferenceTrackMatchEqEngine,
+  interpolate6BandAudiogramTo10Iso,
+  buildHearingProfileFrom6Band,
+  computePerEarCompensationDb,
+  exportHearingProfileJson,
+  importHearingProfileJson,
+  generateLogSineSweep,
+  analyzeMicSweepResponse,
+  computeHrtfHeadTrackingOffsetsDb,
+  generateDiagnosticSignal,
+  classifyBluetoothCodec,
+  detectUsbDacProfile,
+  resolveHardwareSampleRateLock
+} from "./calibration_suite.mjs";
+

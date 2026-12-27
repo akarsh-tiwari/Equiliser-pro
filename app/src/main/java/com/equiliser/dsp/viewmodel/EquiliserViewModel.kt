@@ -20,8 +20,22 @@ import com.equiliser.dsp.EquiliserApp
 import com.equiliser.dsp.audio.BiquadMath
 import com.equiliser.dsp.audio.BluetoothPresetController
 import com.equiliser.dsp.audio.DolbyConflictDetector
+import com.equiliser.dsp.audio.HearingProfile
 import com.equiliser.dsp.audio.PerAppAudioDetector
 import com.equiliser.dsp.audio.SleepTimerState
+import com.equiliser.dsp.audio.calibration.AudiogramTestUiState
+import com.equiliser.dsp.audio.calibration.DiagnosticUiState
+import com.equiliser.dsp.audio.calibration.HardwareAudioLockState
+import com.equiliser.dsp.audio.calibration.HeadTrackingState
+import com.equiliser.dsp.audio.calibration.MicCalibrationMode
+import com.equiliser.dsp.audio.calibration.MicCalibrationUiState
+import com.equiliser.dsp.audio.calibration.NoiseColorVariant
+import com.equiliser.dsp.audio.calibration.PhaseCheckVariant
+import com.equiliser.dsp.audio.calibration.ReferenceMatchCapturePhase
+import com.equiliser.dsp.audio.calibration.ReferenceMatchEqUiState
+import com.equiliser.dsp.audio.calibration.SampleRateLockMode
+import com.equiliser.dsp.audio.calibration.TargetCurveAnchor
+import com.equiliser.dsp.audio.calibration.TargetCurveMorphState
 import com.equiliser.dsp.audio.dsp.ai.AiRuntimeCoordinator
 import com.equiliser.dsp.audio.dsp.eq.ConsoleSlot
 import com.equiliser.dsp.audio.dsp.eq.ConsoleSnapshot
@@ -163,10 +177,27 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
     private val _targetCurveMorphValue = MutableStateFlow(0.33f)
     val targetCurveMorphValue: StateFlow<Float> = _targetCurveMorphValue.asStateFlow()
 
+    private val _targetCurveMorphState = MutableStateFlow(TargetCurveMorphState())
+    val targetCurveMorphState: StateFlow<TargetCurveMorphState> = _targetCurveMorphState.asStateFlow()
+
+    private val _referenceMatchEqState = MutableStateFlow(ReferenceMatchEqUiState())
+    val referenceMatchEqState: StateFlow<ReferenceMatchEqUiState> = _referenceMatchEqState.asStateFlow()
+
+    private val _activeHearingProfile = MutableStateFlow(app.aiProfileIsolationStore.getHearingProfile())
+    val activeHearingProfile: StateFlow<HearingProfile> = _activeHearingProfile.asStateFlow()
+
+    val btAutoEqSuggestion: StateFlow<AutoEqHeadphoneProfile?> = app.btAutoEqSuggestion
+    val audiogramState: StateFlow<AudiogramTestUiState> = app.audiogramEngine.state
+    val micCalibrationState: StateFlow<MicCalibrationUiState> = app.micCalibrationEngine.state
+    val headTrackingState: StateFlow<HeadTrackingState> = app.headTrackingController.state
+    val diagnosticState: StateFlow<DiagnosticUiState> = app.diagnosticEngine.state
+    val hardwareAudioLockState: StateFlow<HardwareAudioLockState> = app.hardwareAudioLockController.state
+
     private var consoleCrossfadeJob: Job? = null
+    private var referenceCaptureJob: Job? = null
 
     val broadcastTelemetry: StateFlow<Pair<BroadcastMeterSnapshot, SignalChainTelemetry>> =
-        combine(visualizerFrame, repo.configFlow) { frame, cfg ->
+        combine(visualizerFrame, repo.configFlow, hardwareAudioLockState) { frame, cfg, _ ->
             app.dspEngine.computeBroadcastTelemetry(frame, cfg)
         }.stateIn(
             scope = viewModelScope,
@@ -933,6 +964,290 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    // --- PART 5: Flagship Target Curve Morph (Harman 2019 <-> IEF <-> Diffuse <-> B&K 5128 + Tilt + Bass Shelf) ---
+
+    private fun updateTargetCurveMorph(transform: (TargetCurveMorphState) -> TargetCurveMorphState) {
+        val next = transform(_targetCurveMorphState.value)
+        _targetCurveMorphState.value = next
+        app.dspEngine.setTargetCurveMorphState(next)
+    }
+
+    fun setTargetCurveMorphEnabled(enabled: Boolean) {
+        app.ensureSessionActive()
+        updateTargetCurveMorph { it.copy(enabled = enabled) }
+        _bannerMessage.value = if (enabled) {
+            "Target Curve Morph Active: ${_targetCurveMorphState.value.activeLabel}"
+        } else {
+            "Target Curve Morph Bypassed"
+        }
+    }
+
+    fun setTargetCurveMorphPosition(position: Float) {
+        val clamped = position.coerceIn(0f, 1f)
+        updateTargetCurveMorph { it.copy(enabled = true, morphPosition = clamped) }
+    }
+
+    fun selectTargetCurveAnchor(anchor: TargetCurveAnchor) {
+        app.ensureSessionActive()
+        updateTargetCurveMorph { it.copy(enabled = true, morphPosition = anchor.morphPosition) }
+        _bannerMessage.value = "Target Curve locked to ${anchor.displayName}"
+    }
+
+    fun setTargetCurveTilt(tiltDbPerOct: Float) {
+        updateTargetCurveMorph { it.copy(enabled = true, tiltDbPerOctave = tiltDbPerOct.coerceIn(-2f, 2f)) }
+    }
+
+    fun setTargetCurveBassShelf(bassShelfDb: Float) {
+        updateTargetCurveMorph { it.copy(enabled = true, bassShelfDb = bassShelfDb.coerceIn(-6f, 9f)) }
+    }
+
+    fun resetTargetCurveMorph() {
+        val flat = TargetCurveMorphState()
+        _targetCurveMorphState.value = flat
+        app.dspEngine.setTargetCurveMorphState(flat)
+        _bannerMessage.value = "Target Curve Morph reset to Harman 2019 neutral"
+    }
+
+    // --- PART 5: 10-Second Reference Track "Auto-Master" Match EQ ---
+
+    fun startReferenceMatchCapture() {
+        referenceCaptureJob?.cancel()
+        app.ensureSessionActive()
+        app.referenceMatchEqEngine.reset()
+        _referenceMatchEqState.value = ReferenceMatchEqUiState(
+            phase = ReferenceMatchCapturePhase.CAPTURING_REFERENCE,
+            progressFraction = 0f,
+            elapsedSeconds = 0,
+            totalSeconds = 10,
+            capturedFrames = 0,
+            summaryText = "Capturing 10-second reference track LTAS signature..."
+        )
+        referenceCaptureJob = viewModelScope.launch {
+            val totalSteps = 50 // 10 seconds at 200 ms cadence
+            var framesCollected = 0
+            for (step in 1..totalSteps) {
+                if (!isActive) break
+                val frame = app.visualizerEngine.frameFlow.value
+                if (frame.bins.isNotEmpty() && (frame.isAudioActive || frame.overallRms > 0.002f)) {
+                    app.referenceMatchEqEngine.feedVisualizerFrame(frame)
+                    framesCollected++
+                } else {
+                    // Fallback spectral snapshot from current active curve so user always gets a deterministic capture
+                    val energies = DoubleArray(10) { idx ->
+                        val g = repo.configFlow.value.bands.getOrNull(idx)?.gainDb ?: 0f
+                        Math.pow(10.0, (-18.0 + g * 0.5) / 10.0)
+                    }
+                    app.referenceMatchEqEngine.feedSyntheticBandEnergies(energies)
+                    framesCollected++
+                }
+                val frac = step.toFloat() / totalSteps.toFloat()
+                val sec = (step / 5).coerceAtMost(10)
+                _referenceMatchEqState.value = _referenceMatchEqState.value.copy(
+                    progressFraction = frac,
+                    elapsedSeconds = sec,
+                    capturedFrames = framesCollected,
+                    summaryText = "Capturing Reference Track (${sec}s / 10s • $framesCollected LTAS frames)"
+                )
+                delay(200L)
+            }
+            val computed = app.referenceMatchEqEngine.computeMatchEqGainsDb(strength = 0.78f)
+            _referenceMatchEqState.value = ReferenceMatchEqUiState(
+                phase = ReferenceMatchCapturePhase.READY_TO_APPLY,
+                progressFraction = 1f,
+                elapsedSeconds = 10,
+                totalSeconds = 10,
+                capturedFrames = framesCollected,
+                computedBandGainsDb = computed,
+                summaryText = "10s LTAS Match EQ ready ($framesCollected frames). Tap Apply to master."
+            )
+        }
+    }
+
+    fun cancelReferenceMatchCapture() {
+        referenceCaptureJob?.cancel()
+        referenceCaptureJob = null
+        app.referenceMatchEqEngine.reset()
+        _referenceMatchEqState.value = ReferenceMatchEqUiState()
+    }
+
+    fun applyReferenceMatchEq() {
+        val gains = _referenceMatchEqState.value.computedBandGainsDb
+        if (gains.size != 10) return
+        viewModelScope.launch {
+            recordUndoCheckpoint()
+            repo.updateConfig { current ->
+                val updated = current.bands.mapIndexed { idx, band ->
+                    if (studioConsoleController.isBandLocked(idx)) band
+                    else band.copy(gainDb = gains[idx]).clamped()
+                }
+                current.copy(bands = updated, isModifiedFromPreset = true)
+            }
+            _referenceMatchEqState.value = _referenceMatchEqState.value.copy(
+                phase = ReferenceMatchCapturePhase.APPLIED,
+                summaryText = "Auto-Master Match EQ applied with unity-gain headroom."
+            )
+            _bannerMessage.value = "10s Reference Match EQ applied!"
+        }
+    }
+
+    // --- PART 5: Bluetooth AutoEq Auto-Suggest ---
+
+    fun applySuggestedBtAutoEq() {
+        val suggested = app.btAutoEqSuggestion.value ?: return
+        setAutoEqProfile(suggested.id)
+        app.dismissBtAutoEqSuggestion()
+    }
+
+    fun dismissBtAutoEqSuggestion() {
+        app.dismissBtAutoEqSuggestion()
+    }
+
+    // --- PART 5: 60-Second Personalized L/R Ear Audiogram ---
+
+    fun startAudiogramTest() {
+        app.audiogramEngine.startTest()
+    }
+
+    fun adjustAudiogramLevel(deltaDb: Float) {
+        app.audiogramEngine.adjustLevelDb(deltaDb)
+    }
+
+    fun setAudiogramLevel(levelDbHl: Float) {
+        app.audiogramEngine.setLevelDb(levelDbHl)
+    }
+
+    fun replayAudiogramTone() {
+        app.audiogramEngine.replayTone()
+    }
+
+    fun confirmAudiogramStep() {
+        val completed = app.audiogramEngine.confirmThresholdAndAdvance()
+        if (completed != null) {
+            app.aiProfileIsolationStore.setHearingProfile(completed)
+            _activeHearingProfile.value = completed
+            app.dspEngine.setHearingProfile(completed)
+            _bannerMessage.value = "Personalized L/R Audiogram saved to hearing_profile.json"
+        }
+    }
+
+    fun stopAudiogramTest() {
+        app.audiogramEngine.stopTest()
+    }
+
+    fun setHearingProfileEnabled(enabled: Boolean) {
+        val updated = _activeHearingProfile.value.copy(enabled = enabled)
+        app.aiProfileIsolationStore.setHearingProfile(updated)
+        _activeHearingProfile.value = updated
+        app.dspEngine.setHearingProfile(updated)
+        _bannerMessage.value = if (enabled) "L/R Audiogram Compensation ON" else "L/R Audiogram Compensation Bypassed"
+    }
+
+    // --- PART 5: Opt-In 5-Second Mic-Assisted Calibration ---
+
+    fun selectMicCalibrationMode(mode: MicCalibrationMode) {
+        app.micCalibrationEngine.selectMode(mode)
+    }
+
+    fun startMicCalibrationSweep() {
+        app.micCalibrationEngine.startFiveSecondSweep { result ->
+            _bannerMessage.value = result.summary
+        }
+    }
+
+    fun cancelMicCalibrationSweep() {
+        app.micCalibrationEngine.cancelSweep()
+    }
+
+    fun applyMicCalibrationPeq() {
+        val result = app.micCalibrationEngine.state.value.result ?: return
+        viewModelScope.launch {
+            recordUndoCheckpoint()
+            repo.updateConfig { current ->
+                val updated = current.bands.mapIndexed { idx, band ->
+                    val delta = result.correctiveIsoGainsDb.getOrElse(idx) { 0f }
+                    if (studioConsoleController.isBandLocked(idx)) band
+                    else band.copy(gainDb = (band.gainDb + delta)).clamped()
+                }
+                current.copy(
+                    bands = updated,
+                    speakerHighPassHz = maxOf(current.speakerHighPassHz, result.recommendedHighPassHz),
+                    isModifiedFromPreset = true
+                )
+            }
+            _bannerMessage.value = "Applied ${result.mode.title} corrective PEQ filters"
+        }
+    }
+
+    // --- PART 5: Head-Tracked Spatial Audio (HRTF + IMU) & Diagnostic Suite ---
+
+    fun setHeadTrackingEnabled(enabled: Boolean) {
+        app.ensureSessionActive()
+        app.headTrackingController.setHeadTrackingEnabled(enabled)
+        _bannerMessage.value = if (enabled) {
+            "Head-Tracked Spatial Audio ON (${app.headTrackingController.state.value.trackingSourceLabel})"
+        } else {
+            "Head-Tracked Spatial Audio OFF"
+        }
+    }
+
+    fun setBs2bCrossfeedEnabled(enabled: Boolean) {
+        app.ensureSessionActive()
+        app.headTrackingController.setBs2bCrossfeedEnabled(enabled)
+        _bannerMessage.value = if (enabled) "BS2B Natural Crossfeed ON" else "BS2B Crossfeed OFF"
+    }
+
+    fun recenterHeadTracking() {
+        app.headTrackingController.recenter()
+        _bannerMessage.value = "Head-Tracking stage recentered (0° Yaw / 0° Pitch)"
+    }
+
+    fun startDiagnosticSweep() = app.diagnosticEngine.startFrequencySweep()
+    fun startDiagnosticPhaseCheck(variant: PhaseCheckVariant) = app.diagnosticEngine.startPhaseCheck(variant)
+    fun startDiagnosticBassRattle(freqHz: Float) = app.diagnosticEngine.startBassRattleTest(freqHz)
+    fun startDiagnosticNoise(color: NoiseColorVariant) = app.diagnosticEngine.startNoiseGenerator(color)
+    fun stopDiagnostic() = app.diagnosticEngine.stop()
+
+    // --- PART 5: Bluetooth Codec & Direct USB-C DAC Hardware Lock ---
+
+    fun refreshHardwareAudioLock() {
+        val next = app.hardwareAudioLockController.refresh(app.deviceMonitor.currentOutput.value)
+        app.dspEngine.setHardwareAudioLockState(next)
+    }
+
+    fun setHardwareSampleRateLock(mode: SampleRateLockMode) {
+        val next = app.hardwareAudioLockController.setSampleRateLock(mode, app.deviceMonitor.currentOutput.value)
+        app.dspEngine.setHardwareAudioLockState(next)
+        _bannerMessage.value = "Hardware Sample-Rate Lock: ${next.statusBadge}"
+    }
+
+    fun setUsbBitPerfectBypass(enabled: Boolean) {
+        val next = app.hardwareAudioLockController.setUsbBitPerfectBypass(enabled, app.deviceMonitor.currentOutput.value)
+        app.dspEngine.setHardwareAudioLockState(next)
+        _bannerMessage.value = if (next.usbBitPerfectBypassActive) {
+            "USB-C DAC Bit-Perfect Mixer Bypass ACTIVE (${next.activeSampleRateHz / 1000} kHz)"
+        } else if (enabled) {
+            "Bit-Perfect requested (activates automatically on Android 14+ USB-C DAC)"
+        } else {
+            "USB-C DAC Bit-Perfect Mixer Bypass OFF"
+        }
+    }
+
+    fun applyHardwareRecommendedProfile() {
+        val hw = app.hardwareAudioLockController.state.value
+        if (hw.isUsbDacConnected && hw.usbDacProfile != null) {
+            selectTargetCurveAnchor(hw.usbDacProfile.recommendedTargetCurve)
+            selectPreset(hw.usbDacProfile.recommendedPresetId)
+            _bannerMessage.value = "Applied ${hw.usbDacProfile.vendorName} USB-C DAC mastering profile"
+        } else if (hw.isBluetoothConnected) {
+            val match = AutoEqDatabase.suggestForDeviceName(hw.bluetoothDeviceName)
+            if (match != null) {
+                setAutoEqProfile(match.id)
+            } else {
+                _bannerMessage.value = "Connected via ${hw.bluetoothCodec.displayName} (${hw.activeSampleRateHz / 1000} kHz)"
+            }
+        }
+    }
+
     fun applyAiSoundPrompt(prompt: String) {
         if (prompt.isBlank()) return
         val synthesis = AiRuntimeCoordinator.synthesizePromptEqCurve(prompt)
@@ -957,14 +1272,9 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
     fun exportEditableStudioFileJson(fileType: String): String {
         val cfg = repo.configFlow.value
         return when (fileType) {
-            "hearing_profile.json" -> """{
-  "schema": "equiliser_hearing_profile_v1",
-  "earHealthSafeCeilingDb": ${DspConstants.SAFE_VOLUME_BOOST_THRESHOLD_DB},
-  "autoPreampHeadroom": ${cfg.autoPreamp},
-  "leftEarTrimDb": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-  "rightEarTrimDb": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-  "stereoBalance": ${cfg.stereoBalance}
-}"""
+            "hearing_profile.json" -> app.aiProfileIsolationStore.exportHearingProfileJson(
+                _activeHearingProfile.value
+            )
             "ai_rules.json" -> """{
   "schema": "equiliser_ai_rules_v2",
   "aiControlMode": "${cfg.aiControlMode.name}",

@@ -40,6 +40,7 @@ let package = Package(
                 .linkedFramework("AudioToolbox"),
                 .linkedFramework("CoreAudio"),
                 .linkedFramework("CoreBluetooth"),
+                .linkedFramework("CoreMotion"),
                 .linkedFramework("Accelerate"),
                 .linkedFramework("UniformTypeIdentifiers")
             ]
@@ -58,6 +59,7 @@ let package = Package(
                 .linkedFramework("AudioToolbox"),
                 .linkedFramework("CoreAudio"),
                 .linkedFramework("CoreBluetooth"),
+                .linkedFramework("CoreMotion"),
                 .linkedFramework("Accelerate"),
                 .linkedFramework("Carbon"),
                 .linkedFramework("Security"),

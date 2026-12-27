@@ -86,6 +86,74 @@ class DspEngineManager(context: Context) {
     @Volatile
     private var holdBypassActive: Boolean = false
 
+    @Volatile
+    private var targetCurveMorphState: com.equiliser.dsp.audio.calibration.TargetCurveMorphState =
+        com.equiliser.dsp.audio.calibration.TargetCurveMorphState()
+
+    @Volatile
+    private var activeHearingProfile: HearingProfile = HearingProfile(enabled = false)
+
+    @Volatile
+    private var headTrackingState: com.equiliser.dsp.audio.calibration.HeadTrackingState =
+        com.equiliser.dsp.audio.calibration.HeadTrackingState()
+
+    @Volatile
+    private var hardwareAudioLockState: com.equiliser.dsp.audio.calibration.HardwareAudioLockState? = null
+
+    fun setTargetCurveMorphState(state: com.equiliser.dsp.audio.calibration.TargetCurveMorphState) {
+        if (targetCurveMorphState == state) return
+        targetCurveMorphState = state
+        if (!sessionSuspended && latestConfig.dspEnabled && !_isIdleAutoSuspendedFlow.value) {
+            dspScope.launch {
+                applyParametersToAllBundles(latestConfig)
+            }
+        }
+    }
+
+    fun setHearingProfile(profile: HearingProfile) {
+        if (activeHearingProfile == profile) return
+        activeHearingProfile = profile
+        if (!sessionSuspended && latestConfig.dspEnabled && !_isIdleAutoSuspendedFlow.value) {
+            dspScope.launch {
+                applyParametersToAllBundles(latestConfig)
+            }
+        }
+    }
+
+    fun setHeadTrackingState(state: com.equiliser.dsp.audio.calibration.HeadTrackingState) {
+        headTrackingState = state
+        if (!sessionSuspended && latestConfig.dspEnabled && !_isIdleAutoSuspendedFlow.value) {
+            dspScope.launch {
+                val isCallVoice = latestConfig.callClarityEnabled && _isCallActiveFlow.value
+                val runtimeCfg = resolveEffectiveRuntimeConfig(latestConfig)
+                val (_, _, pan) = computeChannelSpatialOffsets(runtimeCfg, orbitPhaseRad, isCallVoice)
+                val frontBack = cos(orbitPhaseRad).toFloat()
+                for (bundle in activeBundles.values) {
+                    val dp = bundle.dynamics ?: continue
+                    val postEqL = bundle.postEqLeft ?: continue
+                    val postEqR = bundle.postEqRight ?: continue
+                    val basePost = bundle.lastPostGains ?: FloatArray(postCenters.size)
+                    runCatching {
+                        applySpatialPostEqChannels(
+                            dp = dp,
+                            postEqLeft = postEqL,
+                            postEqRight = postEqR,
+                            basePostGains = basePost,
+                            config = runtimeCfg,
+                            pan = pan,
+                            frontBack = frontBack,
+                            isCallVoice = isCallVoice
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun setHardwareAudioLockState(state: com.equiliser.dsp.audio.calibration.HardwareAudioLockState) {
+        hardwareAudioLockState = state
+    }
+
     fun setHoldBypassActive(active: Boolean) {
         if (holdBypassActive == active) return
         holdBypassActive = active
@@ -105,7 +173,8 @@ class DspEngineManager(context: Context) {
             output = currentConnectedOutput,
             sessions = _activeSessions.value,
             perAppOverride = _activePerAppOverrideFlow.value,
-            meters = meters
+            meters = meters,
+            hardwareLock = hardwareAudioLockState
         )
         return meters to signalChain
     }
@@ -987,7 +1056,10 @@ class DspEngineManager(context: Context) {
             config = config,
             pan = pan,
             frontBack = frontBack,
-            isCallVoice = isCallVoice
+            isCallVoice = isCallVoice,
+            targetCurveMorph = targetCurveMorphState,
+            hearingProfile = activeHearingProfile,
+            headTracking = headTrackingState
         )
     }
 
@@ -1442,7 +1514,12 @@ class DspEngineManager(context: Context) {
         )
         val preGains = stageResult.preGains
         val postGains = stageResult.postGains
-        val effectivePreamp = stageResult.effectivePreampDb
+        val morphUnityTrimDb = if (!isCallVoice && targetCurveMorphState.enabled) {
+            com.equiliser.dsp.audio.calibration.TargetCurveMorphEngine
+                .computeOffsets(targetCurveMorphState)
+                .unityPreampTrimDb
+        } else 0f
+        val effectivePreamp = stageResult.effectivePreampDb + morphUnityTrimDb
 
         val mbc = buildStudioMbc(config, isCallVoice, boostMbcDb)
         val limiter = DynamicsStageProcessor.buildVolumeGuardLimiter(config, isCallVoice, safeBoostDb)

@@ -216,11 +216,15 @@ def main() -> int:
     assert "AudioHardwareCreateProcessTap" in engine_txt and "CATapDescription" in engine_txt
     assert "AVCaptureDevice" not in engine_txt and "AVCaptureDevice" not in store_txt
 
-    # 4. Requirement 3: 50 AutoEq Headphone Profiles + Bluetooth Auto-Preset
-    autoeq_txt = (core_dir / "Presets/AutoEqDatabase.swift").read_text(encoding="utf-8")
-    autoeq_ids = extract_preset_ids(autoeq_txt)
-    assert len(autoeq_ids) == 50, f"Expected 50 AutoEq profiles in macos/, got {len(autoeq_ids)}"
-    assert len(set(autoeq_ids)) == 50, "Duplicate AutoEq IDs detected in AutoEqDatabase.swift"
+    # 4. Requirement 3: 500+ AutoEq Headphone Profiles + Bluetooth Auto-Preset
+    autoeq_catalog_txt = (core_dir / "Presets/AutoEqCatalogData.swift").read_text(encoding="utf-8")
+    autoeq_ids = [
+        line.strip().split("|")[0]
+        for line in autoeq_catalog_txt.splitlines()
+        if line.count("|") == 6 and not line.strip().startswith("//")
+    ]
+    assert len(autoeq_ids) >= 500, f"Expected >= 500 AutoEq profiles in macos/, got {len(autoeq_ids)}"
+    assert len(set(autoeq_ids)) == len(autoeq_ids), "Duplicate AutoEq IDs detected in AutoEqCatalogData.swift"
 
     required_autoeq_models = [
         "sony_wh1000xm5",
@@ -234,6 +238,9 @@ def main() -> int:
         "boat_nirvana_ion",
         "oneplus_buds_pro_2",
         "nothing_ear_2024",
+        "moondrop_chu_2",
+        "kz_zs10_pro",
+        "realme_buds_air_5_pro",
     ]
     for req_id in required_autoeq_models:
         assert req_id in autoeq_ids, f"Missing required AutoEq profile {req_id}"

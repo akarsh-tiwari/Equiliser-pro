@@ -145,11 +145,26 @@ def verify_android(expected_version: str) -> None:
         "app/src/main/java/com/equiliser/dsp/ui/tabs/VisualsAutoTab.kt",
         "macos/Sources/EquiliserCore/DSP/MacLiteRtV2AutoPilot.swift",
         "macos/Sources/EquiliserCore/DSP/MacBroadcastTelemetryAndConsole.swift",
+        "macos/Sources/EquiliserCore/DSP/MacHeadphoneCalibrationSuite.swift",
+        "macos/Sources/EquiliserCore/DSP/MacHeadTrackingAndHardware.swift",
+        "macos/Sources/EquiliserCore/Presets/AutoEqCatalogData.swift",
         "macos/Sources/EquiliserMac/UI/MacStudioTabsAndMetersView.swift",
         "windows/src/shared/litert-v2-autopilot.mjs",
+        "windows/src/shared/autoeq-catalog-500.mjs",
+        "windows/src/shared/calibration-suite.mjs",
         "safari/shared/litert_v2_autopilot.mjs",
+        "safari/shared/autoeq_catalog_500.mjs",
+        "safari/shared/calibration_suite.mjs",
+        "app/src/main/java/com/equiliser/dsp/preset/AutoEqCatalogData.kt",
+        "app/src/main/java/com/equiliser/dsp/audio/calibration/TargetCurveMorphEngine.kt",
+        "app/src/main/java/com/equiliser/dsp/audio/calibration/AudiogramCalibrationEngine.kt",
+        "app/src/main/java/com/equiliser/dsp/audio/calibration/MicAcousticCalibrationEngine.kt",
+        "app/src/main/java/com/equiliser/dsp/audio/calibration/HeadTrackingSpatialController.kt",
+        "app/src/main/java/com/equiliser/dsp/audio/calibration/AudioDiagnosticEngine.kt",
+        "app/src/main/java/com/equiliser/dsp/audio/calibration/HardwareAudioLockController.kt",
+        "app/src/main/java/com/equiliser/dsp/ui/components/Part5CalibrationSheets.kt",
     ):
-        require((ROOT / rel).is_file(), f"Missing Part 3/4 modular studio module: {rel}")
+        require((ROOT / rel).is_file(), f"Missing Part 3/4/5 modular studio module: {rel}")
 
     for speaker_id in ("speaker_unified", "speaker_home_theater", "speaker_party", "speaker_small_clarity"):
         require(f'id = "{speaker_id}"' in presets, f"Android speaker preset {speaker_id} is missing")

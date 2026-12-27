@@ -23,9 +23,18 @@ import com.equiliser.dsp.audio.StemAwareEqAndCinemaEngine
 import com.equiliser.dsp.audio.TrackAlbumSmartMemory
 import com.equiliser.dsp.audio.UiSoundAndPreviewController
 import com.equiliser.dsp.audio.ZeroFeelAutoPilotMorpher
+import com.equiliser.dsp.audio.calibration.AudioDiagnosticEngine
+import com.equiliser.dsp.audio.calibration.AudiogramCalibrationEngine
+import com.equiliser.dsp.audio.calibration.HardwareAudioLockController
+import com.equiliser.dsp.audio.calibration.HeadTrackingSpatialController
+import com.equiliser.dsp.audio.calibration.MicAcousticCalibrationEngine
+import com.equiliser.dsp.audio.calibration.ReferenceTrackMatchEqEngine
 import com.equiliser.dsp.model.AiControlMode
 import com.equiliser.dsp.model.AudioContentCategory
+import com.equiliser.dsp.model.AutoEqHeadphoneProfile
 import com.equiliser.dsp.model.EqBandConfig
+import com.equiliser.dsp.model.OutputDeviceProfile
+import com.equiliser.dsp.preset.AutoEqDatabase
 import com.equiliser.dsp.preset.BuiltInPresets
 import java.io.File
 import com.equiliser.dsp.community.CommunityPresetRepository
@@ -43,6 +52,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -108,6 +120,25 @@ class EquiliserApp : Application() {
     val stemAwareCinemaEngine = StemAwareEqAndCinemaEngine()
     val adaptiveNoiseCompensator = AdaptiveNoiseCompensatedEq()
     val trackSmartMemory = TrackAlbumSmartMemory()
+    val audiogramEngine = AudiogramCalibrationEngine()
+    val referenceMatchEqEngine = ReferenceTrackMatchEqEngine()
+    val diagnosticEngine = AudioDiagnosticEngine()
+
+    lateinit var micCalibrationEngine: MicAcousticCalibrationEngine
+        private set
+
+    lateinit var headTrackingController: HeadTrackingSpatialController
+        private set
+
+    lateinit var hardwareAudioLockController: HardwareAudioLockController
+        private set
+
+    private val _btAutoEqSuggestion = MutableStateFlow<AutoEqHeadphoneProfile?>(null)
+    val btAutoEqSuggestion: StateFlow<AutoEqHeadphoneProfile?> = _btAutoEqSuggestion.asStateFlow()
+
+    fun dismissBtAutoEqSuggestion() {
+        _btAutoEqSuggestion.value = null
+    }
 
     lateinit var integrityReport: IntegrityReport
         private set
@@ -145,6 +176,12 @@ class EquiliserApp : Application() {
             it.loadFromDisk()
         }
         dspEngine = DspEngineManager(this)
+        dspEngine.setHearingProfile(aiProfileIsolationStore.getHearingProfile())
+        micCalibrationEngine = MicAcousticCalibrationEngine(this)
+        headTrackingController = HeadTrackingSpatialController(this) { pose ->
+            dspEngine.setHeadTrackingState(pose)
+        }
+        hardwareAudioLockController = HardwareAudioLockController(this)
         visualizerEngine = AudioVisualizerEngine(this, dspEngine)
         uiSoundController = UiSoundAndPreviewController(this)
         sleepTimerController = SleepTimerController(
@@ -160,6 +197,9 @@ class EquiliserApp : Application() {
         )
         deviceMonitor = AudioDeviceMonitor(this) { previousOutput, newOutput ->
             dspEngine.setConnectedOutput(newOutput)
+            val hwState = hardwareAudioLockController.refresh(newOutput)
+            dspEngine.setHardwareAudioLockState(hwState)
+            updateBluetoothAutoEqSuggestion(newOutput)
             if (isSessionActive) {
                 appScope.launch {
                     val cfg = repository.configFlow.value
@@ -172,7 +212,10 @@ class EquiliserApp : Application() {
             }
         }
         runCatching {
-            dspEngine.setConnectedOutput(deviceMonitor.currentOutput.value)
+            val initialOut = deviceMonitor.currentOutput.value
+            dspEngine.setConnectedOutput(initialOut)
+            dspEngine.setHardwareAudioLockState(hardwareAudioLockController.refresh(initialOut))
+            updateBluetoothAutoEqSuggestion(initialOut)
         }.onFailure {
             CrashReporter.recordNonFatal(this, "setConnectedOutput", it)
         }
@@ -451,15 +494,29 @@ class EquiliserApp : Application() {
         }
     }
 
+    private fun updateBluetoothAutoEqSuggestion(output: com.equiliser.dsp.model.ConnectedAudioOutput, nameOverride: String? = null) {
+        if (output.profile != OutputDeviceProfile.BLUETOOTH) {
+            _btAutoEqSuggestion.value = null
+            return
+        }
+        val query = nameOverride?.takeIf { it.isNotBlank() }
+            ?: output.rawProductName.ifBlank { output.deviceName }
+        val suggested = AutoEqDatabase.suggestForDeviceName(query)
+        val currentId = repository.configFlow.value.autoEqProfileId
+        _btAutoEqSuggestion.value = if (suggested != null && suggested.id != currentId) suggested else null
+    }
+
     fun onBluetoothDeviceConnected(address: String?, deviceName: String?) {
         appScope.launch {
             deviceMonitor.refresh()
+            val currentOut = deviceMonitor.currentOutput.value
+            dspEngine.setHardwareAudioLockState(hardwareAudioLockController.refresh(currentOut))
+            updateBluetoothAutoEqSuggestion(currentOut, deviceName)
             val cfg = repository.configFlow.value
             if (!cfg.dspEnabled || !cfg.bluetoothAutoPresetEnabled) return@launch
             if (cfg.permanentBackgroundMode) {
                 ensureSessionActive()
             }
-            val currentOut = deviceMonitor.currentOutput.value
             val lookupAddr = address ?: currentOut.bluetoothAddress
             val lookupName = deviceName ?: currentOut.rawProductName.ifBlank { currentOut.deviceName }
             val match = BluetoothPresetController.findMatchingBinding(
@@ -581,6 +638,10 @@ class EquiliserApp : Application() {
     fun onSwipedFromRecents() {
         isSessionActive = false
         sleepTimerController.cancel()
+        audiogramEngine.stopTest()
+        micCalibrationEngine.cancelSweep()
+        diagnosticEngine.stop()
+        headTrackingController.release()
         uiSoundController.stopPreview(dspEngine)
         visualizerEngine.forceStopAll()
         liteRtClassifier.release()

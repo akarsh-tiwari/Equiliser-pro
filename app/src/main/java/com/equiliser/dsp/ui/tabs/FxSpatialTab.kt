@@ -12,7 +12,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -20,6 +23,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -28,6 +32,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.equiliser.dsp.audio.calibration.SampleRateLockMode
 import com.equiliser.dsp.audio.dsp.spatial.StudioSpatialFxState
 import com.equiliser.dsp.ui.components.DynamicsAndSpatialSection
 import com.equiliser.dsp.ui.theme.AccentAmber
@@ -59,14 +65,222 @@ fun FxSpatialTab(
     onOpenOemBatteryGuide: () -> Unit,
     onOpenBluetoothRules: () -> Unit,
     onOpenPerAppRules: () -> Unit,
+    onOpenDiagnosticSuite: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val tokens = LocalEquiliserTokens.current
+    val headTracking by viewModel.headTrackingState.collectAsStateWithLifecycle()
+    val hwLock by viewModel.hardwareAudioLockState.collectAsStateWithLifecycle()
+
     Column(
         modifier = modifier
             .fillMaxWidth()
             .testTag("tab_fx_spatial_root"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // 1. Head-Tracked Spatial Audio (Android 13+ Spatializer + Earbud IMU / Gyro + SOFA HRTF + BS2B)
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("head_tracking_spatial_card"),
+            shape = RoundedCornerShape(18.dp),
+            color = tokens.cardSurface,
+            border = BorderStroke(1.dp, tokens.accentSecondary.copy(alpha = 0.34f))
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "HEAD-TRACKED SPATIAL AUDIO (HRTF + IMU)",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = tokens.accentSecondary,
+                    letterSpacing = 0.7.sp
+                )
+                FxToggleRow(
+                    title = "Head-Tracking Spatializer (IMU / Gyro)",
+                    subtitle = if (headTracking.enabled) {
+                        "${headTracking.trackingSourceLabel} • Yaw ${String.format(Locale.US, "%+.0f°", headTracking.azimuthDeg)} / Pitch ${String.format(Locale.US, "%+.0f°", headTracking.elevationDeg)}"
+                    } else if (headTracking.earbudHeadTrackerAvailable) {
+                        "Android 13+ Spatializer & Earbud Head-Tracker Ready"
+                    } else {
+                        "SOFA HRTF + Phone Gyroscope / Earbud IMU Tracking"
+                    },
+                    checked = headTracking.enabled,
+                    tag = "head_tracking_enable_switch",
+                    onCheckedChange = { enabled ->
+                        viewModel.playUiTap(view)
+                        viewModel.setHeadTrackingEnabled(enabled)
+                    }
+                )
+                FxToggleRow(
+                    title = "BS2B Natural Crossfeed (700 Hz)",
+                    subtitle = "Reduces headphone fatigue with natural nearfield speaker imaging",
+                    checked = headTracking.bs2bCrossfeedEnabled,
+                    tag = "bs2b_crossfeed_switch",
+                    onCheckedChange = { enabled ->
+                        viewModel.playUiTap(view)
+                        viewModel.setBs2bCrossfeedEnabled(enabled)
+                    }
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.playUiTap(view)
+                            viewModel.recenterHeadTracking()
+                        },
+                        enabled = headTracking.enabled,
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("recenter_head_tracking_btn")
+                    ) {
+                        Text("Recenter Stage")
+                    }
+                    Button(
+                        onClick = {
+                            viewModel.playUiTap(view)
+                            onOpenDiagnosticSuite()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("open_diagnostic_suite_btn"),
+                        colors = ButtonDefaults.buttonColors(containerColor = tokens.accentPrimary)
+                    ) {
+                        Text("Diagnostics", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // 2. Bluetooth Codec & Direct USB-C DAC Hardware Bypass Lock
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("hardware_audio_lock_card"),
+            shape = RoundedCornerShape(18.dp),
+            color = tokens.cardSurface,
+            border = BorderStroke(1.dp, AccentEmerald.copy(alpha = 0.34f))
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "BT CODEC & DIRECT USB-C DAC LOCK",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = AccentEmerald,
+                            letterSpacing = 0.7.sp
+                        )
+                        Text(
+                            text = hwLock.statusBadge,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = tokens.textPrimary
+                        )
+                        Text(
+                            text = hwLock.detailNote,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.textSecondary
+                        )
+                    }
+                }
+
+                // Sample-Rate Lock Chips (Auto / 48 / 96 / 192 kHz)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SampleRateLockMode.entries.forEach { mode ->
+                        val selected = hwLock.requestedSampleRateLock == mode
+                        Surface(
+                            onClick = {
+                                viewModel.playUiTap(view)
+                                viewModel.setHardwareSampleRateLock(mode)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("hw_sr_lock_${mode.name.lowercase()}"),
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) AccentEmerald.copy(alpha = 0.22f) else tokens.elevatedSurface,
+                            border = BorderStroke(1.dp, if (selected) AccentEmerald else tokens.borderSubtle)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(vertical = 12.dp, horizontal = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) AccentEmerald else tokens.textSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                FxToggleRow(
+                    title = "Direct USB-C DAC Bit-Perfect Mixer Bypass",
+                    subtitle = if (hwLock.usbBitPerfectBypassActive) {
+                        "Android 14+ Bit-Perfect USB Audio Mixer Bypass ACTIVE"
+                    } else {
+                        "Bypasses Android resampler on FiiO, Moondrop & Apple USB-C DACs"
+                    },
+                    checked = hwLock.usbBitPerfectBypassRequested,
+                    tag = "usb_bit_perfect_switch",
+                    onCheckedChange = { enabled ->
+                        viewModel.playUiTap(view)
+                        viewModel.setUsbBitPerfectBypass(enabled)
+                    }
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.playUiTap(view)
+                            viewModel.applyHardwareRecommendedProfile()
+                        },
+                        enabled = hwLock.isUsbDacConnected || hwLock.isBluetoothConnected,
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("apply_hw_profile_btn")
+                    ) {
+                        Text("Apply Hardware Profile")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.playUiTap(view)
+                            viewModel.refreshHardwareAudioLock()
+                        },
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("refresh_hw_lock_btn")
+                    ) {
+                        Text("Scan")
+                    }
+                }
+            }
+        }
+
         // Studio Mastering FX Rack (Dynamic EQ, 24-Band Suppressor, M/S EQ, Analog Exciter, FIR Convolver, Crossfeed/HRTF)
         StudioMasteringFxRackCard(
             fx = spatialFx,

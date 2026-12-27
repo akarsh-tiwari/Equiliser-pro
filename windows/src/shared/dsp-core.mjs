@@ -869,3 +869,25 @@ function clampNum(val, min, max, fallback) {
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, n));
 }
+
+export {
+  CALIBRATION_ISO_FREQUENCIES_HZ,
+  AUDIOGRAM_TEST_FREQUENCIES_HZ,
+  TARGET_CURVE_ANCHORS,
+  computeTargetCurveMorph,
+  evaluateTargetCurveMorphAtHz,
+  ReferenceTrackMatchEqEngine,
+  interpolate6BandAudiogramTo10Iso,
+  buildHearingProfileFrom6Band,
+  computePerEarCompensationDb,
+  exportHearingProfileJson,
+  importHearingProfileJson,
+  generateLogSineSweep,
+  analyzeMicSweepResponse,
+  computeHrtfHeadTrackingOffsetsDb,
+  generateDiagnosticSignal,
+  classifyBluetoothCodec,
+  detectUsbDacProfile,
+  resolveHardwareSampleRateLock
+} from "./calibration-suite.mjs";
+

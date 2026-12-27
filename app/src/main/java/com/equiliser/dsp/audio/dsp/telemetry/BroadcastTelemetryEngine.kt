@@ -184,7 +184,8 @@ class BroadcastTelemetryEngine {
         output: ConnectedAudioOutput,
         sessions: List<ActiveSessionInfo>,
         perAppOverride: AppEqProfile?,
-        meters: BroadcastMeterSnapshot
+        meters: BroadcastMeterSnapshot,
+        hardwareLock: com.equiliser.dsp.audio.calibration.HardwareAudioLockState? = null
     ): SignalChainTelemetry {
         val activeNonGlobal = sessions.firstOrNull { !it.isGlobalMix }
         val sourceApp = when {
@@ -194,11 +195,13 @@ class BroadcastTelemetryEngine {
         }
 
         val lowerName = (output.deviceName + " " + output.rawProductName).lowercase()
-        val isUsbDac = output.profile != OutputDeviceProfile.BLUETOOTH && (
-            output.rawDeviceType == AudioDeviceInfo.TYPE_USB_DEVICE ||
-                output.rawDeviceType == AudioDeviceInfo.TYPE_USB_HEADSET ||
-                lowerName.contains("usb") ||
-                (lowerName.contains("dac") && !lowerName.contains("ldac"))
+        val isUsbDac = (hardwareLock?.isUsbDacConnected == true) || (
+            output.profile != OutputDeviceProfile.BLUETOOTH && (
+                output.rawDeviceType == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                    output.rawDeviceType == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                    lowerName.contains("usb") ||
+                    (lowerName.contains("dac") && !lowerName.contains("ldac"))
+                )
             )
         val isHighResSource = sourceApp.contains("Tidal", ignoreCase = true) ||
             sourceApp.contains("Apple Music", ignoreCase = true) ||
@@ -207,13 +210,16 @@ class BroadcastTelemetryEngine {
             sourceApp.contains("Neutron", ignoreCase = true) ||
             sourceApp.contains("UAPP", ignoreCase = true)
 
+        val lockedKhz = hardwareLock?.activeSampleRateHz?.takeIf { it > 0 }?.div(1000f)
         val sampleRateKhz = when {
+            lockedKhz != null && (hardwareLock.isUsbDacConnected || hardwareLock.isBluetoothConnected) -> lockedKhz
             isUsbDac && isHighResSource -> 192.0f
             isUsbDac || isHighResSource -> 96.0f
             else -> 48.0f
         }
         val bitDepth = if (sampleRateKhz >= 96.0f || isUsbDac) 32 else 24
         val losslessTag = when {
+            hardwareLock?.usbBitPerfectBypassActive == true -> "Bit-Perfect"
             sourceApp.contains("Tidal", ignoreCase = true) -> "FLAC / MQA"
             isUsbDac && sampleRateKhz >= 192f -> "DSD / FLAC"
             isHighResSource || isUsbDac -> "FLAC Lossless"
@@ -222,6 +228,8 @@ class BroadcastTelemetryEngine {
         val formatBadge = "${sampleRateKhz.toInt()} kHz / ${bitDepth}-bit $losslessTag"
 
         val outputCodec = when {
+            hardwareLock?.isUsbDacConnected == true -> hardwareLock.statusBadge
+            hardwareLock?.isBluetoothConnected == true -> hardwareLock.bluetoothCodec.displayName
             isUsbDac -> "USB-C DAC (${output.deviceName.take(18)})"
             output.profile == OutputDeviceProfile.BLUETOOTH -> when {
                 lowerName.contains("sony") || lowerName.contains("xm") || lowerName.contains("ldac") -> "LDAC 990 kbps"
@@ -257,7 +265,8 @@ class BroadcastTelemetryEngine {
             latencyMs = latencyMs,
             limiterHeadroomDbtp = headroom,
             outputCodecLabel = outputCodec,
-            isBitPerfectLossless = isUsbDac || isHighResSource || output.profile == OutputDeviceProfile.WIRED_HEADPHONES
+            isBitPerfectLossless = (hardwareLock?.usbBitPerfectBypassActive == true) ||
+                isUsbDac || isHighResSource || output.profile == OutputDeviceProfile.WIRED_HEADPHONES
         )
     }
 

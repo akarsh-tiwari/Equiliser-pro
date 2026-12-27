@@ -22,7 +22,9 @@ data class HearingProfile(
     @SerializedName("leftEarThresholdDbHl") val leftEarThresholdDbHl: List<Float> = List(10) { 0f },
     @SerializedName("rightEarThresholdDbHl") val rightEarThresholdDbHl: List<Float> = List(10) { 0f },
     @SerializedName("compensationStrength") val compensationStrength: Float = 0.55f,
-    @SerializedName("maxCompensationDb") val maxCompensationDb: Float = 6.0f
+    @SerializedName("maxCompensationDb") val maxCompensationDb: Float = 6.0f,
+    @SerializedName("enabled") val enabled: Boolean = true,
+    @SerializedName("updatedEpochMs") val updatedEpochMs: Long = 0L
 ) {
     /** Computes safe half-gain rule compensation per ear in dB. */
     fun computePerEarCompensationDb(): Pair<FloatArray, FloatArray> {

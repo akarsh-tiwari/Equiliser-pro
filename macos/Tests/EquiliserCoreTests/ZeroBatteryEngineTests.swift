@@ -383,5 +383,79 @@ final class ZeroBatteryEngineTests: XCTestCase {
         XCTAssertEqual(mid.bands[0].gainDb, 3.0, accuracy: 0.05)
         XCTAssertEqual(mid.preampDb, -1.5, accuracy: 0.05)
     }
+
+    func testPart5HeadphoneCalibrationSpatialAndHardwareLock() {
+        // 1. 500+ AutoEQ models + BT Auto-Suggest
+        XCTAssertGreaterThanOrEqual(AutoEqDatabase.allProfiles.count, 500)
+        XCTAssertEqual(AutoEqDatabase.suggest(forDeviceName: "WH-1000XM5")?.id, "sony_wh1000xm5")
+        XCTAssertEqual(AutoEqDatabase.suggest(forDeviceName: "Aarav's AirPods Pro 2")?.id, "apple_airpods_pro_2")
+        XCTAssertEqual(AutoEqDatabase.suggest(forDeviceName: "boAt Nirvana Ion")?.id, "boat_nirvana_ion")
+        XCTAssertEqual(AutoEqDatabase.suggest(forDeviceName: "Moondrop Chu 2")?.id, "moondrop_chu_2")
+
+        // 2. Target Curve Morphing + Tilt + Bass Shelf + 10s Reference Match EQ
+        let morph = MacTargetCurveMorphEngine.computeOffsets(
+            state: MacTargetCurveMorphState(
+                enabled: true,
+                primaryAnchor: .harman2019,
+                secondaryAnchor: .bk5128,
+                morphAmount: 0.5,
+                tiltDbPerOct: 1.0,
+                bassShelfDb: 4.0
+            )
+        )
+        XCTAssertEqual(morph.bandOffsetsDb.count, 10)
+        XCTAssertGreaterThan(morph.bandOffsetsDb[0], 3.0)
+        XCTAssertLessThanOrEqual(morph.unityPreampTrimDb, 0.0)
+
+        let matchEngine = MacReferenceMatchEqEngine()
+        for _ in 0..<100 {
+            matchEngine.feedSpectrumFrame(bandDb10: [-6, -8, -12, -14, -14, -14, -15, -16, -18, -20], deltaSec: 0.1)
+        }
+        let matchRes = matchEngine.solveMatchEq()
+        XCTAssertEqual(matchRes.correctionBandDb.count, 10)
+        XCTAssertEqual(matchRes.capturedSeconds, 10.0, accuracy: 0.01)
+
+        // 3. 60s Audiogram L/R Profile & JSON roundtrip
+        let hearing = MacHearingProfile.from6BandThresholds(
+            left6DbHl: [5, 5, 10, 20, 40, 50],
+            right6DbHl: [5, 5, 5, 5, 5, 5]
+        )
+        let (leftComp, rightComp) = hearing.computePerEarCompensationDb()
+        XCTAssertGreaterThan(leftComp[7], rightComp[7] + 1.0)
+        let roundtrip = MacHearingProfile.importJson(hearing.exportJson())
+        XCTAssertEqual(roundtrip?.leftEarThresholdsDbHl.count, 10)
+
+        // 4. Acoustic Sweep & Diagnostics
+        let sweep = MacAcousticSweepAnalyzer.generateLogSineSweep(durationSec: 0.5, sampleRate: 48000.0)
+        let cal = MacAcousticSweepAnalyzer.analyzeCapturedSweep(pcm: sweep, sampleRate: 48000.0, mode: .speakerResonance)
+        XCTAssertEqual(cal.correctivePeqDb.count, 10)
+        let phase = MacAudioDiagnosticSynthesizer.synthesizePhaseCheck(mode: .outOfPhase180, durationSec: 0.05)
+        XCTAssertEqual(phase.left[100], -phase.right[100], accuracy: 1e-5)
+        let pink = MacAudioDiagnosticSynthesizer.synthesizeNoise(color: .pink, frameCount: 512)
+        XCTAssertEqual(pink.count, 512)
+
+        // 5. AirPods CoreMotion Head-Tracking HRTF + BS2B & CoreAudio DAC Lock
+        let (hrtfL, hrtfR) = MacHeadTrackingController.computeHrtfChannelOffsetsDb(
+            freqHz: 4000.0,
+            azimuthDeg: 45.0,
+            elevationDeg: 15.0,
+            headTrackingEnabled: true,
+            bs2bCrossfeedEnabled: true
+        )
+        XCTAssertNotEqual(hrtfL, hrtfR)
+
+        let fiio = MacHardwareAudioLockController.detectUsbDacProfile(deviceName: "FiiO KA13 USB DAC")
+        XCTAssertEqual(fiio?.brand, "FiiO")
+        XCTAssertEqual(
+            MacHardwareAudioLockController.resolveLockedSampleRate(mode: .sr192k, dacProfile: fiio),
+            192000.0,
+            accuracy: 0.1
+        )
+        XCTAssertEqual(
+            MacHardwareAudioLockController.classifyBluetoothCodec(deviceName: "Sony WH-1000XM5", isBluetooth: true),
+            .ldac990
+        )
+    }
 }
+
 

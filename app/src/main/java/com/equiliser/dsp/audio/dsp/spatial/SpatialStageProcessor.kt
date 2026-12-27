@@ -1,6 +1,12 @@
 package com.equiliser.dsp.audio.dsp.spatial
 
 import android.media.audiofx.DynamicsProcessing
+import com.equiliser.dsp.audio.HearingProfile
+import com.equiliser.dsp.audio.calibration.AudiogramCalibrationEngine
+import com.equiliser.dsp.audio.calibration.HeadTrackingSpatialController
+import com.equiliser.dsp.audio.calibration.HeadTrackingState
+import com.equiliser.dsp.audio.calibration.TargetCurveMorphEngine
+import com.equiliser.dsp.audio.calibration.TargetCurveMorphState
 import com.equiliser.dsp.model.PersistedDspConfig
 import kotlin.math.abs
 import kotlin.math.max
@@ -91,13 +97,22 @@ object SpatialStageProcessor {
         config: PersistedDspConfig,
         pan: Float,
         frontBack: Float,
-        isCallVoice: Boolean
+        isCallVoice: Boolean,
+        targetCurveMorph: TargetCurveMorphState = TargetCurveMorphState(),
+        hearingProfile: HearingProfile? = null,
+        headTracking: HeadTrackingState = HeadTrackingState()
     ) {
         val binauralActive = config.binaural3dEnabled && !isCallVoice
         val orbitActive = config.orbit3dEnabled && !isCallVoice
         val karaokeActive = config.karaokeVocalRemoverEnabled && !isCallVoice
+        val targetMorphActive = targetCurveMorph.enabled && !isCallVoice
+        val hearingActive = hearingProfile != null && hearingProfile.enabled && !isCallVoice &&
+            (hearingProfile.leftEarThresholdDbHl.any { it > 0.5f } || hearingProfile.rightEarThresholdDbHl.any { it > 0.5f })
+        val headTrackActive = (headTracking.enabled || headTracking.bs2bCrossfeedEnabled) && !isCallVoice
 
-        if (!binauralActive && !orbitActive && !karaokeActive && abs(pan) < 0.02f) {
+        if (!binauralActive && !orbitActive && !karaokeActive && !targetMorphActive &&
+            !hearingActive && !headTrackActive && abs(pan) < 0.02f
+        ) {
             for (i in basePostGains.indices) {
                 postEqLeft.setBand(i, DynamicsProcessing.EqBand(true, postCutoffs[i], basePostGains[i]))
             }
@@ -141,8 +156,32 @@ object SpatialStageProcessor {
                 karaokeRight = -sideComb
             }
 
-            val leftGain = (basePostGains[i] + orbitLeft + binauralLeft + karaokeLeft).coerceIn(-24f, 24f)
-            val rightGain = (basePostGains[i] + orbitRight + binauralRight + karaokeRight).coerceIn(-24f, 24f)
+            val morphDb = if (targetMorphActive) {
+                TargetCurveMorphEngine.evaluateAtFrequencyDb(fc, targetCurveMorph)
+            } else 0f
+
+            val (earLeftDb, earRightDb) = if (hearingActive && hearingProfile != null) {
+                AudiogramCalibrationEngine.evaluatePerEarCompensationAtHz(fc, hearingProfile)
+            } else 0f to 0f
+
+            val (htLeftDb, htRightDb) = if (headTrackActive) {
+                HeadTrackingSpatialController.computeHrtfChannelOffsetsDb(
+                    freqHz = fc,
+                    azimuthDeg = headTracking.azimuthDeg,
+                    elevationDeg = headTracking.elevationDeg,
+                    headTrackingEnabled = headTracking.enabled,
+                    bs2bCrossfeedEnabled = headTracking.bs2bCrossfeedEnabled
+                )
+            } else 0f to 0f
+
+            val leftGain = (
+                basePostGains[i] + orbitLeft + binauralLeft + karaokeLeft +
+                    morphDb + earLeftDb + htLeftDb
+                ).coerceIn(-24f, 24f)
+            val rightGain = (
+                basePostGains[i] + orbitRight + binauralRight + karaokeRight +
+                    morphDb + earRightDb + htRightDb
+                ).coerceIn(-24f, 24f)
             postEqLeft.setBand(i, DynamicsProcessing.EqBand(true, postCutoffs[i], leftGain))
             postEqRight.setBand(i, DynamicsProcessing.EqBand(true, postCutoffs[i], rightGain))
         }

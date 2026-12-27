@@ -82,10 +82,13 @@ import com.equiliser.dsp.model.PersistedDspConfig
 import com.equiliser.dsp.model.VisualizerFrame
 import com.equiliser.dsp.overlay.EdgeLightingOverlayView
 import com.equiliser.dsp.ui.components.AnimatedOnboardingDialog
+import com.equiliser.dsp.ui.components.AudiogramWizardSheet
 import com.equiliser.dsp.ui.components.AutoEqCatalogSheet
 import com.equiliser.dsp.ui.components.BackgroundThemeCard
 import com.equiliser.dsp.ui.components.BluetoothAutoPresetSheet
 import com.equiliser.dsp.ui.components.CreateCustomPresetDialog
+import com.equiliser.dsp.ui.components.DiagnosticTesterSheet
+import com.equiliser.dsp.ui.components.MicCalibrationSheet
 import com.equiliser.dsp.ui.components.DelayedRatingPromptDialog
 import com.equiliser.dsp.ui.components.DeletePresetConfirmDialog
 import com.equiliser.dsp.ui.components.DynamicsAndSpatialSection
@@ -182,6 +185,9 @@ fun EquiliserScreen(
     var showPasteAutoEqDialog by remember { mutableStateOf(false) }
     var showEdgeCustomizerSheet by remember { mutableStateOf(false) }
     var showPrivacySheet by remember { mutableStateOf(false) }
+    var showAudiogramSheet by remember { mutableStateOf(false) }
+    var showMicCalibrationSheet by remember { mutableStateOf(false) }
+    var showDiagnosticSheet by remember { mutableStateOf(false) }
     var activeTab by remember { mutableStateOf(StudioTab.EQ) }
 
     BackHandler(enabled = activeTab != StudioTab.EQ) {
@@ -212,12 +218,16 @@ fun EquiliserScreen(
         showSleepTimerSheet || showOemBatteryGuide || showSaveDialog || showSubmitCommunityDialog ||
         editTarget != null || deleteConfirmTarget != null || shareTarget != null ||
         showImportEqProDialog || showPasteAutoEqDialog || showEdgeCustomizerSheet ||
-        showPrivacySheet || showQuickGuide || showOnboarding || showWhatsNew ||
+        showPrivacySheet || showAudiogramSheet || showMicCalibrationSheet || showDiagnosticSheet ||
+        showQuickGuide || showOnboarding || showWhatsNew ||
         showRatingPrompt || showRecordAudioRationale || showOverlayRationale
 
     // Predictive Back navigation handler (Android 14-17+)
     BackHandler(enabled = anyOverlayOpen) {
         when {
+            showAudiogramSheet -> showAudiogramSheet = false
+            showMicCalibrationSheet -> showMicCalibrationSheet = false
+            showDiagnosticSheet -> showDiagnosticSheet = false
             showRecordAudioRationale -> showRecordAudioRationale = false
             showOverlayRationale -> showOverlayRationale = false
             showSubmitCommunityDialog -> showSubmitCommunityDialog = false
@@ -425,7 +435,8 @@ fun EquiliserScreen(
                             onOpenPerAppRules = {
                                 viewModel.loadInstalledAppsAsync(context)
                                 showPerAppSheet = true
-                            }
+                            },
+                            onOpenDiagnosticSuite = { showDiagnosticSheet = true }
                         )
                     }
 
@@ -452,7 +463,9 @@ fun EquiliserScreen(
                             onOpenSavePresetDialog = { showSaveDialog = true },
                             onShareActivePreset = { preset -> shareTarget = preset },
                             onImportEqProDialog = { showImportEqProDialog = true },
-                            onPickAutoEqTxt = onPickAutoEqTxt
+                            onPickAutoEqTxt = onPickAutoEqTxt,
+                            onOpenAudiogramSheet = { showAudiogramSheet = true },
+                            onOpenMicCalibrationSheet = { showMicCalibrationSheet = true }
                         )
                     }
 
@@ -852,6 +865,48 @@ fun EquiliserScreen(
                 showOverlayRationale = false
                 viewModel.setEdgeOverlayOverOtherApps(context, true)
             }
+        )
+    }
+
+    if (showAudiogramSheet) {
+        val audiogramState by viewModel.audiogramState.collectAsStateWithLifecycle()
+        val hearingProfile by viewModel.activeHearingProfile.collectAsStateWithLifecycle()
+        AudiogramWizardSheet(
+            state = audiogramState,
+            hearingProfile = hearingProfile,
+            onStart = { viewModel.startAudiogramTest() },
+            onStop = { viewModel.stopAudiogramTest() },
+            onAdjustLevel = { viewModel.adjustAudiogramLevel(it) },
+            onSetLevel = { viewModel.setAudiogramLevel(it) },
+            onReplayTone = { viewModel.replayAudiogramTone() },
+            onConfirmStep = { viewModel.confirmAudiogramStep() },
+            onToggleProfileEnabled = { viewModel.setHearingProfileEnabled(it) },
+            onDismiss = { showAudiogramSheet = false }
+        )
+    }
+
+    if (showMicCalibrationSheet) {
+        val micState by viewModel.micCalibrationState.collectAsStateWithLifecycle()
+        MicCalibrationSheet(
+            state = micState,
+            onSelectMode = { viewModel.selectMicCalibrationMode(it) },
+            onStartSweep = { viewModel.startMicCalibrationSweep() },
+            onCancelSweep = { viewModel.cancelMicCalibrationSweep() },
+            onApplyCorrectivePeq = { viewModel.applyMicCalibrationPeq() },
+            onDismiss = { showMicCalibrationSheet = false }
+        )
+    }
+
+    if (showDiagnosticSheet) {
+        val diagState by viewModel.diagnosticState.collectAsStateWithLifecycle()
+        DiagnosticTesterSheet(
+            state = diagState,
+            onStartSweep = { viewModel.startDiagnosticSweep() },
+            onStartPhaseCheck = { viewModel.startDiagnosticPhaseCheck(it) },
+            onStartBassRattle = { viewModel.startDiagnosticBassRattle(it) },
+            onStartNoise = { viewModel.startDiagnosticNoise(it) },
+            onStop = { viewModel.stopDiagnostic() },
+            onDismiss = { showDiagnosticSheet = false }
         )
     }
 }

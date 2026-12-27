@@ -16,12 +16,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,13 +37,19 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.equiliser.dsp.audio.dsp.ai.AiRuntimeCoordinator
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.equiliser.dsp.audio.calibration.ReferenceMatchCapturePhase
+import com.equiliser.dsp.audio.calibration.TargetCurveAnchor
+import com.equiliser.dsp.audio.calibration.TargetCurveMorphEngine
 import com.equiliser.dsp.model.EqPreset
+import com.equiliser.dsp.preset.AutoEqDatabase
 import com.equiliser.dsp.ui.components.OutputPresetCards
+import com.equiliser.dsp.ui.theme.AccentAmber
 import com.equiliser.dsp.ui.theme.AccentEmerald
 import com.equiliser.dsp.ui.theme.LocalEquiliserTokens
 import com.equiliser.dsp.viewmodel.EquiliserUiState
 import com.equiliser.dsp.viewmodel.EquiliserViewModel
+import java.util.Locale
 
 @Composable
 fun PresetsAutoEqTab(
@@ -58,12 +66,19 @@ fun PresetsAutoEqTab(
     onShareActivePreset: (EqPreset) -> Unit,
     onImportEqProDialog: () -> Unit,
     onPickAutoEqTxt: () -> Unit,
+    onOpenAudiogramSheet: () -> Unit = {},
+    onOpenMicCalibrationSheet: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalEquiliserTokens.current
+    val morphState by viewModel.targetCurveMorphState.collectAsStateWithLifecycle()
+    val referenceMatchState by viewModel.referenceMatchEqState.collectAsStateWithLifecycle()
+    val btSuggestion by viewModel.btAutoEqSuggestion.collectAsStateWithLifecycle()
+    val activeHearingProfile by viewModel.activeHearingProfile.collectAsStateWithLifecycle()
+
     var soundPrompt by remember { mutableStateOf("") }
     var selectedEditableFile by remember { mutableStateOf("hearing_profile.json") }
-    var filePreviewJson by remember(selectedEditableFile, state.config) {
+    var filePreviewJson by remember(selectedEditableFile, state.config, activeHearingProfile) {
         mutableStateOf(viewModel.exportEditableStudioFileJson(selectedEditableFile))
     }
 
@@ -73,6 +88,65 @@ fun PresetsAutoEqTab(
             .testTag("tab_presets_autoeq_root"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // 0. Bluetooth Auto-Suggest AutoEq Match Banner (825+ Models)
+        btSuggestion?.let { suggested ->
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("bt_autoeq_suggestion_banner"),
+                shape = RoundedCornerShape(18.dp),
+                color = AccentEmerald.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, AccentEmerald.copy(alpha = 0.5f))
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "BLUETOOTH HEADPHONE DETECTED — AUTOEQ MATCH",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = AccentEmerald
+                    )
+                    Text(
+                        text = "${suggested.brand} ${suggested.model} (${suggested.formFactor})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = tokens.textPrimary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                viewModel.playUiTap(view)
+                                viewModel.applySuggestedBtAutoEq()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("apply_bt_autoeq_suggestion_btn"),
+                            colors = ButtonDefaults.buttonColors(containerColor = AccentEmerald)
+                        ) {
+                            Text("Apply AutoEq", fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.playUiTap(view)
+                                viewModel.dismissBtAutoEqSuggestion()
+                            },
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("dismiss_bt_autoeq_suggestion_btn")
+                        ) {
+                            Text("Dismiss")
+                        }
+                    }
+                }
+            }
+        }
+
         // 1. AutoEq Browser + Quick Output Profile Cards
         OutputPresetCards(
             activePresetId = state.config.activePresetId,
@@ -90,7 +164,7 @@ fun PresetsAutoEqTab(
             }
         )
 
-        // 2. Quick Actions Bar (Preset Manager, AutoEq 50+ DB, Community Hub, QR Share, Save)
+        // 2. Quick Actions Bar (Preset Manager, AutoEq 800+ DB, Community Hub, QR Share, Save)
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
@@ -108,7 +182,7 @@ fun PresetsAutoEqTab(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "ACTIVE PRESET & AUTOEQ",
+                            text = "ACTIVE PRESET & AUTOEQ (${AutoEqDatabase.ALL.size} MODELS)",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = tokens.textMuted
@@ -156,7 +230,7 @@ fun PresetsAutoEqTab(
                             .defaultMinSize(minHeight = 48.dp)
                             .testTag("open_autoeq_browser_btn")
                     ) {
-                        Text("AutoEq DB")
+                        Text("AutoEq ${AutoEqDatabase.ALL.size}")
                     }
                     OutlinedButton(
                         onClick = {
@@ -216,15 +290,15 @@ fun PresetsAutoEqTab(
             }
         }
 
-        // 3. Target Curve Morphing & Reference Match EQ
-        val (_, morphLabel) = AiRuntimeCoordinator.targetCurveMorphGains(targetCurveMorphValue)
+        // 3. Flagship Target Curve Morphing Panel (Harman 2019 <-> IEF Neutral <-> Diffuse Field <-> B&K 5128 + Tilt + Bass Shelf)
+        val morphResult = remember(morphState) { TargetCurveMorphEngine.computeOffsets(morphState) }
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("target_curve_morph_card"),
             shape = RoundedCornerShape(18.dp),
             color = tokens.cardSurface,
-            border = BorderStroke(1.dp, tokens.accentSecondary.copy(alpha = 0.28f))
+            border = BorderStroke(1.dp, tokens.accentSecondary.copy(alpha = 0.34f))
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),
@@ -235,22 +309,69 @@ fun PresetsAutoEqTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "TARGET CURVE MORPHING",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = tokens.accentSecondary
-                    )
-                    Text(
-                        text = morphLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tokens.textPrimary,
-                        fontWeight = FontWeight.SemiBold
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "TARGET CURVE MORPHING (PRO)",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = tokens.accentSecondary
+                        )
+                        Text(
+                            text = "${morphResult.label} • Unity Trim ${String.format(Locale.US, "%+.1f", morphResult.unityPreampTrimDb)} dB",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = tokens.textPrimary
+                        )
+                    }
+                    Switch(
+                        checked = morphState.enabled,
+                        onCheckedChange = {
+                            viewModel.playUiTap(view)
+                            viewModel.setTargetCurveMorphEnabled(it)
+                        },
+                        modifier = Modifier.testTag("target_curve_morph_switch")
                     )
                 }
+
+                // 4 Target Curve Anchor Chips
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TargetCurveAnchor.entries.forEach { anchor ->
+                        val isNear = kotlin.math.abs(morphState.morphPosition - anchor.morphPosition) < 0.14f && morphState.enabled
+                        Surface(
+                            onClick = {
+                                viewModel.playUiTap(view)
+                                viewModel.selectTargetCurveAnchor(anchor)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("target_anchor_${anchor.id}"),
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isNear) tokens.accentSecondary.copy(alpha = 0.22f) else tokens.elevatedSurface,
+                            border = BorderStroke(1.dp, if (isNear) tokens.accentSecondary else tokens.borderSubtle)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = anchor.shortLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isNear) tokens.accentSecondary else tokens.textSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Slider(
-                    value = targetCurveMorphValue,
-                    onValueChange = { viewModel.applyTargetCurveMorph(it) },
+                    value = morphState.morphPosition,
+                    onValueChange = { viewModel.setTargetCurveMorphPosition(it) },
                     valueRange = 0f..1f,
                     colors = SliderDefaults.colors(
                         thumbColor = tokens.accentSecondary,
@@ -259,17 +380,176 @@ fun PresetsAutoEqTab(
                     ),
                     modifier = Modifier.testTag("target_curve_morph_slider")
                 )
+
+                // Real-Time Tilt (-2..+2 dB/oct) & Bass Shelf (-6..+9 dB)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("Studio Flat", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted, fontSize = 10.sp)
-                    Text("Harman 2018", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted, fontSize = 10.sp)
-                    Text("Diffuse Field", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted, fontSize = 10.sp)
-                    Text("Bass Club", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted, fontSize = 10.sp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = String.format(Locale.US, "Tilt: %+.1f dB/oct", morphState.tiltDbPerOctave),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = tokens.textSecondary
+                        )
+                        Slider(
+                            value = morphState.tiltDbPerOctave,
+                            onValueChange = { viewModel.setTargetCurveTilt(it) },
+                            valueRange = -2f..2f,
+                            modifier = Modifier.testTag("target_curve_tilt_slider")
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = String.format(Locale.US, "Bass Shelf: %+.1f dB", morphState.bassShelfDb),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = tokens.textSecondary
+                        )
+                        Slider(
+                            value = morphState.bassShelfDb,
+                            onValueChange = { viewModel.setTargetCurveBassShelf(it) },
+                            valueRange = -6f..9f,
+                            modifier = Modifier.testTag("target_curve_bass_shelf_slider")
+                        )
+                    }
                 }
 
-                Spacer(modifier = Modifier.height(4.dp))
+                // 10-Second Reference Track "Auto-Master" Match EQ Workflow
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = tokens.elevatedSurface,
+                    border = BorderStroke(1.dp, tokens.borderSubtle),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("reference_match_eq_panel")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "REFERENCE TRACK \"AUTO-MASTER\" MATCH EQ (10s)",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = AccentEmerald
+                        )
+                        Text(
+                            text = referenceMatchState.summaryText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.textSecondary
+                        )
+                        if (referenceMatchState.phase == ReferenceMatchCapturePhase.CAPTURING_REFERENCE) {
+                            LinearProgressIndicator(
+                                progress = { referenceMatchState.progressFraction.coerceIn(0f, 1f) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp),
+                                color = AccentEmerald
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            when (referenceMatchState.phase) {
+                                ReferenceMatchCapturePhase.CAPTURING_REFERENCE -> {
+                                    OutlinedButton(
+                                        onClick = { viewModel.cancelReferenceMatchCapture() },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("cancel_ref_match_btn")
+                                    ) {
+                                        Text("Cancel Capture (${referenceMatchState.elapsedSeconds}s/10s)")
+                                    }
+                                }
+                                ReferenceMatchCapturePhase.READY_TO_APPLY -> {
+                                    Button(
+                                        onClick = {
+                                            viewModel.playUiTap(view)
+                                            viewModel.applyReferenceMatchEq()
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("apply_ref_match_eq_btn"),
+                                        colors = ButtonDefaults.buttonColors(containerColor = AccentEmerald)
+                                    ) {
+                                        Text("Apply Match EQ", fontWeight = FontWeight.Bold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { viewModel.startReferenceMatchCapture() },
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("recapture_ref_match_btn")
+                                    ) {
+                                        Text("Recapture")
+                                    }
+                                }
+                                else -> {
+                                    Button(
+                                        onClick = {
+                                            viewModel.playUiTap(view)
+                                            viewModel.startReferenceMatchCapture()
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("start_ref_match_capture_btn"),
+                                        colors = ButtonDefaults.buttonColors(containerColor = tokens.accentSecondary)
+                                    ) {
+                                        Text("Capture 10s Reference", fontWeight = FontWeight.Bold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            viewModel.playUiTap(view)
+                                            viewModel.resetTargetCurveMorph()
+                                        },
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("reset_target_morph_btn")
+                                    ) {
+                                        Text("Reset")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 60s Audiogram & Opt-in 5s Mic Calibration Launchers
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.playUiTap(view)
+                            onOpenAudiogramSheet()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("open_audiogram_wizard_btn")
+                    ) {
+                        Text("60s L/R Audiogram", fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.playUiTap(view)
+                            onOpenMicCalibrationSheet()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("open_mic_calibration_btn")
+                    ) {
+                        Text("5s Mic Calibrate", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
                 OutlinedButton(
                     onClick = {
                         viewModel.playUiTap(view)
@@ -280,7 +560,7 @@ fun PresetsAutoEqTab(
                         .defaultMinSize(minHeight = 48.dp)
                         .testTag("reference_match_eq_btn")
                 ) {
-                    Text("Reference Match EQ / Import Equalizer APO (.txt)")
+                    Text("Import Equalizer APO / AutoEq (.txt)")
                 }
             }
         }
