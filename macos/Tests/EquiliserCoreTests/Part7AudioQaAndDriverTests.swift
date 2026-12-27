@@ -18,8 +18,17 @@ final class Part7AudioQaAndDriverTests: XCTestCase {
         cfg.preampDb = 0.0
         cfg.limiterEnabled = true
         cfg.mbcEnabled = false
+        cfg.nightModeEnabled = false
         cfg.bassBoostPercent = 0.0
+        cfg.subBassPunchPercent = 0.0
+        cfg.fidelityEnhancerPercent = 0.0
         cfg.virtualizerPercent = 0.0
+        cfg.orbit3dEnabled = false
+        cfg.binaural3dEnabled = false
+        cfg.stereoBalance = 0.0
+        cfg.speakerHighPassHz = 0.0
+        cfg.volumeBoostPercent = 100.0
+        cfg.autoEqProfileId = nil
         cfg.karaokeEnabled = false
         for i in 0..<cfg.bands.count {
             cfg.bands[i].gainDb = 0.0
