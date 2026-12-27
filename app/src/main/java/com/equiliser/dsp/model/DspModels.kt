@@ -509,6 +509,26 @@ data class PersistedPersonalizationState(
     @SerializedName("timeProfiles") val timeProfiles: Map<String, LearnedEqTasteProfile> = emptyMap()
 )
 
+enum class AiControlMode(val title: String, val subtitle: String) {
+    @SerializedName("AUTONOMOUS_AI_AUTOPILOT")
+    AUTONOMOUS_AI_AUTOPILOT(
+        title = "Autonomous AI Auto-Pilot",
+        subtitle = "Zero-feel continuous neural calibration across bass, vocals, instruments, and dynamics"
+    ),
+
+    @SerializedName("MANUAL_CUSTOM")
+    MANUAL_CUSTOM(
+        title = "Manual Custom",
+        subtitle = "100% isolated user-defined EQ & *.eqpro presets untouched by AI Auto-Pilot"
+    ),
+
+    @SerializedName("HYBRID_GUIDED_AI")
+    HYBRID_GUIDED_AI(
+        title = "Hybrid Guided AI",
+        subtitle = "Calibrates strictly inside hearing_profile.json + ai_rules.json bounds and learns overrides"
+    )
+}
+
 data class PersistedDspConfig(
     @SerializedName("dspEnabled") val dspEnabled: Boolean = true,
     @SerializedName("attachGlobalMix") val attachGlobalMix: Boolean = true,
@@ -593,10 +613,17 @@ data class PersistedDspConfig(
     @SerializedName("perAppEqEnabled") val perAppEqEnabled: Boolean = false,
     @SerializedName("perAppProfiles") val perAppProfiles: List<AppEqProfile> = emptyList(),
     @SerializedName("favoritePresetIds") val favoritePresetIds: List<String> = DspConstants.DEFAULT_FAVORITE_PRESET_IDS,
-    @SerializedName("quickTileTapMode") val quickTileTapMode: QuickTileTapMode = QuickTileTapMode.CYCLE_FAVORITES_AND_OFF
+    @SerializedName("quickTileTapMode") val quickTileTapMode: QuickTileTapMode = QuickTileTapMode.CYCLE_FAVORITES_AND_OFF,
+    @SerializedName("aiControlMode") val aiControlMode: AiControlMode = AiControlMode.MANUAL_CUSTOM,
+    @SerializedName("adaptiveNoiseCompensationOptIn") val adaptiveNoiseCompensationOptIn: Boolean = false,
+    @SerializedName("trackSmartMemoryEnabled") val trackSmartMemoryEnabled: Boolean = true,
+    @SerializedName("cinemaNightDialogueBoostEnabled") val cinemaNightDialogueBoostEnabled: Boolean = false,
+    @SerializedName("callNeuralDenoiseEnabled") val callNeuralDenoiseEnabled: Boolean = true
 ) {
     val isAutoOrAiActive: Boolean
-        get() = autoGenrePresetMode || aiAdaptivePresetMode
+        get() = autoGenrePresetMode || aiAdaptivePresetMode ||
+            aiControlMode == AiControlMode.AUTONOMOUS_AI_AUTOPILOT ||
+            aiControlMode == AiControlMode.HYBRID_GUIDED_AI
 
     companion object {
         fun defaultFlatBands(): List<EqBandConfig> =

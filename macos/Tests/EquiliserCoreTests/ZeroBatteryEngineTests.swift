@@ -265,4 +265,66 @@ final class ZeroBatteryEngineTests: XCTestCase {
         wait(for: [secondExp], timeout: 3.0)
         XCTAssertEqual(coordinator.executedInferenceCount, 2)
     }
+
+    func testMacLiteRtV2MultiHeadZeroFeelMorpherAndStrictProfileIsolation() {
+        let engine = MacLiteRtV2NeuralEngine(backend: MacNeuralAcceleratorBackend.detectPreferred(isAppleSilicon: true, hasCoreAiAne: true))
+        XCTAssertEqual(engine.backend, .appleNeuralEngineCoreAi)
+
+        let features = MacAcousticFeatures(
+            rmsDb: -16.0,
+            peakDb: -4.0,
+            crestFactorDb: 12.0,
+            subBassRatio: 0.38,
+            bassRatio: 0.30,
+            lowMidRatio: 0.14,
+            vocalMidRatio: 0.56,
+            highMidRatio: 0.36,
+            brillianceRatio: 0.28,
+            spectralCentroidHz: 1850.0,
+            spectralFlux: 0.65,
+            zeroCrossingRate: 0.12
+        )
+        let pred = engine.predict(features: features)
+        XCTAssertTrue(pred.qosClassBackground)
+        XCTAssertEqual(pred.dspDeltas.peqBandDeltasDb.count, 10)
+        XCTAssertTrue(pred.properties.vocalDensity >= 0.0 && pred.properties.vocalDensity <= 1.0)
+
+        // Zero-Feel slew-rate morpher prevents jumps
+        let morpher = MacZeroFeelAutoPilotMorpher(maxSlewDbPerSec: 1.5)
+        let _ = morpher.morph(targetBandsDb: Array(repeating: 0.0, count: 10), timestampSec: 1.0)
+        let step = morpher.morph(targetBandsDb: Array(repeating: 8.0, count: 10), timestampSec: 1.2)
+        for v in step {
+            XCTAssertLessThanOrEqual(abs(v), 0.31)
+            XCTAssertGreaterThan(v, 0.0)
+        }
+
+        // Strict 3-Mode Isolation
+        let store = MacAiProfileIsolationStore()
+        store.saveManualPreset(MacEqProPresetFile(id: "studio", name: "Studio", bandsDb: [3.0, 2.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, -1.0, 0.0]))
+        store.setAiRules(MacAiRulesProfile(vocalPriority: 0.7, tightBass: true, maxBassBoostDb: 3.0, zeroHarshTreble: true, maxTrebleCeilingDb: 1.0))
+
+        let aiCandidate = Array(repeating: 6.5, count: 10)
+        store.setMode(.manualCustom)
+        XCTAssertEqual(store.resolveEffectiveBands(aiCandidateDb: aiCandidate, manualPresetId: "studio")[0], 3.0, accuracy: 0.01)
+
+        store.setMode(.hybridGuidedAi)
+        let hybrid = store.resolveEffectiveBands(aiCandidateDb: aiCandidate, manualPresetId: "studio")
+        XCTAssertLessThanOrEqual(hybrid[0], 3.01)
+        XCTAssertLessThanOrEqual(hybrid[8], 1.01)
+
+        // Sound Prompt, RAM-only Noise Compensation & Track 100ms Smart Memory
+        let promptBands = MacStudioAiModules.synthesizeSoundPrompt("warm bollywood vocals, tight tabla bass, zero harsh treble")
+        XCTAssertGreaterThan(promptBands[6], promptBands[8])
+
+        let loudSamples = (0..<512).map { i in Float(0.25 * sin(Double(i) * 0.08)) }
+        XCTAssertEqual(MacStudioAiModules.computeRamOnlyNoiseCompensation(transientSamples: loudSamples, optInEnabled: false)[0], 0.0, accuracy: 0.001)
+        XCTAssertGreaterThan(MacStudioAiModules.computeRamOnlyNoiseCompensation(transientSamples: loudSamples, optInEnabled: true)[0], 1.0)
+
+        let memory = MacTrackSmartMemory(crossfadeDurationMs: 100.0)
+        memory.remember(title: "TrackA", artist: "ArtistA", album: "AlbumA", bandsDb: [0, 0, 0, 0, 0, 0, 4.0, 0, 0, 0])
+        let recalled = memory.recall(title: "OtherTrack", artist: "ArtistA", album: "AlbumA")
+        XCTAssertNotNil(recalled)
+        let mid = memory.crossfade(from: Array(repeating: 0.0, count: 10), to: recalled!, elapsedMs: 50.0)
+        XCTAssertEqual(mid[6], 2.0, accuracy: 0.05)
+    }
 }

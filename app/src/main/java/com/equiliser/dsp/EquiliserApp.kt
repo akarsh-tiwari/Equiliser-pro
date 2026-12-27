@@ -4,20 +4,30 @@ import android.app.Application
 import android.content.Intent
 import android.os.SystemClock
 import com.equiliser.dsp.audio.AdaptiveCurveBlender
+import com.equiliser.dsp.audio.AdaptiveNoiseCompensatedEq
 import com.equiliser.dsp.audio.AdaptivePersonalizationEngine
+import com.equiliser.dsp.audio.AiProfileIsolationStore
 import com.equiliser.dsp.audio.AudioDeviceMonitor
 import com.equiliser.dsp.audio.AudioVisualizerEngine
 import com.equiliser.dsp.audio.AutoAdaptiveEqController
 import com.equiliser.dsp.audio.AutoClassificationDecision
 import com.equiliser.dsp.audio.BluetoothPresetController
+import com.equiliser.dsp.audio.CallVoipNeuralDenoiser
 import com.equiliser.dsp.audio.DspEngineManager
 import com.equiliser.dsp.audio.LiteRtAudioClassifier
+import com.equiliser.dsp.audio.MultiHeadNeuralPrediction
+import com.equiliser.dsp.audio.MultiInstrumentAntiMaskingEngine
 import com.equiliser.dsp.audio.SleepTimerController
 import com.equiliser.dsp.audio.SmartAutoPresetClassifier
+import com.equiliser.dsp.audio.StemAwareEqAndCinemaEngine
+import com.equiliser.dsp.audio.TrackAlbumSmartMemory
 import com.equiliser.dsp.audio.UiSoundAndPreviewController
+import com.equiliser.dsp.audio.ZeroFeelAutoPilotMorpher
+import com.equiliser.dsp.model.AiControlMode
 import com.equiliser.dsp.model.AudioContentCategory
 import com.equiliser.dsp.model.EqBandConfig
 import com.equiliser.dsp.preset.BuiltInPresets
+import java.io.File
 import com.equiliser.dsp.community.CommunityPresetRepository
 import com.equiliser.dsp.crash.CrashReporter
 import com.equiliser.dsp.data.EngagementPrefsManager
@@ -86,9 +96,18 @@ class EquiliserApp : Application() {
     lateinit var liteRtClassifier: LiteRtAudioClassifier
         private set
 
+    lateinit var aiProfileIsolationStore: AiProfileIsolationStore
+        private set
+
     val autoPresetClassifier = SmartAutoPresetClassifier()
     val autoAdaptiveController = AutoAdaptiveEqController()
     val adaptiveCurveBlender = AdaptiveCurveBlender()
+    val zeroFeelAutoPilotMorpher = ZeroFeelAutoPilotMorpher()
+    val multiInstrumentAntiMasking = MultiInstrumentAntiMaskingEngine()
+    val callNeuralDenoiser = CallVoipNeuralDenoiser()
+    val stemAwareCinemaEngine = StemAwareEqAndCinemaEngine()
+    val adaptiveNoiseCompensator = AdaptiveNoiseCompensatedEq()
+    val trackSmartMemory = TrackAlbumSmartMemory()
 
     lateinit var integrityReport: IntegrityReport
         private set
@@ -122,6 +141,9 @@ class EquiliserApp : Application() {
         communityRepository = CommunityPresetRepository(this)
         personalizationEngine = AdaptivePersonalizationEngine(this)
         liteRtClassifier = LiteRtAudioClassifier(this)
+        aiProfileIsolationStore = AiProfileIsolationStore(File(filesDir, "profiles")).also {
+            it.loadFromDisk()
+        }
         dspEngine = DspEngineManager(this)
         visualizerEngine = AudioVisualizerEngine(this, dspEngine)
         uiSoundController = UiSoundAndPreviewController(this)
@@ -159,11 +181,19 @@ class EquiliserApp : Application() {
             repository.configFlow.collect { cfg ->
                 runCatching { EquiliserWidgetProvider.refreshAllWidgets(this@EquiliserApp) }
                 runCatching { EquiliserTileService.requestTileSync(this@EquiliserApp) }
+                adaptiveNoiseCompensator.isOptInEnabled = cfg.adaptiveNoiseCompensationOptIn
+                val effectiveMode = when {
+                    cfg.aiControlMode != AiControlMode.MANUAL_CUSTOM -> cfg.aiControlMode
+                    cfg.aiAdaptivePresetMode -> AiControlMode.AUTONOMOUS_AI_AUTOPILOT
+                    else -> AiControlMode.MANUAL_CUSTOM
+                }
+                aiProfileIsolationStore.setMode(effectiveMode)
                 if (!cfg.isAutoOrAiActive) {
                     autoPresetClassifier.reset()
+                    zeroFeelAutoPilotMorpher.reset()
                     liteRtClassifier.release()
                     lastAdaptiveCommitDelta.fill(0f)
-                } else if (!cfg.aiAdaptivePresetMode) {
+                } else if (!cfg.aiAdaptivePresetMode && effectiveMode == AiControlMode.MANUAL_CUSTOM) {
                     // Strict mode separation: free LiteRT native memory when Smart Auto DSP is selected
                     liteRtClassifier.release()
                 }
@@ -276,7 +306,12 @@ class EquiliserApp : Application() {
                     return@collect
                 }
 
-                val decision: AutoClassificationDecision? = if (cfg.aiAdaptivePresetMode) {
+                var neuralPrediction: MultiHeadNeuralPrediction? = null
+                val useNeuralV2 = cfg.aiAdaptivePresetMode ||
+                    cfg.aiControlMode == AiControlMode.AUTONOMOUS_AI_AUTOPILOT ||
+                    cfg.aiControlMode == AiControlMode.HYBRID_GUIDED_AI
+
+                val decision: AutoClassificationDecision? = if (useNeuralV2) {
                     liteRtClassifier.ingestFrame(
                         frame = frame,
                         activeBands = cfg.bands,
@@ -287,7 +322,7 @@ class EquiliserApp : Application() {
                         fidelityEnhancerPercent = cfg.fidelityEnhancerPercent,
                         nowMs = nowMs
                     )
-                    liteRtClassifier.runDutyCycledInferenceIfDue(
+                    neuralPrediction = liteRtClassifier.runMultiHeadInferenceIfDue(
                         nowMs = nowMs,
                         currentPresetId = cfg.activePresetId,
                         frame = frame,
@@ -299,6 +334,7 @@ class EquiliserApp : Application() {
                         fidelityEnhancerPercent = cfg.fidelityEnhancerPercent,
                         fallbackClassifier = autoPresetClassifier
                     )
+                    neuralPrediction?.decision
                 } else {
                     autoPresetClassifier.evaluateDetailed(
                         frame = frame,
@@ -322,22 +358,45 @@ class EquiliserApp : Application() {
                         outBandOffsets10 = tasteOffsetsScratch
                     )
                     val allPresets = BuiltInPresets.ALL + cfg.customPresets
-                    val blended = adaptiveCurveBlender.blend(
-                        blendWeights = decision.blendWeights,
-                        allPresets = allPresets,
-                        personalizationBandOffsets = tasteOffsetsScratch,
-                        personalizationBassDelta = persBassDelta,
-                        personalizationVirtDelta = persVirtDelta,
-                        realtimeMicroOffsets = microResult?.bandOffsetsDb
-                    )
+                    val rawBlended = if (neuralPrediction != null) {
+                        val clarity = multiInstrumentAntiMasking.compute(
+                            properties = neuralPrediction.properties,
+                            clarityStrength = aiProfileIsolationStore.getAiRules().instrumentClarityBoost
+                        )
+                        adaptiveCurveBlender.blendContinuousNeural(
+                            prediction = neuralPrediction,
+                            allPresets = allPresets,
+                            personalizationBandOffsets = tasteOffsetsScratch,
+                            hearingProfile = aiProfileIsolationStore.getHearingProfile(),
+                            aiRules = aiProfileIsolationStore.getAiRules(),
+                            antiMaskingOffsetsDb = clarity.antiMaskingBandDeltasDb
+                        )
+                    } else {
+                        adaptiveCurveBlender.blend(
+                            blendWeights = decision.blendWeights,
+                            allPresets = allPresets,
+                            personalizationBandOffsets = tasteOffsetsScratch,
+                            personalizationBassDelta = persBassDelta,
+                            personalizationVirtDelta = persVirtDelta,
+                            realtimeMicroOffsets = microResult?.bandOffsetsDb
+                        )
+                    }
 
-                    val blendedLabel = if (decision.blendWeights.size >= 2) {
+                    val modeIsolated = aiProfileIsolationStore.resolveEffectiveCurve(rawBlended)
+                    val blended = zeroFeelAutoPilotMorpher.morphToward(modeIsolated, nowMs)
+
+                    val blendedLabel = if (neuralPrediction != null) {
+                        "$modePrefix • ${blended.blendSummaryLabel}"
+                    } else if (decision.blendWeights.size >= 2) {
                         "$modePrefix • ${blended.blendSummaryLabel}"
                     } else {
                         decision.modeLabel
                     }
 
-                    if (decision.shouldSwitchDominant && decision.dominantPresetId != cfg.activePresetId) {
+                    if (decision.shouldSwitchDominant &&
+                        decision.dominantPresetId != cfg.activePresetId &&
+                        cfg.aiControlMode != AiControlMode.MANUAL_CUSTOM
+                    ) {
                         lastAdaptiveCommitDelta.fill(0f)
                         repository.applyAutoBlendedCurve(decision.dominantPresetId, blended)
                         dspEngine.applyAdaptiveBandOffsets(

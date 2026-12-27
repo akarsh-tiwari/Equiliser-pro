@@ -1,15 +1,24 @@
 #!/usr/bin/env python3
 """
-Generates Equiliser Pro v1.0.3's compact (~1.14 MB) 8-bit quantized TFLite v3
-audio scene classifier model: app/src/main/assets/equiliser_audio_ai_v103.tflite.
+Generates Equiliser Pro v2.0's compact (~1.16 MB) 8-bit quantized TFLite v3
+Multi-Head Neural Brain: app/src/main/assets/equiliser_audio_ai_v200.tflite.
 
 Model Graph (TFL3 FlatBuffer, universal builtin op version = 1):
   Input:  FLOAT32 [1, 128] (4 temporal windows x 32 normalized acoustic features)
-  Layer1: UINT8 [512, 128]  -> DEQUANTIZE -> FULLY_CONNECTED (RELU) -> [1, 512]
-  Layer2: UINT8 [1024, 512] -> DEQUANTIZE -> FULLY_CONNECTED (RELU) -> [1, 1024]
-  Layer3: UINT8 [512, 1024] -> DEQUANTIZE -> FULLY_CONNECTED (RELU) -> [1, 512]
-  Layer4: UINT8 [10, 512]   -> DEQUANTIZE -> FULLY_CONNECTED (NONE) -> [1, 10]
-  Layer5: SOFTMAX (beta=1.0) -> Output FLOAT32 [1, 10]
+  Trunk:
+    Layer1: UINT8 [512, 128]  -> DEQUANTIZE -> FULLY_CONNECTED (RELU) -> [1, 512]
+    Layer2: UINT8 [1024, 512] -> DEQUANTIZE -> FULLY_CONNECTED (RELU) -> [1, 1024]
+    Layer3: UINT8 [512, 1024] -> DEQUANTIZE -> FULLY_CONNECTED (RELU) -> [1, 512]
+  Parallel Multi-Head Outputs:
+    Head 0 (Scene):      UINT8 [10, 512] -> DEQUANTIZE -> FC (NONE) -> SOFTMAX  -> [1, 10]
+    Head 1 (Properties): UINT8 [8, 512]  -> DEQUANTIZE -> FC (NONE) -> LOGISTIC -> [1, 8]
+      [vocal_density, strings_guitar, tabla_percussion, sub_bass_energy,
+       room_ambience, sibilance_harshness, dynamic_range, studio_brightness]
+    Head 2 (DSP Deltas): UINT8 [16, 512] -> DEQUANTIZE -> FC (NONE) -> TANH     -> [1, 16]
+      [0..9: continuous 10-band ISO PEQ deltas (-1..+1 -> +/-4.5 dB),
+       10: dynamics compression ratio delta, 11: transient attack preserve delta,
+       12: sub-bass punch delta, 13: harmonic exciter delta,
+       14: M/S spatial width delta, 15: loudness target offset]
 
 Feature layout per 32-element window (must match AudioFeatureExtractor.kt):
   0..15  : 16 normalized Log-Mel band energies [0, 1]
@@ -22,18 +31,6 @@ Feature layout per 32-element window (must match AudioFeatureExtractor.kt):
   29     : Crest Factor [0, 1]
   30     : Dynamic Range [0, 1]
   31     : Spectral Flux [0, 1]
-
-Class indices (must match AudioContentCategory.kt):
-  0: VOCALS_PODCAST     -> podcast_clear_speech
-  1: HEAVY_BASS         -> sub_bass_cannon_808
-  2: EDM_CLUB           -> punchy_club_edm
-  3: HIP_HOP            -> hip_hop_808_boom
-  4: BOLLYWOOD_POP      -> bollywood_hindi_vocals
-  5: ROCK_METAL         -> rock_metal_clarity
-  6: LOFI_CHILL         -> lofi_chill_fletcher
-  7: ACOUSTIC_CLASSICAL -> acoustic_ghazal_unplugged
-  8: CINEMA             -> dolby_cinema_pro
-  9: GAMING             -> competitive_gaming_fps
 """
 
 import math
@@ -49,6 +46,8 @@ H1 = 512
 H2 = 1024
 H3 = 512
 NUM_CLASSES = 10
+NUM_PROPERTIES = 8
+NUM_DSP_DELTAS = 16
 
 CLASS_NAMES = [
     "VOCALS_PODCAST",
@@ -61,6 +60,48 @@ CLASS_NAMES = [
     "ACOUSTIC_CLASSICAL",
     "CINEMA",
     "GAMING",
+]
+
+PROPERTY_NAMES = [
+    "vocal_density",
+    "strings_guitar",
+    "tabla_percussion",
+    "sub_bass_energy",
+    "room_ambience",
+    "sibilance_harshness",
+    "dynamic_range",
+    "studio_brightness",
+]
+
+# Ground-truth continuous audio property prototypes per scene class (8 properties in [0, 1]):
+# [vocal, strings_guitar, tabla_perc, sub_bass, room_amb, sibilance, dyn_range, brightness]
+PROPERTY_PROTOTYPES = [
+    [0.92, 0.14, 0.12, 0.10, 0.25, 0.42, 0.58, 0.40],  # 0: VOCALS_PODCAST
+    [0.18, 0.12, 0.48, 0.96, 0.30, 0.16, 0.36, 0.20],  # 1: HEAVY_BASS
+    [0.24, 0.22, 0.68, 0.86, 0.48, 0.62, 0.28, 0.78],  # 2: EDM_CLUB
+    [0.64, 0.18, 0.66, 0.88, 0.32, 0.44, 0.48, 0.42],  # 3: HIP_HOP
+    [0.82, 0.62, 0.74, 0.48, 0.44, 0.36, 0.44, 0.56],  # 4: BOLLYWOOD_POP
+    [0.44, 0.84, 0.72, 0.46, 0.38, 0.74, 0.24, 0.72],  # 5: ROCK_METAL
+    [0.28, 0.42, 0.30, 0.54, 0.62, 0.10, 0.26, 0.18],  # 6: LOFI_CHILL
+    [0.58, 0.90, 0.56, 0.18, 0.78, 0.24, 0.82, 0.60],  # 7: ACOUSTIC_CLASSICAL
+    [0.68, 0.48, 0.44, 0.78, 0.84, 0.32, 0.90, 0.48],  # 8: CINEMA
+    [0.40, 0.26, 0.62, 0.24, 0.58, 0.68, 0.54, 0.84],  # 9: GAMING
+]
+
+# Continuous studio mastering delta targets per scene class (16 values in [-1, 1]):
+# [0..9: ISO 31,62,125,250,500,1k,2k,4k,8k,16k (x4.5 dB),
+#  10: comp_ratio, 11: transient_preserve, 12: sub_punch, 13: exciter, 14: ms_width, 15: loudness_off]
+DSP_DELTA_PROTOTYPES = [
+    [-0.50, -0.35, -0.25, -0.15,  0.15,  0.42,  0.58,  0.44, -0.18, -0.20,  0.35,  0.20, -0.45,  0.10, -0.20,  0.22],  # VOCALS_PODCAST
+    [ 0.62,  0.54,  0.18, -0.20, -0.12,  0.12,  0.20,  0.26,  0.24,  0.20,  0.28,  0.45,  0.70,  0.28,  0.26, -0.25],  # HEAVY_BASS
+    [ 0.46,  0.48,  0.14, -0.16, -0.10,  0.10,  0.26,  0.34,  0.32,  0.38,  0.22,  0.58,  0.54,  0.42,  0.48, -0.18],  # EDM_CLUB
+    [ 0.56,  0.46,  0.10, -0.18,  0.04,  0.24,  0.34,  0.28,  0.16,  0.14,  0.30,  0.52,  0.62,  0.22,  0.24, -0.15],  # HIP_HOP
+    [ 0.16,  0.24,  0.06, -0.12,  0.12,  0.36,  0.44,  0.30,  0.18,  0.24,  0.18,  0.48,  0.26,  0.30,  0.36,  0.05],  # BOLLYWOOD_POP
+    [ 0.18,  0.22,  0.14, -0.14,  0.10,  0.28,  0.32, -0.12, -0.22,  0.18,  0.14,  0.62,  0.24,  0.18,  0.34, -0.12],  # ROCK_METAL
+    [ 0.20,  0.24,  0.12,  0.04,  0.08,  0.14,  0.12,  0.06,  0.18,  0.28, -0.12,  0.18,  0.16,  0.26,  0.30,  0.10],  # LOFI_CHILL
+    [-0.12,  0.04,  0.08,  0.02,  0.14,  0.24,  0.30,  0.28,  0.24,  0.34, -0.28,  0.68, -0.10,  0.34,  0.54,  0.12],  # ACOUSTIC_CLASSICAL
+    [ 0.36,  0.26,  0.02, -0.14,  0.10,  0.32,  0.46,  0.38,  0.12,  0.18,  0.42,  0.40,  0.38,  0.20,  0.62,  0.14],  # CINEMA
+    [-0.36, -0.26, -0.18, -0.08,  0.14,  0.28,  0.52,  0.60,  0.40,  0.22,  0.24,  0.74, -0.32,  0.24,  0.58,  0.18],  # GAMING
 ]
 
 # Precompute DCT-II matrix matching AudioFeatureExtractor.kt (16 Mel -> 8 MFCC)
@@ -385,6 +426,130 @@ def train_head_l4(train_feats, train_labels):
     return w4, b4
 
 
+def sigmoid(z):
+    if z >= 0.0:
+        ez = math.exp(-z)
+        return 1.0 / (1.0 + ez)
+    ez = math.exp(z)
+    return ez / (1.0 + ez)
+
+
+def derive_sample_targets(x_seq, cls_idx):
+    """Derives sample-conditioned ground truth for 8 audio properties [0,1] and 16 DSP deltas [-1,1]."""
+    mean_f = [0.0] * FEAT_DIM
+    for t in range(NUM_FRAMES):
+        base = t * FEAT_DIM
+        for f in range(FEAT_DIM):
+            mean_f[f] += x_seq[base + f] * 0.25
+
+    sub_energy = (mean_f[0] + mean_f[1]) * 0.5
+    vocal_band = (mean_f[5] + mean_f[6] + mean_f[7]) / 3.0
+    sibilance_band = (mean_f[10] + mean_f[11] + mean_f[12]) / 3.0
+    air_band = (mean_f[13] + mean_f[14] + mean_f[15]) / 3.0
+    dyn_range = mean_f[30]
+    flux = mean_f[31]
+
+    base_props = PROPERTY_PROTOTYPES[cls_idx]
+    props = [
+        clamp(base_props[0] * 0.72 + vocal_band * 0.28, 0.03, 0.97),
+        clamp(base_props[1] * 0.78 + mean_f[8] * 0.22, 0.03, 0.97),
+        clamp(base_props[2] * 0.75 + flux * 0.25, 0.03, 0.97),
+        clamp(base_props[3] * 0.65 + sub_energy * 0.35, 0.03, 0.97),
+        clamp(base_props[4] * 0.80 + dyn_range * 0.20, 0.03, 0.97),
+        clamp(base_props[5] * 0.68 + sibilance_band * 0.32, 0.03, 0.97),
+        clamp(base_props[6] * 0.65 + dyn_range * 0.35, 0.03, 0.97),
+        clamp(base_props[7] * 0.70 + air_band * 0.30, 0.03, 0.97),
+    ]
+
+    base_deltas = list(DSP_DELTA_PROTOTYPES[cls_idx])
+    # Dynamic de-harshing and air lift conditioned on live sample energy
+    if props[5] > 0.60:
+        base_deltas[7] = clamp(base_deltas[7] - (props[5] - 0.60) * 0.45, -0.92, 0.92)
+        base_deltas[8] = clamp(base_deltas[8] - (props[5] - 0.60) * 0.55, -0.92, 0.92)
+    if props[3] > 0.82:
+        base_deltas[0] = clamp(base_deltas[0] - (props[3] - 0.82) * 0.40, -0.92, 0.92)
+    deltas = [clamp(v, -0.92, 0.92) for v in base_deltas]
+    return props, deltas
+
+
+def train_head_sigmoid(train_h, train_targets, out_dim, epochs=60, lr=0.095, l2=1e-4):
+    """Trains a sigmoid multi-property head (H3 -> out_dim) using BCE loss."""
+    w = [[0.0] * H3 for _ in range(out_dim)]
+    b = [0.0] * out_dim
+    n = len(train_h)
+    inv_n = 1.0 / n
+    nz_h = [[(j, v) for j, v in enumerate(h) if v != 0.0] for h in train_h]
+    for ep in range(epochs):
+        grad_w = [[0.0] * H3 for _ in range(out_dim)]
+        grad_b = [0.0] * out_dim
+        mae_sum = 0.0
+        for h_nz, y in zip(nz_h, train_targets):
+            for c in range(out_dim):
+                row_w = w[c]
+                s = b[c]
+                for j, hj in h_nz:
+                    s += row_w[j] * hj
+                pred = sigmoid(s)
+                diff = pred - y[c]
+                mae_sum += abs(diff)
+                grad_b[c] += diff
+                row_g = grad_w[c]
+                for j, hj in h_nz:
+                    row_g[j] += diff * hj
+        cur_lr = lr * (0.985 ** ep)
+        for c in range(out_dim):
+            gb = clamp(grad_b[c] * inv_n, -2.0, 2.0)
+            b[c] -= cur_lr * gb
+            row_w = w[c]
+            row_g = grad_w[c]
+            for j in range(H3):
+                g = clamp(row_g[j] * inv_n, -2.0, 2.0)
+                row_w[j] -= cur_lr * (g + l2 * row_w[j])
+        if ep in (0, 20, epochs - 1):
+            print(f"  [Properties Head] Epoch {ep + 1:2d}/{epochs}: train_mae={mae_sum / (n * out_dim):.4f}")
+    return w, b
+
+
+def train_head_tanh(train_h, train_targets, out_dim, epochs=55, lr=0.025, l2=1e-4):
+    """Trains a tanh continuous DSP delta head (H3 -> out_dim) using atanh-stable MSE loss."""
+    w = [[0.0] * H3 for _ in range(out_dim)]
+    b = [0.0] * out_dim
+    n = len(train_h)
+    inv_n = 1.0 / n
+    nz_h = [[(j, v) for j, v in enumerate(h) if v != 0.0] for h in train_h]
+    for ep in range(epochs):
+        grad_w = [[0.0] * H3 for _ in range(out_dim)]
+        grad_b = [0.0] * out_dim
+        mae_sum = 0.0
+        for h_nz, y in zip(nz_h, train_targets):
+            for c in range(out_dim):
+                row_w = w[c]
+                s = b[c]
+                for j, hj in h_nz:
+                    s += row_w[j] * hj
+                pred = math.tanh(s)
+                err = pred - y[c]
+                mae_sum += abs(err)
+                # Keep gradient alive near saturation with minimum derivative floor
+                d_z = err * max(0.12, 1.0 - pred * pred)
+                grad_b[c] += d_z
+                row_g = grad_w[c]
+                for j, hj in h_nz:
+                    row_g[j] += d_z * hj
+        cur_lr = lr * (0.988 ** ep)
+        for c in range(out_dim):
+            gb = clamp(grad_b[c] * inv_n, -1.5, 1.5)
+            b[c] -= cur_lr * gb
+            row_w = w[c]
+            row_g = grad_w[c]
+            for j in range(H3):
+                g = clamp(row_g[j] * inv_n, -1.5, 1.5)
+                row_w[j] -= cur_lr * (g + l2 * row_w[j])
+        if ep in (0, 25, epochs - 1):
+            print(f"  [DSP Delta Head]  Epoch {ep + 1:2d}/{epochs}: train_mae={mae_sum / (n * out_dim):.4f}")
+    return w, b
+
+
 # ---------------- Minimal Exact FlatBuffer Builder ----------------
 
 class FlatBufferBuilder:
@@ -555,7 +720,8 @@ class FlatBufferBuilder:
         return bytes(self.buf)
 
 
-def build_tflite_bytes(layers_spec):
+def build_tflite_bytes(trunk_specs, head_specs):
+    """Builds a Multi-Head TFL3 FlatBuffer with 1 input and 3 parallel output heads."""
     fb = FlatBufferBuilder()
 
     # Buffers: buffer 0 is mandatory empty sentinel
@@ -566,7 +732,7 @@ def build_tflite_bytes(layers_spec):
         buffer_offsets.append(fb.create_table([(0, "off", vec_off)]))
         return len(buffer_offsets) - 1
 
-    # OperatorCodes (all builtin op version 1 for universal LiteRT / TFLite compatibility)
+    # OperatorCodes (all builtin op version 1 for universal LiteRT / CoreML / OpenVINO / LiteRT.js compatibility)
     def make_opcode(code):
         return fb.create_table([
             (0, "i8", code),
@@ -574,10 +740,12 @@ def build_tflite_bytes(layers_spec):
             (3, "i32", code),
         ])
 
-    op_dequant = make_opcode(6)   # DEQUANTIZE
-    op_fc = make_opcode(9)        # FULLY_CONNECTED
-    op_softmax = make_opcode(25)  # SOFTMAX
-    opcodes_vec = fb.create_offset_vector([op_dequant, op_fc, op_softmax])
+    op_dequant = make_opcode(6)    # 0: DEQUANTIZE
+    op_fc = make_opcode(9)         # 1: FULLY_CONNECTED
+    op_softmax = make_opcode(25)   # 2: SOFTMAX
+    op_logistic = make_opcode(14)  # 3: LOGISTIC (Sigmoid)
+    op_tanh = make_opcode(28)      # 4: TANH
+    opcodes_vec = fb.create_offset_vector([op_dequant, op_fc, op_softmax, op_logistic, op_tanh])
 
     tensors = []
     operators = []
@@ -603,44 +771,67 @@ def build_tflite_bytes(layers_spec):
         tensors.append(fb.create_table(fields))
         return len(tensors) - 1
 
-    def add_op(opcode_idx, inputs, outputs, opt_type, opt_fields):
+    def add_op(opcode_idx, inputs, outputs, opt_type=0, opt_fields=None):
         in_off = fb.create_int32_vector(inputs)
         out_off = fb.create_int32_vector(outputs)
-        opt_off = fb.create_table(opt_fields)
-        operators.append(fb.create_table([
+        fields = [
             (0, "u32", opcode_idx),
             (1, "off", in_off),
             (2, "off", out_off),
-            (3, "u8", opt_type),
-            (4, "off", opt_off),
-        ]))
+        ]
+        if opt_type != 0:
+            opt_off = fb.create_table(opt_fields or [])
+            fields.append((3, "u8", opt_type))
+            fields.append((4, "off", opt_off))
+        operators.append(fb.create_table(fields))
 
     # Tensor 0: input FLOAT32 [1, 128]
     cur_tensor = add_tensor("audio_features", [1, IN_DIM], 0, 0)
 
-    for idx, (name, out_dim, in_dim, w_qbytes, w_scale, w_zp, bias_f32, act) in enumerate(layers_spec):
+    # Shared quantized trunk (Layer 1..3)
+    for (name, out_dim, in_dim, w_qbytes, w_scale, w_zp, bias_f32, act) in trunk_specs:
         w_buf = add_buffer(w_qbytes)
         w_q_t = add_tensor(f"{name}/weight_u8", [out_dim, in_dim], 3, w_buf, quant=(w_scale, w_zp))
         w_f_t = add_tensor(f"{name}/weight_f32", [out_dim, in_dim], 0, 0)
-        # DEQUANTIZE (opcode 0, DequantizeOptions = 38)
         add_op(0, [w_q_t], [w_f_t], 38, [])
 
         b_raw = struct.pack(f"<{out_dim}f", *bias_f32)
         b_buf = add_buffer(b_raw)
         b_t = add_tensor(f"{name}/bias", [out_dim], 0, b_buf)
         y_t = add_tensor(f"{name}/out", [1, out_dim], 0, 0)
-        # FULLY_CONNECTED (opcode 1, FullyConnectedOptions = 8; slot 0 = fused_activation_function)
-        fc_opts = [(0, "i8", act)]
-        add_op(1, [cur_tensor, w_f_t, b_t], [y_t], 8, fc_opts)
+        add_op(1, [cur_tensor, w_f_t, b_t], [y_t], 8, [(0, "i8", act)])
         cur_tensor = y_t
 
-    # Final SOFTMAX (opcode 2, SoftmaxOptions = 9; slot 0 = beta)
-    out_tensor = add_tensor("class_probabilities", [1, NUM_CLASSES], 0, 0)
-    add_op(2, [cur_tensor], [out_tensor], 9, [(0, "f32", 1.0)])
+    trunk_out = cur_tensor
+    output_tensors = []
+
+    # Parallel multi-head outputs branching from trunk_out
+    for (head_name, out_name, out_dim, in_dim, w_qbytes, w_scale, w_zp, bias_f32, final_op) in head_specs:
+        w_buf = add_buffer(w_qbytes)
+        w_q_t = add_tensor(f"{head_name}/weight_u8", [out_dim, in_dim], 3, w_buf, quant=(w_scale, w_zp))
+        w_f_t = add_tensor(f"{head_name}/weight_f32", [out_dim, in_dim], 0, 0)
+        add_op(0, [w_q_t], [w_f_t], 38, [])
+
+        b_raw = struct.pack(f"<{out_dim}f", *bias_f32)
+        b_buf = add_buffer(b_raw)
+        b_t = add_tensor(f"{head_name}/bias", [out_dim], 0, b_buf)
+        logits_t = add_tensor(f"{head_name}/logits", [1, out_dim], 0, 0)
+        add_op(1, [trunk_out, w_f_t, b_t], [logits_t], 8, [(0, "i8", 0)])
+
+        out_t = add_tensor(out_name, [1, out_dim], 0, 0)
+        if final_op == "softmax":
+            add_op(2, [logits_t], [out_t], 9, [(0, "f32", 1.0)])
+        elif final_op == "logistic":
+            add_op(3, [logits_t], [out_t], 0, None)
+        elif final_op == "tanh":
+            add_op(4, [logits_t], [out_t], 0, None)
+        else:
+            raise ValueError(f"Unsupported head op: {final_op}")
+        output_tensors.append(out_t)
 
     tensors_vec = fb.create_offset_vector(tensors)
     inputs_vec = fb.create_int32_vector([0])
-    outputs_vec = fb.create_int32_vector([out_tensor])
+    outputs_vec = fb.create_int32_vector(output_tensors)
     ops_vec = fb.create_offset_vector(operators)
     sg_name = fb.create_string("main")
     subgraph = fb.create_table([
@@ -652,7 +843,10 @@ def build_tflite_bytes(layers_spec):
     ])
     subgraphs_vec = fb.create_offset_vector([subgraph])
     buffers_vec = fb.create_offset_vector(buffer_offsets)
-    desc = fb.create_string("Equiliser Pro v1.0.3 Quantized On-Device Audio Scene Classifier (10 classes)")
+    desc = fb.create_string(
+        "Equiliser Pro v2.0 Multi-Head LiteRT Neural Audio Brain "
+        "(10 scenes + 8 live audio properties + 16 continuous PEQ/dynamics/transient deltas)"
+    )
 
     model = fb.create_table([
         (0, "u32", 3),
@@ -665,7 +859,7 @@ def build_tflite_bytes(layers_spec):
 
 
 def verify_roundtrip(tflite_bytes, test_samples):
-    """Parses the written TFL3 FlatBuffer binary and executes the quantized graph end-to-end."""
+    """Parses the written Multi-Head TFL3 FlatBuffer and executes all 3 heads end-to-end."""
     assert tflite_bytes[4:8] == b"TFL3", "Invalid TFL3 file identifier"
 
     def read_table(pos):
@@ -714,7 +908,7 @@ def verify_roundtrip(tflite_bytes, test_samples):
         oo = read_table(oc)
         bc = struct.unpack_from("<i", tflite_bytes, oc + foff(oo, 3))[0] if foff(oo, 3) else tflite_bytes[oc + oo[0]]
         opcodes.append(bc)
-    assert opcodes == [6, 9, 25], f"Unexpected opcodes: {opcodes}"
+    assert opcodes == [6, 9, 25, 14, 28], f"Unexpected opcodes: {opcodes}"
 
     buffers = []
     for b_idx, b in enumerate(read_vec_tables(root + m_off[4])):
@@ -749,8 +943,11 @@ def verify_roundtrip(tflite_bytes, test_samples):
                 zp = read_vec_i64(q + qo[3])[0]
         tensors_meta.append((sh, tt, bidx, scale, zp))
 
+    assert len(sg_in) == 1 and len(sg_out) == 3, f"Expected 1 input & 3 outputs, got {len(sg_in)} & {len(sg_out)}"
     assert tensors_meta[sg_in[0]][0] == [1, 128] and tensors_meta[sg_in[0]][1] == 0
-    assert tensors_meta[sg_out[0]][0] == [1, 10] and tensors_meta[sg_out[0]][1] == 0
+    assert tensors_meta[sg_out[0]][0] == [1, NUM_CLASSES] and tensors_meta[sg_out[0]][1] == 0
+    assert tensors_meta[sg_out[1]][0] == [1, NUM_PROPERTIES] and tensors_meta[sg_out[1]][1] == 0
+    assert tensors_meta[sg_out[2]][0] == [1, NUM_DSP_DELTAS] and tensors_meta[sg_out[2]][1] == 0
 
     ops = []
     for o in read_vec_tables(sg + sg_off[3]):
@@ -771,7 +968,6 @@ def verify_roundtrip(tflite_bytes, test_samples):
             beta = struct.unpack_from("<f", tflite_bytes, opt + foff(opto, 0))[0] if foff(opto, 0) else 1.0
         ops.append((opcodes[oc_idx], ins, outs, btype, act, beta))
 
-    # Execute full quantized graph on held-out samples (dequantize constant matrices once)
     deq_cache = {}
     for code, ins, outs, _, _, _ in ops:
         if code == 6:  # DEQUANTIZE
@@ -780,7 +976,6 @@ def verify_roundtrip(tflite_bytes, test_samples):
             raw = buffers[bidx]
             rows, cols = sh[0], sh[1]
             assert len(raw) == rows * cols
-            # Keep only nonzero entries for speed while verifying exact decoded matrix
             mat = []
             for r in range(rows):
                 base = r * cols
@@ -793,7 +988,9 @@ def verify_roundtrip(tflite_bytes, test_samples):
             deq_cache[outs[0]] = (rows, cols, mat)
 
     correct = 0
-    for x, label in test_samples:
+    prop_mae_sum = 0.0
+    delta_mae_sum = 0.0
+    for x, label, exp_props, exp_deltas in test_samples:
         vals = {sg_in[0]: x}
         for code, ins, outs, _, act, beta in ops:
             if code == 6:
@@ -815,56 +1012,93 @@ def verify_roundtrip(tflite_bytes, test_samples):
             elif code == 25:  # SOFTMAX
                 in_v = vals[ins[0]]
                 vals[outs[0]] = softmax([z * beta for z in in_v])
+            elif code == 14:  # LOGISTIC
+                vals[outs[0]] = [sigmoid(z) for z in vals[ins[0]]]
+            elif code == 28:  # TANH
+                vals[outs[0]] = [math.tanh(z) for z in vals[ins[0]]]
+
         probs = vals[sg_out[0]]
+        props = vals[sg_out[1]]
+        deltas = vals[sg_out[2]]
         pred = max(range(NUM_CLASSES), key=lambda c: probs[c])
         if pred == label:
             correct += 1
+        for p, ep in zip(props, exp_props):
+            assert 0.0 <= p <= 1.0, f"Property out of [0,1]: {p}"
+            prop_mae_sum += abs(p - ep)
+        for d, ed in zip(deltas, exp_deltas):
+            assert -1.0 <= d <= 1.0, f"Delta out of [-1,1]: {d}"
+            delta_mae_sum += abs(d - ed)
+
     acc = correct / len(test_samples)
-    print(f"Round-trip quantized TFL3 verification: {correct}/{len(test_samples)} ({acc * 100:.1f}%)")
+    prop_mae = prop_mae_sum / (len(test_samples) * NUM_PROPERTIES)
+    delta_mae = delta_mae_sum / (len(test_samples) * NUM_DSP_DELTAS)
+    print(
+        f"Round-trip quantized Multi-Head TFL3 verification: "
+        f"scene_acc={correct}/{len(test_samples)} ({acc * 100:.1f}%), "
+        f"prop_mae={prop_mae:.4f}, delta_mae={delta_mae:.4f}"
+    )
     assert acc >= 0.95, f"Accuracy {acc} below 0.95 threshold"
+    assert prop_mae <= 0.12, f"Property MAE {prop_mae} too high"
+    assert delta_mae <= 0.12, f"DSP delta MAE {delta_mae} too high"
 
 
 def main():
-    rng = random.Random(20261223)
-    print("Building 4-layer quantized audio classifier weights...")
+    rng = random.Random(20261227)
+    print("Building LiteRT v2.0 Multi-Head quantized neural brain...")
     w1, b1, w2, b2, w3, b3, l2_sparse, l3_sparse = build_layer_weights(rng)
 
     w1_q, w1_sc, w1_zp, w1_deq_dense = quantize_uint8(w1)
     w2_q, w2_sc, w2_zp, w2_deq_dense = quantize_uint8(w2)
     w3_q, w3_sc, w3_zp, w3_deq_dense = quantize_uint8(w3)
 
-    # Prepare sparse representations of dequantized L1..L3 for fast training
     w1_deq_nz = [[(j, v) for j, v in enumerate(row) if v != 0.0] for row in w1_deq_dense]
     l2_deq_nz = [[(j, w2_deq_dense[i][j]) for j, _ in taps if w2_deq_dense[i][j] != 0.0] for i, taps in enumerate(l2_sparse)]
     l3_deq_nz = [[(j, w3_deq_dense[i][j]) for j, _ in taps if w3_deq_dense[i][j] != 0.0] for i, taps in enumerate(l3_sparse)]
 
-    print("Generating synthetic 4x32 temporal-spectral training/test sets...")
-    train_h, train_y = [], []
+    print("Generating synthetic 4x32 temporal-spectral multi-head training/test sets...")
+    train_h, train_y, train_props, train_deltas = [], [], [], []
     test_raw = []
     for cls in range(NUM_CLASSES):
         for _ in range(45):
             x = sample_sequence(rng, cls, noise_scale=0.065)
+            props, deltas = derive_sample_targets(x, cls)
             train_h.append(forward_h3_sparse(x, w1_deq_nz, b1, l2_deq_nz, b2, l3_deq_nz, b3))
             train_y.append(cls)
+            train_props.append(props)
+            train_deltas.append(deltas)
         for _ in range(10):
             x = sample_sequence(rng, cls, noise_scale=0.070)
-            test_raw.append((x, cls))
+            props, deltas = derive_sample_targets(x, cls)
+            test_raw.append((x, cls, props, deltas))
 
-    print("Training Layer 4 classifier head (512 -> 10)...")
-    w4, b4 = train_head_l4(train_h, train_y)
-    w4_q, w4_sc, w4_zp, _ = quantize_uint8(w4)
+    print("Training Head 0: Scene Classifier (512 -> 10)...")
+    w_cls, b_cls = train_head_l4(train_h, train_y)
+    w_cls_q, w_cls_sc, w_cls_zp, _ = quantize_uint8(w_cls)
 
-    layers_spec = [
+    print("Training Head 1: Live Audio Properties (512 -> 8, Sigmoid)...")
+    w_prop, b_prop = train_head_sigmoid(train_h, train_props, NUM_PROPERTIES)
+    w_prop_q, w_prop_sc, w_prop_zp, _ = quantize_uint8(w_prop)
+
+    print("Training Head 2: Continuous PEQ + Dynamics + Transient Deltas (512 -> 16, Tanh)...")
+    w_delta, b_delta = train_head_tanh(train_h, train_deltas, NUM_DSP_DELTAS)
+    w_delta_q, w_delta_sc, w_delta_zp, _ = quantize_uint8(w_delta)
+
+    trunk_specs = [
         ("layer1", H1, IN_DIM, w1_q, w1_sc, w1_zp, b1, 1),  # RELU
         ("layer2", H2, H1,     w2_q, w2_sc, w2_zp, b2, 1),  # RELU
         ("layer3", H3, H2,     w3_q, w3_sc, w3_zp, b3, 1),  # RELU
-        ("layer4", NUM_CLASSES, H3, w4_q, w4_sc, w4_zp, b4, 0),  # NONE
+    ]
+    head_specs = [
+        ("head_scene", "class_probabilities", NUM_CLASSES, H3, w_cls_q, w_cls_sc, w_cls_zp, b_cls, "softmax"),
+        ("head_props", "audio_properties", NUM_PROPERTIES, H3, w_prop_q, w_prop_sc, w_prop_zp, b_prop, "logistic"),
+        ("head_deltas", "dsp_delta_vector", NUM_DSP_DELTAS, H3, w_delta_q, w_delta_sc, w_delta_zp, b_delta, "tanh"),
     ]
 
-    tflite_bytes = build_tflite_bytes(layers_spec)
+    tflite_bytes = build_tflite_bytes(trunk_specs, head_specs)
     out_path = os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-        "app", "src", "main", "assets", "equiliser_audio_ai_v103.tflite"
+        "app", "src", "main", "assets", "equiliser_audio_ai_v200.tflite"
     )
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "wb") as f:
@@ -875,7 +1109,7 @@ def main():
     assert 1_000_000 <= size_bytes <= 3_000_000, f"Unexpected model size: {size_bytes}"
 
     verify_roundtrip(open(out_path, "rb").read(), test_raw)
-    print("SUCCESS: equiliser_audio_ai_v103.tflite verified.")
+    print("SUCCESS: equiliser_audio_ai_v200.tflite verified.")
 
 
 if __name__ == "__main__":

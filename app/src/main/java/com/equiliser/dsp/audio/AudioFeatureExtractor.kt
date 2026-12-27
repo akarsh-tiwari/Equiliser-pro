@@ -319,7 +319,7 @@ class AudioFeatureExtractor {
             crestFactor
         }
 
-        // Write normalized 32-element feature vector matching equiliser_audio_ai_v103.tflite
+        // Write normalized 32-element feature vector matching equiliser_audio_ai_v200.tflite
         for (m in 0 until MEL_BAND_COUNT) outVector32[m] = logMel[m]
         for (k in 0 until MFCC_COUNT) outVector32[MEL_BAND_COUNT + k] = mfcc[k]
         outVector32[24] = spectralCentroid

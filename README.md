@@ -19,7 +19,7 @@
 
 ## Android v1.0.5 Highlights (Latest)
 
-- **AI Adaptive (On-Device LiteRT Neural EQ):** 100% offline & free quantized audio scene classifier (`equiliser_audio_ai_v103.tflite`, ~1.14 MB) with zero-copy memory mapping and low-duty-cycle background inference.
+- **AI Auto-Pilot (LiteRT v2.0 Multi-Head Neural Brain):** 100% offline quantized multi-head model (`equiliser_audio_ai_v200.tflite`, ~1.09 MB) predicting 8 live audio properties and continuous Parametric EQ + Dynamics + Transient delta vectors with slew-rate-limited zero-feel morphing, 3-mode profile isolation (`hearing_profile.json`, `*.eqpro`, `ai_rules.json`), multi-instrument anti-masking, RNNoise/DeepFilterNet call denoising, stem-aware Night/Cinema EQ, offline AI Sound Prompt synthesis, opt-in RAM-only ambient noise compensation, and 100 ms track/album smart memory.
 - **Upgraded Smart Auto (DSP Feature Engine):** De-biased Mel/MFCC, spectral centroid, ZCR & dynamic range matching with confidence-weighted smooth curve morphing (`AdaptiveCurveBlender`).
 - **Personalized EMA Learning:** Adapts to your preferred EQ balance over time using exponential moving average profiles persisted locally (`AdaptivePersonalizationEngine`).
 - **Strict Real-PCM Visualizer & True Zero-Wakeup Sleep:** Visualizer and 4-Sided Edge Glow now animate strictly on real audible PCM by default (`IDLE • ZERO BATTERY` when silent). Includes an optional **DRM / Offload Pulse Fallback** toggle in the Visualizer **Tune** panel, automatic fallback to Global Session `0` if a stale player session is silent, and 4s background silence release even when Edge Overlay is enabled.

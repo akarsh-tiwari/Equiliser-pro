@@ -126,10 +126,18 @@ def verify_android(expected_version: str) -> None:
         "Android DspEngineManager call clarity activation/restoration is missing",
     )
     require(
-        (ROOT / "app/src/main/assets/equiliser_audio_ai_v103.tflite").is_file(),
-        "Android LiteRT offline audio AI model asset is missing",
+        (ROOT / "app/src/main/assets/equiliser_audio_ai_v200.tflite").is_file(),
+        "Android LiteRT v2.0 multi-head offline audio AI model asset is missing",
     )
     require("LiteRtAudioClassifier" in read("app/src/main/java/com/equiliser/dsp/EquiliserApp.kt"), "Android LiteRT AI adaptive integration missing")
+    for rel in (
+        "app/src/main/java/com/equiliser/dsp/audio/AiProfileIsolationStore.kt",
+        "app/src/main/java/com/equiliser/dsp/audio/StudioAiAudioModules.kt",
+        "macos/Sources/EquiliserCore/DSP/MacLiteRtV2AutoPilot.swift",
+        "windows/src/shared/litert-v2-autopilot.mjs",
+        "safari/shared/litert_v2_autopilot.mjs",
+    ):
+        require((ROOT / rel).is_file(), f"Missing Part 3 LiteRT v2.0 AI module: {rel}")
 
     for speaker_id in ("speaker_unified", "speaker_home_theater", "speaker_party", "speaker_small_clarity"):
         require(f'id = "{speaker_id}"' in presets, f"Android speaker preset {speaker_id} is missing")
