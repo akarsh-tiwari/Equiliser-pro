@@ -176,11 +176,79 @@ def verify_safari(expected_version: str) -> None:
     run_test(["node", "--test"], "safari")
 
 
+def verify_core_dsp(expected_version: str) -> None:
+    required_files = [
+        "core-dsp/CMakeLists.txt",
+        "core-dsp/include/equiliser_core.h",
+        "core-dsp/src/simd_math.hpp",
+        "core-dsp/src/peq_and_ms.hpp",
+        "core-dsp/src/dynamic_eq_and_suppressor.hpp",
+        "core-dsp/src/convolver_and_spatial.hpp",
+        "core-dsp/src/dynamics_and_color.hpp",
+        "core-dsp/src/ltas_match_eq.hpp",
+        "core-dsp/src/peq_parser.cpp",
+        "core-dsp/src/equiliser_core.cpp",
+        "core-dsp/tests/test_equiliser_core.cpp",
+        "core-dsp/wasm/equiliser_core_wasm.cpp",
+        "core-dsp/wasm/build_wasm.sh",
+        "app/src/main/cpp/CMakeLists.txt",
+        "app/src/main/cpp/equiliser_core_jni.cpp",
+        "app/src/main/java/com/equiliser/dsp/audio/CoreDspNativeBridge.kt",
+        "macos/Sources/CEquiliserCoreBridge/include/CEquiliserCoreBridge.h",
+        "macos/Sources/CEquiliserCoreBridge/CEquiliserCoreBridge.c",
+        "macos/Sources/EquiliserCore/DSP/CoreDspBridge.swift",
+        "macos/scripts/build_core_dsp_mac.sh",
+        "safari/shared/core_dsp_wasm_bridge.mjs",
+    ]
+    for rel in required_files:
+        require((ROOT / rel).is_file(), f"Missing Part 2 core-dsp / bridge file: {rel}")
+
+    cmake = read("core-dsp/CMakeLists.txt")
+    require(f"VERSION {expected_version}" in cmake, f"core-dsp/CMakeLists.txt version must match {expected_version}")
+
+    header = read("core-dsp/include/equiliser_core.h")
+    for symbol in (
+        "eq_core_create",
+        "eq_core_destroy",
+        "eq_core_set_params",
+        "eq_core_process_planar_f32",
+        "eq_core_process_planar_f64",
+        "eq_core_parse_peq_text",
+        "eq_core_export_apo_text",
+        "eq_core_load_ir_wav",
+        "eq_core_ltas_compute_match_eq",
+        "eq_core_load_hrtf_ir",
+        "eq_core_get_telemetry",
+    ):
+        require(symbol in header, f"Missing C-ABI symbol {symbol} in core-dsp/include/equiliser_core.h")
+
+    # Enforce -fno-exceptions compatibility across core-dsp C++ sources (required for Windows N-API / WASM)
+    for src_path in sorted((ROOT / "core-dsp" / "src").glob("*")):
+        text = src_path.read_text(encoding="utf-8")
+        # Strip comments and string/character literals before static delimiter/exception checks
+        stripped = re.sub(r"//.*?$|/\*.*?\*/", "", text, flags=re.MULTILINE | re.DOTALL)
+        stripped = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', "", stripped)
+        require(re.search(r"\bthrow\b|\bcatch\s*\(", stripped) is None,
+                f"C++ exception keyword found in {src_path.name}; core-dsp must remain -fno-exceptions clean")
+        require(stripped.count("{") == stripped.count("}"), f"Unbalanced braces in {src_path.name}")
+        require(stripped.count("(") == stripped.count(")"), f"Unbalanced parentheses in {src_path.name}")
+
+    # Verify Windows binding.gyp and wasapi_dsp.cc link core-dsp behind feature flag
+    binding = read("windows/binding.gyp")
+    wasapi = read("windows/native/wasapi_dsp.cc")
+    require("../core-dsp/src/equiliser_core.cpp" in binding, "windows/binding.gyp missing core-dsp source")
+    require("g_useCoreDspV2" in wasapi and "eq_core_process_interleaved_f32" in wasapi,
+            "windows/native/wasapi_dsp.cc missing feature-flagged libequiliser_core bridge")
+
+    print(f"PASS Shared C++20 SIMD core-dsp v{expected_version} & 4-platform bridge checks")
+
+
 def main() -> int:
     try:
         expected_version = read_expected_version()
         expected_macos_build = read_macos_build_number()
         verify_security_and_docs(expected_version)
+        verify_core_dsp(expected_version)
         verify_android(expected_version)
         verify_macos(expected_version, expected_macos_build)
         verify_windows(expected_version)

@@ -23,8 +23,13 @@ let package = Package(
             publicHeadersPath: "include"
         ),
         .target(
+            name: "CEquiliserCoreBridge",
+            path: "Sources/CEquiliserCoreBridge",
+            publicHeadersPath: "include"
+        ),
+        .target(
             name: "EquiliserCore",
-            dependencies: ["CEquiliserAtomics"],
+            dependencies: ["CEquiliserAtomics", "CEquiliserCoreBridge"],
             path: "Sources/EquiliserCore",
             swiftSettings: [
                 .unsafeFlags(["-gnone"], .when(configuration: .release))

@@ -15,6 +15,8 @@
 #include <thread>
 #include <vector>
 
+#include "equiliser_core.h"
+
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -1450,6 +1452,149 @@ Napi::Value SetAppSessionVolume(const Napi::CallbackInfo& info) {
   return Napi::Boolean::New(env, updated);
 }
 
+/* Feature-flagged shared C++20 libequiliser_core v2 bridge (default OFF, preserving WASAPI v1 fallback) */
+std::atomic<bool> g_useCoreDspV2{false};
+std::mutex g_coreDspMutex;
+EqCoreHandle* g_coreDspHandle = nullptr;
+double g_coreDspSampleRate = 48000.0;
+
+EqCoreHandle* ensureCoreDspHandleLocked(double sampleRate) {
+  const double safeRate = std::clamp(sampleRate, 8000.0, 384000.0);
+  if (!g_coreDspHandle) {
+    g_coreDspHandle = eq_core_create(safeRate, 1024u);
+    g_coreDspSampleRate = safeRate;
+  } else if (std::abs(safeRate - g_coreDspSampleRate) > 1.0) {
+    eq_core_set_sample_rate(g_coreDspHandle, safeRate);
+    g_coreDspSampleRate = safeRate;
+  }
+  return g_coreDspHandle;
+}
+
+void syncDspStateToCoreParams(const DspState& cfg, EqCoreParams& out) {
+  eq_core_default_params(&out);
+  out.bypassed = cfg.enabled ? 0 : 1;
+  out.preamp_db = cfg.preampDb;
+  out.auto_preamp_enabled = cfg.autoPreamp ? 1 : 0;
+  for (int i = 0; i < kNumBands; ++i) {
+    out.iso_gains_db[i] = cfg.bandEnabled[i] ? (cfg.bandGains[i] + cfg.autoEqGains[i]) : cfg.autoEqGains[i];
+  }
+  out.virtual_bass_enabled = (cfg.subBassPunchPercent > 1.0) ? 1 : 0;
+  out.virtual_bass_amount = std::clamp(cfg.subBassPunchPercent, 0.0, 100.0) / 100.0;
+  out.excursion_protection_enabled = (cfg.lowCutHz >= 20.0) ? 1 : 0;
+  out.excursion_hpf_hz = std::clamp(cfg.lowCutHz > 0.0 ? cfg.lowCutHz : 45.0, 20.0, 120.0);
+  out.multiband_enabled = cfg.mbcEnabled ? 1 : 0;
+  out.true_peak_limiter_enabled = cfg.limiterEnabled ? 1 : 0;
+  out.auto_loudness_enabled = cfg.nightModeEnabled ? 1 : 0;
+  out.listening_volume_pct = cfg.nightModeEnabled ? 25.0 : 80.0;
+  out.bs2b_enabled = cfg.binaural3dEnabled ? 1 : 0;
+  out.hrtf_enabled = cfg.binaural3dEnabled ? 1 : 0;
+}
+
+Napi::Value GetCoreDspVersion(const Napi::CallbackInfo& info) {
+  return Napi::String::New(info.Env(), eq_core_version_string());
+}
+
+Napi::Value SetUseCoreDspV2(const Napi::CallbackInfo& info) {
+  Napi::Env env = info.Env();
+  if (info.Length() > 0 && info[0].IsBoolean()) {
+    g_useCoreDspV2.store(info[0].As<Napi::Boolean>().Value());
+  }
+  return Napi::Boolean::New(env, g_useCoreDspV2.load());
+}
+
+Napi::Value IsUseCoreDspV2Enabled(const Napi::CallbackInfo& info) {
+  return Napi::Boolean::New(info.Env(), g_useCoreDspV2.load());
+}
+
+Napi::Value ProcessCoreDspBlock(const Napi::CallbackInfo& info) {
+  Napi::Env env = info.Env();
+  if (info.Length() < 1 || !info[0].IsTypedArray()) {
+    return Napi::Boolean::New(env, false);
+  }
+  Napi::TypedArray ta = info[0].As<Napi::TypedArray>();
+  if (ta.TypedArrayType() != napi_float32_array) {
+    return Napi::Boolean::New(env, false);
+  }
+  Napi::Float32Array buf = ta.As<Napi::Float32Array>();
+  const size_t frames = buf.ElementLength() / 2;
+  if (frames == 0) {
+    return Napi::Boolean::New(env, true);
+  }
+  double sampleRate = 48000.0;
+  if (info.Length() > 1 && info[1].IsNumber()) {
+    sampleRate = info[1].ToNumber().DoubleValue();
+  }
+
+  DspState cfgCopy;
+  {
+    std::lock_guard<std::mutex> lock(g_configMutex);
+    cfgCopy = g_dspConfig;
+  }
+  EqCoreParams params{};
+  syncDspStateToCoreParams(cfgCopy, params);
+
+  std::lock_guard<std::mutex> coreLock(g_coreDspMutex);
+  EqCoreHandle* handle = ensureCoreDspHandleLocked(sampleRate);
+  if (!handle) {
+    return Napi::Boolean::New(env, false);
+  }
+  eq_core_set_params(handle, &params);
+  const int32_t st = eq_core_process_interleaved_f32(handle, buf.Data(), static_cast<uint32_t>(frames));
+  return Napi::Boolean::New(env, st == EQ_CORE_OK);
+}
+
+Napi::Value ParseCorePeqText(const Napi::CallbackInfo& info) {
+  Napi::Env env = info.Env();
+  Napi::Object res = Napi::Object::New(env);
+  if (info.Length() < 1 || !info[0].IsString()) {
+    res.Set("ok", false);
+    return res;
+  }
+  const std::string text = info[0].As<Napi::String>().Utf8Value();
+  const int32_t hint = (info.Length() > 1 && info[1].IsNumber()) ? info[1].ToNumber().Int32Value() : EQ_FORMAT_AUTO;
+
+  EqCoreParsedPeq parsed{};
+  const int32_t st = eq_core_parse_peq_text(text.c_str(), text.size(), hint, &parsed);
+  res.Set("ok", st == EQ_CORE_OK);
+  res.Set("preampDb", parsed.preamp_db);
+  Napi::Array bands = Napi::Array::New(env, static_cast<size_t>(std::max<int32_t>(0, parsed.band_count)));
+  for (int32_t i = 0; i < parsed.band_count; ++i) {
+    Napi::Object b = Napi::Object::New(env);
+    b.Set("enabled", parsed.bands[i].enabled != 0);
+    b.Set("type", parsed.bands[i].type);
+    b.Set("frequencyHz", parsed.bands[i].frequency_hz);
+    b.Set("gainDb", parsed.bands[i].gain_db);
+    b.Set("q", parsed.bands[i].q);
+    bands.Set(static_cast<uint32_t>(i), b);
+  }
+  res.Set("bands", bands);
+  return res;
+}
+
+Napi::Value GetCoreDspTelemetry(const Napi::CallbackInfo& info) {
+  Napi::Env env = info.Env();
+  Napi::Object out = Napi::Object::New(env);
+  EqCoreTelemetry tel{};
+  {
+    std::lock_guard<std::mutex> coreLock(g_coreDspMutex);
+    EqCoreHandle* handle = ensureCoreDspHandleLocked(g_coreDspSampleRate);
+    if (handle) {
+      eq_core_get_telemetry(handle, &tel);
+    }
+  }
+  out.Set("inputRmsDbfs", tel.input_rms_dbfs);
+  out.Set("outputRmsDbfs", tel.output_rms_dbfs);
+  out.Set("outputTruePeakDbfs", tel.output_true_peak_dbfs);
+  out.Set("momentaryLufs", tel.momentary_lufs);
+  out.Set("shortTermLufs", tel.short_term_lufs);
+  out.Set("integratedLufs", tel.integrated_lufs);
+  out.Set("limiterGainReductionDb", tel.limiter_gain_reduction_db);
+  out.Set("resonanceAvgReductionDb", tel.resonance_avg_reduction_db);
+  out.Set("silenceGateActive", tel.silence_gate_active != 0);
+  out.Set("latencySamples", tel.latency_samples);
+  return out;
+}
+
 } // namespace
 
 Napi::Object Init(Napi::Env env, Napi::Object exports) {
@@ -1462,6 +1607,12 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
   exports.Set("getSpectrumFrame", Napi::Function::New(env, GetSpectrumFrame));
   exports.Set("listAppSessions", Napi::Function::New(env, ListAppSessions));
   exports.Set("setAppSessionVolume", Napi::Function::New(env, SetAppSessionVolume));
+  exports.Set("getCoreDspVersion", Napi::Function::New(env, GetCoreDspVersion));
+  exports.Set("setUseCoreDspV2", Napi::Function::New(env, SetUseCoreDspV2));
+  exports.Set("isUseCoreDspV2Enabled", Napi::Function::New(env, IsUseCoreDspV2Enabled));
+  exports.Set("processCoreDspBlock", Napi::Function::New(env, ProcessCoreDspBlock));
+  exports.Set("parseCorePeqText", Napi::Function::New(env, ParseCorePeqText));
+  exports.Set("getCoreDspTelemetry", Napi::Function::New(env, GetCoreDspTelemetry));
   return exports;
 }
 

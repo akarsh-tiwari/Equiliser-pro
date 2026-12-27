@@ -35,6 +35,19 @@ jobs:
       - name: Run cross-platform source verification and Node test suites
         run: python3 scripts/verify_all.py
 
+  core-dsp:
+    name: Shared C++20 SIMD DSP Core (CMake & CTest)
+    needs: [verify]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure and build libequiliser_core (C++20 SIMD)
+        run: |
+          cmake -S core-dsp -B core-dsp/build -DCMAKE_BUILD_TYPE=Release -DEQ_CORE_BUILD_SHARED=ON -DEQ_CORE_BUILD_TESTS=ON
+          cmake --build core-dsp/build --parallel
+      - name: Run C++20 DSP core unit tests (CTest)
+        run: ctest --test-dir core-dsp/build --output-on-failure
+
   android:
     name: Android Build & Unit Tests
     needs: [verify]
@@ -63,6 +76,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Build and test libequiliser_core (Apple Silicon + Accelerate)
+        run: bash macos/scripts/build_core_dsp_mac.sh
       - name: Verify macOS sources and packaging scripts
         run: python3 macos/scripts/verify_macos_sources.py
       - name: Build unified macOS Swift package

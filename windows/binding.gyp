@@ -2,9 +2,15 @@
   "targets": [
     {
       "target_name": "wasapi_dsp",
-      "sources": [ "native/wasapi_dsp.cc" ],
+      "sources": [
+        "native/wasapi_dsp.cc",
+        "../core-dsp/src/equiliser_core.cpp",
+        "../core-dsp/src/peq_parser.cpp"
+      ],
       "include_dirs": [
-        "<!@(node -p \"require('node-addon-api').include\")"
+        "<!@(node -p \"require('node-addon-api').include\")",
+        "../core-dsp/include",
+        "../core-dsp/src"
       ],
       "defines": [ "NAPI_DISABLE_CPP_EXCEPTIONS" ],
       "conditions": [

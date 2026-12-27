@@ -21,6 +21,23 @@ android {
         vectorDrawables {
             useSupportLibrary = true
         }
+
+        buildConfigField("boolean", "CORE_DSP_V2_DEFAULT_ENABLED", "false")
+    }
+
+    val androidSdkRoot = System.getenv("ANDROID_SDK_ROOT") ?: System.getenv("ANDROID_HOME")
+    val hasNdkToolchain = androidSdkRoot != null &&
+        File(androidSdkRoot, "ndk").listFiles()?.any { it.isDirectory } == true &&
+        File(androidSdkRoot, "cmake").listFiles()?.any { it.isDirectory } == true
+    val enableCoreDspNdk = (project.findProperty("ENABLE_CORE_DSP_NDK") as? String)
+        ?.equals("true", ignoreCase = true) == true ||
+        System.getenv("ENABLE_CORE_DSP_NDK")?.equals("true", ignoreCase = true) == true
+    if (enableCoreDspNdk && hasNdkToolchain) {
+        externalNativeBuild {
+            cmake {
+                path = file("src/main/cpp/CMakeLists.txt")
+            }
+        }
     }
 
     base {
