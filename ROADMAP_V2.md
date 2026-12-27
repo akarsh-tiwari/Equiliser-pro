@@ -5,7 +5,7 @@ This document locks the sequenced delivery plan across all 4 platforms (**Androi
 ---
 
 ## Part 0 — CI/CD Stabilization, Version SSOT & Roadmap Lock (Current)
-- Separate branch/PR CI (`.github/workflows/ci.yml`) from tagged releases (`.github/workflows/release.yml`), upgrade all GitHub Actions (`@v4`/`@v5`/`@v2`) and modern runners (`ubuntu-latest`, `macos-14`, `windows-latest`), and generate `SHA256SUMS.txt` on tagged releases.
+- Separate branch/PR CI (`.github/workflows/ci.yml`) from tagged releases (`.github/workflows/release.yml`), upgrade all GitHub Actions (`@v4`/`@v5`/`@v2`) and modern runners (`ubuntu-latest`, `macos-15`, `windows-latest`), and generate `SHA256SUMS.txt` on tagged releases.
 - Fix platform CI blockers across Android (`AndroidManifest.xml` debuggable flag, conditional signing), macOS (Swift 6 strict concurrency compliance, dynamic build scripts), Windows (MSVC C++20 `wasapi_dsp.cc` + `node-gyp`/Electron rebuild), and Safari (`build_safari.mjs` + dynamic version verification).
 - Establish root `VERSION` (`1.0.5`) + `scripts/sync_version.py` as single version source of truth and ignore binary build outputs under `releases/`.
 
