@@ -122,3 +122,95 @@ test("Part 7 Windows Native APO DLL sources and COM exports are complete and RT-
   assert.match(apoDef, /DllRegisterServer/);
   assert.match(apoCmake, /EquiliserProAPO/);
 });
+
+test("Windows Auto-Updater: Equiliser-pro endpoint, draft/prerelease skip, ETag/304 cache & deduplication", async () => {
+  const { GITHUB_RELEASES_LATEST_URL, PERIODIC_CHECK_INTERVAL_MS } = await import("../src/main/auto-updater.mjs");
+  assert.equal(
+    GITHUB_RELEASES_LATEST_URL,
+    "https://api.github.com/repos/akarsh-tiwari/Equiliser-pro/releases/latest"
+  );
+
+  let nowMs = 1_000_000;
+  let callCount = 0;
+  const seenHeaders = [];
+  let responseMode = "draft";
+
+  const mockFetch = async (_url, init) => {
+    callCount += 1;
+    seenHeaders.push(init?.headers || {});
+    if (responseMode === "draft") {
+      return { ok: true, status: 200, headers: new Map([["etag", "\"d1\""]]), json: async () => ({ tag_name: "v1.2.0", draft: true, prerelease: false }) };
+    }
+    if (responseMode === "prerelease") {
+      return { ok: true, status: 200, headers: new Map([["etag", "\"p1\""]]), json: async () => ({ tag_name: "v1.2.0-beta.1", draft: false, prerelease: true }) };
+    }
+    if (responseMode === "stable") {
+      return {
+        ok: true,
+        status: 200,
+        headers: new Map([["etag", "\"s1\""]]),
+        json: async () => ({
+          tag_name: "v1.0.6",
+          draft: false,
+          prerelease: false,
+          body: "- Low-latency improvements\n- Stability fixes",
+          html_url: "https://github.com/akarsh-tiwari/Equiliser-pro/releases/tag/v1.0.6",
+          assets: []
+        })
+      };
+    }
+    return { ok: false, status: 304, headers: new Map([["etag", "\"s1\""]]) };
+  };
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "eq-win-cache-"));
+  try {
+    const updater = new WindowsAutoUpdater({
+      currentVersion: "1.0.5",
+      fetchImpl: mockFetch,
+      cacheFilePath: path.join(tmpDir, "update-cache.json"),
+      nowImpl: () => nowMs
+    });
+
+    const draftRes = await updater.checkForUpdates();
+    assert.equal(draftRes.updateAvailable, false);
+    assert.equal(draftRes.skipped, true);
+
+    responseMode = "prerelease";
+    const preRes = await updater.checkForUpdates();
+    assert.equal(preRes.updateAvailable, false);
+    assert.equal(preRes.skipped, true);
+
+    responseMode = "stable";
+    const stableRes = await updater.checkForUpdates();
+    assert.equal(stableRes.updateAvailable, true);
+    assert.equal(stableRes.latestVersion, "1.0.6");
+    assert.equal(seenHeaders[seenHeaders.length - 1].Accept, "application/vnd.github+json");
+    assert.match(seenHeaders[seenHeaders.length - 1]["User-Agent"], /^EquiliserPro-Windows\//);
+
+    // Throttled check within 12h hits cache without network call
+    const beforeCalls = callCount;
+    nowMs += 60_000;
+    const throttledRes = await updater.checkForUpdates({ throttleMs: PERIODIC_CHECK_INTERVAL_MS });
+    assert.equal(callCount, beforeCalls);
+    assert.equal(throttledRes.usedCache, true);
+    assert.equal(throttledRes.latestVersion, "1.0.6");
+
+    // After 12h, sends If-None-Match and reuses cache on 304
+    responseMode = "304";
+    nowMs += PERIODIC_CHECK_INTERVAL_MS + 1000;
+    const notModRes = await updater.checkForUpdates({ throttleMs: PERIODIC_CHECK_INTERVAL_MS });
+    assert.equal(seenHeaders[seenHeaders.length - 1]["If-None-Match"], "\"s1\"");
+    assert.equal(notModRes.usedCache, true);
+    assert.equal(notModRes.latestVersion, "1.0.6");
+
+    // Deduplication and toggle
+    assert.equal(updater.shouldNotifyFor(notModRes), true);
+    updater.markNotified("v1.0.6");
+    assert.equal(updater.shouldNotifyFor(notModRes), false);
+    updater.cache.lastNotifiedVersion = null;
+    updater.setNotifyOnNewUpdates(false);
+    assert.equal(updater.shouldNotifyFor(notModRes), false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

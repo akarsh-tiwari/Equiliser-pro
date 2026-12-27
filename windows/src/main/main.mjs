@@ -1,4 +1,4 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, powerMonitor, screen, shell, Tray } from "electron";
+import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, Notification, powerMonitor, screen, shell, Tray } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,7 +44,11 @@ import {
   updateCustomPresetInList
 } from "../shared/dsp-core.mjs";
 import { WasapiBridge } from "./wasapi-bridge.mjs";
-import { WindowsAutoUpdater } from "./auto-updater.mjs";
+import {
+  PERIODIC_CHECK_INTERVAL_MS,
+  STARTUP_CHECK_DELAY_MS,
+  WindowsAutoUpdater
+} from "./auto-updater.mjs";
 import {
   LanStudioServer,
   decryptCloudBackupEnvelope,
@@ -72,6 +76,9 @@ let edgeOverlays = new Map();
 let spectrumTimer = null;
 let sessionPollTimer = null;
 let sleepTickTimer = null;
+let updateStartupTimer = null;
+let updatePeriodicTimer = null;
+let pendingUpdateInfo = null;
 let isQuitting = false;
 let previewFrame = null;
 let previewExpiresAt = 0;
@@ -481,15 +488,32 @@ function rebuildTrayMenu() {
       click: () => showMainWindow()
     },
     {
-      label: "Check for Updates (NSIS / MSI)...",
+      label: pendingUpdateInfo
+        ? `• Update v${pendingUpdateInfo.latestVersion} Available`
+        : "Check for Updates (NSIS / MSI)...",
       click: async () => {
         try {
-          const check = await windowsAutoUpdater.checkForUpdates();
-          if (check.updateAvailable && check.releaseUrl) {
-            shell.openExternal(check.releaseUrl);
+          if (pendingUpdateInfo) {
+            openPendingUpdatePrompt(pendingUpdateInfo);
+            return;
+          }
+          const check = await windowsAutoUpdater.checkForUpdates({ throttleMs: 0 });
+          if (check.updateAvailable) {
+            pendingUpdateInfo = check;
+            rebuildTrayMenu();
+            openPendingUpdatePrompt(check);
           }
         } catch {
         }
+      }
+    },
+    {
+      label: "Notify on New Updates",
+      type: "checkbox",
+      checked: windowsAutoUpdater.getStatus().notifyOnNewUpdates,
+      click: (item) => {
+        windowsAutoUpdater.setNotifyOnNewUpdates(item.checked);
+        rebuildTrayMenu();
       }
     },
     {
@@ -520,7 +544,8 @@ function rebuildTrayMenu() {
     }
   ]);
 
-  tray.setToolTip(`Equiliser Pro (${APP_VERSION_LABEL}) — ${statusSuffix}`);
+  const updateSuffix = pendingUpdateInfo ? ` • Update v${pendingUpdateInfo.latestVersion}` : "";
+  tray.setToolTip(`Equiliser Pro (${APP_VERSION_LABEL}) — ${statusSuffix}${updateSuffix}`);
   tray.setContextMenu(contextMenu);
 }
 
@@ -1311,10 +1336,31 @@ function registerIpcHandlers() {
     return decryptCloudBackupEnvelope(envelopeJson, passphrase);
   });
 
-  // Part 7 Auto-Updater IPC (GitHub Releases JSON + SHA256SUMS.txt verification)
+  // Part 7 Auto-Updater IPC (GitHub Releases JSON + ETag + SHA256SUMS.txt verification)
   ipcMain.handle("equiliser:check-updates", async (_e, preferredChannel) => {
     windowsAutoUpdater.preferredChannel = preferredChannel === "msi" ? "msi" : "nsis";
-    return windowsAutoUpdater.checkForUpdates();
+    const result = await windowsAutoUpdater.checkForUpdates({ throttleMs: 0 });
+    if (result.updateAvailable) {
+      pendingUpdateInfo = result;
+      rebuildTrayMenu();
+    } else {
+      pendingUpdateInfo = null;
+      rebuildTrayMenu();
+    }
+    return result;
+  });
+
+  ipcMain.handle("equiliser:get-update-status", () => windowsAutoUpdater.getStatus());
+
+  ipcMain.handle("equiliser:set-update-prefs", (_e, prefs = {}) => {
+    if (typeof prefs.notifyOnNewUpdates === "boolean") {
+      windowsAutoUpdater.setNotifyOnNewUpdates(prefs.notifyOnNewUpdates);
+    }
+    if (typeof prefs.includePrerelease === "boolean") {
+      windowsAutoUpdater.setIncludePrerelease(prefs.includePrerelease);
+    }
+    rebuildTrayMenu();
+    return windowsAutoUpdater.getStatus();
   });
 
   ipcMain.handle("equiliser:install-verified-update", async (_e, { installer, silent }) => {
@@ -1322,6 +1368,60 @@ function registerIpcHandlers() {
     const launch = windowsAutoUpdater.launchVerifiedInstaller(verified, { silent: Boolean(silent) });
     return { ...verified, ...launch };
   });
+}
+
+function openPendingUpdatePrompt(updateInfo) {
+  if (!updateInfo) return;
+  showMainWindow();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("equiliser:update-available", updateInfo);
+  }
+  const targetUrl = updateInfo.installer?.downloadUrl || updateInfo.releaseUrl;
+  if (targetUrl) {
+    shell.openExternal(targetUrl);
+  }
+}
+
+async function runBackgroundUpdateCheck() {
+  if (!windowsAutoUpdater.getStatus().notifyOnNewUpdates) return;
+  try {
+    const check = await windowsAutoUpdater.checkForUpdates({ throttleMs: PERIODIC_CHECK_INTERVAL_MS });
+    if (!check.updateAvailable) {
+      if (pendingUpdateInfo) {
+        pendingUpdateInfo = null;
+        rebuildTrayMenu();
+      }
+      return;
+    }
+    pendingUpdateInfo = check;
+    rebuildTrayMenu();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("equiliser:update-available", check);
+    }
+    if (windowsAutoUpdater.shouldNotifyFor(check)) {
+      windowsAutoUpdater.markNotified(check.latestVersion);
+      if (Notification.isSupported()) {
+        const toast = new Notification({
+          title: `Equiliser Pro v${check.latestVersion} Available`,
+          body: check.releaseSummary || "Click to download the latest Windows release."
+        });
+        toast.on("click", () => openPendingUpdatePrompt(check));
+        toast.show();
+      }
+    }
+  } catch {
+  }
+}
+
+function startPeriodicUpdateChecks() {
+  if (updateStartupTimer) clearTimeout(updateStartupTimer);
+  if (updatePeriodicTimer) clearInterval(updatePeriodicTimer);
+  updateStartupTimer = setTimeout(() => {
+    runBackgroundUpdateCheck();
+  }, STARTUP_CHECK_DELAY_MS);
+  updatePeriodicTimer = setInterval(() => {
+    runBackgroundUpdateCheck();
+  }, PERIODIC_CHECK_INTERVAL_MS);
 }
 
 app.on("second-instance", () => {
@@ -1380,8 +1480,10 @@ app.whenReady().then(() => {
   registerGlobalHotkeys();
   syncEdgeOverlays();
   startSpectrumLoop();
+  windowsAutoUpdater.setCacheFilePath(path.join(app.getPath("userData"), "equiliser-update-cache.json"));
   startEndpointAndSessionLoop();
   startSleepTimerLoop();
+  startPeriodicUpdateChecks();
 
   screen.on("display-added", () => syncEdgeOverlays());
   screen.on("display-removed", () => syncEdgeOverlays());
@@ -1403,12 +1505,17 @@ app.on("before-quit", () => {
     globalShortcut.unregisterAll();
   } catch {
   }
-  for (const t of [spectrumTimer, sessionPollTimer, sleepTickTimer]) {
+  if (updateStartupTimer) {
+    clearTimeout(updateStartupTimer);
+    updateStartupTimer = null;
+  }
+  for (const t of [spectrumTimer, sessionPollTimer, sleepTickTimer, updatePeriodicTimer]) {
     if (t) clearInterval(t);
   }
   spectrumTimer = null;
   sessionPollTimer = null;
   sleepTickTimer = null;
+  updatePeriodicTimer = null;
   wasapi.stopCapture();
   if (lanStudioServer) {
     lanStudioServer.stop().catch(() => {});

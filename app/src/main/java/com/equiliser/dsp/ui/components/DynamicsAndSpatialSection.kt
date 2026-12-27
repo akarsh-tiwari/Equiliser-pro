@@ -119,6 +119,8 @@ fun DynamicsAndSpatialSection(
     onSelectLanguageTag: (String) -> Unit = {},
     onOpenWhatsNew: () -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
+    notifyOnNewUpdates: Boolean = true,
+    onToggleNotifyOnNewUpdates: (Boolean) -> Unit = {},
     onRateApp: () -> Unit = {},
     onReplayOnboarding: () -> Unit = {},
     onPreampChange: (Float) -> Unit,
@@ -1426,6 +1428,17 @@ fun DynamicsAndSpatialSection(
                         )
                     }
                 }
+
+                ToggleSettingRow(
+                    title = stringResource(R.string.title_notify_updates),
+                    subtitle = stringResource(R.string.subtitle_notify_updates),
+                    checked = notifyOnNewUpdates,
+                    onCheckedChange = {
+                        onUiTap(view)
+                        onToggleNotifyOnNewUpdates(it)
+                    },
+                    accent = AccentEmerald
+                )
 
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

@@ -18,6 +18,7 @@ class EngagementPrefsManager(context: Context) {
         private const val KEY_FIRST_INSTALL_MS = "first_install_timestamp_ms"
         private const val KEY_LAUNCH_COUNT = "app_launch_count"
         private const val KEY_LAST_SEEN_VERSION_CODE = "last_seen_version_code"
+        private const val KEY_SPOTLIGHT_GUIDE_SEEN = "spotlight_guide_seen_v1"
         private const val KEY_RATING_DONE_OR_DISMISSED = "rating_done_or_dismissed"
         private const val KEY_RATING_SNOOZE_UNTIL_MS = "rating_snooze_until_ms"
 
@@ -53,6 +54,16 @@ class EngagementPrefsManager(context: Context) {
 
     fun markWhatsNewSeen() {
         prefs.edit().putInt(KEY_LAST_SEEN_VERSION_CODE, BuildConfig.VERSION_CODE).apply()
+    }
+
+    fun hasSeenSpotlightGuide(): Boolean = prefs.getBoolean(KEY_SPOTLIGHT_GUIDE_SEEN, false)
+
+    fun shouldShowSpotlightGuideOnFirstOpen(): Boolean {
+        return !hasSeenSpotlightGuide() && getLaunchCount() <= 1
+    }
+
+    fun markSpotlightGuideSeen() {
+        prefs.edit().putBoolean(KEY_SPOTLIGHT_GUIDE_SEEN, true).apply()
     }
 
     fun shouldShowRatingPrompt(onboardingCompleted: Boolean): Boolean {

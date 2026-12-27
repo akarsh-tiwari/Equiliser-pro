@@ -6,7 +6,9 @@
   "description": "Equiliser Pro v1.0.5: 10-band Parametric EQ, 825+ AutoEq Headphone Profiles, Target Morph, Reference Match EQ, L/R Audiogram, Spatial HRTF/BS2B, Per-Website EQ, Auto Call Clarity, Karaoke & Sleep Timer.",
   "permissions": [
     "storage",
-    "activeTab"
+    "activeTab",
+    "alarms",
+    "notifications"
   ],
   "host_permissions": [
     "<all_urls>"

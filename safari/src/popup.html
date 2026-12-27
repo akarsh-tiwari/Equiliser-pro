@@ -43,6 +43,20 @@
       </div>
     </section>
 
+    <!-- GitHub Release Update Banner (Equiliser-pro) -->
+    <section id="updateAvailableBanner" class="changelog-banner" hidden>
+      <div class="banner-left">
+        <span class="banner-badge">UPDATE</span>
+        <div class="banner-copy">
+          <strong id="updateBannerTitle">New version available</strong>
+          <span id="updateBannerSub">Check GitHub Releases for the latest Safari build.</span>
+        </div>
+      </div>
+      <div class="banner-actions">
+        <a id="updateReleaseLink" class="ghost-btn tiny accent micro-btn" href="https://github.com/akarsh-tiwari/Equiliser-pro/releases" target="_blank" rel="noopener noreferrer" hidden>Download</a>
+      </div>
+    </section>
+
     <!-- 3-Day / 5-Session Non-Intrusive Rating Prompt -->
     <section id="ratingBanner" class="rating-banner" hidden>
       <div class="rating-copy">
@@ -553,7 +567,13 @@
     <!-- Popup Footer -->
     <footer class="popup-footer">
       <span id="footerVersionLabel" data-i18n="footer_version">Equiliser Pro for Safari • v1.0.5</span>
-      <span class="footer-privacy">100% Local RAM • Opt-in Mic Only • v1.0.5</span>
+      <div class="banner-actions">
+        <label class="inline-chk" title="Notify on New Updates">
+          <input id="notifyUpdatesChk" type="checkbox" checked />
+          <span>Notify on New Updates</span>
+        </label>
+        <button id="checkUpdatesBtn" class="ghost-btn tiny micro-btn" type="button">Check for Updates</button>
+      </div>
     </footer>
   </div>
 

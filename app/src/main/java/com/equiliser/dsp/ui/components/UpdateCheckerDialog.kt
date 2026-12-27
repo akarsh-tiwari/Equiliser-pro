@@ -233,7 +233,9 @@ fun UpdateCheckerDialog(
         },
         confirmButton = {
             val releaseUrl = when (updateState) {
-                is UpdateCheckUiState.UpdateAvailable -> updateState.info.releasePageUrl
+                is UpdateCheckUiState.UpdateAvailable -> {
+                    updateState.info.apkAsset?.downloadUrl ?: updateState.info.releasePageUrl
+                }
                 is UpdateCheckUiState.UpToDate -> updateState.info.releasePageUrl
                 else -> null
             }

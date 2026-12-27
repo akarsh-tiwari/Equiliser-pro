@@ -279,6 +279,18 @@ class EquiliserApp : Application() {
             CrashReporter.recordNonFatal(this, "setConnectedOutput", it)
         }
 
+        runCatching {
+            com.equiliser.dsp.update.UpdateNotificationHelper.ensureChannel(this)
+            val updateStore = com.equiliser.dsp.update.SharedPrefsUpdateCacheStore(this)
+            if (updateStore.notifyOnNewUpdates) {
+                com.equiliser.dsp.update.UpdateNotificationHelper.schedulePeriodicCheck(this)
+            } else {
+                com.equiliser.dsp.update.UpdateNotificationHelper.cancelPeriodicCheck(this)
+            }
+        }.onFailure {
+            CrashReporter.recordNonFatal(this, "updateSchedulerInit", it)
+        }
+
         appScope.launch {
             while (true) {
                 kotlinx.coroutines.delay(5_000L)

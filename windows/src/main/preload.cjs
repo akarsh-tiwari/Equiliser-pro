@@ -31,6 +31,8 @@ contextBridge.exposeInMainWorld("equiliserApi", {
     ipcRenderer.invoke("equiliser:set-app-session-volume", { pid, volume, muted }),
   setWindowAction: (action) => ipcRenderer.invoke("equiliser:window-action", action),
   checkUpdates: (preferredChannel = "nsis") => ipcRenderer.invoke("equiliser:check-updates", preferredChannel),
+  getUpdateStatus: () => ipcRenderer.invoke("equiliser:get-update-status"),
+  setUpdatePrefs: (prefs) => ipcRenderer.invoke("equiliser:set-update-prefs", prefs),
   installVerifiedUpdate: (installer, silent = false) =>
     ipcRenderer.invoke("equiliser:install-verified-update", { installer, silent }),
   reportPreviewAudio: (frame) => ipcRenderer.send("equiliser:preview-spectrum", frame),
@@ -58,5 +60,10 @@ contextBridge.exposeInMainWorld("equiliserApi", {
     const handler = () => cb();
     ipcRenderer.on("equiliser:show-whats-new", handler);
     return () => ipcRenderer.removeListener("equiliser:show-whats-new", handler);
+  },
+  onUpdateAvailable: (cb) => {
+    const handler = (_e, info) => cb(info);
+    ipcRenderer.on("equiliser:update-available", handler);
+    return () => ipcRenderer.removeListener("equiliser:update-available", handler);
   }
 });

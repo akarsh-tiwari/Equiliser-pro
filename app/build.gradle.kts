@@ -211,6 +211,7 @@ dependencies {
     implementation(libs.androidx.material3)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.google.gson)
     implementation(libs.google.ai.edge.litert)
     implementation("com.google.android.play:review-ktx:2.0.2")

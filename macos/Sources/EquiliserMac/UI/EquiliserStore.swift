@@ -6,6 +6,7 @@ import Foundation
 import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
+import UserNotifications
 
 public struct MacThemeTokens {
     public let theme: AppBackgroundTheme
@@ -247,22 +248,126 @@ public final class EquiliserStore: ObservableObject {
     public let engagementManager = MacEngagementManager()
     public let sparkleUpdater = MacSparkleUpdaterController()
     @Published public private(set) var updateStatusSummary: String? = nil
+    @Published public private(set) var hasPendingUpdate: Bool = false
+    @Published public private(set) var pendingUpdateResult: MacUpdateCheckResult? = nil
+    @Published public var notifyOnNewUpdates: Bool = true
+    private var updateActivityScheduler: NSBackgroundActivityScheduler? = nil
+
+    public func setNotifyOnNewUpdates(_ enabled: Bool) {
+        notifyOnNewUpdates = enabled
+        sparkleUpdater.setNotifyOnNewUpdates(enabled)
+        if enabled {
+            startBackgroundUpdateScheduler()
+            requestUpdateNotificationPermissionIfNeeded()
+        } else {
+            updateActivityScheduler?.invalidate()
+            updateActivityScheduler = nil
+        }
+    }
+
+    private func requestUpdateNotificationPermissionIfNeeded() {
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            if settings.authorizationStatus == .notDetermined {
+                UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+            }
+        }
+    }
+
+    private func postMacUpdateNotificationIfAllowed(result: MacUpdateCheckResult) {
+        guard MacSparkleReleaseVerifier.shouldNotifyForRelease(result: result, cache: sparkleUpdater.cacheState) else {
+            return
+        }
+        sparkleUpdater.markVersionNotified(result.latestVersion)
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
+                return
+            }
+            let content = UNMutableNotificationContent()
+            content.title = "Equiliser Pro v\(result.latestVersion) Available"
+            content.body = MacSparkleReleaseVerifier.summarizeReleaseNotes(result.releaseNotes)
+            content.sound = .default
+            if let urlStr = result.downloadUrl?.absoluteString {
+                content.userInfo = ["downloadUrl": urlStr]
+            }
+            let req = UNNotificationRequest(
+                identifier: "equiliser_update_\(result.latestVersion)",
+                content: content,
+                trigger: nil
+            )
+            center.add(req)
+        }
+    }
+
+    private func startBackgroundUpdateScheduler() {
+        guard notifyOnNewUpdates else { return }
+        guard updateActivityScheduler == nil else { return }
+        let scheduler = NSBackgroundActivityScheduler(identifier: "com.equiliser.dsp.mac.updatecheck")
+        scheduler.repeats = true
+        scheduler.interval = MacSparkleReleaseVerifier.periodicIntervalSeconds
+        scheduler.tolerance = 3600
+        scheduler.qualityOfService = .utility
+        scheduler.schedule { [weak self] completion in
+            Task { @MainActor in
+                guard let self = self else {
+                    completion(.finished)
+                    return
+                }
+                if !self.isDisplayAwake || !self.notifyOnNewUpdates {
+                    completion(.deferred)
+                    return
+                }
+                let res = await self.sparkleUpdater.checkForUpdates(
+                    currentVersion: MacSparkleReleaseVerifier.currentBundleVersion(),
+                    throttleInterval: MacSparkleReleaseVerifier.periodicIntervalSeconds,
+                    openSparkleIfPresent: false
+                )
+                if res.isUpdateAvailable {
+                    self.hasPendingUpdate = true
+                    self.pendingUpdateResult = res
+                    self.updateStatusSummary = "v\(res.latestVersion) available"
+                    self.postMacUpdateNotificationIfAllowed(result: res)
+                }
+                completion(.finished)
+            }
+        }
+        updateActivityScheduler = scheduler
+    }
+
+    public func openPendingUpdateDownload() {
+        if let res = pendingUpdateResult, let url = res.downloadUrl ?? res.releasePageUrl {
+            NSWorkspace.shared.open(url)
+            hasPendingUpdate = false
+        } else {
+            checkForUpdatesViaSparkle()
+        }
+    }
 
     public func checkForUpdatesViaSparkle() {
         bannerMessage = "Checking for Equiliser Pro macOS updates..."
         Task { @MainActor in
-            let res = await sparkleUpdater.checkForUpdates(currentVersion: DspConstants.appMarketingVersion)
+            let res = await sparkleUpdater.checkForUpdates(
+                currentVersion: MacSparkleReleaseVerifier.currentBundleVersion(),
+                throttleInterval: 0,
+                openSparkleIfPresent: true
+            )
             if res.usedSparkleFramework {
                 updateStatusSummary = "Sparkle updater active"
                 bannerMessage = "Sparkle auto-updater checked feed"
             } else if res.isUpdateAvailable {
+                hasPendingUpdate = true
+                pendingUpdateResult = res
                 updateStatusSummary = "v\(res.latestVersion) available"
                 let shaNote = res.expectedSha256.map { " • SHA256: \($0.prefix(12))…" } ?? ""
                 bannerMessage = "Update v\(res.latestVersion) available\(shaNote)"
-                if let url = res.downloadUrl {
+                if let url = res.downloadUrl ?? res.releasePageUrl {
                     NSWorkspace.shared.open(url)
                 }
             } else {
+                hasPendingUpdate = false
+                pendingUpdateResult = nil
                 updateStatusSummary = "Up to date (v\(res.currentVersion))"
                 bannerMessage = "Equiliser Pro v\(res.currentVersion) is up to date"
             }
@@ -463,9 +568,11 @@ public final class EquiliserStore: ObservableObject {
         }
         syncEffectiveEngineParameters()
         registerHotkeys()
+        self.notifyOnNewUpdates = sparkleUpdater.cacheState.notifyOnNewUpdates
         startAutomationMonitor()
         reconcileDisplayTimer()
         refreshCommunityPresets()
+        startBackgroundUpdateScheduler()
 
         // First-install onboarding vs What's New vs Delayed 3d/5-session Rating.
         Task { @MainActor [weak self] in
@@ -2393,6 +2500,8 @@ public final class EquiliserStore: ObservableObject {
     }
 
     public func shutdownForTermination() {
+        updateActivityScheduler?.invalidate()
+        updateActivityScheduler = nil
         displayTimer?.invalidate()
         displayTimer = nil
         automationMonitorTimer?.invalidate()

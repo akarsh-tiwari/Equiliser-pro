@@ -273,6 +273,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(com.equiliser.dsp.update.UpdateNotificationHelper.EXTRA_OPEN_UPDATE_DIALOG, false) == true) {
+            intent.removeExtra(com.equiliser.dsp.update.UpdateNotificationHelper.EXTRA_OPEN_UPDATE_DIALOG)
+            viewModel.requestOpenUpdateDialogFromNotification()
+        }
         val action = intent?.action ?: return
         when (action) {
             AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL -> {

@@ -546,7 +546,7 @@ private fun PermissionRowCard(
 }
 
 /**
- * Animated "What's New in Equiliser Pro v1.0.2" ModalBottomSheet.
+ * Concise current-version-only "What's New" ModalBottomSheet (4–6 short bullets).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -556,17 +556,11 @@ fun WhatsNewUpdate3Sheet(
     val tokens = LocalEquiliserTokens.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val highlights = listOf(
-        Triple("v1.0.2", stringResource(R.string.wn_v102_item1_title), stringResource(R.string.wn_v102_item1_desc)),
-        Triple("v1.0.2", stringResource(R.string.wn_v102_item2_title), stringResource(R.string.wn_v102_item2_desc)),
-        Triple("v1.0.2", stringResource(R.string.wn_v102_item3_title), stringResource(R.string.wn_v102_item3_desc)),
-        Triple("v1.0.2", stringResource(R.string.wn_v102_item4_title), stringResource(R.string.wn_v102_item4_desc)),
         Triple("01", stringResource(R.string.wn_item1_title), stringResource(R.string.wn_item1_desc)),
         Triple("02", stringResource(R.string.wn_item2_title), stringResource(R.string.wn_item2_desc)),
         Triple("03", stringResource(R.string.wn_item3_title), stringResource(R.string.wn_item3_desc)),
         Triple("04", stringResource(R.string.wn_item4_title), stringResource(R.string.wn_item4_desc)),
-        Triple("05", stringResource(R.string.wn_item5_title), stringResource(R.string.wn_item5_desc)),
-        Triple("06", stringResource(R.string.wn_item6_title), stringResource(R.string.wn_item6_desc)),
-        Triple("07", stringResource(R.string.wn_item7_title), stringResource(R.string.wn_item7_desc))
+        Triple("05", stringResource(R.string.wn_item5_title), stringResource(R.string.wn_item5_desc))
     )
 
     ModalBottomSheet(
@@ -595,7 +589,7 @@ fun WhatsNewUpdate3Sheet(
                     border = BorderStroke(1.dp, tokens.accentPrimary.copy(alpha = 0.6f))
                 ) {
                     Text(
-                        text = stringResource(R.string.whats_new_badge),
+                        text = "v${BuildConfig.VERSION_NAME} • WHAT'S NEW",
                         style = MaterialTheme.typography.labelSmall,
                         color = tokens.accentPrimary,
                         fontWeight = FontWeight.Bold,
@@ -611,7 +605,7 @@ fun WhatsNewUpdate3Sheet(
             }
 
             Text(
-                text = stringResource(R.string.whats_new_title),
+                text = "What's New in Equiliser Pro v${BuildConfig.VERSION_NAME}",
                 style = MaterialTheme.typography.titleLarge,
                 color = tokens.textPrimary,
                 fontWeight = FontWeight.Bold

@@ -466,8 +466,21 @@ private struct StatsMenuBarPopoverView: View {
                 }
                 .font(.system(size: 11))
 
-                Button("Updates") {
-                    store.checkForUpdatesViaSparkle()
+                Button {
+                    if store.hasPendingUpdate {
+                        store.openPendingUpdateDownload()
+                    } else {
+                        store.checkForUpdatesViaSparkle()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        if store.hasPendingUpdate {
+                            Circle()
+                                .fill(Color.orange)
+                                .frame(width: 6, height: 6)
+                        }
+                        Text(store.hasPendingUpdate ? "Update" : "Updates")
+                    }
                 }
                 .font(.system(size: 11))
 

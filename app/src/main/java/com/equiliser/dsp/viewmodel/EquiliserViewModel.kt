@@ -88,7 +88,10 @@ import com.equiliser.dsp.security.IntegrityReport
 import com.equiliser.dsp.service.EquiliserDspService
 import com.equiliser.dsp.update.ApkVerificationResult
 import com.equiliser.dsp.update.InAppUpdateChecker
+import com.equiliser.dsp.update.ReleaseUpdateInfo
+import com.equiliser.dsp.update.SharedPrefsUpdateCacheStore
 import com.equiliser.dsp.update.UpdateCheckUiState
+import com.equiliser.dsp.update.UpdateNotificationHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -172,8 +175,19 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
     private val _bannerMessage = MutableStateFlow<String?>(null)
     val bannerMessage: StateFlow<String?> = _bannerMessage.asStateFlow()
 
+    private val updateCacheStore = SharedPrefsUpdateCacheStore(application)
+
     private val _updateCheckState = MutableStateFlow<UpdateCheckUiState>(UpdateCheckUiState.Idle)
     val updateCheckState: StateFlow<UpdateCheckUiState> = _updateCheckState.asStateFlow()
+
+    private val _notifyOnNewUpdates = MutableStateFlow(updateCacheStore.notifyOnNewUpdates)
+    val notifyOnNewUpdates: StateFlow<Boolean> = _notifyOnNewUpdates.asStateFlow()
+
+    private val _pendingBannerUpdate = MutableStateFlow<ReleaseUpdateInfo?>(null)
+    val pendingBannerUpdate: StateFlow<ReleaseUpdateInfo?> = _pendingBannerUpdate.asStateFlow()
+
+    private val _openUpdateDialogEvent = MutableStateFlow(false)
+    val openUpdateDialogEvent: StateFlow<Boolean> = _openUpdateDialogEvent.asStateFlow()
 
     private val _apkVerificationResult = MutableStateFlow<ApkVerificationResult?>(null)
     val apkVerificationResult: StateFlow<ApkVerificationResult?> = _apkVerificationResult.asStateFlow()
@@ -2506,15 +2520,58 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
 
     // --- Play-Compliant In-App Update Checker (GitHub Releases JSON + SHA-256) ---
 
+    fun setNotifyOnNewUpdates(enabled: Boolean) {
+        updateCacheStore.notifyOnNewUpdates = enabled
+        _notifyOnNewUpdates.value = enabled
+        val ctx = getApplication<Application>()
+        if (enabled) {
+            runCatching { UpdateNotificationHelper.schedulePeriodicCheck(ctx) }
+        } else {
+            runCatching { UpdateNotificationHelper.cancelPeriodicCheck(ctx) }
+            _pendingBannerUpdate.value = null
+        }
+    }
+
+    fun checkForAppUpdatesOnAppOpen() {
+        if (!updateCacheStore.notifyOnNewUpdates) return
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            InAppUpdateChecker.fetchLatestReleaseWithCache(
+                cacheStore = updateCacheStore,
+                throttleMs = InAppUpdateChecker.APP_OPEN_THROTTLE_MS
+            ).onSuccess { info ->
+                if (info.isUpdateAvailable) {
+                    _updateCheckState.value = UpdateCheckUiState.UpdateAvailable(info)
+                    if (InAppUpdateChecker.shouldNotifyForRelease(info, updateCacheStore)) {
+                        val posted = UpdateNotificationHelper.showUpdateAvailableNotification(ctx, info)
+                        if (posted) {
+                            InAppUpdateChecker.markReleaseNotified(info, updateCacheStore)
+                        } else {
+                            // Android 13+ POST_NOTIFICATIONS denied: fall back gracefully to in-app banner
+                            _pendingBannerUpdate.value = info
+                        }
+                    } else if (!UpdateNotificationHelper.hasNotificationPermission(ctx)) {
+                        _pendingBannerUpdate.value = info
+                    }
+                }
+            }
+        }
+    }
+
     fun checkForAppUpdates() {
         viewModelScope.launch {
             _apkVerificationResult.value = null
             _updateCheckState.value = UpdateCheckUiState.Checking
-            InAppUpdateChecker.fetchLatestRelease().fold(
+            InAppUpdateChecker.fetchLatestReleaseWithCache(
+                cacheStore = updateCacheStore,
+                throttleMs = 0L
+            ).fold(
                 onSuccess = { info ->
                     _updateCheckState.value = if (info.isUpdateAvailable) {
+                        _pendingBannerUpdate.value = info
                         UpdateCheckUiState.UpdateAvailable(info)
                     } else {
+                        _pendingBannerUpdate.value = null
                         UpdateCheckUiState.UpToDate(info)
                     }
                 },
@@ -2525,6 +2582,22 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             )
         }
+    }
+
+    fun dismissUpdateBanner() {
+        _pendingBannerUpdate.value?.let { info ->
+            InAppUpdateChecker.markReleaseNotified(info, updateCacheStore)
+        }
+        _pendingBannerUpdate.value = null
+    }
+
+    fun requestOpenUpdateDialogFromNotification() {
+        _openUpdateDialogEvent.value = true
+        checkForAppUpdates()
+    }
+
+    fun consumeOpenUpdateDialogEvent() {
+        _openUpdateDialogEvent.value = false
     }
 
     fun verifyPickedApkSha256(context: Context, fileUri: Uri) {

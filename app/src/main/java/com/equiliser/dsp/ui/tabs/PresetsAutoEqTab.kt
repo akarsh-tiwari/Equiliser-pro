@@ -32,6 +32,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -44,6 +47,7 @@ import com.equiliser.dsp.audio.calibration.TargetCurveMorphEngine
 import com.equiliser.dsp.model.EqPreset
 import com.equiliser.dsp.preset.AutoEqDatabase
 import com.equiliser.dsp.ui.components.OutputPresetCards
+import com.equiliser.dsp.ui.components.SpotlightTarget
 import com.equiliser.dsp.ui.theme.AccentAmber
 import com.equiliser.dsp.ui.theme.AccentEmerald
 import com.equiliser.dsp.ui.theme.LocalEquiliserTokens
@@ -68,6 +72,7 @@ fun PresetsAutoEqTab(
     onPickAutoEqTxt: () -> Unit,
     onOpenAudiogramSheet: () -> Unit = {},
     onOpenMicCalibrationSheet: () -> Unit = {},
+    onRegisterSpotlightTarget: (SpotlightTarget, Rect) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalEquiliserTokens.current
@@ -164,7 +169,10 @@ fun PresetsAutoEqTab(
                 onOpenBluetoothSheet()
             },
             connectedOutputProfile = state.connectedOutput.profile,
-            activeAutoEqProfileId = state.config.autoEqProfileId
+            activeAutoEqProfileId = state.config.autoEqProfileId,
+            modifier = Modifier.onGloballyPositioned { coords ->
+                onRegisterSpotlightTarget(SpotlightTarget.OUTPUT_PRESETS_STRIP, coords.boundsInRoot())
+            }
         )
 
         // 2. Quick Actions Bar (Preset Manager, AutoEq 800+ DB, Community Hub, QR Share, Save)

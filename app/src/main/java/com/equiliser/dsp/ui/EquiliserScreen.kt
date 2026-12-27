@@ -58,20 +58,26 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.equiliser.dsp.EquiliserApp
 import com.equiliser.dsp.R
@@ -113,6 +119,8 @@ import com.equiliser.dsp.ui.components.QuickGuideDialog
 import com.equiliser.dsp.ui.components.RecordAudioRationaleDialog
 import com.equiliser.dsp.ui.components.SharePresetDialog
 import com.equiliser.dsp.ui.components.SleepTimerSheet
+import com.equiliser.dsp.ui.components.SpotlightGuideOverlay
+import com.equiliser.dsp.ui.components.SpotlightTarget
 import com.equiliser.dsp.ui.components.SubmitCommunityPresetDialog
 import com.equiliser.dsp.ui.components.UpdateCheckerDialog
 import com.equiliser.dsp.ui.components.UsageStatsRationaleDialog
@@ -200,6 +208,11 @@ fun EquiliserScreen(
         activeTab = StudioTab.EQ
     }
     var showQuickGuide by remember { mutableStateOf(false) }
+    var showSpotlightGuide by remember { mutableStateOf(false) }
+    var checkedSpotlightFirstOpen by remember { mutableStateOf(false) }
+    val spotlightBounds = remember { mutableStateMapOf<SpotlightTarget, Rect>() }
+    val mainScrollState = rememberScrollState()
+    val coroutineScope = rememberCoroutineScope()
     var showOnboarding by remember { mutableStateOf(false) }
     var autoOpenedOnboarding by remember { mutableStateOf(false) }
     var showWhatsNew by remember { mutableStateOf(false) }
@@ -214,6 +227,8 @@ fun EquiliserScreen(
     var showUpdateCheckerDialog by remember { mutableStateOf(false) }
     val updateCheckState by viewModel.updateCheckState.collectAsStateWithLifecycle()
     val apkVerificationResult by viewModel.apkVerificationResult.collectAsStateWithLifecycle()
+    val pendingBannerUpdate by viewModel.pendingBannerUpdate.collectAsStateWithLifecycle()
+    val openUpdateDialogEvent by viewModel.openUpdateDialogEvent.collectAsStateWithLifecycle()
     val pickApkForShaLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -226,6 +241,14 @@ fun EquiliserScreen(
     LaunchedEffect(Unit) {
         delay(450)
         showLaunchLoader = false
+        viewModel.checkForAppUpdatesOnAppOpen()
+    }
+
+    LaunchedEffect(openUpdateDialogEvent) {
+        if (openUpdateDialogEvent) {
+            showUpdateCheckerDialog = true
+            viewModel.consumeOpenUpdateDialogEvent()
+        }
     }
 
     val anyOverlayOpen = showPresetSheet || showAutoEqSheet || showBluetoothSheet || showPerAppSheet ||
@@ -234,7 +257,7 @@ fun EquiliserScreen(
         showImportEqProDialog || showPasteAutoEqDialog || showEdgeCustomizerSheet ||
         showPrivacySheet || showAudiogramSheet || showMicCalibrationSheet || showDiagnosticSheet ||
         showPowerModesSheet || showCarModeSheet || showEcosystemSyncSheet ||
-        showQuickGuide || showOnboarding || showWhatsNew ||
+        showQuickGuide || showSpotlightGuide || showOnboarding || showWhatsNew ||
         showRatingPrompt || showRecordAudioRationale || showOverlayRationale ||
         showUsageStatsRationale || showBatteryOptimizationRationale || showUpdateCheckerDialog
 
@@ -261,6 +284,11 @@ fun EquiliserScreen(
             showPasteAutoEqDialog -> showPasteAutoEqDialog = false
             showOemBatteryGuide -> showOemBatteryGuide = false
             showQuickGuide -> showQuickGuide = false
+            showSpotlightGuide -> {
+                app.engagementPrefs.markSpotlightGuideSeen()
+                showSpotlightGuide = false
+                activeTab = StudioTab.EQ
+            }
             showRatingPrompt -> {
                 app.engagementPrefs.snoozeRatingPrompt()
                 showRatingPrompt = false
@@ -283,9 +311,20 @@ fun EquiliserScreen(
         }
     }
 
-    LaunchedEffect(state.config.hasCompletedOnboarding) {
+    LaunchedEffect(showLaunchLoader) {
+        if (!showLaunchLoader && !checkedSpotlightFirstOpen) {
+            checkedSpotlightFirstOpen = true
+            if (app.engagementPrefs.shouldShowSpotlightGuideOnFirstOpen()) {
+                activeTab = StudioTab.EQ
+                mainScrollState.scrollTo(0)
+                showSpotlightGuide = true
+            }
+        }
+    }
+
+    LaunchedEffect(state.config.hasCompletedOnboarding, showSpotlightGuide) {
         if (autoOpenedOnboarding) showOnboarding = false
-        if (state.config.hasCompletedOnboarding) {
+        if (state.config.hasCompletedOnboarding && !showSpotlightGuide) {
             if (!checkedWhatsNew) {
                 checkedWhatsNew = true
                 if (app.engagementPrefs.shouldShowWhatsNewForUpdate3()) {
@@ -365,7 +404,7 @@ fun EquiliserScreen(
                     .statusBarsPadding()
                     .imePadding()
                     .padding(PaddingValues(bottom = innerPadding.calculateBottomPadding()))
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(mainScrollState)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -389,7 +428,9 @@ fun EquiliserScreen(
                     },
                     onOpenQuickGuide = {
                         viewModel.playUiTap(view)
-                        showQuickGuide = true
+                        activeTab = StudioTab.EQ
+                        coroutineScope.launch { mainScrollState.scrollTo(0) }
+                        showSpotlightGuide = true
                     },
                     onToggleSmartAuto = {
                         viewModel.playUiTap(view)
@@ -408,8 +449,69 @@ fun EquiliserScreen(
                     onToggleDsp = {
                         viewModel.playUiTap(view)
                         viewModel.setDspEnabled(!state.config.dspEnabled)
+                    },
+                    onRegisterSpotlightTarget = { target, rect ->
+                        spotlightBounds[target] = rect
                     }
                 )
+
+                pendingBannerUpdate?.let { updateInfo ->
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("in_app_update_banner"),
+                        shape = RoundedCornerShape(14.dp),
+                        color = tokens.accentPrimary.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, tokens.accentPrimary.copy(alpha = 0.55f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.update_banner_available, updateInfo.latestVersion),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = tokens.textPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(
+                                onClick = {
+                                    viewModel.playUiTap(view)
+                                    showUpdateCheckerDialog = true
+                                },
+                                modifier = Modifier
+                                    .padding(horizontal = 6.dp)
+                                    .testTag("in_app_update_banner_view_btn"),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = tokens.accentPrimary,
+                                    contentColor = if (tokens.isLight) Color.White else Color.Black
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.update_banner_action),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            IconButton(
+                                onClick = { viewModel.dismissUpdateBanner() },
+                                modifier = Modifier.testTag("in_app_update_banner_dismiss_btn")
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Close,
+                                    contentDescription = "Dismiss update banner",
+                                    tint = tokens.textSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
 
                 if (activeTab == StudioTab.EQ && state.dolbyStatus.isDetected && !state.config.dolbyAlertDismissed) {
                     DolbyConflictCard(
@@ -430,7 +532,10 @@ fun EquiliserScreen(
                             visualizerFrameFlow = viewModel.visualizerFrame,
                             viewModel = viewModel,
                             view = view,
-                            onRequestRecordAudioRationale = { showRecordAudioRationale = true }
+                            onRequestRecordAudioRationale = { showRecordAudioRationale = true },
+                            onRegisterSpotlightTarget = { target, rect ->
+                                spotlightBounds[target] = rect
+                            }
                         )
                     }
 
@@ -489,7 +594,10 @@ fun EquiliserScreen(
                             onImportEqProDialog = { showImportEqProDialog = true },
                             onPickAutoEqTxt = onPickAutoEqTxt,
                             onOpenAudiogramSheet = { showAudiogramSheet = true },
-                            onOpenMicCalibrationSheet = { showMicCalibrationSheet = true }
+                            onOpenMicCalibrationSheet = { showMicCalibrationSheet = true },
+                            onRegisterSpotlightTarget = { target, rect ->
+                                spotlightBounds[target] = rect
+                            }
                         )
                     }
 
@@ -528,7 +636,10 @@ fun EquiliserScreen(
                             onOpenDiagnosticSheet = { showDiagnosticSheet = true },
                             onOpenPowerModesSheet = { showPowerModesSheet = true },
                             onOpenCarModeSheet = { showCarModeSheet = true },
-                            onOpenEcosystemSyncSheet = { showEcosystemSyncSheet = true }
+                            onOpenEcosystemSyncSheet = { showEcosystemSyncSheet = true },
+                            onRegisterSpotlightTarget = { target, rect ->
+                                spotlightBounds[target] = rect
+                            }
                         )
                     }
                 }
@@ -541,6 +652,27 @@ fun EquiliserScreen(
             InAppEdgeGlowOverlay(
                 config = state.config,
                 frameFlow = viewModel.visualizerFrame
+            )
+        }
+
+        if (showSpotlightGuide && !showLaunchLoader) {
+            SpotlightGuideOverlay(
+                targetBounds = spotlightBounds,
+                onStepChanged = { _, target ->
+                    activeTab = when (target) {
+                        SpotlightTarget.OUTPUT_PRESETS_STRIP -> StudioTab.PRESETS_AUTOEQ
+                        SpotlightTarget.VISUALS_EDGE_GLOW -> StudioTab.VISUALS_AUTO
+                        else -> StudioTab.EQ
+                    }
+                    coroutineScope.launch { mainScrollState.scrollTo(0) }
+                },
+                onFinish = {
+                    viewModel.playUiTap(view)
+                    app.engagementPrefs.markSpotlightGuideSeen()
+                    showSpotlightGuide = false
+                    activeTab = StudioTab.EQ
+                    coroutineScope.launch { mainScrollState.scrollTo(0) }
+                }
             )
         }
 
@@ -1131,7 +1263,8 @@ private fun HeaderBar(
     onOpenQuickGuide: () -> Unit,
     onToggleSmartAuto: (Boolean) -> Unit,
     onToggleAiAdaptive: (Boolean) -> Unit,
-    onToggleDsp: () -> Unit
+    onToggleDsp: () -> Unit,
+    onRegisterSpotlightTarget: (SpotlightTarget, Rect) -> Unit = { _, _ -> }
 ) {
     val tokens = LocalEquiliserTokens.current
     val reducedMotion = rememberReducedMotionEnabled()
@@ -1220,6 +1353,9 @@ private fun HeaderBar(
                 }
             }
             Row(
+                modifier = Modifier.onGloballyPositioned { coords ->
+                    onRegisterSpotlightTarget(SpotlightTarget.AI_SMART_AUTO, coords.boundsInRoot())
+                },
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1372,6 +1508,9 @@ private fun HeaderBar(
             Surface(
                 modifier = Modifier
                     .size(46.dp)
+                    .onGloballyPositioned { coords ->
+                        onRegisterSpotlightTarget(SpotlightTarget.POWER_TOGGLE, coords.boundsInRoot())
+                    }
                     .springPressScale(powerInteraction, pressedScale = 0.90f, reducedMotion = reducedMotion)
                     .clip(CircleShape)
                     .clickable(

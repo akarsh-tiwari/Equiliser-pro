@@ -1830,11 +1830,29 @@ public struct SafariTranslucentMainView: View {
             .labelsHidden()
             .frame(width: 195)
 
+            Toggle("Notify on New Updates", isOn: Binding(
+                get: { store.notifyOnNewUpdates },
+                set: { store.setNotifyOnNewUpdates($0) }
+            ))
+            .toggleStyle(.checkbox)
+            .font(.system(size: 11))
+
             Button {
-                store.checkForUpdatesViaSparkle()
+                if store.hasPendingUpdate {
+                    store.openPendingUpdateDownload()
+                } else {
+                    store.checkForUpdatesViaSparkle()
+                }
             } label: {
-                Label(store.updateStatusSummary ?? "Check Updates", systemImage: "arrow.triangle.2.circlepath")
-                    .font(.system(size: 11.5, weight: .semibold))
+                HStack(spacing: 4) {
+                    if store.hasPendingUpdate {
+                        Circle()
+                            .fill(Color.orange)
+                            .frame(width: 6, height: 6)
+                    }
+                    Label(store.updateStatusSummary ?? "Check Updates", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
             }
             .controlSize(.small)
 

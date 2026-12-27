@@ -5,7 +5,13 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 
 export const GITHUB_RELEASES_LATEST_URL =
-  "https://api.github.com/repos/akarsh-tiwari/Equiliser/releases/latest";
+  "https://api.github.com/repos/akarsh-tiwari/Equiliser-pro/releases/latest";
+
+export const GITHUB_RELEASES_PAGE_URL =
+  "https://github.com/akarsh-tiwari/Equiliser-pro/releases";
+
+export const PERIODIC_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000;
+export const STARTUP_CHECK_DELAY_MS = 20 * 1000;
 
 const TRUSTED_DOWNLOAD_HOSTS = new Set([
   "github.com",
@@ -14,11 +20,16 @@ const TRUSTED_DOWNLOAD_HOSTS = new Set([
   "api.github.com"
 ]);
 
-export function parseSemver(raw) {
+export function normalizeVersion(raw) {
   const cleaned = String(raw || "0.0.0")
     .trim()
     .replace(/^v/i, "")
     .split(/[-+]/)[0];
+  return cleaned || "0.0.0";
+}
+
+export function parseSemver(raw) {
+  const cleaned = normalizeVersion(raw);
   const parts = cleaned.split(".").slice(0, 3).map((v) => {
     const n = Number.parseInt(v, 10);
     return Number.isFinite(n) && n >= 0 ? n : 0;
@@ -58,6 +69,21 @@ export function parseSha256SumsText(sumsText) {
     }
   }
   return map;
+}
+
+export function summarizeReleaseNotes(rawNotes, maxChars = 140) {
+  const lines = String(rawNotes || "")
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^[#*\-\s]+/, "").trim())
+    .filter(Boolean);
+  if (lines.length === 0) {
+    return "A new Equiliser Pro update is available on GitHub.";
+  }
+  const joined = lines.slice(0, 2).join(" • ");
+  if (joined.length > maxChars) {
+    return `${joined.slice(0, Math.max(0, maxChars - 1)).trim()}…`;
+  }
+  return joined;
 }
 
 export function computeBufferSha256(buffer) {
@@ -125,28 +151,219 @@ export function selectWindowsInstallerAsset(releaseJson, preferredChannel = "nsi
   };
 }
 
+export function createDefaultUpdateCache() {
+  return {
+    etag: null,
+    cachedRelease: null,
+    cachedChecksumEntries: [],
+    lastCheckAtMs: 0,
+    lastNotifiedVersion: null,
+    notifyOnNewUpdates: true,
+    includePrerelease: false
+  };
+}
+
+export function parseReleaseJson(
+  release,
+  currentVersion,
+  { preferredChannel = "nsis", includePrerelease = false, checksumMap = new Map() } = {}
+) {
+  if (!release || typeof release !== "object") {
+    return { skipped: false, result: null };
+  }
+  const isDraft = Boolean(release.draft);
+  const isPrerelease = Boolean(release.prerelease);
+  if (isDraft || (isPrerelease && !includePrerelease)) {
+    return { skipped: true, isDraft, isPrerelease, result: null };
+  }
+  const latestVersion = normalizeVersion(release.tag_name || currentVersion);
+  const installer = selectWindowsInstallerAsset(release, preferredChannel, checksumMap);
+  return {
+    skipped: false,
+    result: {
+      currentVersion: normalizeVersion(currentVersion),
+      latestVersion,
+      updateAvailable: isNewerVersion(latestVersion, currentVersion),
+      releaseNotes: String(release.body || ""),
+      releaseSummary: summarizeReleaseNotes(release.body || ""),
+      releaseUrl: String(release.html_url || GITHUB_RELEASES_PAGE_URL),
+      installer,
+      isDraft,
+      isPrerelease
+    }
+  };
+}
+
+export function shouldNotifyForRelease(result, cacheState) {
+  if (!cacheState?.notifyOnNewUpdates) return false;
+  if (!result?.updateAvailable) return false;
+  if (result.isDraft || (result.isPrerelease && !cacheState.includePrerelease)) return false;
+  const latest = normalizeVersion(result.latestVersion);
+  const last = cacheState.lastNotifiedVersion ? normalizeVersion(cacheState.lastNotifiedVersion) : null;
+  return last !== latest;
+}
+
+function getResponseHeader(res, name) {
+  if (!res?.headers) return null;
+  if (typeof res.headers.get === "function") {
+    return res.headers.get(name);
+  }
+  const target = name.toLowerCase();
+  for (const [k, v] of Object.entries(res.headers)) {
+    if (k.toLowerCase() === target) return String(v);
+  }
+  return null;
+}
+
 export class WindowsAutoUpdater {
-  constructor({ currentVersion, preferredChannel = "nsis", fetchImpl = globalThis.fetch } = {}) {
+  constructor({
+    currentVersion,
+    preferredChannel = "nsis",
+    fetchImpl = globalThis.fetch,
+    cacheFilePath = null,
+    nowImpl = () => Date.now()
+  } = {}) {
     this.currentVersion = String(currentVersion || "1.0.5");
     this.preferredChannel = preferredChannel;
     this.fetchImpl = fetchImpl;
+    this.cacheFilePath = cacheFilePath;
+    this.nowImpl = nowImpl;
+    this.cache = createDefaultUpdateCache();
+    this.lastResult = null;
+    this.loadCache();
   }
 
-  async checkForUpdates() {
+  setCacheFilePath(filePath) {
+    this.cacheFilePath = filePath;
+    this.loadCache();
+  }
+
+  loadCache() {
+    if (!this.cacheFilePath) return;
+    try {
+      if (fs.existsSync(this.cacheFilePath)) {
+        const parsed = JSON.parse(fs.readFileSync(this.cacheFilePath, "utf8"));
+        this.cache = { ...createDefaultUpdateCache(), ...(parsed || {}) };
+      }
+    } catch {
+    }
+  }
+
+  saveCache() {
+    if (!this.cacheFilePath) return;
+    try {
+      fs.mkdirSync(path.dirname(this.cacheFilePath), { recursive: true });
+      fs.writeFileSync(this.cacheFilePath, JSON.stringify(this.cache, null, 2), "utf8");
+    } catch {
+    }
+  }
+
+  setNotifyOnNewUpdates(enabled) {
+    this.cache.notifyOnNewUpdates = Boolean(enabled);
+    this.saveCache();
+  }
+
+  setIncludePrerelease(enabled) {
+    this.cache.includePrerelease = Boolean(enabled);
+    this.saveCache();
+  }
+
+  shouldNotifyFor(result) {
+    return shouldNotifyForRelease(result, this.cache);
+  }
+
+  markNotified(version) {
+    this.cache.lastNotifiedVersion = normalizeVersion(version);
+    this.saveCache();
+  }
+
+  getStatus() {
+    return {
+      currentVersion: this.currentVersion,
+      notifyOnNewUpdates: Boolean(this.cache.notifyOnNewUpdates),
+      includePrerelease: Boolean(this.cache.includePrerelease),
+      lastCheckAtMs: Number(this.cache.lastCheckAtMs) || 0,
+      lastNotifiedVersion: this.cache.lastNotifiedVersion || null,
+      lastResult: this.lastResult
+    };
+  }
+
+  async checkForUpdates({ throttleMs = 0 } = {}) {
+    const now = this.nowImpl();
+    if (
+      throttleMs > 0 &&
+      this.cache.lastCheckAtMs > 0 &&
+      now - this.cache.lastCheckAtMs < throttleMs &&
+      this.cache.cachedRelease
+    ) {
+      const cachedMap = new Map(this.cache.cachedChecksumEntries || []);
+      const parsed = parseReleaseJson(this.cache.cachedRelease, this.currentVersion, {
+        preferredChannel: this.preferredChannel,
+        includePrerelease: this.cache.includePrerelease,
+        checksumMap: cachedMap
+      });
+      if (parsed.result) {
+        this.lastResult = { ...parsed.result, usedCache: true };
+        return this.lastResult;
+      }
+      if (parsed.skipped) {
+        this.lastResult = {
+          currentVersion: normalizeVersion(this.currentVersion),
+          latestVersion: normalizeVersion(this.currentVersion),
+          updateAvailable: false,
+          releaseNotes: "Latest release is a draft or prerelease and was skipped.",
+          releaseSummary: "No newer stable release available.",
+          releaseUrl: GITHUB_RELEASES_PAGE_URL,
+          installer: null,
+          skipped: true,
+          usedCache: true
+        };
+        return this.lastResult;
+      }
+    }
+
+    const headers = {
+      Accept: "application/vnd.github+json",
+      "User-Agent": `EquiliserPro-Windows/${normalizeVersion(this.currentVersion)}`
+    };
+    if (this.cache.etag) {
+      headers["If-None-Match"] = this.cache.etag;
+    }
+
     const res = await this.fetchImpl(GITHUB_RELEASES_LATEST_URL, {
-      headers: {
-        Accept: "application/vnd.github+json",
-        "User-Agent": `EquiliserPro-Windows/${this.currentVersion}`
-      },
+      headers,
       signal: AbortSignal.timeout(10000)
     });
+
+    if (res.status === 304 && this.cache.cachedRelease) {
+      const newEtag = getResponseHeader(res, "etag");
+      if (newEtag) this.cache.etag = newEtag;
+      this.cache.lastCheckAtMs = now;
+      this.saveCache();
+
+      const cachedMap = new Map(this.cache.cachedChecksumEntries || []);
+      const parsed = parseReleaseJson(this.cache.cachedRelease, this.currentVersion, {
+        preferredChannel: this.preferredChannel,
+        includePrerelease: this.cache.includePrerelease,
+        checksumMap: cachedMap
+      });
+      if (parsed.result) {
+        this.lastResult = { ...parsed.result, usedCache: true };
+        return this.lastResult;
+      }
+    }
+
     if (!res.ok) {
       throw new Error(`GitHub Releases API returned HTTP ${res.status}`);
     }
-    const release = await res.json();
-    const latestVersion = String(release?.tag_name || this.currentVersion).replace(/^v/i, "");
-    const assets = Array.isArray(release?.assets) ? release.assets : [];
 
+    const release = await res.json();
+    const newEtag = getResponseHeader(res, "etag");
+    if (newEtag) this.cache.etag = newEtag;
+    this.cache.lastCheckAtMs = now;
+    this.cache.cachedRelease = release;
+
+    const assets = Array.isArray(release?.assets) ? release.assets : [];
     let checksumMap = new Map();
     const sumsAsset = assets.find((a) => String(a?.name || "") === "SHA256SUMS.txt");
     if (sumsAsset && isTrustedHttpsDownloadUrl(sumsAsset.browser_download_url)) {
@@ -160,16 +377,31 @@ export class WindowsAutoUpdater {
       } catch {
       }
     }
+    this.cache.cachedChecksumEntries = Array.from(checksumMap.entries());
+    this.saveCache();
 
-    const installer = selectWindowsInstallerAsset(release, this.preferredChannel, checksumMap);
-    return {
-      currentVersion: this.currentVersion,
-      latestVersion,
-      updateAvailable: isNewerVersion(latestVersion, this.currentVersion),
-      releaseNotes: String(release?.body || ""),
-      releaseUrl: String(release?.html_url || "https://github.com/akarsh-tiwari/Equiliser/releases"),
-      installer
-    };
+    const parsed = parseReleaseJson(release, this.currentVersion, {
+      preferredChannel: this.preferredChannel,
+      includePrerelease: this.cache.includePrerelease,
+      checksumMap
+    });
+    if (parsed.skipped) {
+      this.lastResult = {
+        currentVersion: normalizeVersion(this.currentVersion),
+        latestVersion: normalizeVersion(this.currentVersion),
+        updateAvailable: false,
+        releaseNotes: "Latest release is a draft or prerelease and was skipped.",
+        releaseSummary: "No newer stable release available.",
+        releaseUrl: GITHUB_RELEASES_PAGE_URL,
+        installer: null,
+        skipped: true,
+        usedCache: false
+      };
+      return this.lastResult;
+    }
+
+    this.lastResult = { ...parsed.result, usedCache: false };
+    return this.lastResult;
   }
 
   async downloadAndVerifyInstaller(installer, targetDir = os.tmpdir()) {

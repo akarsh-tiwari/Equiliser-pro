@@ -20,6 +20,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -28,6 +31,7 @@ import com.equiliser.dsp.ui.components.BackgroundThemeCard
 import com.equiliser.dsp.ui.components.DynamicsAndSpatialSection
 import com.equiliser.dsp.ui.components.EdgeLightingCard
 import com.equiliser.dsp.ui.components.LiveVisualizerCard
+import com.equiliser.dsp.ui.components.SpotlightTarget
 import com.equiliser.dsp.ui.theme.AccentAmber
 import com.equiliser.dsp.ui.theme.AccentEmerald
 import com.equiliser.dsp.ui.theme.LocalEquiliserTokens
@@ -64,10 +68,12 @@ fun VisualsAutoTab(
     onOpenPowerModesSheet: () -> Unit = {},
     onOpenCarModeSheet: () -> Unit = {},
     onOpenEcosystemSyncSheet: () -> Unit = {},
+    onRegisterSpotlightTarget: (SpotlightTarget, Rect) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalEquiliserTokens.current
     val earHealth by viewModel.earHealthState.collectAsStateWithLifecycle()
+    val notifyOnNewUpdates by viewModel.notifyOnNewUpdates.collectAsStateWithLifecycle()
 
     Column(
         modifier = modifier
@@ -97,7 +103,10 @@ fun VisualsAutoTab(
             onSensitivityChange = { viewModel.setVisualizerSensitivity(it) },
             onSmoothingChange = { viewModel.setVisualizerSmoothing(it) },
             onRequestAudioPermission = onRequestRecordAudioRationale,
-            onUiTap = { viewModel.playUiTap(it) }
+            onUiTap = { viewModel.playUiTap(it) },
+            modifier = Modifier.onGloballyPositioned { coords ->
+                onRegisterSpotlightTarget(SpotlightTarget.VISUALS_EDGE_GLOW, coords.boundsInRoot())
+            }
         )
 
         // 2. Reactive Edge Lighting
@@ -373,6 +382,8 @@ fun VisualsAutoTab(
             onSelectLanguageTag = { tag -> viewModel.setAppLanguageTag(tag) },
             onOpenWhatsNew = onOpenWhatsNew,
             onCheckForUpdates = onCheckForUpdates,
+            notifyOnNewUpdates = notifyOnNewUpdates,
+            onToggleNotifyOnNewUpdates = { viewModel.setNotifyOnNewUpdates(it) },
             onRateApp = onLaunchInAppReview,
             onReplayOnboarding = onReplayOnboarding,
             onPreampChange = { viewModel.setPreampDb(it) },

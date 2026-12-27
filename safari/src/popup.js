@@ -69,6 +69,12 @@ const els = {
   whatsNewBanner: document.getElementById("whatsNewBanner"),
   openWhatsNewBannerBtn: document.getElementById("openWhatsNewBannerBtn"),
   dismissWhatsNewBannerBtn: document.getElementById("dismissWhatsNewBannerBtn"),
+  updateAvailableBanner: document.getElementById("updateAvailableBanner"),
+  updateBannerTitle: document.getElementById("updateBannerTitle"),
+  updateBannerSub: document.getElementById("updateBannerSub"),
+  notifyUpdatesChk: document.getElementById("notifyUpdatesChk"),
+  checkUpdatesBtn: document.getElementById("checkUpdatesBtn"),
+  updateReleaseLink: document.getElementById("updateReleaseLink"),
   whatsNewModal: document.getElementById("whatsNewModal"),
   closeWhatsNewModalBtn: document.getElementById("closeWhatsNewModalBtn"),
   gotItWhatsNewBtn: document.getElementById("gotItWhatsNewBtn"),
@@ -1720,6 +1726,75 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("pagehide", stopSpectrumPolling);
 window.addEventListener("unload", stopSpectrumPolling);
 
+function renderSafariUpdateBanner(status) {
+  if (!els.updateAvailableBanner) return;
+  if (els.notifyUpdatesChk && typeof status?.notifyOnNewUpdates === "boolean") {
+    els.notifyUpdatesChk.checked = status.notifyOnNewUpdates;
+  }
+  const res = status?.result;
+  if (res?.updateAvailable) {
+    els.updateAvailableBanner.hidden = false;
+    if (els.updateBannerTitle) {
+      els.updateBannerTitle.textContent = `Equiliser Pro v${res.latestVersion} Available`;
+    }
+    if (els.updateBannerSub) {
+      els.updateBannerSub.textContent = res.releaseSummary || "A new Safari build is ready on GitHub.";
+    }
+    if (els.updateReleaseLink) {
+      els.updateReleaseLink.href = res.downloadUrl || res.releaseUrl || "https://github.com/akarsh-tiwari/Equiliser-pro/releases";
+      els.updateReleaseLink.hidden = false;
+    }
+  } else {
+    els.updateAvailableBanner.hidden = true;
+    if (els.updateReleaseLink) {
+      els.updateReleaseLink.hidden = true;
+    }
+  }
+}
+
+function initSafariUpdateChecker() {
+  if (!api?.runtime?.sendMessage) return;
+  api.runtime.sendMessage({ type: "EQUILISER_GET_UPDATE_STATUS" }).then((status) => {
+    if (status?.ok) {
+      renderSafariUpdateBanner(status);
+    }
+  }).catch(() => {});
+
+  api.runtime.sendMessage({ type: "EQUILISER_CHECK_UPDATES", force: false }).then((res) => {
+    if (res?.ok) {
+      renderSafariUpdateBanner({
+        notifyOnNewUpdates: res.cache?.notifyOnNewUpdates,
+        result: res.result
+      });
+    }
+  }).catch(() => {});
+
+  if (els.checkUpdatesBtn) {
+    els.checkUpdatesBtn.addEventListener("click", () => {
+      els.checkUpdatesBtn.disabled = true;
+      api.runtime.sendMessage({ type: "EQUILISER_CHECK_UPDATES", force: true }).then((res) => {
+        if (res?.ok) {
+          renderSafariUpdateBanner({
+            notifyOnNewUpdates: res.cache?.notifyOnNewUpdates,
+            result: res.result
+          });
+        }
+      }).catch(() => {}).finally(() => {
+        els.checkUpdatesBtn.disabled = false;
+      });
+    });
+  }
+
+  if (els.notifyUpdatesChk) {
+    els.notifyUpdatesChk.addEventListener("change", () => {
+      api.runtime.sendMessage({
+        type: "EQUILISER_SET_UPDATE_NOTIFY",
+        enabled: Boolean(els.notifyUpdatesChk.checked)
+      }).catch(() => {});
+    });
+  }
+}
+
 part5Controller.bind();
 
 loadState().then(async () => {
@@ -1732,5 +1807,6 @@ loadState().then(async () => {
   if (!state.hasCompletedOnboarding) {
     openQuickGuide("tour");
   }
+  initSafariUpdateChecker();
   pollActiveTabSpectrum();
 });

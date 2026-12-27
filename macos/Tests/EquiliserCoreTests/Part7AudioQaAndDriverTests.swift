@@ -247,12 +247,72 @@ final class Part7AudioQaAndDriverTests: XCTestCase {
         let xml = MacSparkleReleaseVerifier.generateSparkleAppcastXml(
             version: "1.0.5",
             buildNumber: "7",
-            dmgDownloadUrl: "https://github.com/akarsh-tiwari/Equiliser/releases/download/v1.0.5/Equiliser-Pro-v1.0.5-macOS.dmg",
+            dmgDownloadUrl: "https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.5/Equiliser-Pro-v1.0.5-macOS.dmg",
             dmgByteLength: 4_200_000,
             sha256Hex: digest
         )
         XCTAssertTrue(xml.contains("<sparkle:shortVersionString>1.0.5</sparkle:shortVersionString>"))
         XCTAssertTrue(xml.contains("Equiliser-Pro-v1.0.5-macOS.dmg"))
         XCTAssertTrue(xml.contains(digest))
+    }
+
+    func testReleaseParsingEtagCachingAndDeduplication() async {
+        XCTAssertEqual(
+            MacSparkleReleaseVerifier.defaultGithubReleasesApiUrlString,
+            "https://api.github.com/repos/akarsh-tiwari/Equiliser-pro/releases/latest"
+        )
+
+        let draftJson = Data("""
+        {"tag_name":"v1.1.0","draft":true,"prerelease":false,"body":"Draft"}
+        """.utf8)
+        let draftParsed = MacSparkleReleaseVerifier.parseReleaseJson(data: draftJson, currentVersion: "1.0.5")
+        XCTAssertTrue(draftParsed.skipped)
+        XCTAssertNil(draftParsed.result)
+
+        let preJson = Data("""
+        {"tag_name":"v1.1.0","draft":false,"prerelease":true,"body":"Beta"}
+        """.utf8)
+        XCTAssertTrue(MacSparkleReleaseVerifier.parseReleaseJson(data: preJson, currentVersion: "1.0.5", includePrerelease: false).skipped)
+        XCTAssertEqual(
+            MacSparkleReleaseVerifier.parseReleaseJson(data: preJson, currentVersion: "1.0.5", includePrerelease: true).result?.latestVersion,
+            "1.1.0"
+        )
+
+        let stableJson = Data("""
+        {"tag_name":"v1.0.6","draft":false,"prerelease":false,"html_url":"https://github.com/akarsh-tiwari/Equiliser-pro/releases/tag/v1.0.6","body":"- Faster startup\\n- Bug fixes","assets":[{"name":"Equiliser-Pro-v1.0.6-macOS.dmg","browser_download_url":"https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.6/Equiliser-Pro-v1.0.6-macOS.dmg"}]}
+        """.utf8)
+
+        let outcome1 = await MacSparkleReleaseVerifier.checkLatestReleaseWithCache(
+            currentVersion: "1.0.5",
+            cache: MacUpdateCacheState(),
+            nowTimestamp: 1000,
+            throttleInterval: 0
+        ) { _, _ in
+            MacUpdateHttpResponse(statusCode: 200, body: stableJson, etag: "\"mac-etag-1\"")
+        }
+        XCTAssertTrue(outcome1.result.isUpdateAvailable)
+        XCTAssertEqual(outcome1.updatedCache.etag, "\"mac-etag-1\"")
+
+        var sentIfNoneMatch: String? = nil
+        let outcome2 = await MacSparkleReleaseVerifier.checkLatestReleaseWithCache(
+            currentVersion: "1.0.5",
+            cache: outcome1.updatedCache,
+            nowTimestamp: 1000 + 50_000,
+            throttleInterval: MacSparkleReleaseVerifier.periodicIntervalSeconds
+        ) { _, headers in
+            sentIfNoneMatch = headers["If-None-Match"]
+            return MacUpdateHttpResponse(statusCode: 304, body: Data(), etag: "\"mac-etag-1\"")
+        }
+        XCTAssertEqual(sentIfNoneMatch, "\"mac-etag-1\"")
+        XCTAssertTrue(outcome2.usedCache)
+        XCTAssertEqual(outcome2.result.latestVersion, "1.0.6")
+
+        var cache = outcome2.updatedCache
+        XCTAssertTrue(MacSparkleReleaseVerifier.shouldNotifyForRelease(result: outcome2.result, cache: cache))
+        MacSparkleReleaseVerifier.markReleaseNotified(version: "v1.0.6", cache: &cache)
+        XCTAssertFalse(MacSparkleReleaseVerifier.shouldNotifyForRelease(result: outcome2.result, cache: cache))
+        cache.lastNotifiedVersion = nil
+        cache.notifyOnNewUpdates = false
+        XCTAssertFalse(MacSparkleReleaseVerifier.shouldNotifyForRelease(result: outcome2.result, cache: cache))
     }
 }

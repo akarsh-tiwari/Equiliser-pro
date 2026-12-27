@@ -27,7 +27,8 @@ fun OutputPresetCards(
     onOpenAutoEq: () -> Unit,
     onOpenBluetooth: () -> Unit,
     connectedOutputProfile: OutputDeviceProfile? = null,
-    activeAutoEqProfileId: String? = null
+    activeAutoEqProfileId: String? = null,
+    modifier: Modifier = Modifier
 ) {
     val tokens = LocalEquiliserTokens.current
     val speakerPresets = listOf(
@@ -38,6 +39,7 @@ fun OutputPresetCards(
     )
 
     Surface(
+        modifier = modifier,
         color = tokens.cardSurface,
         shape = RoundedCornerShape(18.dp),
         border = BorderStroke(1.dp, tokens.borderSubtle)

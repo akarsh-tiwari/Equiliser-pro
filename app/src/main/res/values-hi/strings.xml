@@ -157,32 +157,26 @@
     <string name="btn_granted">स्वीकृत ✓</string>
 
     <!-- What's New (v1.0.5) -->
-    <string name="whats_new_badge">v1.0.5 • रिलीज़ नोट्स</string>
+    <string name="whats_new_badge">v1.0.5 • नया क्या है</string>
     <string name="whats_new_title">Equiliser Pro v1.0.5 में नया क्या है</string>
-    <string name="whats_new_subtitle">होम टैब और कैटेगरी नेविगेशन, बेहतर न्यूरल साउंड EQ इंजन, 3 नए थीम, 4 गेमिंग एज ग्लो स्टाइल, बैटल रॉयल गेमिंग प्रीसेट और कॉल डिटेक्शन फिक्स।</string>
-    <string name="whats_new_cta">v1.0.5 एक्सप्लोर करें</string>
-    <string name="wn_v102_item1_title">हाई-प्रायोरिटी कॉल क्लैरिटी सर्विस</string>
-    <string name="wn_v102_item1_desc">फ़ोन और VoIP कॉल के दौरान DSP सक्रिय रहता है, HD वॉयस क्लैरिटी (100 Hz लो-कट + 1–4 kHz स्पष्टता) लागू करता है और कॉल के बाद आपका संगीत प्रीसेट वापस लाता है।</string>
-    <string name="wn_v102_item2_title">यूनिटी-गेन ईयरफ़ोन लाउडनेस और मेकअप गेन</string>
-    <string name="wn_v102_item2_desc">DSP चालू करने पर आवाज़ कम होने की समस्या समाप्त — RMS-संतुलित गेन स्टेजिंग और -0.5 dBFS सॉफ्ट-लिमिटर सुरक्षा।</string>
-    <string name="wn_v102_item3_title">पूर्ण-DSP स्पीकर प्रीसेट और यूनिफ़ाइड स्पीकर मोड</string>
-    <string name="wn_v102_item3_desc">नया स्पीकर प्रीसेट और होम थिएटर, पार्टी तथा स्मॉल स्पीकर प्रीसेट में बेस बूस्ट, मेकअप गेन, स्पेसियल और MBC सपोर्ट।</string>
-    <string name="wn_v102_item4_title">सुरक्षित साइनिंग और क्रॉस-प्लेटफ़ॉर्म v1.0.5 सिंक</string>
-    <string name="wn_v102_item4_desc">कठोर रिलीज़ साइनिंग सुरक्षा तथा Android, macOS, Windows और Safari में एकसमान v1.0.5 DSP ट्यूनिंग।</string>
-    <string name="wn_item1_title">मज़बूत बैकग्राउंड DSP और स्मार्ट आइडल</string>
-    <string name="wn_item1_desc">लगातार चलने वाला mediaPlayback DSP और 0.0% आइडल बैटरी खर्च के लिए स्मार्ट ऑटो-ऑफ़।</string>
-    <string name="wn_item2_title">उन्नत स्मार्ट ऑटो मोड और प्रति-ऐप EQ</string>
-    <string name="wn_item2_desc">8 संगीत शैलियों की रियल-टाइम पहचान + हर ऐप और ब्लूटूथ डिवाइस के लिए ऑटो EQ स्विचिंग।</string>
-    <string name="wn_item3_title">50+ AutoEq हेडफ़ोन प्रोफ़ाइल</string>
-    <string name="wn_item3_desc">Sony, Apple, Samsung, OnePlus, boAt, Sennheiser और IEMs के लिए Harman कैलिब्रेशन लाइब्रेरी।</string>
-    <string name="wn_item4_title">कराओके / वोकल रिमूवर मोड</string>
-    <string name="wn_item4_desc">स्टीरियो म्यूज़िक को बरकरार रखते हुए 300 Hz–3.5 kHz सेंटर वोकल्स को कम करता है।</string>
-    <string name="wn_item5_title">कम्युनिटी प्रीसेट हब और Wear OS ब्रिज</string>
-    <string name="wn_item5_desc">कम्युनिटी प्रीसेट खोजें, अपवोट और सेव करें तथा अपनी Wear OS वॉच से EQ नियंत्रित करें।</string>
-    <string name="wn_item6_title">होम विजेट, क्विक टाइल और स्लीप टाइमर</string>
-    <string name="wn_item6_desc">4-प्रीसेट होम विजेट, क्विक सेटिंग्स टाइल, एनीमेटेड स्लीप टाइमर रिंग और 15 सेकंड फ़ेड-आउट।</string>
-    <string name="wn_item7_title">60/120 FPS एनीमेटेड UI और पूर्ण हिंदी भाषा</string>
-    <string name="wn_item7_desc">स्प्रिंग माइक्रो-इंटरैक्शन, स्मूद EQ कर्व, तुरंत English/हिंदी स्विच और Android 9–17+ सपोर्ट।</string>
+    <string name="whats_new_subtitle">इस रिलीज़ की मुख्य विशेषताएँ:</string>
+    <string name="whats_new_cta">समझ गया</string>
+    <string name="wn_item1_title">स्टूडियो कैटेगरी टैब और इंटरैक्टिव ग्राफ़</string>
+    <string name="wn_item1_desc">EQ, FX &amp; Spatial, Presets और Visuals टैब — डायरेक्ट कर्व ड्रैग और A/B/C/D स्लॉट सहित।</string>
+    <string name="wn_item2_title">ऑफ़लाइन न्यूरल साउंड EQ (LiteRT v2)</string>
+    <string name="wn_item2_desc">तेज़ Auto-Pilot, Hybrid AI और Manual मोड — स्मूद कर्व मॉर्फ़िंग के साथ।</string>
+    <string name="wn_item3_title">500+ AutoEq और कैलिब्रेशन सूट</string>
+    <string name="wn_item3_desc">टारगेट कर्व मॉर्फ़, L/R ऑडियोग्राम विज़ार्ड, माइक स्वीप और हेडफ़ोन डायग्नोस्टिक्स।</string>
+    <string name="wn_item4_title">गेमिंग एज ग्लो और सीन मोड</string>
+    <string name="wn_item4_desc">नए थीम, रिएक्टिव एज ग्लो स्टाइल, बैटल रॉयल FPS प्रीसेट और कार HUD मोड।</string>
+    <string name="wn_item5_title">स्पॉटलाइट गाइड और रिलीज़ अलर्ट</string>
+    <string name="wn_item5_desc">VLC-स्टाइल इंटरैक्टिव क्विक गाइड और बैटरी-फ्रेंडली GitHub रिलीज़ अपडेट सूचनाएँ।</string>
+    <string name="notif_updates_channel_name">ऐप अपडेट</string>
+    <string name="notif_updates_channel_desc">GitHub पर नया Equiliser Pro रिलीज़ आने पर एक बार सूचना देता है</string>
+    <string name="title_notify_updates">नए अपडेट की सूचना दें</string>
+    <string name="subtitle_notify_updates">कैश्ड ETag अनुरोधों से हर 12 घंटे में GitHub रिलीज़ जाँचता है</string>
+    <string name="update_banner_available">Equiliser Pro v%1$s उपलब्ध है</string>
+    <string name="update_banner_action">देखें</string>
 
     <!-- Delayed Rating Prompt -->
     <string name="rating_title">क्या आपको Equiliser Pro पसंद आ रहा है?</string>

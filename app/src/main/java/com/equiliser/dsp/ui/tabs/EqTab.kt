@@ -21,7 +21,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -39,6 +42,7 @@ import com.equiliser.dsp.ui.components.EqualizerBandsSection
 import com.equiliser.dsp.ui.components.FrequencyResponseGraph
 import com.equiliser.dsp.ui.components.ProStudioConsoleBar
 import com.equiliser.dsp.ui.components.RoonSignalChainHudCard
+import com.equiliser.dsp.ui.components.SpotlightTarget
 import com.equiliser.dsp.ui.theme.LocalEquiliserTokens
 import com.equiliser.dsp.viewmodel.EquiliserUiState
 import com.equiliser.dsp.viewmodel.EquiliserViewModel
@@ -55,6 +59,7 @@ fun EqTab(
     viewModel: EquiliserViewModel,
     view: View,
     onRequestRecordAudioRationale: () -> Unit,
+    onRegisterSpotlightTarget: (SpotlightTarget, Rect) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalEquiliserTokens.current
@@ -90,7 +95,10 @@ fun EqTab(
             lockedBandIndices = consoleState.lockedBandIndices,
             onDragStartRecordUndo = { viewModel.recordUndoCheckpoint() },
             onBandDragged = { idx, freq, gain -> viewModel.applyBandDrag(idx, freq, gain) },
-            onBandQChanged = { idx, q -> viewModel.setBandQFactor(idx, q) }
+            onBandQChanged = { idx, q -> viewModel.setBandQFactor(idx, q) },
+            modifier = Modifier.onGloballyPositioned { coords ->
+                onRegisterSpotlightTarget(SpotlightTarget.EQ_GRAPH_AND_TABS, coords.boundsInRoot())
+            }
         )
 
         // 3. Pro Studio Console Bar (Undo/Redo, Per-Band Lock, PEQ/Graphic, Console A/B/C/D, Hold-to-Bypass)

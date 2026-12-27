@@ -17,10 +17,10 @@ import java.util.Locale
 /**
  * Play-Policy-Compliant In-App Update Checker for Equiliser Pro.
  *
- * - Queries the official GitHub Releases JSON API over HTTPS.
+ * - Queries the official GitHub Releases JSON API over HTTPS with ETag / If-None-Match caching.
+ * - Ignores `draft` and `prerelease` entries unless the user explicitly opts into beta updates.
+ * - Deduplicates update alerts via `lastNotifiedVersion`.
  * - Fetches and parses `SHA256SUMS.txt` (or asset `digest` field) to expose verified checksums.
- * - Verifies user-selected APK files via Android Storage Access Framework (`OpenDocument`)
- *   using streaming SHA-256 and constant-time comparison.
  * - Never requests `REQUEST_INSTALL_PACKAGES` and never performs Dynamic Code Loading (DCL);
  *   downloads open strictly in the user's trusted browser via `Intent.ACTION_VIEW`.
  */
@@ -41,7 +41,9 @@ data class ReleaseUpdateInfo(
     val publishedAt: String,
     val apkAsset: ReleaseAssetInfo?,
     val sha256SumsUrl: String?,
-    val isUpdateAvailable: Boolean
+    val isUpdateAvailable: Boolean,
+    val isDraft: Boolean = false,
+    val isPrerelease: Boolean = false
 )
 
 data class ApkVerificationResult(
@@ -50,6 +52,70 @@ data class ApkVerificationResult(
     val expectedSha256: String?,
     val message: String
 )
+
+data class UpdateHttpResponse(
+    val statusCode: Int,
+    val body: String,
+    val etag: String?,
+    val finalUrl: String?
+)
+
+interface UpdateHttpClient {
+    fun get(url: String, headers: Map<String, String>): UpdateHttpResponse
+}
+
+interface UpdateCacheStore {
+    var etag: String?
+    var cachedReleaseJson: String?
+    var cachedSha256SumsText: String?
+    var lastCheckAtMs: Long
+    var lastNotifiedVersion: String?
+    var notifyOnNewUpdates: Boolean
+    var includePrerelease: Boolean
+}
+
+class SharedPrefsUpdateCacheStore(context: Context) : UpdateCacheStore {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    override var etag: String?
+        get() = prefs.getString(KEY_ETAG, null)?.takeIf { it.isNotBlank() }
+        set(value) { prefs.edit().putString(KEY_ETAG, value).apply() }
+
+    override var cachedReleaseJson: String?
+        get() = prefs.getString(KEY_CACHED_JSON, null)?.takeIf { it.isNotBlank() }
+        set(value) { prefs.edit().putString(KEY_CACHED_JSON, value).apply() }
+
+    override var cachedSha256SumsText: String?
+        get() = prefs.getString(KEY_CACHED_SUMS, null)?.takeIf { it.isNotBlank() }
+        set(value) { prefs.edit().putString(KEY_CACHED_SUMS, value).apply() }
+
+    override var lastCheckAtMs: Long
+        get() = prefs.getLong(KEY_LAST_CHECK_MS, 0L)
+        set(value) { prefs.edit().putLong(KEY_LAST_CHECK_MS, value).apply() }
+
+    override var lastNotifiedVersion: String?
+        get() = prefs.getString(KEY_LAST_NOTIFIED_VERSION, null)?.takeIf { it.isNotBlank() }
+        set(value) { prefs.edit().putString(KEY_LAST_NOTIFIED_VERSION, value).apply() }
+
+    override var notifyOnNewUpdates: Boolean
+        get() = prefs.getBoolean(KEY_NOTIFY_ON_UPDATES, true)
+        set(value) { prefs.edit().putBoolean(KEY_NOTIFY_ON_UPDATES, value).apply() }
+
+    override var includePrerelease: Boolean
+        get() = prefs.getBoolean(KEY_INCLUDE_PRERELEASE, false)
+        set(value) { prefs.edit().putBoolean(KEY_INCLUDE_PRERELEASE, value).apply() }
+
+    companion object {
+        const val PREFS_NAME = "equiliser_update_prefs"
+        private const val KEY_ETAG = "github_release_etag"
+        private const val KEY_CACHED_JSON = "github_release_cached_json"
+        private const val KEY_CACHED_SUMS = "github_release_cached_sums"
+        private const val KEY_LAST_CHECK_MS = "github_release_last_check_ms"
+        private const val KEY_LAST_NOTIFIED_VERSION = "github_release_last_notified_version"
+        private const val KEY_NOTIFY_ON_UPDATES = "notify_on_new_updates"
+        private const val KEY_INCLUDE_PRERELEASE = "include_prerelease_updates"
+    }
+}
 
 sealed class UpdateCheckUiState {
     data object Idle : UpdateCheckUiState()
@@ -62,10 +128,13 @@ sealed class UpdateCheckUiState {
 object InAppUpdateChecker {
 
     const val DEFAULT_LATEST_RELEASE_API =
-        "https://api.github.com/repos/akarsh-tiwari/Equiliser/releases/latest"
+        "https://api.github.com/repos/akarsh-tiwari/Equiliser-pro/releases/latest"
 
     const val DEFAULT_RELEASES_PAGE =
-        "https://github.com/akarsh-tiwari/Equiliser/releases/latest"
+        "https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest"
+
+    const val APP_OPEN_THROTTLE_MS = 6L * 60L * 60L * 1000L
+    const val PERIODIC_CHECK_INTERVAL_HOURS = 12L
 
     private val TRUSTED_HTTPS_HOSTS = setOf(
         "github.com",
@@ -76,6 +145,44 @@ object InAppUpdateChecker {
     )
 
     private val SHA256_REGEX = Regex("^[a-fA-F0-9]{64}$")
+
+    private val defaultHttpClient = object : UpdateHttpClient {
+        override fun get(url: String, headers: Map<String, String>): UpdateHttpResponse {
+            val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                instanceFollowRedirects = true
+                headers.forEach { (k, v) -> setRequestProperty(k, v) }
+            }
+            try {
+                val code = connection.responseCode
+                val finalUrl = connection.url?.toString()
+                val etag = connection.getHeaderField("ETag")
+                if (code == HttpURLConnection.HTTP_NOT_MODIFIED) {
+                    return UpdateHttpResponse(
+                        statusCode = code,
+                        body = "",
+                        etag = etag,
+                        finalUrl = finalUrl
+                    )
+                }
+                if (code !in 200..299) {
+                    throw IllegalStateException("GitHub Releases returned HTTP $code")
+                }
+                require(isTrustedHttpsUrl(finalUrl)) { "Redirected to untrusted host" }
+                val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                return UpdateHttpResponse(
+                    statusCode = code,
+                    body = body,
+                    etag = etag,
+                    finalUrl = finalUrl
+                )
+            } finally {
+                connection.disconnect()
+            }
+        }
+    }
 
     fun isTrustedHttpsUrl(urlString: String?): Boolean {
         if (urlString.isNullOrBlank()) return false
@@ -123,6 +230,26 @@ object InAppUpdateChecker {
     }
 
     /**
+     * Builds a clean 1–2 line summary from markdown release notes for notifications.
+     */
+    fun summarizeReleaseNotes(notes: String, maxLines: Int = 2, maxChars: Int = 140): String {
+        val lines = notes.lineSequence()
+            .map { line ->
+                line.trim()
+                    .removePrefix("#").removePrefix("#").removePrefix("#").trim()
+                    .removePrefix("- ").removePrefix("* ").trim()
+                    .replace("**", "")
+                    .replace("`", "")
+            }
+            .filter { it.isNotBlank() && !it.startsWith("<!--") }
+            .take(maxLines)
+            .toList()
+        if (lines.isEmpty()) return "Tap to view release notes and download options."
+        val joined = lines.joinToString("\n")
+        return if (joined.length <= maxChars) joined else joined.take(maxChars - 1).trimEnd() + "…"
+    }
+
+    /**
      * Parses GNU/BSD `SHA256SUMS.txt` format (`<64-hex>  <filename>` or `<64-hex> *<filename>`).
      * Keys are normalized to lowercase basenames for reliable lookup.
      */
@@ -147,6 +274,11 @@ object InAppUpdateChecker {
         return if (el.isJsonPrimitive) el.asString else fallback
     }
 
+    private fun JsonObject.optBool(key: String, fallback: Boolean = false): Boolean {
+        val el = get(key) ?: return fallback
+        return if (el.isJsonPrimitive) runCatching { el.asBoolean }.getOrDefault(fallback) else fallback
+    }
+
     private fun JsonObject.optLongVal(key: String, fallback: Long = 0L): Long {
         val el = get(key) ?: return fallback
         return if (el.isJsonPrimitive) runCatching { el.asLong }.getOrDefault(fallback) else fallback
@@ -155,10 +287,13 @@ object InAppUpdateChecker {
     fun parseReleaseJson(
         jsonText: String,
         currentVersion: String = BuildConfig.VERSION_NAME,
-        sha256Map: Map<String, String> = emptyMap()
+        sha256Map: Map<String, String> = emptyMap(),
+        includePrerelease: Boolean = false
     ): ReleaseUpdateInfo {
         val root = JsonParser.parseString(jsonText).asJsonObject
         val tagName = root.optStr("tag_name").trim()
+        val isDraft = root.optBool("draft", false)
+        val isPrerelease = root.optBool("prerelease", false)
         val latestVersion = normalizeVersion(tagName.ifEmpty { root.optStr("name", currentVersion) })
         val releaseName = root.optStr("name", tagName.ifEmpty { "Equiliser Pro v$latestVersion" }).trim()
         val releaseNotes = root.optStr("body").trim()
@@ -200,7 +335,6 @@ object InAppUpdateChecker {
                         sizeBytes = size,
                         sha256 = expectedHash
                     )
-                    // Prefer universal / release APK over debug APK
                     if (chosenApk == null ||
                         (!lowerName.contains("debug") && chosenApk.name.lowercase(Locale.ROOT).contains("debug"))
                     ) {
@@ -210,7 +344,11 @@ object InAppUpdateChecker {
             }
         }
 
-        val isNewer = latestVersion.isNotEmpty() && compareSemver(latestVersion, currentVersion) > 0
+        val eligibleRelease = !isDraft && (!isPrerelease || includePrerelease)
+        val isNewer = eligibleRelease &&
+            latestVersion.isNotEmpty() &&
+            compareSemver(latestVersion, currentVersion) > 0
+
         return ReleaseUpdateInfo(
             currentVersion = normalizeVersion(currentVersion),
             latestVersion = latestVersion.ifEmpty { normalizeVersion(currentVersion) },
@@ -221,8 +359,27 @@ object InAppUpdateChecker {
             publishedAt = publishedAt,
             apkAsset = chosenApk,
             sha256SumsUrl = sha256SumsUrl,
-            isUpdateAvailable = isNewer
+            isUpdateAvailable = isNewer,
+            isDraft = isDraft,
+            isPrerelease = isPrerelease
         )
+    }
+
+    /**
+     * Checks whether a user notification should be triggered for [info] with deduplication
+     * against [cacheStore.lastNotifiedVersion].
+     */
+    fun shouldNotifyForRelease(info: ReleaseUpdateInfo, cacheStore: UpdateCacheStore): Boolean {
+        if (!cacheStore.notifyOnNewUpdates) return false
+        if (!info.isUpdateAvailable || info.isDraft) return false
+        if (info.isPrerelease && !cacheStore.includePrerelease) return false
+        val lastNotified = cacheStore.lastNotifiedVersion
+        if (lastNotified.isNullOrBlank()) return true
+        return compareSemver(info.latestVersion, lastNotified) > 0
+    }
+
+    fun markReleaseNotified(info: ReleaseUpdateInfo, cacheStore: UpdateCacheStore) {
+        cacheStore.lastNotifiedVersion = normalizeVersion(info.latestVersion)
     }
 
     fun computeSha256Hex(inputStream: InputStream): String {
@@ -263,24 +420,137 @@ object InAppUpdateChecker {
         )
     }
 
+    /**
+     * Fetches the latest GitHub Release using ETag / If-None-Match conditional requests
+     * and an optional throttle window (e.g. 6 hours on app open).
+     */
+    fun fetchLatestReleaseWithCacheSync(
+        cacheStore: UpdateCacheStore,
+        currentVersion: String = BuildConfig.VERSION_NAME,
+        endpointUrl: String = DEFAULT_LATEST_RELEASE_API,
+        throttleMs: Long = 0L,
+        nowMs: Long = System.currentTimeMillis(),
+        httpClient: UpdateHttpClient = defaultHttpClient
+    ): Result<ReleaseUpdateInfo> = runCatching {
+        require(isTrustedHttpsUrl(endpointUrl)) { "Untrusted update endpoint URL" }
+        val includePrerelease = cacheStore.includePrerelease
+        val cachedJson = cacheStore.cachedReleaseJson
+        val cachedSums = cacheStore.cachedSha256SumsText
+
+        if (throttleMs > 0L && cachedJson != null && (nowMs - cacheStore.lastCheckAtMs) in 0L until throttleMs) {
+            val map = cachedSums?.let { parseSha256Sums(it) } ?: emptyMap()
+            return@runCatching parseReleaseJson(
+                jsonText = cachedJson,
+                currentVersion = currentVersion,
+                sha256Map = map,
+                includePrerelease = includePrerelease
+            )
+        }
+
+        val headers = linkedMapOf(
+            "Accept" to "application/vnd.github+json",
+            "User-Agent" to "EquiliserPro-Android/${normalizeVersion(currentVersion)}"
+        )
+        val savedEtag = cacheStore.etag
+        if (!savedEtag.isNullOrBlank() && cachedJson != null) {
+            headers["If-None-Match"] = savedEtag
+        }
+
+        val response = httpClient.get(endpointUrl, headers)
+        cacheStore.lastCheckAtMs = nowMs
+
+        if (response.statusCode == HttpURLConnection.HTTP_NOT_MODIFIED && cachedJson != null) {
+            val map = cachedSums?.let { parseSha256Sums(it) } ?: emptyMap()
+            return@runCatching parseReleaseJson(
+                jsonText = cachedJson,
+                currentVersion = currentVersion,
+                sha256Map = map,
+                includePrerelease = includePrerelease
+            )
+        }
+
+        val jsonText = response.body
+        cacheStore.cachedReleaseJson = jsonText
+        if (!response.etag.isNullOrBlank()) {
+            cacheStore.etag = response.etag
+        }
+
+        val initial = parseReleaseJson(
+            jsonText = jsonText,
+            currentVersion = currentVersion,
+            includePrerelease = includePrerelease
+        )
+        val sumsUrl = initial.sha256SumsUrl
+        if (sumsUrl != null && isTrustedHttpsUrl(sumsUrl)) {
+            val sumsText = runCatching {
+                httpClient.get(
+                    sumsUrl,
+                    mapOf(
+                        "Accept" to "text/plain",
+                        "User-Agent" to "EquiliserPro-Android/${normalizeVersion(currentVersion)}"
+                    )
+                ).body
+            }.getOrNull()
+            if (!sumsText.isNullOrBlank()) {
+                cacheStore.cachedSha256SumsText = sumsText
+                return@runCatching parseReleaseJson(
+                    jsonText = jsonText,
+                    currentVersion = currentVersion,
+                    sha256Map = parseSha256Sums(sumsText),
+                    includePrerelease = includePrerelease
+                )
+            }
+        }
+        cacheStore.cachedSha256SumsText = null
+        initial
+    }
+
+    suspend fun fetchLatestReleaseWithCache(
+        cacheStore: UpdateCacheStore,
+        currentVersion: String = BuildConfig.VERSION_NAME,
+        endpointUrl: String = DEFAULT_LATEST_RELEASE_API,
+        throttleMs: Long = 0L,
+        httpClient: UpdateHttpClient = defaultHttpClient
+    ): Result<ReleaseUpdateInfo> = withContext(Dispatchers.IO) {
+        fetchLatestReleaseWithCacheSync(
+            cacheStore = cacheStore,
+            currentVersion = currentVersion,
+            endpointUrl = endpointUrl,
+            throttleMs = throttleMs,
+            httpClient = httpClient
+        )
+    }
+
     suspend fun fetchLatestRelease(
         currentVersion: String = BuildConfig.VERSION_NAME,
         endpointUrl: String = DEFAULT_LATEST_RELEASE_API
     ): Result<ReleaseUpdateInfo> = withContext(Dispatchers.IO) {
         runCatching {
             require(isTrustedHttpsUrl(endpointUrl)) { "Untrusted update endpoint URL" }
-            val jsonText = httpGetText(endpointUrl, acceptHeader = "application/vnd.github+json")
-            val initial = parseReleaseJson(jsonText, currentVersion = currentVersion)
-
+            val jsonResp = defaultHttpClient.get(
+                endpointUrl,
+                mapOf(
+                    "Accept" to "application/vnd.github+json",
+                    "User-Agent" to "EquiliserPro-Android/${normalizeVersion(currentVersion)}"
+                )
+            )
+            val initial = parseReleaseJson(jsonResp.body, currentVersion = currentVersion)
             val sumsUrl = initial.sha256SumsUrl
             if (sumsUrl != null && isTrustedHttpsUrl(sumsUrl)) {
-                val sumsText = runCatching { httpGetText(sumsUrl, acceptHeader = "text/plain") }.getOrNull()
+                val sumsText = runCatching {
+                    defaultHttpClient.get(
+                        sumsUrl,
+                        mapOf(
+                            "Accept" to "text/plain",
+                            "User-Agent" to "EquiliserPro-Android/${normalizeVersion(currentVersion)}"
+                        )
+                    ).body
+                }.getOrNull()
                 if (!sumsText.isNullOrBlank()) {
-                    val map = parseSha256Sums(sumsText)
                     return@runCatching parseReleaseJson(
-                        jsonText = jsonText,
+                        jsonText = jsonResp.body,
                         currentVersion = currentVersion,
-                        sha256Map = map
+                        sha256Map = parseSha256Sums(sumsText)
                     )
                 }
             }
@@ -309,27 +579,5 @@ object InAppUpdateChecker {
             context.startActivity(intent)
             true
         }.getOrDefault(false)
-    }
-
-    private fun httpGetText(urlString: String, acceptHeader: String): String {
-        val connection = (URL(urlString).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 8_000
-            readTimeout = 8_000
-            instanceFollowRedirects = true
-            setRequestProperty("Accept", acceptHeader)
-            setRequestProperty("User-Agent", "EquiliserPro-Android/${BuildConfig.VERSION_NAME}")
-        }
-        try {
-            val code = connection.responseCode
-            if (code !in 200..299) {
-                throw IllegalStateException("GitHub Releases returned HTTP $code")
-            }
-            val finalUrl = connection.url?.toString()
-            require(isTrustedHttpsUrl(finalUrl)) { "Redirected to untrusted host" }
-            return connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        } finally {
-            connection.disconnect()
-        }
     }
 }

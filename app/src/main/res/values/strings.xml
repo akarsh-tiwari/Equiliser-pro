@@ -164,32 +164,26 @@
     <string name="btn_granted">Granted ✓</string>
 
     <!-- What's New (v1.0.5) -->
-    <string name="whats_new_badge">v1.0.5 • RELEASE NOTES</string>
+    <string name="whats_new_badge">v1.0.5 • WHAT\'S NEW</string>
     <string name="whats_new_title">What\'s New in Equiliser Pro v1.0.5</string>
-    <string name="whats_new_subtitle">Category tabs with Home view, enhanced Neural Sound EQ adaptive engine, 3 new themes, 4 gaming Edge Glow styles, Battle Royale gaming preset &amp; call detection fix.</string>
-    <string name="whats_new_cta">Explore v1.0.5</string>
-    <string name="wn_v102_item1_title">High-Priority Call Clarity Service</string>
-    <string name="wn_v102_item1_desc">Stays active during cellular and VoIP calls, auto-switching to HD Voice Clarity (100 Hz low-cut + 1–4 kHz presence) and restoring your music preset afterward.</string>
-    <string name="wn_v102_item2_title">Unity-Gain Earphone Loudness &amp; Makeup Gain</string>
-    <string name="wn_v102_item2_desc">Eliminates perceived volume drops when DSP is enabled with RMS-balanced gain staging, adjustable Makeup Gain, and transparent -0.5 dBFS soft-limiter protection.</string>
-    <string name="wn_v102_item3_title">Full-DSP Speaker Presets + Unified Speaker Mode</string>
-    <string name="wn_v102_item3_desc">Added a unified Speaker preset and upgraded Home Theater, Party Speaker, and Small Speaker presets with Bass Boost, Makeup Gain, Spatial Width, MBC, and excursion filtering.</string>
-    <string name="wn_v102_item4_title">Hardened Signing &amp; Cross-Platform v1.0.5 Parity</string>
-    <string name="wn_v102_item4_desc">Zero-fallback release signing security plus synchronized v1.0.5 DSP presets and gain staging across Android, macOS, Windows, and Safari.</string>
-    <string name="wn_item1_title">Resilient Background DSP &amp; Smart Idle</string>
-    <string name="wn_item1_desc">Persistent mediaPlayback DSP service with Smart Auto-Off standby for 0.0% idle battery drain.</string>
-    <string name="wn_item2_title">Enhanced Smart Auto Mode &amp; Per-App EQ</string>
-    <string name="wn_item2_desc">Real-time 8-genre classifier + automatic EQ switching per music/gaming app and Bluetooth device.</string>
-    <string name="wn_item3_title">50+ AutoEq Headphone Profiles</string>
-    <string name="wn_item3_desc">Expanded Harman-target calibration library covering Sony, Apple, Samsung, OnePlus, boAt, Sennheiser &amp; IEMs.</string>
-    <string name="wn_item4_title">Karaoke / Vocal Remover Mode</string>
-    <string name="wn_item4_desc">Attenuates center-panned 300 Hz–3.5 kHz vocals while preserving stereo instrumental side channels.</string>
-    <string name="wn_item5_title">Community Presets Hub &amp; Wear OS Bridge</string>
-    <string name="wn_item5_desc">Browse, upvote &amp; save community presets (with offline cache) and control EQ from your Wear OS watch.</string>
-    <string name="wn_item6_title">Home Widget, Quick Tile &amp; Sleep Timer</string>
-    <string name="wn_item6_desc">4-preset Home Screen Widget, Quick Settings Tile, animated Sleep Timer ring &amp; smooth 15s fade-out.</string>
-    <string name="wn_item7_title">60/120 FPS Animated UI &amp; Full Hindi Support</string>
-    <string name="wn_item7_desc">Spring micro-interactions, animated cubic EQ spline curve, instant English/हिंदी toggle &amp; Android 9–17+ support.</string>
+    <string name="whats_new_subtitle">Highlights in this release:</string>
+    <string name="whats_new_cta">Got It</string>
+    <string name="wn_item1_title">Studio Category Tabs &amp; Interactive Graph</string>
+    <string name="wn_item1_desc">Dedicated EQ, FX &amp; Spatial, Presets, and Visuals tabs with direct curve drag and A/B/C/D slots.</string>
+    <string name="wn_item2_title">Offline Neural Sound EQ (LiteRT v2)</string>
+    <string name="wn_item2_desc">Faster Auto-Pilot, Hybrid AI, and Manual modes with smooth 0-click curve morphing.</string>
+    <string name="wn_item3_title">500+ AutoEq &amp; Calibration Suite</string>
+    <string name="wn_item3_desc">Target Curve Morph, L/R Audiogram wizard, mic sweep calibration, and headphone diagnostics.</string>
+    <string name="wn_item4_title">Gaming Edge Glow &amp; Scene Modes</string>
+    <string name="wn_item4_desc">New themes, reactive Edge Glow styles, Battle Royale FPS preset, and Car HUD mode.</string>
+    <string name="wn_item5_title">First-Run Spotlight &amp; Release Alerts</string>
+    <string name="wn_item5_desc">VLC-style interactive Quick Guide plus battery-friendly GitHub Release update notifications.</string>
+    <string name="notif_updates_channel_name">App Updates</string>
+    <string name="notif_updates_channel_desc">Notifies once when a new Equiliser Pro release is available on GitHub</string>
+    <string name="title_notify_updates">Notify on New Updates</string>
+    <string name="subtitle_notify_updates">Checks GitHub Releases every 12h using cached ETag requests</string>
+    <string name="update_banner_available">Equiliser Pro v%1$s is available</string>
+    <string name="update_banner_action">View</string>
 
     <!-- Delayed Rating Prompt -->
     <string name="rating_title">Enjoying Equiliser Pro?</string>

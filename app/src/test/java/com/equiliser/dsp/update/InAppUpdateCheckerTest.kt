@@ -3,16 +3,29 @@ package com.equiliser.dsp.update
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
+import java.net.HttpURLConnection
 
 class InAppUpdateCheckerTest {
+
+    private class FakeUpdateCacheStore(
+        override var etag: String? = null,
+        override var cachedReleaseJson: String? = null,
+        override var cachedSha256SumsText: String? = null,
+        override var lastCheckAtMs: Long = 0L,
+        override var lastNotifiedVersion: String? = null,
+        override var notifyOnNewUpdates: Boolean = true,
+        override var includePrerelease: Boolean = false
+    ) : UpdateCacheStore
 
     @Test
     fun compareSemver_ordersVersionsAndPrereleasesCorrectly() {
         assertTrue(InAppUpdateChecker.compareSemver("v1.0.6", "1.0.5") > 0)
         assertTrue(InAppUpdateChecker.compareSemver("1.1.0", "1.0.5") > 0)
+        assertTrue(InAppUpdateChecker.compareSemver("2.0.0", "1.9.9") > 0)
         assertEquals(0, InAppUpdateChecker.compareSemver("v1.0.5", "1.0.5"))
         assertTrue(InAppUpdateChecker.compareSemver("1.0.4", "1.0.5") < 0)
         assertTrue(InAppUpdateChecker.compareSemver("1.0.5", "1.0.5-rc.1") > 0)
@@ -42,18 +55,20 @@ class InAppUpdateCheckerTest {
               "tag_name": "v1.0.6",
               "name": "Equiliser Pro v1.0.6",
               "body": "Studio audio engine improvements.",
-              "html_url": "https://github.com/akarsh-tiwari/Equiliser/releases/tag/v1.0.6",
+              "draft": false,
+              "prerelease": false,
+              "html_url": "https://github.com/akarsh-tiwari/Equiliser-pro/releases/tag/v1.0.6",
               "published_at": "2026-12-28T00:00:00Z",
               "assets": [
                 {
                   "name": "SHA256SUMS.txt",
                   "size": 256,
-                  "browser_download_url": "https://github.com/akarsh-tiwari/Equiliser/releases/download/v1.0.6/SHA256SUMS.txt"
+                  "browser_download_url": "https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.6/SHA256SUMS.txt"
                 },
                 {
                   "name": "EquiliserPro-v1.0.6-release.apk",
                   "size": 12345678,
-                  "browser_download_url": "https://github.com/akarsh-tiwari/Equiliser/releases/download/v1.0.6/EquiliserPro-v1.0.6-release.apk"
+                  "browser_download_url": "https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.6/EquiliserPro-v1.0.6-release.apk"
                 }
               ]
             }
@@ -70,9 +85,158 @@ class InAppUpdateCheckerTest {
         assertNotNull(parsed.apkAsset)
         assertEquals(expectedHash, parsed.apkAsset?.sha256)
         assertEquals(
-            "https://github.com/akarsh-tiwari/Equiliser/releases/download/v1.0.6/SHA256SUMS.txt",
+            "https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.6/SHA256SUMS.txt",
             parsed.sha256SumsUrl
         )
+    }
+
+    @Test
+    fun parseReleaseJson_skipsDraftAndPrereleaseUnlessOptedIn() {
+        val draftJson = """
+            {
+              "tag_name": "v1.0.7",
+              "draft": true,
+              "prerelease": false,
+              "html_url": "https://github.com/akarsh-tiwari/Equiliser-pro/releases/tag/v1.0.7",
+              "assets": []
+            }
+        """.trimIndent()
+        val preJson = """
+            {
+              "tag_name": "v1.1.0-beta.1",
+              "draft": false,
+              "prerelease": true,
+              "html_url": "https://github.com/akarsh-tiwari/Equiliser-pro/releases/tag/v1.1.0-beta.1",
+              "assets": []
+            }
+        """.trimIndent()
+
+        assertFalse(InAppUpdateChecker.parseReleaseJson(draftJson, "1.0.5", includePrerelease = true).isUpdateAvailable)
+        assertFalse(InAppUpdateChecker.parseReleaseJson(preJson, "1.0.5", includePrerelease = false).isUpdateAvailable)
+        assertTrue(InAppUpdateChecker.parseReleaseJson(preJson, "1.0.5", includePrerelease = true).isUpdateAvailable)
+    }
+
+    @Test
+    fun fetchLatestReleaseWithCache_usesEtagAndHandles304AndThrottle() {
+        val store = FakeUpdateCacheStore()
+        val seenHeaders = mutableListOf<Map<String, String>>()
+        val sampleJson = """
+            {
+              "tag_name": "v1.0.6",
+              "name": "Equiliser Pro v1.0.6",
+              "body": "- Faster LiteRT v2 inference\n- Bug fixes",
+              "draft": false,
+              "prerelease": false,
+              "html_url": "https://github.com/akarsh-tiwari/Equiliser-pro/releases/tag/v1.0.6",
+              "assets": []
+            }
+        """.trimIndent()
+
+        val initialClient = object : UpdateHttpClient {
+            override fun get(url: String, headers: Map<String, String>): UpdateHttpResponse {
+                seenHeaders.add(headers)
+                return UpdateHttpResponse(
+                    statusCode = HttpURLConnection.HTTP_OK,
+                    body = sampleJson,
+                    etag = "\"etag-v106\"",
+                    finalUrl = url
+                )
+            }
+        }
+
+        val first = InAppUpdateChecker.fetchLatestReleaseWithCacheSync(
+            cacheStore = store,
+            currentVersion = "1.0.5",
+            throttleMs = InAppUpdateChecker.APP_OPEN_THROTTLE_MS,
+            nowMs = 1_000L,
+            httpClient = initialClient
+        ).getOrThrow()
+
+        assertTrue(first.isUpdateAvailable)
+        assertEquals("application/vnd.github+json", seenHeaders[0]["Accept"])
+        assertTrue(seenHeaders[0]["User-Agent"].orEmpty().startsWith("EquiliserPro-Android/"))
+        assertNull(seenHeaders[0]["If-None-Match"])
+        assertEquals("\"etag-v106\"", store.etag)
+
+        // Within 6h throttle window: must reuse cache with zero network calls
+        var calledDuringThrottle = false
+        val throwingClient = object : UpdateHttpClient {
+            override fun get(url: String, headers: Map<String, String>): UpdateHttpResponse {
+                calledDuringThrottle = true
+                error("Should not call network while throttled")
+            }
+        }
+        val throttled = InAppUpdateChecker.fetchLatestReleaseWithCacheSync(
+            cacheStore = store,
+            currentVersion = "1.0.5",
+            throttleMs = InAppUpdateChecker.APP_OPEN_THROTTLE_MS,
+            nowMs = 2_000L,
+            httpClient = throwingClient
+        ).getOrThrow()
+        assertFalse(calledDuringThrottle)
+        assertEquals("1.0.6", throttled.latestVersion)
+
+        // After throttle expires: sends If-None-Match and accepts 304 Not Modified
+        val notModifiedClient = object : UpdateHttpClient {
+            override fun get(url: String, headers: Map<String, String>): UpdateHttpResponse {
+                seenHeaders.add(headers)
+                return UpdateHttpResponse(
+                    statusCode = HttpURLConnection.HTTP_NOT_MODIFIED,
+                    body = "",
+                    etag = "\"etag-v106\"",
+                    finalUrl = url
+                )
+            }
+        }
+        val cachedAfter304 = InAppUpdateChecker.fetchLatestReleaseWithCacheSync(
+            cacheStore = store,
+            currentVersion = "1.0.5",
+            throttleMs = InAppUpdateChecker.APP_OPEN_THROTTLE_MS,
+            nowMs = 1_000L + InAppUpdateChecker.APP_OPEN_THROTTLE_MS + 10L,
+            httpClient = notModifiedClient
+        ).getOrThrow()
+        assertEquals("\"etag-v106\"", seenHeaders[1]["If-None-Match"])
+        assertEquals("1.0.6", cachedAfter304.latestVersion)
+        assertTrue(cachedAfter304.isUpdateAvailable)
+    }
+
+    @Test
+    fun shouldNotifyForRelease_deduplicatesAndRespectsToggle() {
+        val store = FakeUpdateCacheStore(notifyOnNewUpdates = true)
+        val info106 = ReleaseUpdateInfo(
+            currentVersion = "1.0.5",
+            latestVersion = "1.0.6",
+            tagName = "v1.0.6",
+            releaseName = "Equiliser Pro v1.0.6",
+            releaseNotes = "New update",
+            releasePageUrl = InAppUpdateChecker.DEFAULT_RELEASES_PAGE,
+            publishedAt = "",
+            apkAsset = null,
+            sha256SumsUrl = null,
+            isUpdateAvailable = true
+        )
+
+        assertTrue(InAppUpdateChecker.shouldNotifyForRelease(info106, store))
+        InAppUpdateChecker.markReleaseNotified(info106, store)
+        assertFalse(InAppUpdateChecker.shouldNotifyForRelease(info106, store))
+
+        val info107 = info106.copy(latestVersion = "1.0.7", tagName = "v1.0.7")
+        assertTrue(InAppUpdateChecker.shouldNotifyForRelease(info107, store))
+
+        store.notifyOnNewUpdates = false
+        assertFalse(InAppUpdateChecker.shouldNotifyForRelease(info107, store))
+    }
+
+    @Test
+    fun summarizeReleaseNotes_producesCompactTwoLineSummary() {
+        val notes = """
+            ## Release v1.0.6
+            - **Faster DSP** engine on ARM64
+            - Fixed notification edge case
+            - Extra line ignored
+        """.trimIndent()
+        val summary = InAppUpdateChecker.summarizeReleaseNotes(notes, maxLines = 2)
+        assertEquals("Release v1.0.6\nFaster DSP engine on ARM64", summary)
     }
 
     @Test
@@ -91,9 +255,9 @@ class InAppUpdateCheckerTest {
 
     @Test
     fun isTrustedHttpsUrl_rejectsHttpAndUntrustedDomains() {
-        assertTrue(InAppUpdateChecker.isTrustedHttpsUrl("https://api.github.com/repos/akarsh-tiwari/Equiliser/releases/latest"))
-        assertTrue(InAppUpdateChecker.isTrustedHttpsUrl("https://github.com/akarsh-tiwari/Equiliser/releases/latest"))
-        assertFalse(InAppUpdateChecker.isTrustedHttpsUrl("http://github.com/akarsh-tiwari/Equiliser/releases/latest"))
+        assertTrue(InAppUpdateChecker.isTrustedHttpsUrl("https://api.github.com/repos/akarsh-tiwari/Equiliser-pro/releases/latest"))
+        assertTrue(InAppUpdateChecker.isTrustedHttpsUrl("https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest"))
+        assertFalse(InAppUpdateChecker.isTrustedHttpsUrl("http://github.com/akarsh-tiwari/Equiliser-pro/releases/latest"))
         assertFalse(InAppUpdateChecker.isTrustedHttpsUrl("https://evil.example.com/fake.apk"))
         assertFalse(InAppUpdateChecker.isTrustedHttpsUrl(""))
     }
