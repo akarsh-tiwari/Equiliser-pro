@@ -160,7 +160,7 @@ jobs:
           <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
             <channel>
               <title>Equiliser Pro for macOS</title>
-              <link>https://github.com/akarsh-tiwari/Equiliser/releases</link>
+              <link>https://github.com/akarsh-tiwari/Equiliser-pro/releases</link>
               <description>Equiliser Pro macOS Apple Silicon updates</description>
               <language>en</language>
               <item>
@@ -170,7 +170,7 @@ jobs:
                 <sparkle:shortVersionString>${APP_VER}</sparkle:shortVersionString>
                 <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
                 <!-- SHA256: ${DMG_SHA} -->
-                <enclosure url="https://github.com/akarsh-tiwari/Equiliser/releases/download/${TAG_NAME}/Equiliser-Pro-v${APP_VER}-macOS.dmg" length="${DMG_SIZE}" type="application/octet-stream" />
+                <enclosure url="https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/${TAG_NAME}/Equiliser-Pro-v${APP_VER}-macOS.dmg" length="${DMG_SIZE}" type="application/octet-stream" />
               </item>
             </channel>
           </rss>

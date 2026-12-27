@@ -97,7 +97,7 @@
         </dict>
     </array>
     <key>SUFeedURL</key>
-    <string>https://github.com/akarsh-tiwari/Equiliser/releases/latest/download/appcast.xml</string>
+    <string>https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest/download/appcast.xml</string>
     <key>SUEnableAutomaticChecks</key>
     <true/>
     <key>SUScheduledCheckInterval</key>

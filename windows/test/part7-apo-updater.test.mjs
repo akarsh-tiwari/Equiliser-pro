@@ -23,8 +23,8 @@ test("Part 7 Windows Auto-Updater: semver comparator, trusted URL allowlist & SH
   assert.equal(isNewerVersion("1.0.5", "1.0.5"), false);
   assert.equal(isNewerVersion("1.0.4", "1.0.5"), false);
 
-  assert.equal(isTrustedHttpsDownloadUrl("https://github.com/akarsh-tiwari/Equiliser/releases/download/v1.0.6/Equiliser-Setup-v1.0.6.exe"), true);
-  assert.equal(isTrustedHttpsDownloadUrl("http://github.com/akarsh-tiwari/Equiliser/releases/download/v1.0.6/Equiliser-Setup-v1.0.6.exe"), false);
+  assert.equal(isTrustedHttpsDownloadUrl("https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.6/Equiliser-Setup-v1.0.6.exe"), true);
+  assert.equal(isTrustedHttpsDownloadUrl("http://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.6/Equiliser-Setup-v1.0.6.exe"), false);
   assert.equal(isTrustedHttpsDownloadUrl("https://evil.example.com/setup.exe"), false);
 
   const hashA = "a".repeat(64);
@@ -42,21 +42,21 @@ test("Part 7 Windows Auto-Updater: selects NSIS vs MSI installer and verifies SH
   const fakeRelease = {
     tag_name: "v1.0.6",
     body: "Enterprise Audio QA & APO Release",
-    html_url: "https://github.com/akarsh-tiwari/Equiliser/releases/tag/v1.0.6",
+    html_url: "https://github.com/akarsh-tiwari/Equiliser-pro/releases/tag/v1.0.6",
     assets: [
       {
         name: "Equiliser-Setup-v1.0.6.exe",
-        browser_download_url: "https://github.com/akarsh-tiwari/Equiliser/releases/download/v1.0.6/Equiliser-Setup-v1.0.6.exe",
+        browser_download_url: "https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.6/Equiliser-Setup-v1.0.6.exe",
         size: payloadBytes.length
       },
       {
         name: "Equiliser-v1.0.6.msi",
-        browser_download_url: "https://github.com/akarsh-tiwari/Equiliser/releases/download/v1.0.6/Equiliser-v1.0.6.msi",
+        browser_download_url: "https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.6/Equiliser-v1.0.6.msi",
         size: 11
       },
       {
         name: "SHA256SUMS.txt",
-        browser_download_url: "https://github.com/akarsh-tiwari/Equiliser/releases/download/v1.0.6/SHA256SUMS.txt",
+        browser_download_url: "https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.6/SHA256SUMS.txt",
         size: 200
       }
     ]

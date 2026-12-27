@@ -3,7 +3,7 @@
 **Effective Date:** December 27, 2026  
 **Version:** `1.0.5`  
 **Identifiers:** `com.equiliser.dsp` (Android) · `com.equiliser.dsp.mac` (macOS) · `com.equiliser.dsp.windows` (Windows) · `com.equiliser.dsp.safari` (Safari)  
-**Repository:** [akarsh-tiwari/Equiliser](https://github.com/akarsh-tiwari/Equiliser)
+**Repository:** [akarsh-tiwari/Equiliser-pro](https://github.com/akarsh-tiwari/Equiliser-pro)
 
 ---
 
@@ -35,7 +35,7 @@ Network permissions (`INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`) ar
 2. **Community Presets Hub:** Fetches public community preset catalogs over HTTPS only when you browse or refresh the Community tab (with local offline fallback cache).
 3. **LAN Studio Remote Control:** Optional local-Wi-Fi WebSocket bridge between your own devices on your private LAN (`ACCESS_WIFI_STATE` / `CHANGE_WIFI_MULTICAST_STATE`). No external relay servers are used.
 4. **In-App Update Checker & Desktop Auto-Updaters:**
-   - **Android:** Queries the official GitHub Releases JSON API (`https://api.github.com/repos/akarsh-tiwari/Equiliser/releases/latest`) and `SHA256SUMS.txt` only when you tap **Check Updates**, and opens official releases in your browser with optional local SHA-256 verification. Zero `REQUEST_INSTALL_PACKAGES` and zero Dynamic Code Loading.
+   - **Android:** Queries the official GitHub Releases JSON API (`https://api.github.com/repos/akarsh-tiwari/Equiliser-pro/releases/latest`) and `SHA256SUMS.txt` only when you tap **Check Updates**, and opens official releases in your browser with optional local SHA-256 verification. Zero `REQUEST_INSTALL_PACKAGES` and zero Dynamic Code Loading.
    - **macOS (Sparkle) & Windows (NSIS/MSI):** Optional update checks against official GitHub Releases with mandatory SHA-256 checksum verification before launching any installer.
 
 ---

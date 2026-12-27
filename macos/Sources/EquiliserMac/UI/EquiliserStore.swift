@@ -278,26 +278,33 @@ public final class EquiliserStore: ObservableObject {
         guard MacSparkleReleaseVerifier.shouldNotifyForRelease(result: result, cache: sparkleUpdater.cacheState) else {
             return
         }
-        sparkleUpdater.markVersionNotified(result.latestVersion)
         guard Bundle.main.bundleIdentifier != nil else { return }
+        let latestVersion = result.latestVersion
+        let releaseSummary = MacSparkleReleaseVerifier.summarizeReleaseNotes(result.releaseNotes)
+        let downloadUrlString = result.downloadUrl?.absoluteString
         let center = UNUserNotificationCenter.current()
-        center.getNotificationSettings { settings in
+        center.getNotificationSettings { [weak self] settings in
             guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
                 return
             }
             let content = UNMutableNotificationContent()
-            content.title = "Equiliser Pro v\(result.latestVersion) Available"
-            content.body = MacSparkleReleaseVerifier.summarizeReleaseNotes(result.releaseNotes)
+            content.title = "Equiliser Pro v\(latestVersion) Available"
+            content.body = releaseSummary
             content.sound = .default
-            if let urlStr = result.downloadUrl?.absoluteString {
+            if let urlStr = downloadUrlString {
                 content.userInfo = ["downloadUrl": urlStr]
             }
             let req = UNNotificationRequest(
-                identifier: "equiliser_update_\(result.latestVersion)",
+                identifier: "equiliser_update_\(latestVersion)",
                 content: content,
                 trigger: nil
             )
-            center.add(req)
+            center.add(req) { error in
+                guard error == nil else { return }
+                Task { @MainActor [weak self] in
+                    self?.sparkleUpdater.markVersionNotified(latestVersion)
+                }
+            }
         }
     }
 
@@ -573,6 +580,9 @@ public final class EquiliserStore: ObservableObject {
         reconcileDisplayTimer()
         refreshCommunityPresets()
         startBackgroundUpdateScheduler()
+        if self.notifyOnNewUpdates {
+            requestUpdateNotificationPermissionIfNeeded()
+        }
 
         // First-install onboarding vs What's New vs Delayed 3d/5-session Rating.
         Task { @MainActor [weak self] in
@@ -2349,7 +2359,7 @@ public final class EquiliserStore: ObservableObject {
     public func submitPositiveRatingOrFeedback() {
         showRatingBanner = false
         engagementManager.markRatingDoneOrDismissed()
-        if let url = URL(string: "https://github.com/akarsh-tiwari/Equiliser/releases") {
+        if let url = URL(string: "https://github.com/akarsh-tiwari/Equiliser-pro/releases") {
             NSWorkspace.shared.open(url)
         }
         bannerMessage = "Thank you for supporting Equiliser Pro v1.0.5!"
