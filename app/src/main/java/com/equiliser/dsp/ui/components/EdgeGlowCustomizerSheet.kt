@@ -488,6 +488,18 @@ private fun EdgeGlowMiniPreview(config: PersistedDspConfig) {
                 Color(0xFFFF6D00),
                 Color(0xFFFF1744)
             )
+            EdgeColorTheme.STUDIO_PULSE -> listOf(
+                Color(0xFFFF7A2F),
+                Color(0xFF14B8A6),
+                Color(0xFFFF7A2F)
+            )
+            EdgeColorTheme.OBSIDIAN_HALO -> listOf(
+                Color(0xFF334155),
+                Color(0xFF64748B),
+                Color(0xFF14B8A6),
+                Color(0xFF38BDF8),
+                Color(0xFF334155)
+            )
         }
     }
 
@@ -502,28 +514,67 @@ private fun EdgeGlowMiniPreview(config: PersistedDspConfig) {
             val radiusPx = (if (config.edgeCornerRadiusDp <= 0.5f) 16f else config.edgeCornerRadiusDp).coerceIn(4f, 48f) * density * 0.55f
             val strokePx = config.edgeThicknessDp.coerceIn(1f, 8f) * density
             val glowExtra = (config.edgeGlowBlurDp.coerceIn(0f, 28f) * 0.45f) * density
-            val brush = Brush.sweepGradient(
-                colors = previewColors,
-                center = Offset(size.width * 0.5f, size.height * 0.5f)
-            )
-            if (glowExtra > 1f) {
+            if (config.edgeColorTheme == EdgeColorTheme.STUDIO_PULSE) {
+                val rimBrush = Brush.verticalGradient(
+                    colors = listOf(Color.Transparent, Color(0xFF14B8A6), Color(0xFFFF7A2F), Color(0xFF14B8A6), Color.Transparent)
+                )
+                val insetX = strokePx * 0.6f + 2f
+                val insetY = size.height * 0.12f
+                if (glowExtra > 1f) {
+                    drawLine(
+                        brush = rimBrush,
+                        start = Offset(insetX, insetY),
+                        end = Offset(insetX, size.height - insetY),
+                        strokeWidth = strokePx + glowExtra * 0.85f,
+                        alpha = (config.edgeOpacity * 0.34f).coerceIn(0.05f, 0.45f)
+                    )
+                    drawLine(
+                        brush = rimBrush,
+                        start = Offset(size.width - insetX, insetY),
+                        end = Offset(size.width - insetX, size.height - insetY),
+                        strokeWidth = strokePx + glowExtra * 0.85f,
+                        alpha = (config.edgeOpacity * 0.34f).coerceIn(0.05f, 0.45f)
+                    )
+                }
+                drawLine(
+                    brush = rimBrush,
+                    start = Offset(insetX, insetY),
+                    end = Offset(insetX, size.height - insetY),
+                    strokeWidth = strokePx,
+                    alpha = config.edgeOpacity.coerceIn(0.15f, 1.0f)
+                )
+                drawLine(
+                    brush = rimBrush,
+                    start = Offset(size.width - insetX, insetY),
+                    end = Offset(size.width - insetX, size.height - insetY),
+                    strokeWidth = strokePx,
+                    alpha = config.edgeOpacity.coerceIn(0.15f, 1.0f)
+                )
+            } else {
+                val brush = Brush.sweepGradient(
+                    colors = previewColors,
+                    center = Offset(size.width * 0.5f, size.height * 0.5f)
+                )
+                val drawStroke = if (config.edgeColorTheme == EdgeColorTheme.OBSIDIAN_HALO) strokePx * 0.65f else strokePx
+                if (glowExtra > 1f) {
+                    drawRoundRect(
+                        brush = brush,
+                        topLeft = Offset(drawStroke * 0.5f, drawStroke * 0.5f),
+                        size = Size(size.width - drawStroke, size.height - drawStroke),
+                        cornerRadius = CornerRadius(radiusPx, radiusPx),
+                        alpha = (config.edgeOpacity * (if (config.edgeColorTheme == EdgeColorTheme.OBSIDIAN_HALO) 0.22f else 0.30f)).coerceIn(0.05f, 0.45f),
+                        style = Stroke(width = drawStroke + glowExtra)
+                    )
+                }
                 drawRoundRect(
                     brush = brush,
-                    topLeft = Offset(strokePx * 0.5f, strokePx * 0.5f),
-                    size = Size(size.width - strokePx, size.height - strokePx),
+                    topLeft = Offset(drawStroke * 0.5f, drawStroke * 0.5f),
+                    size = Size(size.width - drawStroke, size.height - drawStroke),
                     cornerRadius = CornerRadius(radiusPx, radiusPx),
-                    alpha = (config.edgeOpacity * 0.30f).coerceIn(0.05f, 0.45f),
-                    style = Stroke(width = strokePx + glowExtra)
+                    alpha = config.edgeOpacity.coerceIn(0.15f, 1.0f),
+                    style = Stroke(width = drawStroke)
                 )
             }
-            drawRoundRect(
-                brush = brush,
-                topLeft = Offset(strokePx * 0.5f, strokePx * 0.5f),
-                size = Size(size.width - strokePx, size.height - strokePx),
-                cornerRadius = CornerRadius(radiusPx, radiusPx),
-                alpha = config.edgeOpacity.coerceIn(0.15f, 1.0f),
-                style = Stroke(width = strokePx)
-            )
         }
         Row(
             modifier = Modifier

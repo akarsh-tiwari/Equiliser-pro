@@ -341,6 +341,7 @@ private fun themePreviewColors(
 ): Triple<Color, Color, Color> {
     return when (theme) {
         AppBackgroundTheme.AMOLED_PITCH_BLACK -> Triple(Color(0xFF000000), Color(0xFF0A0E12), Color(0xFF00E5FF))
+        AppBackgroundTheme.STUDIO_OBSIDIAN -> Triple(Color(0xFF0B0D11), Color(0xFF141820), Color(0xFFFF7A2F))
         AppBackgroundTheme.FROSTED_TRANSLUCENT_GLASS -> Triple(Color(0xFF102033), Color(0xFF1E3754), Color(0xFF38D4FF))
         AppBackgroundTheme.MIDNIGHT_CYBERPUNK_NEON -> Triple(Color(0xFF0E051E), Color(0xFF280B48), Color(0xFFFF2E93))
         AppBackgroundTheme.WARM_STUDIO_AMBER -> Triple(Color(0xFF150D06), Color(0xFF2B1A0C), Color(0xFFFFB300))

@@ -178,7 +178,13 @@ enum class EdgeColorTheme(val title: String) {
     PLASMA_FPS_VIOLET("Plasma FPS Violet"),
 
     @SerializedName("STEALTH_CRIMSON_HUD")
-    STEALTH_CRIMSON_HUD("Crimson HUD Tactical")
+    STEALTH_CRIMSON_HUD("Crimson HUD Tactical"),
+
+    @SerializedName("STUDIO_PULSE")
+    STUDIO_PULSE("Studio Pulse"),
+
+    @SerializedName("OBSIDIAN_HALO")
+    OBSIDIAN_HALO("Obsidian Halo")
 }
 
 enum class AppBackgroundTheme(
@@ -191,6 +197,13 @@ enum class AppBackgroundTheme(
         title = "Pure AMOLED Pitch Black",
         shortLabel = "AMOLED #000",
         subtitle = "Zero-glow #000000 OLED battery saver"
+    ),
+
+    @SerializedName("STUDIO_OBSIDIAN")
+    STUDIO_OBSIDIAN(
+        title = "Studio Obsidian",
+        shortLabel = "Studio Obsidian",
+        subtitle = "Matte charcoal mastering console with amber & teal accents"
     ),
 
     @SerializedName("FROSTED_TRANSLUCENT_GLASS")

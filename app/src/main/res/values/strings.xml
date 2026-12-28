@@ -174,8 +174,8 @@
     <string name="wn_item2_desc">Faster Auto-Pilot, Hybrid AI, and Manual modes with smooth 0-click curve morphing.</string>
     <string name="wn_item3_title">500+ AutoEq &amp; Calibration Suite</string>
     <string name="wn_item3_desc">Target Curve Morph, L/R Audiogram wizard, mic sweep calibration, and headphone diagnostics.</string>
-    <string name="wn_item4_title">Gaming Edge Glow &amp; Scene Modes</string>
-    <string name="wn_item4_desc">New themes, reactive Edge Glow styles, Battle Royale FPS preset, and Car HUD mode.</string>
+    <string name="wn_item4_title">Studio Obsidian &amp; New Edge Glows</string>
+    <string name="wn_item4_desc">Studio Obsidian theme, Studio Pulse &amp; Obsidian Halo Edge Glows, FPS preset, and Car HUD.</string>
     <string name="wn_item5_title">First-Run Spotlight &amp; Release Alerts</string>
     <string name="wn_item5_desc">VLC-style interactive Quick Guide plus battery-friendly GitHub Release update notifications.</string>
     <string name="notif_updates_channel_name">App Updates</string>

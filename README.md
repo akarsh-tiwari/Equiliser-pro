@@ -1,136 +1,150 @@
 <div align="center">
 
-![Equiliser Pro Banner](docs/assets/hero-banner.png)
-<img src="docs/assets/app-icon.png" alt="Equiliser Pro Icon" width="84" />
+<img src="docs/assets/logo.png" alt="Equiliser Pro Logo" width="128" />
 
-# Equiliser Pro — 4-Platform Audiophile DSP Suite (Android v1.0.5)
+# Equiliser Pro
 
-**Equiliser Pro v1.0.5 for Android 9+, and v1.0.5 for macOS, Windows, and Safari.**
+**Cross-Platform Studio Audio DSP & Adaptive AI Equalizer for Android, macOS, Windows & Safari**
 
-[![macOS Silicon](https://img.shields.io/badge/macOS%2014.2%2B-CoreAudio%20Process%20Tap%20vDSP-7C4DFF?style=flat-square&logo=apple&logoColor=white)](https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.5/Equiliser-Pro-v1.0.5-macOS.dmg)
-[![Windows 10/11](https://img.shields.io/badge/Windows%2010%2F11-WASAPI%2064--Bit%20DSP%20%2B%20Tray-0078D4?style=flat-square&logo=windows&logoColor=white)](windows/package.json)
-[![Android](https://img.shields.io/badge/Android-v1.0.5%20(9%2B)-00E676?style=flat-square&logo=android&logoColor=white)](https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.5/Equiliser-Pro-v1.0.5-release.apk)
-[![Safari](https://img.shields.io/badge/Safari-MV3%20WebAudio%20DSP-00E5FF?style=flat-square&logo=safari&logoColor=white)](https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.5/Equiliser-Pro-v1.0.5-Safari-Extension.zip)
-[![Privacy](https://img.shields.io/badge/Privacy-100%25%20Offline%20%7C%20Zero%20Mic-00E676?style=flat-square)](PRIVACY_POLICY.md)
+[![Latest Release](https://img.shields.io/badge/release-v1.0.5-FF7A2F?style=flat-square&logo=github&logoColor=white)](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest)
+[![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20macOS%20%7C%20Windows%20%7C%20Safari-14B8A6?style=flat-square)](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest)
+[![CI Status](https://img.shields.io/github/actions/workflow/status/akarsh-tiwari/Equiliser-pro/ci.yml?branch=main&style=flat-square&label=CI)](.github/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Commercial-334155?style=flat-square)](PRIVACY_POLICY.md)
 
 </div>
 
 ---
 
-## Android v1.0.5 Highlights (Latest)
+## Quick Downloads (`v1.0.5`)
 
-- **AI Auto-Pilot (LiteRT v2.0 Multi-Head Neural Brain):** 100% offline quantized multi-head model (`equiliser_audio_ai_v200.tflite`, ~1.09 MB) predicting 8 live audio properties and continuous Parametric EQ + Dynamics + Transient delta vectors with slew-rate-limited zero-feel morphing, 3-mode profile isolation (`hearing_profile.json`, `*.eqpro`, `ai_rules.json`), multi-instrument anti-masking, RNNoise/DeepFilterNet call denoising, stem-aware Night/Cinema EQ, offline AI Sound Prompt synthesis, opt-in RAM-only ambient noise compensation, and 100 ms track/album smart memory.
-- **Upgraded Smart Auto (DSP Feature Engine):** De-biased Mel/MFCC, spectral centroid, ZCR & dynamic range matching with confidence-weighted smooth curve morphing (`AdaptiveCurveBlender`).
-- **Personalized EMA Learning:** Adapts to your preferred EQ balance over time using exponential moving average profiles persisted locally (`AdaptivePersonalizationEngine`).
-- **Strict Real-PCM Visualizer & True Zero-Wakeup Sleep:** Visualizer and 4-Sided Edge Glow now animate strictly on real audible PCM by default (`IDLE • ZERO BATTERY` when silent). Includes an optional **DRM / Offload Pulse Fallback** toggle in the Visualizer **Tune** panel, automatic fallback to Global Session `0` if a stale player session is silent, and 4s background silence release even when Edge Overlay is enabled.
+All release artifacts are published via GitHub Actions with SHA-256 checksums (`SHA256SUMS.txt`).
 
-## Equiliser Pro v1.0.5 Highlights (All 4 Platforms)
+| Platform | Package | Target / Compatibility | Download |
+|---|---|---|---|
+| **Android** | `Equiliser-Pro-v1.0.5-release.apk` | Android 9+ (phones, foldables, tablets) | [Latest Release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
+| **macOS** | `Equiliser-Pro-v1.0.5-macOS.dmg` | macOS 14.2+ (Apple Silicon / M1–M4 ready) | [Latest Release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
+| **Windows** | `Equiliser-Setup-v1.0.5.exe` / `Equiliser.exe` / `Equiliser-v1.0.5.msi` | Windows 10 / 11 (x64) | [Latest Release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
+| **Safari Extension** | `Equiliser-Pro-v1.0.5-Safari-Extension.zip` | Safari 17+ (Web Extension MV3 + Web Studio) | [Latest Release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
 
-- **Unity-Gain Earphone Loudness & Makeup Gain (All 4 Platforms):** Re-calibrated RMS-aware gain staging maintains `>= 0 dB` perceived loudness vs. bypass on earphones and headphones, paired with a safe Makeup Gain / Loudness Boost and transparent **-0.5 dBFS** true-peak soft-limiter protection.
-- **Android Call Priority Service + HD Voice Clarity:** High-priority foreground DSP stays continuously active during cellular and VoIP calls (`MODE_IN_CALL` / `MODE_IN_COMMUNICATION`), automatically switching to a dedicated **HD Call Clarity** profile (1–4 kHz vocal presence lift, gentle low-cut, zero heavy bass/reverb) and seamlessly restoring your music preset when the call ends.
-- **Full-DSP Speaker Presets (All 4 Platforms):** Upgraded **Speaker (Unified)**, **Home Theater**, **Party Speaker**, and **Small Speaker Clarity** presets now include and persist full DSP chains—EQ bands, **Bass Boost**, **Makeup/Loudness Gain**, **Virtualizer/Spatial**, **Compressor/Dynamics**, **Preamp**, and **Rumble Protection**.
-- **Hardened Release Security:** Strict secret-only Android release signing via `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` with zero embedded credentials or fallbacks.
-- Matte Carbon (`#161618` / `#0F0F11`) surfaces with Vermilion Orange (`#FF5522` / `#FF3B00`) accents, a smooth 10-band EQ spline, and draggable rotary master knobs.
-- Click-free **650ms** (macOS) / **450ms** (Android, Windows, Safari) smooth DSP ramping for EQ, gain, and preset changes.
-- **4.0-second** (macOS) / **3.0-second** (Android, Windows, Safari) Smart Auto Mode stability gate to avoid rapid preset switching.
-- Persistent background DSP, including macOS Menu Bar operation and Windows System Tray.
-- 50 built-in AutoEq headphone presets, Per-App / Per-Site EQ profiles, Bluetooth Auto-Preset, Sleep Timer with Fade-Out, Karaoke / Vocal Remover, Community Hub, Wear OS Bridge, `.eqpro` sharing, and Hindi / English UI switcher.
-
-## Four-Platform Feature Parity
-
-| Capability | macOS (`macos/`) | Windows (`windows/`) | Android (`app/`) | Safari (`safari/`) |
-|---|---|---|---|---|
-| **System / media DSP** | CoreAudio Process Tap and vDSP | Native WASAPI C++ Addon | Android 9+ `DynamicsProcessing` + `AudioFX` fallback | MV3 WebAudio DSP |
-| **10-band EQ and presets** | Yes | Yes | Yes | Yes |
-| **Unity-gain earphone loudness** | RMS-balanced unity + Makeup Gain | RMS-balanced unity + Makeup Gain | RMS-balanced unity + Makeup Gain | RMS-balanced unity + Makeup Gain |
-| **Full-DSP Speaker presets** | Speaker, Home Theater, Party Speaker, Small Speaker Clarity | Speaker, Home Theater, Party Speaker, Small Speaker Clarity | Speaker, Home Theater, Party Speaker, Small Speaker Clarity | Speaker, Home Theater, Party Speaker, Small Speaker Clarity |
-| **Smart Auto & Call Clarity** | 4.0s Smart Auto + Auto Call Clarity | 3.0s Smart Auto + Call Clarity | 3.0s Smart Auto + Call Priority HD Voice | 3.0s Smart Auto + WebRTC Call Clarity |
-| **Headphone profiles** | 50 built-in AutoEq presets | 50 built-in AutoEq presets | 50 built-in AutoEq presets | 50 built-in AutoEq presets |
-| **v1.0.5 DSP safety** | 650ms ramps, -0.5 dBFS Volume Guard | 450ms ramps, -0.5 dBFS Volume Guard | 450ms ramps, -0.5 dBFS Volume Guard | 450ms ramps, -0.5 dBFS Volume Guard |
-| **Visual experience** | Animated interface and visualizers | Matte Carbon + Vermilion Orange controls | Matte Carbon + Vermilion Orange interface, widgets, Quick Settings Tile | Animated popup and Web Studio |
-
-## Direct Downloads & Installation
-
-### macOS (Apple Silicon, macOS 14.2+)
-
-- **Download:** [Equiliser-Pro-v1.0.5-macOS.dmg](https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.5/Equiliser-Pro-v1.0.5-macOS.dmg)
-- Open the DMG and drag **Equiliser DSP.app** into **Applications**.
-- **If Gatekeeper blocks the first launch:** Control-click (right-click) **Equiliser DSP.app** in `/Applications`, choose **Open**, then choose **Open** again in the confirmation dialog. If macOS still blocks it, open **System Settings → Privacy & Security**, scroll to **Security**, and choose **Open Anyway** for Equiliser DSP.
-- **Terminal Gatekeeper bypass:** after copying the app to `/Applications`, run:
-  ```bash
-  xattr -cr "/Applications/Equiliser DSP.app"
-  ```
-- To enable audio processing, launch Equiliser Pro and choose **Start System DSP**. Approve **System Audio Recording Only** under **System Settings → Privacy & Security → Screen & System Audio Recording** when prompted.
-
-### Android (Android 9 through 17+ and future Android versions)
-
-- **Download:** [Equiliser-Pro-v1.0.5-release.apk](https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.5/Equiliser-Pro-v1.0.5-release.apk)
-- Open the APK on your device and allow installation from your browser or file manager when prompted.
-
-### Safari (Safari 17+)
-
-- **Download:** [Equiliser-Pro-v1.0.5-Safari-Extension.zip](https://github.com/akarsh-tiwari/Equiliser-pro/releases/download/v1.0.5/Equiliser-Pro-v1.0.5-Safari-Extension.zip)
-- Unzip the package. In Safari, open **Settings → Advanced** and enable **Show features for web developers**. Under **Develop**, allow unsigned extensions (or convert `extension/` with `xcrun safari-web-extension-converter`).
-- Enable **Equiliser Pro** in **Safari → Settings → Extensions**, or open `studio/index.html` directly in Safari.
-
-### Windows 10/11 (x64 / arm64)
-
-Windows installers are built on the Windows CI runner. [Download the Equiliser Pro v1.0.5 release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/tag/v1.0.5) for `Equiliser-Setup-v1.0.5.exe`, `Equiliser.exe`, and `Equiliser-v1.0.5.msi`.
+> **SHA-256 Verification:** Download `SHA256SUMS.txt` alongside your installer from the [latest release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) and verify integrity locally before installing:
+> ```bash
+> sha256sum -c SHA256SUMS.txt --ignore-missing
+> ```
 
 ---
 
-## Privacy & macOS Status Bar Indicator Dot FAQ
+## Core Features (4-Tab Studio Overview)
 
-- **Does Equiliser record my microphone or save audio?** **Never.** Equiliser Pro declares zero microphone permission on macOS (`NSMicrophoneUsageDescription` is omitted), writes zero audio files to disk, and sends zero telemetry. DSP runs locally in real-time RAM.
-- **Why does a small indicator dot appear next to the macOS clock / Control Center?** macOS displays a system status badge while an app uses **CoreAudio Process Tap** to enhance system audio. It is not microphone recording. See [PRIVACY_POLICY.md](PRIVACY_POLICY.md) for the full disclosure.
+### 1. EQ & Studio Mastering
+- **10-band Graphic EQ + 16-band Parametric EQ** with selectable Linear / Minimum Phase filtering.
+- **Dynamic EQ & Mid/Side EQ** for surgical resonance control and independent stereo imaging.
+- **FIR Convolver, Sub-Harmonic Bass Synthesis & Multiband Compressor** with unity-gain RMS staging so audio never drops in loudness when DSP is enabled.
+- **ITU-R BS.1770 LUFS Metering & True-Peak Limiter** (`-0.5 dBFS` soft-limiter safety ceiling).
+- **A/B/C/D Instant Snapshots** and full **Undo/Redo** history for effortless critical listening.
 
-## Why Every Permission Is Requested (Complete Transparency)
+### 2. Adaptive AI & Auto-Pilot
+- **LiteRT v2.0 Offline Neural Engine** (`equiliser_audio_ai_v200.tflite`) predicting live acoustic properties and applying click-free, slew-rate-limited EQ + dynamics deltas.
+- **Zero-Feel Continuous Calibration** with stability gating to prevent jarring preset hops between tracks.
+- **Isolated Manual Presets (`.eqpro`)**, editable **`hearing_profile.json`**, and **`ai_rules.json`** so manual tuning never collides with Auto-Pilot learning.
+- **AI Sound Prompt**, **Reference Match EQ** (LTAS spectral matching), and **HD Call Clarity** with automatic music preset restoration when calls end.
 
-| Permission | Platform | Exact Technical Reason |
-|---|---|---|
-| **System Audio Recording Only** (CoreAudio Process Tap) | macOS | Required by Apple's driverless audio architecture to read the digital audio stream leaving apps (Spotify, Safari, YouTube), apply 10-band EQ/DSP in real time, and route it to your speakers/headphones. Zero audio is written to disk. |
-| **Bluetooth / Nearby Devices** | macOS & Android | Used strictly to detect when your headphones/earbuds (e.g., Sony XM5, AirPods, boAt, OnePlus Buds) connect or disconnect so the matching **AutoEq / Bluetooth Auto-Preset** applies automatically. |
-| **Notifications & Foreground Service (`mediaPlayback`)** | Android | Required by Android OS to keep the high-priority DSP audio engine alive in the background and during voice calls without being killed when you lock your screen or close the UI, and to show Quick Controls / Call Clarity / Sleep Timer status. |
-| **Usage Access / Active Audio Session Detection** *(Optional)* | Android / Desktop | Used locally on-device to see which app is currently playing audio (e.g., switching to Bass Boost on Spotify, Footsteps on BGMI, or HD Call Clarity during a phone/Zoom call) for **Per-App EQ & Auto Call Clarity**. |
-| **Ignore Battery Optimizations** *(Optional)* | Android | Prevents aggressive OEM battery savers (Xiaomi, Samsung, Motorola, Realme) from shutting down background EQ audio processing. |
+### 3. Headphones & Calibration
+- **500+ AutoEq Headphone Profiles** with searchable catalog and **Bluetooth Auto-Preset** switching on connect/disconnect.
+- **Target Curve Morphing**, **60-second L/R Ear Audiogram** wizard, and strictly opt-in **Mic Acoustic Calibration** sweeps.
+- **Head-Tracked Spatial Audio & BS2B Crossfeed** for fatigue-free long listening sessions.
+- **BT Codec & USB-C DAC Detection** with hardware route diagnostics and multi-device conflict awareness.
 
-## 100% Privacy & Zero Data Theft Guarantee (Offline-First Architecture)
+### 4. Visuals & Daily Modes
+- **Self-Healing Live Visualizer** animating strictly on real audible PCM with true zero-battery idle suspension when silent.
+- **Edge Glow Lighting** with two new studio presets alongside all existing modes:
+  - **Studio Pulse** — Beat-reactive dual vertical rim light along the left and right edges that pulses with low-end bass energy and smoothly decays on pause.
+  - **Obsidian Halo** — Ultra-clean, thin slate-to-cyan perimeter glow that breathes gently with overall track loudness for late-night listening.
+- **Studio Obsidian Theme** — Flagship mastering-console palette (`#0B0D11` charcoal base, `#141820` cards, `#1E2430` borders, `#FF7A2F` amber-orange accent, `#14B8A6` teal meters & curves) added alongside all existing themes.
+- **Gaming Mode** (Footstep Boost / Gunshot Limiter), **Car / Metro / Bike** adaptive modes, **M4 Mac Zero-Battery Silence Gate**, **LAN Studio Remote**, **QR `.eqpro` Preset Sharing**, and battery-friendly **GitHub Release Update Notifications**.
 
-- **Zero Data Collection:** Equiliser Pro collects **ZERO** personal data, **ZERO** telemetry, **ZERO** analytics, and **ZERO** audio recordings.
-- **100% Offline DSP Engine:** All audio processing happens locally on your device's CPU/DSP in real time. No audio packets, keystrokes, app lists, or device identifiers are ever transmitted to any server.
-- **Self-Contained Commercial Build:** Engineered with zero third-party ad SDKs, zero behavioral trackers, and zero hidden background network calls. See [PRIVACY_POLICY.md](PRIVACY_POLICY.md) for full details.
-
-## Comparison: Why Equiliser Pro v1.0.5 Stands Ahead
-
-| Feature | Equiliser Pro v1.0.5 | Wavelet | Boom 3D | eqMac | FxSound |
-|---|---|---|---|---|---|
-| **Commercial Licensing** | **Commercial License** (All Pro Features Included — 10-band EQ, 50+ AutoEq & full DSP suite) | Freemium (Pro features paid) | Paid license / subscription | Freemium (eqMac Pro paid) | Limited (Windows-only) |
-| **Driverless macOS Architecture** | **Native CoreAudio Process Tap** (no kexts, no virtual driver reboot) | N/A (Android only) | Virtual audio driver install | Virtual audio driver install | N/A (Windows only) |
-| **True Cross-Platform Suite** | **macOS, Windows (WASAPI C++), Android (9–17+), Safari** + portable `.eqpro` sharing | Android only | macOS & Windows | macOS only | Windows only |
-| **Smart Automation & Extras** | **Unity-Gain Earphone DSP**, Call Priority HD Voice, Full-DSP Speaker Presets, Smart Auto Mode, Bluetooth Auto-Preset, Per-App/Per-Site EQ, 50+ built-in AutoEq profiles, Karaoke/Vocal Remover, Safety-Limited Volume Booster, Sleep Timer, Hindi + English UI | AutoEq + basic EQ | 3D surround & presets | Basic EQ & spatial (Pro) | Presets & basic EQ |
+---
 
 ## Feature Showcase
 
-| Android Call Clarity & Preview | 5 Core + 3 Studio Visualizers | Edge Glow Customizer | macOS Menu Bar Popover |
+| Android EQ & Call Clarity | Live Visualizer Modes | Edge Glow Customizer | macOS Menu Bar Popover |
 |---|---|---|---|
-| ![Android](docs/assets/preview-android-eq-call.png) | ![Visualizers](docs/assets/preview-visualizer-modes.png) | ![Edge Glow](docs/assets/preview-edge-customizer.png) | ![macOS](docs/assets/preview-macos-menubar.png) |
+| ![Android EQ & Call Clarity](docs/assets/preview-android-eq-call.png) | ![Live Visualizer Modes](docs/assets/preview-visualizer-modes.png) | ![Edge Glow Customizer](docs/assets/preview-edge-customizer.png) | ![macOS Menu Bar Popover](docs/assets/preview-macos-menubar.png) |
 
-## Developer Verification Commands
+---
+
+## Installation & Permissions Guide
+
+### Android (9+)
+1. Install the APK from the [latest release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) and allow installation from your browser or file manager.
+2. **Permissions:**
+   - **Notifications & Foreground Service (`mediaPlayback`):** Keeps DSP processing alive in the background and during calls with quick status controls.
+   - **Audio / Visualizer Access (`RECORD_AUDIO`):** Required by Android's `Visualizer` API to read real-time playback FFT energy for live meters, Edge Glow, and opt-in calibration sweeps. Zero audio is saved.
+   - **Display Over Other Apps *(Optional)*:** Needed only if you enable **Outside-App Edge Glow** or the Floating Mini Pill; keeping it off runs zero-notification In-App glow.
+   - **Bluetooth / Phone State / Usage Access *(Optional)*:** Enables automatic AutoEq switching, HD Call Clarity, and Per-App EQ rules.
+
+### macOS (14.2+ Apple Silicon / M1–M4)
+1. Open the `.dmg` and drag **Equiliser DSP.app** into `/Applications`.
+2. **Gatekeeper (first launch on ad-hoc builds):** Right-click **Equiliser DSP.app** → **Open** → **Open**, or run:
+   ```bash
+   xattr -cr "/Applications/Equiliser DSP.app"
+   ```
+3. **System Audio Permission:** Launch the app, click **Start System DSP**, and approve **Screen & System Audio Recording** in *System Settings → Privacy & Security*.
+4. **Menu Bar & Login Item:** Enable **Keep Alive in Menu Bar** and **Launch at Login** in settings so the DSP agent stays running with near-zero idle power (silence gate suspends to `0.0%` CPU).
+
+### Windows (10 / 11 x64)
+1. Run `Equiliser-Setup-v1.0.5.exe`, `Equiliser-v1.0.5.msi`, or the portable `Equiliser.exe`.
+2. Equiliser runs system-wide via the native WASAPI C++20 engine with a persistent System Tray controller and per-session audio routing.
+
+### Safari (17+)
+1. Unzip `Equiliser-Pro-v1.0.5-Safari-Extension.zip`.
+2. Open **Safari → Settings → Advanced** and enable **Show features for web developers**.
+3. Under **Develop**, allow unsigned extensions (or convert `extension/` with `xcrun safari-web-extension-converter`), then enable **Equiliser Pro** in **Safari → Settings → Extensions**.
+
+---
+
+## Architecture & Tech Stack
+
+```
+Equiliser-pro/
+├── core-dsp/       # Shared C++20 SIMD DSP engine (PEQ, M/S, DynEQ, Convolver, LTAS, Limiter)
+├── app/            # Android — Kotlin, Jetpack Compose, Material 3, Oboe / DynamicsProcessing, LiteRT v2
+├── macos/          # macOS   — Swift 6, SwiftUI, CoreAudio Process Tap, Accelerate vDSP, AUv3
+├── windows/        # Windows — Electron, native C++20 WASAPI addon, optional APO, auto-updater
+├── safari/         # Safari  — Web Extension MV3, Web Audio API + WASM core-dsp bridge
+├── scripts/        # Version SSOT sync & cross-platform verification suite
+└── .github/        # GitHub Actions CI & tagged release workflows with SHA-256 verification
+```
+
+---
+
+## Building from Source & Contributing
+
+The root **`VERSION`** file is the **single source of truth** across all four platforms, manifests, build scripts, and docs.
 
 ```bash
-# Cross-platform source checks and Windows/Safari Node tests
+# 1. Sync version from root VERSION across Android, macOS, Windows, Safari & docs
+python3 scripts/sync_version.py
+
+# 2. Verify security, docs, core-dsp parity, and platform test suites
 python3 scripts/verify_all.py
 
-# macOS release bundle + .dmg (run on macOS)
-./macos/scripts/build_dmg.sh
-python3 macos/scripts/verify_macos_sources.py
-
-# Android unit tests & signed release APK (requires KEYSTORE_PATH, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD)
-./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon
-
-# Windows DSP tests and production bundle
-cd windows && npm test && npm run build:prod
-
-# Safari DSP tests and extension archive
-cd safari && node --test && node scripts/build_safari.mjs
+# 3. Platform-specific builds & tests
+./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon   # Android
+python3 macos/scripts/verify_macos_sources.py                     # macOS source check
+cd windows && npm test && npm run build:prod                      # Windows
+cd safari && node --test && node scripts/build_safari.mjs         # Safari
 ```
+
+When contributing:
+- Do not hardcode credentials, API keys, or signing fallbacks—release signing uses environment secrets (`KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`).
+- Run `python3 scripts/verify_all.py` and keep `scripts/sync_version.py --check` green before opening a pull request.
+
+---
+
+## Privacy & Security Summary
+
+- **Local / RAM-Only Processing:** Real-time DSP, spectrum visualization, and ambient noise estimation run strictly locally in RAM. Zero audio files are recorded, saved, or transmitted.
+- **Opt-In Microphone Calibration:** Microphone input is strictly user-initiated for brief acoustic calibration sweeps and never runs passively in the background.
+- **Optional Encrypted Cloud Sync & Signed Releases:** Cloud preset sync is opt-in and AES-256-GCM encrypted; GitHub Releases include `SHA256SUMS.txt` integrity manifests and zero embedded telemetry or ad SDKs.
+
+Read the full disclosure in [PRIVACY_POLICY.md](PRIVACY_POLICY.md).

@@ -4,6 +4,13 @@ This document locks the sequenced delivery plan across all 4 platforms (**Androi
 
 ---
 
+## Released — `v1.0.5` Branding, Themes & Edge Glow Refresh
+- New official circular headphone/equalizer studio emblem deployed across Android (adaptive + mipmaps + Android 12+ SplashScreen), macOS (`AppIcon.appiconset`, `AppIcon.icns`, monochrome Menu Bar template), Windows (`icon.ico` multi-size + `icon.png`), and Safari (`16`–`512 px` manifest icons).
+- Added **Studio Obsidian** mastering-console theme (`#0B0D11` / `#141820` / `#1E2430`, `#FF7A2F` amber-orange, `#14B8A6` teal) and two battery-friendly Edge Glow presets: **Studio Pulse** (beat-reactive dual rim) and **Obsidian Halo** (minimal slate-to-cyan breathe).
+- Rewrote `README.md` and added `CHANGELOG.md` matching the `v1.0.5` in-app "What's New" highlights with zero stale download references.
+
+---
+
 ## Part 0 — CI/CD Stabilization, Version SSOT & Roadmap Lock (Current)
 - Separate branch/PR CI (`.github/workflows/ci.yml`) from tagged releases (`.github/workflows/release.yml`), upgrade all GitHub Actions (`@v4`/`@v5`/`@v2`) and modern runners (`ubuntu-latest`, `macos-15`, `windows-latest`), and generate `SHA256SUMS.txt` on tagged releases.
 - Fix platform CI blockers across Android (`AndroidManifest.xml` debuggable flag, conditional signing), macOS (Swift 6 strict concurrency compliance, dynamic build scripts), Windows (MSVC C++20 `wasapi_dsp.cc` + `node-gyp`/Electron rebuild), and Safari (`build_safari.mjs` + dynamic version verification).

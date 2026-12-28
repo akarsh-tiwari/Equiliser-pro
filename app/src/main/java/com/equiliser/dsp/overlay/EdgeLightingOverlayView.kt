@@ -2,9 +2,11 @@ package com.equiliser.dsp.overlay
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.SweepGradient
 import android.os.Build
 import android.os.SystemClock
@@ -18,6 +20,7 @@ import com.equiliser.dsp.model.VisualizerFrame
 import com.equiliser.dsp.ui.theme.resolveEdgeSweepColorsForTheme
 import kotlin.math.PI
 import kotlin.math.max
+import kotlin.math.sin
 
 /**
  * Ultra-low-power hardware-accelerated 4-sided screen perimeter lighting overlay.
@@ -65,10 +68,13 @@ class EdgeLightingOverlayView(context: Context) : View(context) {
     private var cachedWidth: Int = 0
     private var cachedHeight: Int = 0
     private var sweepShader: SweepGradient? = null
+    private var dualRimShader: LinearGradient? = null
 
     private var config: PersistedDspConfig = PersistedDspConfig()
     private var latestFrame: VisualizerFrame = VisualizerFrame()
     private var masterFadeAlpha: Float = 0f
+    private var smoothedBassPulse: Float = 0f
+    private var smoothedLoudness: Float = 0f
     private var lastInvalidateUptimeMs: Long = 0L
 
     fun updateState(newConfig: PersistedDspConfig, frame: VisualizerFrame) {
@@ -77,10 +83,25 @@ class EdgeLightingOverlayView(context: Context) : View(context) {
         latestFrame = frame
 
         val targetAlpha = if (newConfig.edgeLightingEnabled && frame.isAudioActive) 1f else 0f
-        masterFadeAlpha += (targetAlpha - masterFadeAlpha) * (if (targetAlpha > masterFadeAlpha) 0.42f else 0.22f)
+        masterFadeAlpha += (targetAlpha - masterFadeAlpha) * (if (targetAlpha > masterFadeAlpha) 0.42f else 0.18f)
+
+        val sens = newConfig.edgePulseSensitivity.coerceIn(0.4f, 2.5f)
+        val rawBass = if (frame.isAudioActive) (frame.subBassLevel * sens).coerceIn(0f, 1f) else 0f
+        val bassCoeff = if (rawBass > smoothedBassPulse) 0.46f else 0.14f
+        smoothedBassPulse += (rawBass - smoothedBassPulse) * bassCoeff
+
+        val rawLoud = if (frame.isAudioActive) {
+            (max(frame.subBassLevel * 0.5f + frame.vocalMidLevel * 0.5f, frame.highShimmerLevel * 0.6f) * sens).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val loudCoeff = if (rawLoud > smoothedLoudness) 0.16f else 0.08f
+        smoothedLoudness += (rawLoud - smoothedLoudness) * loudCoeff
 
         if (masterFadeAlpha <= 0.015f && !frame.isAudioActive) {
             masterFadeAlpha = 0f
+            smoothedBassPulse = 0f
+            smoothedLoudness = 0f
             if (visibility != GONE) {
                 visibility = GONE
             }
@@ -217,9 +238,39 @@ class EdgeLightingOverlayView(context: Context) : View(context) {
                 0xFFB71C1C.toInt(),
                 0xFFFF1744.toInt()
             )
+            EdgeColorTheme.STUDIO_PULSE -> intArrayOf(
+                0x0014B8A6,
+                0xFF14B8A6.toInt(),
+                0xFFFF7A2F.toInt(),
+                0xFF14B8A6.toInt(),
+                0x0014B8A6
+            )
+            EdgeColorTheme.OBSIDIAN_HALO -> intArrayOf(
+                0xFF334155.toInt(),
+                0xFF64748B.toInt(),
+                0xFF14B8A6.toInt(),
+                0xFF38BDF8.toInt(),
+                0xFF475569.toInt(),
+                0xFF334155.toInt()
+            )
         }
 
         sweepShader = SweepGradient(w / 2f, h / 2f, colors, null)
+        dualRimShader = LinearGradient(
+            0f,
+            0f,
+            0f,
+            h.toFloat(),
+            intArrayOf(
+                0x0014B8A6,
+                0xFF14B8A6.toInt(),
+                0xFFFF7A2F.toInt(),
+                0xFF14B8A6.toInt(),
+                0x0014B8A6
+            ),
+            floatArrayOf(0f, 0.24f, 0.50f, 0.76f, 1f),
+            Shader.TileMode.CLAMP
+        )
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -266,6 +317,69 @@ class EdgeLightingOverlayView(context: Context) : View(context) {
         val haloScale = (cfg.edgeGlowBlurDp.coerceIn(0f, 28f) / 14f).coerceIn(0f, 2.0f)
 
         ensureShader(w, h, cfg)
+
+        // Mode 1: Studio Pulse — Beat-reactive dual vertical rim lights (left & right edges only)
+        if (cfg.edgeColorTheme == EdgeColorTheme.STUDIO_PULSE) {
+            val rimShader = dualRimShader ?: return
+            val pulseEnergy = smoothedBassPulse.coerceIn(0f, 1f)
+            val rimAlpha = (
+                cfg.edgeOpacity.coerceIn(0.15f, 1.0f) *
+                    masterFadeAlpha *
+                    (0.16f + 0.84f * pulseEnergy)
+                ).coerceIn(0f, 1f)
+            if (rimAlpha <= 0.015f) return
+
+            val rimStrokePx = (cfg.edgeThicknessDp.coerceIn(1.0f, 8.0f) * density) * (0.72f + pulseEnergy * 0.95f)
+            val verticalMargin = h * (0.20f - pulseEnergy * 0.14f).coerceAtLeast(0.04f)
+            val edgeInset = rimStrokePx * 0.5f + 1f
+
+            if (haloScale > 0.08f) {
+                haloPaint.shader = rimShader
+                haloPaint.strokeWidth = rimStrokePx * (2.2f + haloScale * 1.15f + pulseEnergy * 0.85f)
+                haloPaint.alpha = (rimAlpha * (46f + pulseEnergy * 48f)).toInt().coerceIn(0, 108)
+                canvas.drawLine(edgeInset, verticalMargin, edgeInset, h - verticalMargin, haloPaint)
+                canvas.drawLine(w - edgeInset, verticalMargin, w - edgeInset, h - verticalMargin, haloPaint)
+            }
+
+            corePaint.shader = rimShader
+            corePaint.strokeWidth = rimStrokePx
+            corePaint.alpha = (rimAlpha * 235f).toInt().coerceIn(0, 235)
+            canvas.drawLine(edgeInset, verticalMargin, edgeInset, h - verticalMargin, corePaint)
+            canvas.drawLine(w - edgeInset, verticalMargin, w - edgeInset, h - verticalMargin, corePaint)
+            return
+        }
+
+        // Mode 2: Obsidian Halo — Ultra-minimal thin monochrome slate-to-cyan breathing perimeter
+        if (cfg.edgeColorTheme == EdgeColorTheme.OBSIDIAN_HALO) {
+            val shader = sweepShader ?: return
+            val breathWave = ((sin(frame.phaseRad * 0.45f) + 1f) * 0.5f).coerceIn(0f, 1f)
+            val breathLevel = (0.30f + 0.45f * smoothedLoudness + 0.25f * breathWave * (0.35f + 0.65f * smoothedLoudness)).coerceIn(0f, 1f)
+            val haloAlpha = (cfg.edgeOpacity.coerceIn(0.15f, 1.0f) * masterFadeAlpha * breathLevel * 0.78f).coerceIn(0f, 1f)
+            if (haloAlpha <= 0.015f) return
+
+            val slowDegrees = (frame.phaseRad * 180f / PI.toFloat() * 0.28f) % 360f
+            shaderMatrix.reset()
+            shaderMatrix.postRotate(slowDegrees, w / 2f, h / 2f)
+            shader.setLocalMatrix(shaderMatrix)
+
+            val thinStrokePx = (cfg.edgeThicknessDp.coerceIn(1.0f, 8.0f) * density * 0.65f).coerceAtLeast(1.2f * density)
+            val inset = thinStrokePx * 0.6f + 1f
+            borderRect.set(inset, inset, w - inset, h - inset)
+            val cornerRad = (resolveCornerRadiusPx(cfg) - inset).coerceAtLeast(6f * density)
+
+            if (haloScale > 0.08f) {
+                haloPaint.shader = shader
+                haloPaint.strokeWidth = thinStrokePx * (2.0f + haloScale * 0.85f)
+                haloPaint.alpha = (haloAlpha * 56f).toInt().coerceIn(0, 72)
+                canvas.drawRoundRect(borderRect, cornerRad, cornerRad, haloPaint)
+            }
+
+            corePaint.shader = shader
+            corePaint.strokeWidth = thinStrokePx
+            corePaint.alpha = (haloAlpha * 210f).toInt().coerceIn(0, 210)
+            canvas.drawRoundRect(borderRect, cornerRad, cornerRad, corePaint)
+            return
+        }
 
         val shader = sweepShader ?: return
         val degrees = ((frame.phaseRad * 180f / PI.toFloat()) + vocalDrive * 48f) % 360f

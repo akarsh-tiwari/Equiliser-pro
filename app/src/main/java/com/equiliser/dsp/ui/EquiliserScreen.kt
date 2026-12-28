@@ -2082,7 +2082,7 @@ private fun LaunchLoadingOverlay() {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0F0F11))
+            .background(Color(0xFF0E1319))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -2090,7 +2090,7 @@ private fun LaunchLoadingOverlay() {
             )
     ) {
         Image(
-            painter = painterResource(id = R.drawable.ic_splash_logo),
+            painter = painterResource(id = R.drawable.ic_splash_logo_art),
             contentDescription = stringResource(R.string.app_name),
             modifier = Modifier
                 .align(Alignment.Center)

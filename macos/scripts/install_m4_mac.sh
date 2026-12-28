@@ -72,24 +72,35 @@ if [[ -d "${HAL_DRIVER_BUNDLE}" ]]; then
   cp -R "${HAL_DRIVER_BUNDLE}" "${APP_BUNDLE}/Contents/Resources/Drivers/EquiliserVirtualAudio.driver"
 fi
 
-ICON_SRC="${REPO_ROOT}/docs/assets/app-icon.png"
-if [[ -f "${ICON_SRC}" ]] && command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
-  ICONSET_DIR="${STAGE_DIR}/AppIcon.iconset"
-  rm -rf "${ICONSET_DIR}"
-  mkdir -p "${ICONSET_DIR}"
-  sips -z 16 16     "${ICON_SRC}" --out "${ICONSET_DIR}/icon_16x16.png"      >/dev/null
-  sips -z 32 32     "${ICON_SRC}" --out "${ICONSET_DIR}/icon_16x16@2x.png"   >/dev/null
-  sips -z 32 32     "${ICON_SRC}" --out "${ICONSET_DIR}/icon_32x32.png"      >/dev/null
-  sips -z 64 64     "${ICON_SRC}" --out "${ICONSET_DIR}/icon_32x32@2x.png"   >/dev/null
-  sips -z 128 128   "${ICON_SRC}" --out "${ICONSET_DIR}/icon_128x128.png"    >/dev/null
-  sips -z 256 256   "${ICON_SRC}" --out "${ICONSET_DIR}/icon_128x128@2x.png" >/dev/null
-  sips -z 256 256   "${ICON_SRC}" --out "${ICONSET_DIR}/icon_256x256.png"    >/dev/null
-  sips -z 512 512   "${ICON_SRC}" --out "${ICONSET_DIR}/icon_256x256@2x.png" >/dev/null
-  sips -z 512 512   "${ICON_SRC}" --out "${ICONSET_DIR}/icon_512x512.png"    >/dev/null
-  sips -z 1024 1024 "${ICON_SRC}" --out "${ICONSET_DIR}/icon_512x512@2x.png" >/dev/null
-  iconutil -c icns "${ICONSET_DIR}" -o "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
-  rm -rf "${ICONSET_DIR}"
+if [[ -f "${MACOS_DIR}/Resources/AppIcon.icns" ]]; then
+  cp "${MACOS_DIR}/Resources/AppIcon.icns" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
+else
+  ICON_SRC="${REPO_ROOT}/docs/assets/logo.png"
+  [[ -f "${ICON_SRC}" ]] || ICON_SRC="${REPO_ROOT}/docs/assets/app-icon.png"
+  if [[ -f "${ICON_SRC}" ]] && command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
+    ICONSET_DIR="${STAGE_DIR}/AppIcon.iconset"
+    rm -rf "${ICONSET_DIR}"
+    mkdir -p "${ICONSET_DIR}"
+    sips -z 16 16     "${ICON_SRC}" --out "${ICONSET_DIR}/icon_16x16.png"      >/dev/null
+    sips -z 32 32     "${ICON_SRC}" --out "${ICONSET_DIR}/icon_16x16@2x.png"   >/dev/null
+    sips -z 32 32     "${ICON_SRC}" --out "${ICONSET_DIR}/icon_32x32.png"      >/dev/null
+    sips -z 64 64     "${ICON_SRC}" --out "${ICONSET_DIR}/icon_32x32@2x.png"   >/dev/null
+    sips -z 128 128   "${ICON_SRC}" --out "${ICONSET_DIR}/icon_128x128.png"    >/dev/null
+    sips -z 256 256   "${ICON_SRC}" --out "${ICONSET_DIR}/icon_128x128@2x.png" >/dev/null
+    sips -z 256 256   "${ICON_SRC}" --out "${ICONSET_DIR}/icon_256x256.png"    >/dev/null
+    sips -z 512 512   "${ICON_SRC}" --out "${ICONSET_DIR}/icon_256x256@2x.png" >/dev/null
+    sips -z 512 512   "${ICON_SRC}" --out "${ICONSET_DIR}/icon_512x512.png"    >/dev/null
+    sips -z 1024 1024 "${ICON_SRC}" --out "${ICONSET_DIR}/icon_512x512@2x.png" >/dev/null
+    iconutil -c icns "${ICONSET_DIR}" -o "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
+    rm -rf "${ICONSET_DIR}"
+  fi
 fi
+
+for TMPL_ICON in MenuBarIconTemplate.png MenuBarIconTemplate@2x.png; do
+  if [[ -f "${MACOS_DIR}/Resources/${TMPL_ICON}" ]]; then
+    cp "${MACOS_DIR}/Resources/${TMPL_ICON}" "${APP_BUNDLE}/Contents/Resources/${TMPL_ICON}"
+  fi
+done
 
 SIGN_ID="${APPLE_SIGNING_IDENTITY:-}"
 if [[ -n "${SIGN_ID}" ]]; then

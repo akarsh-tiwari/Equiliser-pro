@@ -206,9 +206,22 @@ fun FrequencyResponseGraph(
     val cardSurface = tokens.cardSurface
     val borderSubtle = tokens.borderSubtle
     val canvasSurface = tokens.canvasSurface
-    val zeroLineColor = if (tokens.isLight) Color(0xFFB5C4D6) else Color(0xFF2B3B4E)
-    val gridLineColor = if (tokens.isLight) Color(0xFFDCE5EF) else Color(0xFF141D26)
-    val vertLineColor = if (tokens.isLight) Color(0xFFE3EBF4) else Color(0xFF121A22)
+    val isObsidian = tokens.theme == com.equiliser.dsp.model.AppBackgroundTheme.STUDIO_OBSIDIAN
+    val zeroLineColor = when {
+        tokens.isLight -> Color(0xFFB5C4D6)
+        isObsidian -> Color(0xFF2D3646)
+        else -> Color(0xFF2B3B4E)
+    }
+    val gridLineColor = when {
+        tokens.isLight -> Color(0xFFDCE5EF)
+        isObsidian -> Color(0xFF1E2430)
+        else -> Color(0xFF141D26)
+    }
+    val vertLineColor = when {
+        tokens.isLight -> Color(0xFFE3EBF4)
+        isObsidian -> Color(0xFF161B25)
+        else -> Color(0xFF121A22)
+    }
 
     val isOverZero = netOutputPeakDb > 0.15f
     val badgeColor = when {

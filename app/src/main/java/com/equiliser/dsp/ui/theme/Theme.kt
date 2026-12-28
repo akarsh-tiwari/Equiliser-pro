@@ -33,6 +33,13 @@ private val CarbonCard = Color(0xFF17171A)
 private val CarbonElevated = Color(0xFF1D1D21)
 private val CarbonBorder = Color(0xFF26262B)
 private val VermilionOrange = Color(0xFFFF3B00)
+private val ObsidianBase = Color(0xFF0B0D11)
+private val ObsidianCard = Color(0xFF141820)
+private val ObsidianElevated = Color(0xFF1A202B)
+private val ObsidianCanvas = Color(0xFF080A0D)
+private val ObsidianBorder = Color(0xFF1E2430)
+private val StudioAmberOrange = Color(0xFFFF7A2F)
+private val StudioTealCyan = Color(0xFF14B8A6)
 
 data class EquiliserThemeTokens(
     val theme: AppBackgroundTheme,
@@ -66,6 +73,23 @@ fun resolveThemeTokens(config: PersistedDspConfig): EquiliserThemeTokens {
             textPrimary = Color(0xFFF2F7FA),
             textSecondary = Color(0xFF8EA0B2),
             textMuted = Color(0xFF536577),
+            isLight = false,
+            isFrostedGlass = false
+        )
+
+        AppBackgroundTheme.STUDIO_OBSIDIAN -> EquiliserThemeTokens(
+            theme = AppBackgroundTheme.STUDIO_OBSIDIAN,
+            bgTop = ObsidianBase,
+            bgBottom = ObsidianBase,
+            cardSurface = ObsidianCard,
+            elevatedSurface = ObsidianElevated,
+            canvasSurface = ObsidianCanvas,
+            borderSubtle = ObsidianBorder,
+            accentPrimary = StudioAmberOrange,
+            accentSecondary = StudioTealCyan,
+            textPrimary = Color(0xFFF3F5F8),
+            textSecondary = Color(0xFF8E98A8),
+            textMuted = Color(0xFF5A6475),
             isLight = false,
             isFrostedGlass = false
         )
@@ -234,6 +258,13 @@ fun resolveThemeTokens(config: PersistedDspConfig): EquiliserThemeTokens {
 
 fun resolveEdgeSweepColorsForTheme(config: PersistedDspConfig): IntArray {
     return when (config.backgroundTheme) {
+        AppBackgroundTheme.STUDIO_OBSIDIAN -> intArrayOf(
+            0xFFFF7A2F.toInt(),
+            0xFF14B8A6.toInt(),
+            0xFF334155.toInt(),
+            0xFF14B8A6.toInt(),
+            0xFFFF7A2F.toInt()
+        )
         AppBackgroundTheme.AMOLED_PITCH_BLACK,
         AppBackgroundTheme.FROSTED_TRANSLUCENT_GLASS -> intArrayOf(
             0xFF00E5FF.toInt(),
