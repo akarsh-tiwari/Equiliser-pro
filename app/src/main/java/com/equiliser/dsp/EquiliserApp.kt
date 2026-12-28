@@ -64,7 +64,7 @@ import kotlin.math.max
 
 class EquiliserApp : Application() {
 
-    private val appScope = CoroutineScope(
+    internal val appScope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, _ -> }
     )
 
@@ -320,6 +320,7 @@ class EquiliserApp : Application() {
         }
 
         appScope.launch {
+            repository.awaitLoadedConfig()
             repository.configFlow.collect { cfg ->
                 runCatching { EquiliserWidgetProvider.refreshAllWidgets(this@EquiliserApp) }
                 runCatching { EquiliserTileService.requestTileSync(this@EquiliserApp) }
@@ -347,6 +348,8 @@ class EquiliserApp : Application() {
                         sleepTimerController.cancel()
                     }
                     uiSoundController.stopPreview(dspEngine)
+                    isSessionActive = false
+                    visualizerEngine.setSessionSuspended(true)
                     dspEngine.bypassAndReleaseAllImmediate()
                     visualizerEngine.onConfigChanged(cfg)
                     EquiliserDspService.requestStop(this@EquiliserApp)
@@ -357,6 +360,7 @@ class EquiliserApp : Application() {
                 }
                 if (isSessionActive) {
                     dspEngine.applyConfig(cfg)
+                    visualizerEngine.setSessionSuspended(false)
                     visualizerEngine.onConfigChanged(cfg)
                 }
             }
@@ -427,15 +431,13 @@ class EquiliserApp : Application() {
                 if (!isSessionActive ||
                     !cfg.dspEnabled ||
                     !cfg.isAutoOrAiActive ||
-                    dspEngine.isCallActiveFlow.value ||
-                    !frame.isAudioActive ||
-                    frame.isUsingFallbackSynthesis
+                    dspEngine.isCallActiveFlow.value
                 ) {
                     return@collect
                 }
                 val nowMs = SystemClock.elapsedRealtime()
                 val ctx = dspEngine.playbackContextFlow.value
-                val modePrefix = if (cfg.aiAdaptivePresetMode) "AI Adaptive" else "Smart Auto"
+                val modePrefix = if (cfg.aiAdaptivePresetMode) "AI Adapting" else "Smart Auto"
                 val direct = autoPresetClassifier.evaluateContextDirect(
                     ctx = ctx,
                     currentPresetId = cfg.activePresetId,
@@ -443,11 +445,23 @@ class EquiliserApp : Application() {
                     modePrefix = modePrefix
                 )
                 if (direct != null) {
-                    dspEngine.setSmartAutoModeLabel(direct.second)
                     val directId = direct.first
-                    if (directId != null && directId != cfg.activePresetId) {
-                        repository.applyAutoDetectedPreset(directId)
+                    val directLabel = direct.second
+                    if (directId != null) {
+                        dspEngine.setSmartAutoModeLabel(directLabel)
+                        if (directId != cfg.activePresetId) {
+                            repository.applyAutoDetectedPreset(directId)
+                        }
+                        return@collect
                     }
+                    val isStabilizing = directLabel.contains("Stabilizing", ignoreCase = true)
+                    if (!isStabilizing) {
+                        dspEngine.setSmartAutoModeLabel(directLabel)
+                        return@collect
+                    }
+                }
+
+                if (!frame.isAudioActive || frame.isUsingFallbackSynthesis) {
                     return@collect
                 }
 
@@ -530,17 +544,21 @@ class EquiliserApp : Application() {
                     val modeIsolated = aiProfileIsolationStore.resolveEffectiveCurve(rawBlended)
                     val blended = zeroFeelAutoPilotMorpher.morphToward(modeIsolated, nowMs)
 
+                    val confPct = (decision.dominantConfidence * 100f).toInt().coerceIn(1, 99)
                     val blendedLabel = if (neuralPrediction != null) {
-                        "$modePrefix • ${blended.blendSummaryLabel}"
+                        "$modePrefix • ${blended.blendSummaryLabel} ($confPct%)"
                     } else if (decision.blendWeights.size >= 2) {
-                        "$modePrefix • ${blended.blendSummaryLabel}"
+                        "$modePrefix • ${blended.blendSummaryLabel} ($confPct%)"
                     } else {
                         decision.modeLabel
                     }
 
+                    val aiCanSwitch = cfg.aiAdaptivePresetMode ||
+                        cfg.autoGenrePresetMode ||
+                        cfg.aiControlMode != AiControlMode.MANUAL_CUSTOM
                     if (decision.shouldSwitchDominant &&
                         decision.dominantPresetId != cfg.activePresetId &&
-                        cfg.aiControlMode != AiControlMode.MANUAL_CUSTOM
+                        aiCanSwitch
                     ) {
                         lastAdaptiveCommitDelta.fill(0f)
                         repository.applyAutoBlendedCurve(decision.dominantPresetId, blended)
@@ -652,9 +670,15 @@ class EquiliserApp : Application() {
 
     @Synchronized
     fun ensureSessionActive() {
-        if (isSessionActive) return
-        isSessionActive = true
         val cfg = repository.configFlow.value
+        if (isSessionActive) {
+            if (cfg.dspEnabled) {
+                runCatching { visualizerEngine.setSessionSuspended(false) }
+                runCatching { dspEngine.startCallbacks() }
+            }
+            return
+        }
+        isSessionActive = true
         runCatching {
             deviceMonitor.start()
         }.onFailure {
@@ -682,15 +706,25 @@ class EquiliserApp : Application() {
             if (!enabled) {
                 sleepTimerController.cancel()
                 uiSoundController.stopPreview(dspEngine)
+                autoPresetClassifier.onSleep()
+                liteRtClassifier.onSleep()
+                isSessionActive = false
+                visualizerEngine.setSessionSuspended(true)
                 dspEngine.bypassAndReleaseAllImmediate()
                 val offCfg = repository.updateConfig { it.copy(dspEnabled = false) }
+                repository.flushPendingWrites()
                 visualizerEngine.onConfigChanged(offCfg)
                 EquiliserDspService.requestStop(this)
             } else {
                 val cfg = repository.updateConfig { it.copy(dspEnabled = true) }
+                repository.flushPendingWrites()
+                isSessionActive = false
                 ensureSessionActive()
-                dspEngine.applyConfig(cfg)
+                dspEngine.resumeSession(cfg)
+                dspEngine.verifyAndReattachActiveSessions()
                 visualizerEngine.onConfigChanged(cfg)
+                visualizerEngine.setSessionSuspended(false)
+                visualizerEngine.refreshCaptureSession()
                 EquiliserDspService.ensureRunning(this, cfg.permanentBackgroundMode)
             }
             EquiliserWidgetProvider.refreshAllWidgets(this)

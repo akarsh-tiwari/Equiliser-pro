@@ -39,6 +39,7 @@ import com.equiliser.dsp.model.ActiveSessionInfo
 import com.equiliser.dsp.model.AppEqProfile
 import com.equiliser.dsp.model.ConnectedAudioOutput
 import com.equiliser.dsp.model.DspConstants
+import com.equiliser.dsp.model.EngineRuntimeState
 import com.equiliser.dsp.model.EqStageMode
 import com.equiliser.dsp.model.OutputDeviceProfile
 import com.equiliser.dsp.model.PersistedDspConfig
@@ -58,6 +59,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -297,8 +300,14 @@ class DspEngineManager(context: Context) {
     private val _activeSessions = MutableStateFlow<List<ActiveSessionInfo>>(emptyList())
     val activeSessions: StateFlow<List<ActiveSessionInfo>> = _activeSessions.asStateFlow()
 
+    private val engineGeneration = AtomicLong(0L)
+    private val isRecovering = AtomicBoolean(false)
+
     private val _engineStatusMessage = MutableStateFlow("DSP Ready")
     val engineStatusMessage: StateFlow<String> = _engineStatusMessage.asStateFlow()
+
+    private val _engineRuntimeState = MutableStateFlow(EngineRuntimeState.STANDBY)
+    val engineRuntimeState: StateFlow<EngineRuntimeState> = _engineRuntimeState.asStateFlow()
 
     private val _isAudioPlayingFlow = MutableStateFlow(false)
     val isAudioPlayingFlow: StateFlow<Boolean> = _isAudioPlayingFlow.asStateFlow()
@@ -782,20 +791,38 @@ class DspEngineManager(context: Context) {
     }
 
     fun verifyAndReattachActiveSessions() {
-        if (sessionSuspended) return
+        val gen = engineGeneration.get()
+        if (sessionSuspended || !latestConfig.dspEnabled) return
         startCallbacks()
         if (_isIdleAutoSuspendedFlow.value && !runCatching { audioManager.isMusicActive }.getOrDefault(false)) {
             return
         }
+        isRecovering.set(true)
+        _engineRuntimeState.value = EngineRuntimeState.RECOVERING
         dspScope.launch {
-            if (!sessionSuspended && latestConfig.dspEnabled) {
+            try {
+                if (engineGeneration.get() != gen || sessionSuspended || !latestConfig.dspEnabled) return@launch
                 if (_isIdleAutoSuspendedFlow.value) {
                     _isIdleAutoSuspendedFlow.value = false
                 }
                 reconcileSessionsInternal()
+                if (activeBundles.values.none { bundle ->
+                        runCatching {
+                            bundle.dynamics?.enabled == true || bundle.fallbackEqualizer?.enabled == true
+                        }.getOrDefault(false)
+                    }
+                ) {
+                    activeBundles.values.forEach { it.releaseSafe() }
+                    activeBundles.clear()
+                    reconcileSessionsInternal()
+                }
                 applyParametersToAllBundles(latestConfig)
                 reconcileOrbitLoop()
-                publishSessionSnapshot()
+            } finally {
+                if (engineGeneration.get() == gen) {
+                    isRecovering.set(false)
+                    publishSessionSnapshot()
+                }
             }
         }
     }
@@ -850,12 +877,24 @@ class DspEngineManager(context: Context) {
     }
 
     fun resumeSession(config: PersistedDspConfig) {
+        val gen = engineGeneration.incrementAndGet()
         latestConfig = config
         sleepFadeAttenuationDb = 0.0f
         sessionSuspended = false
         _isIdleAutoSuspendedFlow.value = false
+        isRecovering.set(config.dspEnabled)
+        if (config.dspEnabled) {
+            _engineRuntimeState.value = EngineRuntimeState.RECOVERING
+        }
         startCallbacks()
         applyConfig(config)
+        dspScope.launch {
+            if (engineGeneration.get() != gen || sessionSuspended || !latestConfig.dspEnabled) return@launch
+            reconcileSessionsInternal()
+            applyParametersToAllBundles(latestConfig)
+            isRecovering.set(false)
+            publishSessionSnapshot()
+        }
     }
 
     fun stopAndReleaseAllImmediate() {
@@ -906,12 +945,16 @@ class DspEngineManager(context: Context) {
                 }
             }
         }
+        val gen = engineGeneration.incrementAndGet()
+        isRecovering.set(false)
         val snapshot = activeBundles.values.toList()
         activeBundles.clear()
         snapshot.forEach { it.releaseSafe() }
         _activeSessions.value = emptyList()
         _engineStatusMessage.value = "Stopped (Closed from Recents)"
+        _engineRuntimeState.value = EngineRuntimeState.BYPASSED
         dspScope.launch {
+            if (engineGeneration.get() != gen) return@launch
             activeBundles.values.forEach { it.releaseSafe() }
             activeBundles.clear()
             publishSessionSnapshot()
@@ -923,6 +966,8 @@ class DspEngineManager(context: Context) {
     }
 
     fun bypassAndReleaseAllImmediate() {
+        val gen = engineGeneration.incrementAndGet()
+        isRecovering.set(false)
         sleepFadeAttenuationDb = 0.0f
         latestConfig = latestConfig.copy(dspEnabled = false)
         orbitJob?.cancel()
@@ -943,7 +988,9 @@ class DspEngineManager(context: Context) {
         snapshot.forEach { it.releaseSafe() }
         _activeSessions.value = emptyList()
         _engineStatusMessage.value = "DSP Engine Bypassed"
+        _engineRuntimeState.value = EngineRuntimeState.BYPASSED
         dspScope.launch {
+            if (engineGeneration.get() != gen) return@launch
             activeBundles.values.forEach { it.releaseSafe() }
             activeBundles.clear()
             publishSessionSnapshot()
@@ -1827,9 +1874,23 @@ class DspEngineManager(context: Context) {
             latestConfig.carMode.enabled -> "Car Mode • ${latestConfig.carMode.roadNoiseLevel.displayName}"
             else -> null
         }
+        val hasVerifiedEnabledEffect = activeBundles.values.any { bundle ->
+            runCatching {
+                bundle.dynamics?.enabled == true || bundle.fallbackEqualizer?.enabled == true
+            }.getOrDefault(false)
+        }
+        _engineRuntimeState.value = when {
+            !latestConfig.dspEnabled || sessionSuspended -> EngineRuntimeState.BYPASSED
+            isRecovering.get() -> EngineRuntimeState.RECOVERING
+            _isIdleAutoSuspendedFlow.value -> EngineRuntimeState.STANDBY
+            hasVerifiedEnabledEffect -> EngineRuntimeState.ACTIVE
+            else -> EngineRuntimeState.STANDBY
+        }
+
         _engineStatusMessage.value = when {
             RuntimeIntegrityGuard.verify(appContext).isCompromised -> "Integrity Verification Failed"
             !latestConfig.dspEnabled -> "DSP Engine Bypassed"
+            isRecovering.get() -> "Recovering DSP Session…"
             _isIdleAutoSuspendedFlow.value -> "Smart Auto-Off Standby (${latestConfig.smartIdleTimeoutMinutes}m Idle • Instant Resume)"
             inCallClarity -> "Call Clarity & Voice Boost Active"
             activePowerLabel != null -> activePowerLabel

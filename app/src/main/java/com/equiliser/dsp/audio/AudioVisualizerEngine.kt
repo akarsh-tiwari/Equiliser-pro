@@ -52,7 +52,7 @@ class AudioVisualizerEngine(
         private const val TAG = "AudioVisualizerEngine"
         private const val BIN_COUNT = DspConstants.VISUALIZER_BIN_COUNT
         private const val WAVE_COUNT = DspConstants.VISUALIZER_WAVE_POINTS
-        private const val SILENCE_SLEEP_TIMEOUT_MS = 4_000L
+        private const val SILENCE_SLEEP_TIMEOUT_MS = 3_500L
         private const val SILENCE_RMS_THRESHOLD = 0.006f
         private const val SILENCE_FFT_PEAK_THRESHOLD = 0.022f
         private const val PCM_FRESH_WINDOW_MS = 550L
@@ -351,7 +351,9 @@ class AudioVisualizerEngine(
                 }
                 if (dspEngine.isPlaybackLikelyActive()) {
                     reconcileState()
-                    break
+                    if (loopJob?.isActive == true) {
+                        break
+                    }
                 }
             }
         }
@@ -532,6 +534,7 @@ class AudioVisualizerEngine(
 
     private fun startRenderLoop() {
         val currentJob = engineScope.launch {
+            var lastPlaybackSeenMs = SystemClock.elapsedRealtime()
             while (isActive) {
                 val cfg = latestConfig
                 val nowMs = SystemClock.elapsedRealtime()
@@ -539,7 +542,11 @@ class AudioVisualizerEngine(
                 val hasFreshPcm = (nowMs - lastRealSignalTimeMs) < PCM_FRESH_WINDOW_MS
                 val visualActive = needsVisualFps(cfg)
 
-                if (sessionSuspended || (!musicPlaying && !hasFreshPcm)) {
+                if (musicPlaying || hasFreshPcm) {
+                    lastPlaybackSeenMs = nowMs
+                }
+
+                if (sessionSuspended || (!musicPlaying && !hasFreshPcm && (nowMs - lastPlaybackSeenMs) >= SILENCE_SLEEP_TIMEOUT_MS)) {
                     sawRealPcmInSession = false
                     _isSleepingFlow.value = true
                     _frameFlow.value = VisualizerFrame()
@@ -738,25 +745,25 @@ class AudioVisualizerEngine(
                 )
 
                 if (!isActiveAudio) {
-                    _frameFlow.value = VisualizerFrame()
-                    val waitingForFallbackGrace = cfg.visualizerSyntheticFallback && musicPlaying && visualActive
-                    if (!musicPlaying || (!uiVisible && !waitingForFallbackGrace) || (!hasActiveCapture && !waitingForFallbackGrace)) {
-                        if (!uiVisible && hasActiveCapture && !waitingForFallbackGrace && silentAnchorMs > 0L && (nowMs - silentAnchorMs) >= SILENCE_SLEEP_TIMEOUT_MS) {
-                            silenceSleepLatched = true
-                            _isSleepingFlow.value = true
-                            break
-                        }
-                        if (!musicPlaying || (!hasActiveCapture && !waitingForFallbackGrace)) {
-                            _isSleepingFlow.value = true
-                            break
-                        }
+                    val sustainedSilent = !musicPlaying && !hasFreshPcm && (nowMs - lastPlaybackSeenMs) >= SILENCE_SLEEP_TIMEOUT_MS
+                    if (sustainedSilent) {
+                        _frameFlow.value = VisualizerFrame()
+                        _isSleepingFlow.value = true
+                        break
                     }
-                    // Low-overhead 4Hz idle poll while silent or waiting for attach grace.
-                    delay(250L)
+                    val waitingForFallbackGrace = cfg.visualizerSyntheticFallback && musicPlaying && visualActive
+                    if (!uiVisible && hasActiveCapture && !waitingForFallbackGrace && silentAnchorMs > 0L && (nowMs - silentAnchorMs) >= SILENCE_SLEEP_TIMEOUT_MS) {
+                        _frameFlow.value = VisualizerFrame()
+                        silenceSleepLatched = true
+                        _isSleepingFlow.value = true
+                        break
+                    }
+                    // Low-overhead poll while waiting for audio frame or attach grace.
+                    delay(if (visualActive) 120L else 250L)
                     continue
                 }
-                // Capped 30fps (33ms) when visuals/edge light are visible on screen; 4Hz (250ms) when only Auto/AI Adaptive runs
-                delay(if (visualActive) 33L else 250L)
+                // Smooth 60fps (16ms) when visuals/edge light are visible on screen; 4Hz (250ms) when only Auto/AI Adaptive runs
+                delay(if (visualActive) 16L else 250L)
             }
             if (!sessionSuspended && loopJob === kotlin.coroutines.coroutineContext[Job]) {
                 releaseHardwareVisualizer()

@@ -57,7 +57,7 @@ class SmartAutoPresetClassifier(
 
     private var candidatePresetId: String? = null
     private var candidateVotes: Int = 0
-    private val stabilityDebouncer = AutoPresetStabilityDebouncer()
+    private val stabilityDebouncer = AutoPresetStabilityDebouncer(stabilityDurationMs = 1_200L)
     private var lastEvalTimeMs: Long = 0L
 
     @Synchronized
@@ -285,10 +285,10 @@ class SmartAutoPresetClassifier(
             }
         }
 
-        // Sticky +0.07 hysteresis confidence bonus prevents rapid oscillation
+        // Sticky +0.045 hysteresis confidence bonus prevents rapid oscillation without locking AI Adaptive
         if (activeProtoIdx >= 0 && activeProtoIdx != bestIdx && hasLockedIn) {
             val activeProb = probBuffer[activeProtoIdx]
-            if ((bestProb - activeProb) < 0.07f) {
+            if ((bestProb - activeProb) < 0.045f) {
                 bestIdx = activeProtoIdx
                 bestProb = activeProb
             }
@@ -334,14 +334,15 @@ class SmartAutoPresetClassifier(
         val shortName = BuiltInPresets.findById(dominantProto.presetId)
             ?.let { BuiltInPresets.shortDisplayName(it, 16) }
             ?: dominantProto.category.displayLabel
+        val confPct = (bestProb * 100f).toInt().coerceIn(1, 99)
         val modeLabel = if (blendWeights.size >= 2) {
             val p1 = (blendWeights[0].weight * 100f).toInt()
             val s1 = BuiltInPresets.findById(blendWeights[0].presetId)?.let { BuiltInPresets.shortDisplayName(it, 9) } ?: shortName
             val p2 = (blendWeights[1].weight * 100f).toInt()
             val s2 = BuiltInPresets.findById(blendWeights[1].presetId)?.let { BuiltInPresets.shortDisplayName(it, 9) } ?: ""
-            "Smart Auto • $p1% $s1 + $p2% $s2"
+            "Smart Auto • $p1% $s1 + $p2% $s2 ($confPct%)"
         } else {
-            "Smart Auto • $shortName"
+            "Smart Auto • $shortName ($confPct%)"
         }
 
         return AutoClassificationDecision(

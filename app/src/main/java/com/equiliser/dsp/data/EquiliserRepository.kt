@@ -13,6 +13,7 @@ import com.equiliser.dsp.audio.OutputRoutePresetResolver
 import com.equiliser.dsp.audio.macMemoryKey
 import com.equiliser.dsp.audio.memoryKey
 import com.equiliser.dsp.audio.nameMemoryKey
+import com.equiliser.dsp.model.AiControlMode
 import com.equiliser.dsp.model.AppBackgroundTheme
 import com.equiliser.dsp.model.AppEqProfile
 import com.equiliser.dsp.model.BackupRestoreSummary
@@ -57,21 +58,89 @@ private val Context.equiliserDataStore: DataStore<Preferences> by androidx.datas
     corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
 )
 
-class EquiliserRepository(private val appContext: Context) {
+interface EquiliserConfigStorage {
+    suspend fun readSnapshot(): StoredConfigSnapshot
+    suspend fun writeSnapshot(snapshot: StoredConfigSnapshot)
+}
 
-    private val scope = CoroutineScope(
-        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }
-    )
-    private val gson: Gson = GsonBuilder().serializeNulls().create()
-    private val prettyGson: Gson = GsonBuilder().setPrettyPrinting().create()
+data class StoredConfigSnapshot(
+    val encryptedV5: String? = null,
+    val encryptedV4: String? = null,
+    val rawV3: String? = null,
+    val rawV2: String? = null,
+    val rawV1: String? = null,
+    val shadowBackupJson: String? = null
+)
 
+class InMemoryEquiliserConfigStorage(
+    @Volatile var snapshot: StoredConfigSnapshot = StoredConfigSnapshot()
+) : EquiliserConfigStorage {
+    override suspend fun readSnapshot(): StoredConfigSnapshot = snapshot
+    override suspend fun writeSnapshot(snapshot: StoredConfigSnapshot) {
+        this.snapshot = snapshot
+    }
+}
+
+private class DataStoreEquiliserConfigStorage(
+    private val context: Context
+) : EquiliserConfigStorage {
     private object Keys {
         val ENCRYPTED_CONFIG_V5 = stringPreferencesKey("encrypted_dsp_config_v5")
         val ENCRYPTED_CONFIG_V4 = stringPreferencesKey("encrypted_dsp_config_v4")
         val CONFIG_V3_JSON = stringPreferencesKey("persisted_dsp_config_v3")
         val CONFIG_JSON = stringPreferencesKey("persisted_dsp_config_v2")
         val LEGACY_CONFIG_JSON = stringPreferencesKey("persisted_dsp_config_v1")
+        val SHADOW_BACKUP_JSON = stringPreferencesKey("persisted_dsp_shadow_v5")
     }
+
+    override suspend fun readSnapshot(): StoredConfigSnapshot {
+        val prefs = context.equiliserDataStore.data
+            .catch { emit(emptyPreferences()) }
+            .first()
+        return StoredConfigSnapshot(
+            encryptedV5 = prefs[Keys.ENCRYPTED_CONFIG_V5],
+            encryptedV4 = prefs[Keys.ENCRYPTED_CONFIG_V4],
+            rawV3 = prefs[Keys.CONFIG_V3_JSON],
+            rawV2 = prefs[Keys.CONFIG_JSON],
+            rawV1 = prefs[Keys.LEGACY_CONFIG_JSON],
+            shadowBackupJson = prefs[Keys.SHADOW_BACKUP_JSON]
+        )
+    }
+
+    override suspend fun writeSnapshot(snapshot: StoredConfigSnapshot) {
+        context.equiliserDataStore.edit { prefs ->
+            if (snapshot.encryptedV5 != null) {
+                prefs[Keys.ENCRYPTED_CONFIG_V5] = snapshot.encryptedV5
+            }
+            if (snapshot.shadowBackupJson != null) {
+                prefs[Keys.SHADOW_BACKUP_JSON] = snapshot.shadowBackupJson
+            }
+            prefs.remove(Keys.ENCRYPTED_CONFIG_V4)
+            prefs.remove(Keys.CONFIG_V3_JSON)
+            prefs.remove(Keys.CONFIG_JSON)
+            prefs.remove(Keys.LEGACY_CONFIG_JSON)
+        }
+    }
+}
+
+class EquiliserRepository internal constructor(
+    private val storage: EquiliserConfigStorage,
+    private val encryptFn: (String) -> String = { EncryptedPreferenceVault.encrypt(it) },
+    private val decryptFn: (String?) -> String? = { EncryptedPreferenceVault.decrypt(it) },
+    autoHydrate: Boolean = true
+) {
+    constructor(appContext: Context) : this(
+        storage = DataStoreEquiliserConfigStorage(appContext.applicationContext),
+        encryptFn = { EncryptedPreferenceVault.encrypt(it) },
+        decryptFn = { EncryptedPreferenceVault.decrypt(it) },
+        autoHydrate = true
+    )
+
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }
+    )
+    private val gson: Gson = GsonBuilder().serializeNulls().create()
+    private val prettyGson: Gson = GsonBuilder().setPrettyPrinting().create()
 
     private fun defaultInitialConfig(): PersistedDspConfig {
         val harman = BuiltInPresets.findById("harman_over_ear_2018") ?: BuiltInPresets.ALL.first()
@@ -105,7 +174,7 @@ class EquiliserRepository(private val appContext: Context) {
             smartIdleAutoOffEnabled = true,
             smartIdleTimeoutMinutes = DspConstants.DEFAULT_IDLE_TIMEOUT_MINUTES,
             bluetoothAutoPresetEnabled = true,
-            backgroundTheme = AppBackgroundTheme.AMOLED_PITCH_BLACK,
+            backgroundTheme = AppBackgroundTheme.STUDIO_OBSIDIAN,
             customBackgroundPrimaryArgb = 0xFF0A101DL,
             customBackgroundSecondaryArgb = 0xFF1A0B2EL,
             customBackgroundSolidOnly = false,
@@ -128,18 +197,19 @@ class EquiliserRepository(private val appContext: Context) {
         )
     }
 
-    private fun parsePreferences(prefs: Preferences): PersistedDspConfig {
-        val v5Decrypted = EncryptedPreferenceVault.decrypt(prefs[Keys.ENCRYPTED_CONFIG_V5])
-        val v4Decrypted = EncryptedPreferenceVault.decrypt(prefs[Keys.ENCRYPTED_CONFIG_V4])
-        val v3Raw = prefs[Keys.CONFIG_V3_JSON]
-        val raw = v5Decrypted ?: v4Decrypted ?: v3Raw ?: prefs[Keys.CONFIG_JSON] ?: prefs[Keys.LEGACY_CONFIG_JSON]
+    private fun parseSnapshot(snap: StoredConfigSnapshot): PersistedDspConfig {
+        val v5Decrypted = decryptFn(snap.encryptedV5)
+        val v4Decrypted = decryptFn(snap.encryptedV4)
+        val shadowRaw = snap.shadowBackupJson
+        val v3Raw = snap.rawV3
+        val raw = v5Decrypted ?: shadowRaw ?: v4Decrypted ?: v3Raw ?: snap.rawV2 ?: snap.rawV1
         return if (raw.isNullOrBlank()) {
             defaultInitialConfig()
         } else {
             runCatching {
                 val parsed = sanitizeConfig(gson.fromJson(raw, PersistedDspConfig::class.java))
                 when {
-                    v5Decrypted != null -> parsed
+                    v5Decrypted != null || shadowRaw != null -> parsed
                     v4Decrypted != null || v3Raw != null -> parsed.copy(autoPreviewOnPresetTap = false)
                     else -> parsed.copy(
                         permanentBackgroundMode = true,
@@ -154,35 +224,65 @@ class EquiliserRepository(private val appContext: Context) {
     private val editMutex = Mutex()
     private val _configFlow = MutableStateFlow(defaultInitialConfig())
     val configFlow: StateFlow<PersistedDspConfig> = _configFlow.asStateFlow()
+    private val _isHydratedFlow = MutableStateFlow(false)
+    val isHydratedFlow: StateFlow<Boolean> = _isHydratedFlow.asStateFlow()
     private val initialLoadComplete = CompletableDeferred<PersistedDspConfig>()
 
-    @Volatile
-    private var hasLocalMutation = false
-
     init {
-        scope.launch {
-            val loaded = runCatching {
-                val prefs = appContext.equiliserDataStore.data
-                    .catch { emit(emptyPreferences()) }
-                    .first()
-                parsePreferences(prefs)
-            }.getOrElse { defaultInitialConfig() }
-            editMutex.withLock {
-                if (!hasLocalMutation) {
-                    _configFlow.value = loaded
-                }
-                if (!initialLoadComplete.isCompleted) {
-                    initialLoadComplete.complete(_configFlow.value)
-                }
+        if (autoHydrate) {
+            scope.launch {
+                hydrateInternal()
             }
         }
     }
 
+    private suspend fun hydrateInternal(): PersistedDspConfig {
+        return editMutex.withLock {
+            if (_isHydratedFlow.value) {
+                return@withLock _configFlow.value
+            }
+            val loaded = runCatching {
+                parseSnapshot(storage.readSnapshot())
+            }.getOrElse { defaultInitialConfig() }
+            _configFlow.value = loaded
+            _isHydratedFlow.value = true
+            if (!initialLoadComplete.isCompleted) {
+                initialLoadComplete.complete(loaded)
+            }
+            loaded
+        }
+    }
+
     suspend fun awaitLoadedConfig(): PersistedDspConfig {
-        if (!initialLoadComplete.isCompleted) {
-            initialLoadComplete.await()
+        if (!_isHydratedFlow.value) {
+            return hydrateInternal()
         }
         return _configFlow.value
+    }
+
+    suspend fun flushPendingWrites() {
+        editMutex.withLock {
+            if (!_isHydratedFlow.value) {
+                val loaded = runCatching { parseSnapshot(storage.readSnapshot()) }
+                    .getOrElse { defaultInitialConfig() }
+                _configFlow.value = loaded
+                _isHydratedFlow.value = true
+                if (!initialLoadComplete.isCompleted) {
+                    initialLoadComplete.complete(loaded)
+                }
+                return@withLock
+            }
+            val current = sanitizeConfig(_configFlow.value)
+            val encoded = gson.toJson(current)
+            runCatching {
+                storage.writeSnapshot(
+                    StoredConfigSnapshot(
+                        encryptedV5 = encryptFn(encoded),
+                        shadowBackupJson = encoded
+                    )
+                )
+            }
+        }
     }
 
     private fun Float.finiteOr(fallback: Float): Float = if (isFinite()) this else fallback
@@ -422,7 +522,7 @@ class EquiliserRepository(private val appContext: Context) {
             devicePresetMap = mergedDeviceMap,
             deviceProfileMemory = cleanDeviceMemory,
             stageMode = cfg.stageMode ?: EqStageMode.DUAL_PRE_POST,
-            backgroundTheme = cfg.backgroundTheme ?: AppBackgroundTheme.AMOLED_PITCH_BLACK,
+            backgroundTheme = cfg.backgroundTheme ?: AppBackgroundTheme.STUDIO_OBSIDIAN,
             customBackgroundPrimaryArgb = cleanBgPrimary,
             customBackgroundSecondaryArgb = cleanBgSecondary,
             customThemeAccentArgb = cleanThemeAccent,
@@ -489,24 +589,23 @@ class EquiliserRepository(private val appContext: Context) {
 
     suspend fun updateConfig(transform: (PersistedDspConfig) -> PersistedDspConfig): PersistedDspConfig {
         return editMutex.withLock {
-            var committed = _configFlow.value
-            appContext.equiliserDataStore.edit { prefs ->
-                val current = parsePreferences(prefs)
-                val updated = sanitizeConfig(transform(current))
-                committed = updated
-                val encoded = gson.toJson(updated)
-                prefs[Keys.ENCRYPTED_CONFIG_V5] = EncryptedPreferenceVault.encrypt(encoded)
-                prefs.remove(Keys.ENCRYPTED_CONFIG_V4)
-                prefs.remove(Keys.CONFIG_V3_JSON)
-                prefs.remove(Keys.CONFIG_JSON)
-                prefs.remove(Keys.LEGACY_CONFIG_JSON)
-            }
-            hasLocalMutation = true
-            _configFlow.value = committed
+            val current = runCatching {
+                parseSnapshot(storage.readSnapshot())
+            }.getOrElse { _configFlow.value }
+            val updated = sanitizeConfig(transform(current))
+            val encoded = gson.toJson(updated)
+            storage.writeSnapshot(
+                StoredConfigSnapshot(
+                    encryptedV5 = encryptFn(encoded),
+                    shadowBackupJson = encoded
+                )
+            )
+            _configFlow.value = updated
+            _isHydratedFlow.value = true
             if (!initialLoadComplete.isCompleted) {
-                initialLoadComplete.complete(committed)
+                initialLoadComplete.complete(updated)
             }
-            committed
+            updated
         }
     }
 
@@ -564,6 +663,7 @@ class EquiliserRepository(private val appContext: Context) {
                 activePresetId = preset.id,
                 autoGenrePresetMode = false,
                 aiAdaptivePresetMode = false,
+                aiControlMode = AiControlMode.MANUAL_CUSTOM,
                 isModifiedFromPreset = false,
                 bands = preset.bands.map { it.clamped() },
                 preampDb = preset.preampDb,
@@ -595,7 +695,9 @@ class EquiliserRepository(private val appContext: Context) {
             it.copy(
                 dspEnabled = if (enabled) true else it.dspEnabled,
                 autoGenrePresetMode = enabled,
-                aiAdaptivePresetMode = if (enabled) false else it.aiAdaptivePresetMode
+                aiAdaptivePresetMode = if (enabled) false else it.aiAdaptivePresetMode,
+                aiControlMode = if (enabled) AiControlMode.MANUAL_CUSTOM else if (!it.aiAdaptivePresetMode) AiControlMode.MANUAL_CUSTOM else it.aiControlMode,
+                isModifiedFromPreset = if (enabled) false else it.isModifiedFromPreset
             )
         }
     }
@@ -605,7 +707,9 @@ class EquiliserRepository(private val appContext: Context) {
             it.copy(
                 dspEnabled = if (enabled) true else it.dspEnabled,
                 aiAdaptivePresetMode = enabled,
-                autoGenrePresetMode = if (enabled) false else it.autoGenrePresetMode
+                autoGenrePresetMode = if (enabled) false else it.autoGenrePresetMode,
+                aiControlMode = if (enabled) AiControlMode.AUTONOMOUS_AI_AUTOPILOT else AiControlMode.MANUAL_CUSTOM,
+                isModifiedFromPreset = if (enabled) false else it.isModifiedFromPreset
             )
         }
     }

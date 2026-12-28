@@ -11,13 +11,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -60,10 +64,26 @@ private val CUSTOM_NEON_SWATCHES = listOf(
     0xFFD500F9L, // Electric Violet
     0xFFFF4081L, // Neon Rose
     0xFFFF1744L, // Sub-Bass Crimson
-    0xFFFF9100L, // Amber Solar
-    0xFFFFEA00L, // Volt Gold
+    0xFFFF7A2FL, // Studio Amber
+    0xFF14B8A6L, // Studio Teal
     0xFF536DFEL  // Ultramarine
 )
+
+private fun edgeThemeDotColor(theme: EdgeColorTheme, primary: Color, secondary: Color): Color = when (theme) {
+    EdgeColorTheme.ADAPTIVE_THEME -> primary
+    EdgeColorTheme.STUDIO_PULSE -> Color(0xFFFF7A2F)
+    EdgeColorTheme.OBSIDIAN_HALO -> Color(0xFF14B8A6)
+    EdgeColorTheme.CYBER_CYAN -> Color(0xFF00E5FF)
+    EdgeColorTheme.RGB_SPECTRUM -> Color(0xFFD500F9)
+    EdgeColorTheme.BASS_RED_GOLD -> Color(0xFFFF1744)
+    EdgeColorTheme.AMOLED_WHITE -> Color(0xFFF3F5F8)
+    EdgeColorTheme.CUSTOM -> secondary
+    EdgeColorTheme.SPLIT_BASS_VOCAL -> Color(0xFFFF5252)
+    EdgeColorTheme.ESPORTS_RGB_PULSE -> Color(0xFF00E676)
+    EdgeColorTheme.RAZOR_TOXIC_LIME -> Color(0xFF76FF03)
+    EdgeColorTheme.PLASMA_FPS_VIOLET -> Color(0xFF9C4DFF)
+    EdgeColorTheme.STEALTH_CRIMSON_HUD -> Color(0xFFFF1744)
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -106,13 +126,10 @@ fun EdgeLightingCard(
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = tokens.cardSurface,
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (enabled) tokens.accentPrimary.copy(alpha = 0.55f) else tokens.borderSubtle
-        )
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, tokens.borderSubtle)
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -269,152 +286,127 @@ fun EdgeLightingCard(
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
                         Text(
                             text = "FREQUENCY TRIGGER MODE",
                             style = MaterialTheme.typography.labelSmall,
                             color = tokens.textMuted
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            EdgeTriggerMode.entries.forEach { mode ->
-                                val sel = mode == triggerMode
-                                FilterChip(
-                                    selected = sel,
-                                    onClick = { onTriggerModeChange(mode) },
-                                    label = { Text(mode.shortLabel, style = MaterialTheme.typography.labelSmall) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = tokens.accentPrimary.copy(alpha = 0.18f),
-                                        selectedLabelColor = tokens.accentPrimary,
-                                        containerColor = tokens.cardSurface,
-                                        labelColor = tokens.textSecondary
-                                    )
-                                )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        StudioSegmentedControl(
+                            options = listOf(
+                                EdgeTriggerMode.FULL_SPECTRUM to "Both",
+                                EdgeTriggerMode.BASS_ONLY to "Bass Only",
+                                EdgeTriggerMode.VOCALS_ONLY to "Vocals Only"
+                            ),
+                            selected = triggerMode,
+                            onSelect = {
+                                onUiTap(view)
+                                onTriggerModeChange(it)
                             }
-                        }
+                        )
 
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
 
-                        // Line Thickness (1.0dp .. 8.0dp)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Border Thickness", style = MaterialTheme.typography.labelSmall, color = tokens.textSecondary)
-                            Text(
-                                String.format(Locale.US, "%.1f dp", thicknessDp),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = tokens.accentPrimary
-                            )
-                        }
-                        Slider(
+                        StudioPrecisionSlider(
+                            label = "Border Thickness",
                             value = thicknessDp.coerceIn(1.0f, 8.0f),
-                            onValueChange = { onThicknessChange(((it * 10f).roundToInt()) / 10f) },
                             valueRange = 1.0f..8.0f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = tokens.accentPrimary,
-                                activeTrackColor = tokens.accentPrimary,
-                                inactiveTrackColor = tokens.borderSubtle
-                            )
+                            valueLabel = String.format(Locale.US, "%.1f dp", thicknessDp),
+                            onValueChange = { onThicknessChange(((it * 10f).roundToInt()) / 10f) },
+                            sliderTestTag = "edge_thickness_slider"
                         )
 
-                        // Glow Blur Radius (0dp .. 28dp)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Neon Glow Blur Radius", style = MaterialTheme.typography.labelSmall, color = tokens.textSecondary)
-                            Text(
-                                String.format(Locale.US, "%.0f dp", glowBlurDp),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = tokens.accentSecondary
-                            )
-                        }
-                        Slider(
+                        StudioPrecisionSlider(
+                            label = "Neon Glow Blur Radius",
                             value = glowBlurDp.coerceIn(0f, 28f),
-                            onValueChange = onGlowBlurChange,
                             valueRange = 0f..28f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = tokens.accentSecondary,
-                                activeTrackColor = tokens.accentSecondary,
-                                inactiveTrackColor = tokens.borderSubtle
-                            )
+                            valueLabel = String.format(Locale.US, "%.0f dp", glowBlurDp),
+                            onValueChange = onGlowBlurChange,
+                            accentStart = tokens.accentSecondary,
+                            accentEnd = tokens.accentPrimary,
+                            sliderTestTag = "edge_blur_slider"
                         )
 
-                        // Opacity / Brightness (15% .. 100%)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Brightness / Opacity", style = MaterialTheme.typography.labelSmall, color = tokens.textSecondary)
-                            Text(
-                                "${(opacity * 100f).roundToInt()}%",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = tokens.accentPrimary
-                            )
-                        }
-                        Slider(
+                        StudioPrecisionSlider(
+                            label = "Brightness / Opacity",
                             value = opacity,
-                            onValueChange = onOpacityChange,
                             valueRange = 0.15f..1.0f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = tokens.accentPrimary,
-                                activeTrackColor = tokens.accentPrimary,
-                                inactiveTrackColor = tokens.borderSubtle
-                            )
+                            valueLabel = "${(opacity * 100f).roundToInt()}%",
+                            onValueChange = onOpacityChange,
+                            sliderTestTag = "edge_opacity_slider"
                         )
 
-                        // Animation Speed (0.3x .. 2.5x)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Shimmer & Flow Speed", style = MaterialTheme.typography.labelSmall, color = tokens.textSecondary)
-                            Text(
-                                String.format(Locale.US, "%.1fx", speed),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = tokens.accentSecondary
-                            )
-                        }
-                        Slider(
+                        StudioPrecisionSlider(
+                            label = "Shimmer & Flow Speed",
                             value = speed,
-                            onValueChange = onSpeedChange,
                             valueRange = 0.3f..2.5f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = tokens.accentSecondary,
-                                activeTrackColor = tokens.accentSecondary,
-                                inactiveTrackColor = tokens.borderSubtle
-                            )
+                            valueLabel = String.format(Locale.US, "%.1fx", speed),
+                            onValueChange = onSpeedChange,
+                            accentStart = tokens.accentSecondary,
+                            accentEnd = tokens.accentPrimary,
+                            sliderTestTag = "edge_speed_slider"
                         )
 
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = "EDGE COLOR THEME",
                             style = MaterialTheme.typography.labelSmall,
                             color = tokens.textMuted
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        val orderedEdgeThemes = remember {
+                            listOf(
+                                EdgeColorTheme.STUDIO_PULSE,
+                                EdgeColorTheme.OBSIDIAN_HALO
+                            ) + EdgeColorTheme.entries.filter {
+                                it != EdgeColorTheme.STUDIO_PULSE && it != EdgeColorTheme.OBSIDIAN_HALO
+                            }
+                        }
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            EdgeColorTheme.entries.forEach { theme ->
+                            items(orderedEdgeThemes) { theme ->
                                 val sel = theme == colorTheme
+                                val dotColor = edgeThemeDotColor(theme, tokens.accentPrimary, tokens.accentSecondary)
                                 FilterChip(
                                     selected = sel,
                                     onClick = {
                                         onUiTap(view)
                                         onColorThemeChange(theme)
                                     },
-                                    label = { Text(theme.title, style = MaterialTheme.typography.labelSmall) },
+                                    leadingIcon = {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(9.dp)
+                                                .clip(CircleShape)
+                                                .background(dotColor)
+                                                .border(0.75.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = theme.title,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium
+                                            ),
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = tokens.accentSecondary.copy(alpha = 0.18f),
+                                        selectedContainerColor = tokens.accentSecondary.copy(alpha = 0.16f),
                                         selectedLabelColor = tokens.accentSecondary,
                                         containerColor = tokens.cardSurface,
                                         labelColor = tokens.textSecondary
+                                    ),
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = sel,
+                                        borderColor = tokens.borderSubtle,
+                                        selectedBorderColor = tokens.accentSecondary.copy(alpha = 0.55f)
                                     )
                                 )
                             }

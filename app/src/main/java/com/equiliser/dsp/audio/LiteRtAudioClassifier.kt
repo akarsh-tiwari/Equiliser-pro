@@ -128,7 +128,7 @@ class LiteRtAudioClassifier(context: Context) {
         const val PROPERTY_COUNT = 8
         const val DSP_DELTA_COUNT = 16
         const val RING_PUSH_INTERVAL_MS = 550L
-        const val INFERENCE_INTERVAL_MS = 1_850L
+        const val INFERENCE_INTERVAL_MS = 1_050L
         private const val REQUIRED_CONSECUTIVE_WINDOWS = 2
         private const val STICKY_CONFIDENCE_MARGIN = 0.045f
         private const val BLEND_MIN_WEIGHT = 0.14f
@@ -404,7 +404,7 @@ class LiteRtAudioClassifier(context: Context) {
             val elapsedMs = (System.nanoTime() - startNs) / 1_000_000f
             val prediction = MultiHeadNeuralPrediction(
                 decision = dspDecision.copy(
-                    modeLabel = dspDecision.modeLabel.replace("Smart Auto", "AI Auto-Pilot")
+                    modeLabel = dspDecision.modeLabel.replace("Smart Auto", "AI Adapting")
                 ),
                 properties = props,
                 dspDeltas = deltas,

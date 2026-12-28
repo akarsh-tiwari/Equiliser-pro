@@ -11,16 +11,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -51,9 +56,11 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.equiliser.dsp.R
 import com.equiliser.dsp.model.VisualizerFrame
@@ -146,23 +153,26 @@ fun LiveVisualizerCard(
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = tokens.cardSurface,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, tokens.borderSubtle)
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
                     Icon(
                         imageVector = AppIcons.Equalizer,
                         contentDescription = null,
                         tint = tokens.accentPrimary,
                         modifier = Modifier.size(18.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     Column {
                         Text(
                             text = stringResource(R.string.header_live_visualizer),
@@ -179,52 +189,26 @@ fun LiveVisualizerCard(
                 }
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (!hasRecordAudioPermission) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(AccentAmber.copy(alpha = 0.16f))
-                                .clickable {
-                                    onUiTap(view)
-                                    onRequestAudioPermission()
-                                }
-                                .padding(horizontal = 8.dp, vertical = 5.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = AppIcons.Mic,
-                                    contentDescription = null,
-                                    tint = AccentAmber,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "Direct FFT",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = AccentAmber,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-
                     Box(
                         modifier = Modifier
+                            .heightIn(min = 36.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (showSettings) tokens.accentPrimary.copy(alpha = 0.18f) else tokens.elevatedSurface)
+                            .background(if (showSettings) tokens.accentPrimary.copy(alpha = 0.16f) else tokens.elevatedSurface)
                             .clickable {
                                 onUiTap(view)
                                 showSettings = !showSettings
                             }
-                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = if (showSettings) "Hide Tune" else "Tune",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (showSettings) tokens.accentPrimary else tokens.textSecondary
+                            color = if (showSettings) tokens.accentPrimary else tokens.textSecondary,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
 
@@ -234,6 +218,7 @@ fun LiveVisualizerCard(
                             onUiTap(view)
                             onToggleEnabled(it)
                         },
+                        modifier = Modifier.testTag("visualizer_toggle_switch"),
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = if (tokens.isLight) Color.White else Color.Black,
                             checkedTrackColor = tokens.accentPrimary,
@@ -246,26 +231,29 @@ fun LiveVisualizerCard(
             }
 
             if (enabled) {
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 // Isolated 60fps Canvas sub-composable so slider cards never recompose on FFT ticks
                 VisualizerCanvasViewport(
                     frameFlow = frameFlow,
                     style = style,
                     palette = palette,
-                    hasRecordAudioPermission = hasRecordAudioPermission
+                    hasRecordAudioPermission = hasRecordAudioPermission,
+                    onRequestAudioPermission = {
+                        onUiTap(view)
+                        onRequestAudioPermission()
+                    }
                 )
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
-                // Instant 8-Mode Style Switcher
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                // Smooth scrollable mode selector strip (never truncates "Mirror Spectrum")
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    VisualizerStyle.entries.forEach { mode ->
+                    items(VisualizerStyle.entries) { mode ->
                         val selected = mode == style
                         FilterChip(
                             selected = selected,
@@ -276,76 +264,59 @@ fun LiveVisualizerCard(
                             label = {
                                 Text(
                                     text = mode.shortLabel,
-                                    style = MaterialTheme.typography.labelSmall
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = tokens.accentPrimary.copy(alpha = 0.18f),
+                                selectedContainerColor = tokens.accentPrimary.copy(alpha = 0.16f),
                                 selectedLabelColor = tokens.accentPrimary,
-                                containerColor = tokens.cardSurface,
+                                containerColor = tokens.elevatedSurface,
                                 labelColor = tokens.textSecondary
                             ),
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true,
                                 selected = selected,
                                 borderColor = tokens.borderSubtle,
-                                selectedBorderColor = tokens.accentPrimary.copy(alpha = 0.7f)
+                                selectedBorderColor = tokens.accentPrimary.copy(alpha = 0.55f)
                             )
                         )
                     }
                 }
 
                 if (showSettings) {
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         color = tokens.elevatedSurface,
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, tokens.borderSubtle)
                     ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("Sensitivity", style = MaterialTheme.typography.labelSmall, color = tokens.textSecondary)
-                                Text(
-                                    String.format(Locale.US, "%.2fx", sensitivity),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = tokens.accentPrimary
-                                )
-                            }
-                            Slider(
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            StudioPrecisionSlider(
+                                label = "Sensitivity",
                                 value = sensitivity,
-                                onValueChange = onSensitivityChange,
                                 valueRange = 0.4f..2.5f,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = tokens.accentPrimary,
-                                    activeTrackColor = tokens.accentPrimary,
-                                    inactiveTrackColor = tokens.borderSubtle
-                                )
+                                valueLabel = String.format(Locale.US, "%.2fx", sensitivity),
+                                onValueChange = onSensitivityChange,
+                                sliderTestTag = "visualizer_sensitivity_slider"
                             )
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("Response Speed (120Hz)", style = MaterialTheme.typography.labelSmall, color = tokens.textSecondary)
-                                Text(
-                                    String.format(Locale.US, "%d%%", (smoothing * 100f).toInt()),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = tokens.accentSecondary
-                                )
-                            }
-                            Slider(
+                            StudioPrecisionSlider(
+                                label = "Response Speed (60Hz)",
                                 value = smoothing,
-                                onValueChange = onSmoothingChange,
                                 valueRange = 0.15f..0.85f,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = tokens.accentSecondary,
-                                    activeTrackColor = tokens.accentSecondary,
-                                    inactiveTrackColor = tokens.borderSubtle
-                                )
+                                valueLabel = String.format(Locale.US, "%d%%", (smoothing * 100f).toInt()),
+                                onValueChange = onSmoothingChange,
+                                accentStart = tokens.accentSecondary,
+                                accentEnd = tokens.accentPrimary,
+                                sliderTestTag = "visualizer_smoothing_slider"
                             )
 
                             Text(
@@ -434,22 +405,39 @@ private fun VisualizerCanvasViewport(
     frameFlow: StateFlow<VisualizerFrame>,
     style: VisualizerStyle,
     palette: VisualizerPalette,
-    hasRecordAudioPermission: Boolean
+    hasRecordAudioPermission: Boolean,
+    onRequestAudioPermission: () -> Unit
 ) {
     val frame by frameFlow.collectAsStateWithLifecycle()
     val tokens = LocalEquiliserTokens.current
     val colors = resolvePalette(palette, frame.subBassLevel, tokens)
     val pathA = remember { Path() }
     val pathB = remember { Path() }
+    val gridLineColor = tokens.borderSubtle.copy(alpha = 0.55f)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(148.dp)
+            .height(160.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(tokens.canvasSurface)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(tokens.canvasSurface, tokens.cardSurface.copy(alpha = 0.65f))
+                )
+            )
     ) {
-        Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp)) {
+        Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 10.dp)) {
+            // Subtle studio horizontal dB grid lines (0 dB, -12 dB, -24 dB, -36 dB)
+            val lines = 4
+            for (i in 0 until lines) {
+                val y = size.height * (i.toFloat() / (lines - 1).toFloat())
+                drawLine(
+                    color = gridLineColor,
+                    start = Offset(0f, y),
+                    end = Offset(size.width, y),
+                    strokeWidth = 0.75.dp.toPx()
+                )
+            }
             when (style) {
                 VisualizerStyle.CLASSIC_BARS -> drawClassicSpectrumBars(frame, colors)
                 VisualizerStyle.CIRCULAR_HALO -> drawCircularRadialHalo(frame, colors)
@@ -462,23 +450,74 @@ private fun VisualizerCanvasViewport(
             }
         }
 
-        // Subtle live status tag in top-right corner of canvas
-        Row(
+        // Inline CTA when RECORD_AUDIO permission is missing (Bug 3 root-cause UX fix)
+        if (!hasRecordAudioPermission) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .background(tokens.bgTop.copy(alpha = 0.78f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "Live Audio Capture Needed",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.textPrimary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Button(
+                        onClick = onRequestAudioPermission,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("enable_audio_capture_cta"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = tokens.accentPrimary,
+                            contentColor = Color.Black
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Mic,
+                            contentDescription = "Enable audio capture",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Enable Audio Capture",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Live FPS / status pill in top-right corner of glass viewport
+        Surface(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(8.dp)
-                .background(Color(0xAA080C10), RoundedCornerShape(50))
-                .padding(horizontal = 7.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(8.dp),
+            color = tokens.bgTop.copy(alpha = 0.82f),
+            shape = RoundedCornerShape(50),
+            border = BorderStroke(
+                1.dp,
+                if (frame.isAudioActive) tokens.accentSecondary.copy(alpha = 0.45f) else tokens.borderSubtle
+            )
         ) {
             Text(
                 text = when {
-                    !frame.isAudioActive && !hasRecordAudioPermission -> "TAP DIRECT FFT FOR LIVE AUDIO"
+                    !hasRecordAudioPermission && !frame.isAudioActive -> "PERMISSION NEEDED"
                     !frame.isAudioActive -> "IDLE • ZERO BATTERY"
-                    frame.isUsingFallbackSynthesis -> "REACTIVE PULSE"
-                    else -> "LIVE FFT 60FPS"
+                    frame.isUsingFallbackSynthesis -> "REACTIVE PULSE • 60FPS"
+                    else -> "LIVE FFT • 60FPS"
                 },
-                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum"
+                ),
                 color = if (frame.isAudioActive) tokens.accentSecondary else tokens.textMuted
             )
         }

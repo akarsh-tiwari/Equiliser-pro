@@ -70,6 +70,7 @@ import com.equiliser.dsp.model.DolbyConflictStatus
 import com.equiliser.dsp.model.DspConstants
 import com.equiliser.dsp.model.EdgeColorTheme
 import com.equiliser.dsp.model.EdgeTriggerMode
+import com.equiliser.dsp.model.EngineRuntimeState
 import com.equiliser.dsp.model.EqPreset
 import com.equiliser.dsp.model.EqStageMode
 import com.equiliser.dsp.model.InstalledAppItem
@@ -125,6 +126,7 @@ data class EquiliserUiState(
     val connectedOutput: ConnectedAudioOutput = ConnectedAudioOutput(),
     val activeSessions: List<ActiveSessionInfo> = emptyList(),
     val engineStatus: String = "DSP Ready",
+    val engineRuntimeState: EngineRuntimeState = EngineRuntimeState.STANDBY,
     val dolbyStatus: DolbyConflictStatus = DolbyConflictStatus(),
     val permissions: EnvironmentPermissions = EnvironmentPermissions(),
     val selectedBandIndex: Int = 0,
@@ -266,6 +268,13 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
         )
     }
 
+    private data class EngineStatusSnapshot(
+        val statusMsg: String,
+        val callActive: Boolean,
+        val previewPlaying: Boolean,
+        val runtimeState: EngineRuntimeState
+    )
+
     private val automationFlow = combine(
         combine(
             app.dspEngine.activePerAppOverrideFlow,
@@ -296,20 +305,29 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
         combine(
             app.dspEngine.engineStatusMessage,
             app.dspEngine.isCallActiveFlow,
-            app.uiSoundController.isPreviewPlaying
-        ) { statusMsg, callActive, previewPlaying ->
-            Triple(statusMsg, callActive, previewPlaying)
+            app.uiSoundController.isPreviewPlaying,
+            app.dspEngine.engineRuntimeState
+        ) { statusMsg, callActive, previewPlaying, runtimeState ->
+            EngineStatusSnapshot(statusMsg, callActive, previewPlaying, runtimeState)
         },
         combine(_selectedBandIndex, _dolbyStatus, _permissions) { idx, dolby, perms ->
             Triple(idx, dolby, perms)
         },
         automationFlow
-    ) { (cfg, _, adaptiveLabel), (output, sessions), (statusMsg, callActive, previewPlaying), (selectedIdx, dolby, perms), autoSnap ->
+    ) { (cfg, _, adaptiveLabel), (output, sessions), statusBundle, (selectedIdx, dolby, perms), autoSnap ->
+        val statusMsg = statusBundle.statusMsg
+        val callActive = statusBundle.callActive
+        val previewPlaying = statusBundle.previewPlaying
+        val runtimeState = statusBundle.runtimeState
         val allPresets = BuiltInPresets.ALL + cfg.customPresets
         val activePreset = repo.findPreset(cfg.activePresetId, cfg.customPresets)
         val resolvedAdaptiveLabel = when {
             cfg.aiAdaptivePresetMode -> {
-                if (adaptiveLabel.startsWith("AI Adaptive")) adaptiveLabel else "AI Adaptive • ${activePreset?.name ?: "Listening…"}"
+                if (adaptiveLabel.startsWith("AI Adapting") || adaptiveLabel.startsWith("AI Adaptive")) {
+                    adaptiveLabel
+                } else {
+                    "AI Adapting • ${activePreset?.name ?: "Listening…"}"
+                }
             }
             cfg.autoGenrePresetMode -> {
                 if (adaptiveLabel.startsWith("Smart Auto")) adaptiveLabel else "Smart Auto • ${activePreset?.name ?: "Listening…"}"
@@ -346,6 +364,7 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
             connectedOutput = output,
             activeSessions = sessions,
             engineStatus = statusMsg,
+            engineRuntimeState = runtimeState,
             dolbyStatus = dolby,
             permissions = perms,
             selectedBandIndex = selectedIdx.coerceIn(0, 9),
@@ -1612,11 +1631,15 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setAiAdaptivePresetMode(enabled: Boolean) {
         viewModelScope.launch {
-            app.ensureSessionActive()
             app.autoPresetClassifier.reset()
             app.liteRtClassifier.reset()
             app.dspEngine.clearAdaptiveBandOffsets()
             repo.setAiAdaptiveMode(enabled)
+            if (enabled) {
+                app.ensureSessionActive()
+                app.visualizerEngine.setSessionSuspended(false)
+                app.visualizerEngine.refreshCaptureSession()
+            }
             _bannerMessage.value = if (enabled) {
                 "AI Adaptive ON — 100% offline Neural Sound EQ + smooth adaptive morphing"
             } else {

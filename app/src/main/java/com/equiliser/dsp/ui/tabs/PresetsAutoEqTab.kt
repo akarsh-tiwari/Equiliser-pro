@@ -581,13 +581,13 @@ fun PresetsAutoEqTab(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("ai_sound_prompt_card"),
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(16.dp),
             color = tokens.cardSurface,
-            border = BorderStroke(1.dp, tokens.accentPrimary.copy(alpha = 0.28f))
+            border = BorderStroke(1.dp, tokens.borderSubtle)
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
                     text = "AI SOUND PROMPT — DESCRIBE YOUR SOUND",
@@ -644,13 +644,13 @@ fun PresetsAutoEqTab(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("editable_studio_files_card"),
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(16.dp),
             color = tokens.cardSurface,
             border = BorderStroke(1.dp, tokens.borderSubtle)
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
                     text = "EDITABLE STUDIO PROFILE FILES",
@@ -675,8 +675,8 @@ fun PresetsAutoEqTab(
                                 .defaultMinSize(minHeight = 48.dp)
                                 .testTag("editable_file_${fileName.replace('.', '_')}"),
                             shape = RoundedCornerShape(12.dp),
-                            color = if (selected) tokens.accentPrimary.copy(alpha = 0.2f) else tokens.elevatedSurface,
-                            border = BorderStroke(1.dp, if (selected) tokens.accentPrimary else tokens.borderSubtle)
+                            color = if (selected) tokens.accentPrimary.copy(alpha = 0.16f) else tokens.elevatedSurface,
+                            border = BorderStroke(1.dp, if (selected) tokens.accentPrimary.copy(alpha = 0.55f) else tokens.borderSubtle)
                         ) {
                             Column(
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 12.dp),

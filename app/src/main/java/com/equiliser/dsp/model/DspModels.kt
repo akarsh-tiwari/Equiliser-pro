@@ -103,7 +103,7 @@ enum class VisualizerStyle(val title: String, val shortLabel: String) {
     BEZIER_FLUID_WAVE("Layered Fluid Waveform", "Fluid Wave"),
 
     @SerializedName("MIRROR_SYMMETRICAL")
-    MIRROR_SYMMETRICAL("Mirror Symmetrical Spectrum", "Mirror Spec"),
+    MIRROR_SYMMETRICAL("Mirror Symmetrical Spectrum", "Mirror Spectrum"),
 
     @SerializedName("RETRO_LED_VU")
     RETRO_LED_VU("LED Studio VU Matrix", "LED Matrix"),
@@ -294,6 +294,13 @@ enum class OutputDeviceProfile(
             return entries.firstOrNull { it.key == key } ?: SPEAKER
         }
     }
+}
+
+enum class EngineRuntimeState(val badgeLabel: String) {
+    STANDBY("STANDBY"),
+    RECOVERING("RECOVERING"),
+    ACTIVE("DSP ACTIVE"),
+    BYPASSED("STANDBY")
 }
 
 data class EqBandConfig(
@@ -566,7 +573,7 @@ data class PersistedDspConfig(
     @SerializedName("uiSoundsEnabled") val uiSoundsEnabled: Boolean = true,
     @SerializedName("autoPreviewOnPresetTap") val autoPreviewOnPresetTap: Boolean = false,
     @SerializedName("stealthNotificationMode") val stealthNotificationMode: Boolean = true,
-    @SerializedName("backgroundTheme") val backgroundTheme: AppBackgroundTheme = AppBackgroundTheme.AMOLED_PITCH_BLACK,
+    @SerializedName("backgroundTheme") val backgroundTheme: AppBackgroundTheme = AppBackgroundTheme.STUDIO_OBSIDIAN,
     @SerializedName("customBackgroundPrimaryArgb") val customBackgroundPrimaryArgb: Long = 0xFF0A101DL,
     @SerializedName("customBackgroundSecondaryArgb") val customBackgroundSecondaryArgb: Long = 0xFF1A0B2EL,
     @SerializedName("customBackgroundSolidOnly") val customBackgroundSolidOnly: Boolean = false,

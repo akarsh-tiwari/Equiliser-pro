@@ -388,12 +388,12 @@ private fun StudioMasteringFxRackCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("studio_mastering_fx_rack"),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         color = tokens.cardSurface,
-        border = BorderStroke(1.dp, tokens.accentPrimary.copy(alpha = 0.28f))
+        border = BorderStroke(1.dp, tokens.borderSubtle)
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(

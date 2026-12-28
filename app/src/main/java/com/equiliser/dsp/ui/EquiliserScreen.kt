@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -42,6 +43,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -75,17 +77,21 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.equiliser.dsp.EquiliserApp
 import com.equiliser.dsp.R
 import com.equiliser.dsp.audio.DolbyConflictDetector
+import com.equiliser.dsp.model.EngineRuntimeState
 import com.equiliser.dsp.model.EqPreset
 import com.equiliser.dsp.model.OutputDeviceProfile
 import com.equiliser.dsp.model.PersistedDspConfig
 import com.equiliser.dsp.model.VisualizerFrame
+import com.equiliser.dsp.ui.components.StudioStatusPill
 import com.equiliser.dsp.overlay.EdgeLightingOverlayView
 import com.equiliser.dsp.ui.components.AnimatedOnboardingDialog
 import com.equiliser.dsp.ui.components.AudiogramWizardSheet
@@ -356,44 +362,59 @@ fun EquiliserScreen(
             containerColor = Color.Transparent,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
-                NavigationBar(
-                    containerColor = tokens.cardSurface.copy(alpha = 0.96f),
-                    contentColor = tokens.textPrimary,
+                Column(
                     modifier = Modifier
-                        .navigationBarsPadding()
-                        .testTag("studio_bottom_nav_bar")
+                        .fillMaxWidth()
+                        .background(tokens.cardSurface)
                 ) {
-                    StudioTab.entries.forEach { tab ->
-                        val selected = activeTab == tab
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = {
-                                viewModel.playUiTap(view)
-                                activeTab = tab
-                            },
-                            icon = {
-                                Icon(
-                                    imageVector = tab.icon,
-                                    contentDescription = tab.label
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = tab.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1
-                                )
-                            },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = tokens.accentPrimary,
-                                selectedTextColor = tokens.accentPrimary,
-                                unselectedIconColor = tokens.textMuted,
-                                unselectedTextColor = tokens.textMuted,
-                                indicatorColor = tokens.accentPrimary.copy(alpha = 0.16f)
-                            ),
-                            modifier = Modifier.testTag(tab.testTagId)
-                        )
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = tokens.borderSubtle
+                    )
+                    NavigationBar(
+                        containerColor = tokens.cardSurface,
+                        contentColor = tokens.textPrimary,
+                        tonalElevation = 0.dp,
+                        modifier = Modifier
+                            .navigationBarsPadding()
+                            .testTag("studio_bottom_nav_bar")
+                    ) {
+                        StudioTab.entries.forEach { tab ->
+                            val selected = activeTab == tab
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = {
+                                    viewModel.playUiTap(view)
+                                    activeTab = tab
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = tab.icon,
+                                        contentDescription = tab.label,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = tab.label,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 10.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = tokens.accentPrimary,
+                                    selectedTextColor = tokens.accentPrimary,
+                                    unselectedIconColor = tokens.textMuted,
+                                    unselectedTextColor = tokens.textMuted,
+                                    indicatorColor = tokens.accentPrimary.copy(alpha = 0.14f)
+                                ),
+                                modifier = Modifier.testTag(tab.testTagId)
+                            )
+                        }
                     }
                 }
             }
@@ -405,16 +426,18 @@ fun EquiliserScreen(
                     .imePadding()
                     .padding(PaddingValues(bottom = innerPadding.calculateBottomPadding()))
                     .verticalScroll(mainScrollState)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 var isMediaMuted by remember { mutableStateOf(viewModel.isMediaStreamMuted()) }
                 HeaderBar(
                     dspEnabled = state.config.dspEnabled,
+                    engineRuntimeState = state.engineRuntimeState,
                     isCallActive = state.isCallActive && state.config.callClarityEnabled,
                     karaokeActive = state.config.dspEnabled && state.config.karaokeVocalRemoverEnabled,
                     smartAutoEnabled = state.config.autoGenrePresetMode,
                     aiAdaptiveEnabled = state.config.aiAdaptivePresetMode,
+                    adaptiveModeLabel = state.adaptiveModeLabel,
                     uiSoundsEnabled = !isMediaMuted,
                     outputProfile = state.connectedOutput.profile,
                     outputDeviceName = state.connectedOutput.deviceName,
@@ -460,9 +483,9 @@ fun EquiliserScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("in_app_update_banner"),
-                        shape = RoundedCornerShape(14.dp),
-                        color = tokens.accentPrimary.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, tokens.accentPrimary.copy(alpha = 0.55f))
+                        shape = RoundedCornerShape(16.dp),
+                        color = tokens.accentPrimary.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, tokens.accentPrimary.copy(alpha = 0.4f))
                     ) {
                         Row(
                             modifier = Modifier
@@ -1251,10 +1274,12 @@ private fun InAppEdgeGlowOverlay(
 @Composable
 private fun HeaderBar(
     dspEnabled: Boolean,
+    engineRuntimeState: EngineRuntimeState,
     isCallActive: Boolean,
     karaokeActive: Boolean = false,
     smartAutoEnabled: Boolean,
     aiAdaptiveEnabled: Boolean,
+    adaptiveModeLabel: String,
     uiSoundsEnabled: Boolean,
     outputProfile: OutputDeviceProfile,
     outputDeviceName: String,
@@ -1269,268 +1294,317 @@ private fun HeaderBar(
     val tokens = LocalEquiliserTokens.current
     val reducedMotion = rememberReducedMotionEnabled()
     val powerInteraction = remember { MutableInteractionSource() }
-    Row(
+
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        // Row 1: Brand + version tag + verified live DSP status pill | circular Power + subtle ? Quick Guide
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f).padding(end = 8.dp)
+            ) {
                 Text(
-                    text = "Equiliser Pro v${com.equiliser.dsp.BuildConfig.VERSION_NAME}",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = tokens.textPrimary
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Box(
-                    modifier = Modifier
-                        .background(
-                            color = when {
-                                isCallActive -> Color(0xFF00E676).copy(alpha = 0.18f)
-                                karaokeActive -> AccentAmber.copy(alpha = 0.20f)
-                                dspEnabled -> tokens.accentSecondary.copy(alpha = 0.16f)
-                                else -> tokens.elevatedSurface
-                            },
-                            shape = RoundedCornerShape(50)
-                        )
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = when {
-                            isCallActive -> stringResource(R.string.status_call_clarity_on)
-                            karaokeActive -> stringResource(R.string.status_karaoke_on)
-                            !dspEnabled -> stringResource(R.string.status_bypassed)
-                            else -> "• DSP ACTIVE"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = when {
-                            isCallActive -> Color(0xFF00E676)
-                            karaokeActive -> AccentAmber
-                            dspEnabled -> tokens.accentSecondary
-                            else -> tokens.textMuted
-                        },
+                    text = "Equiliser Pro",
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = 19.sp,
                         fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(3.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val outIcon = when (outputProfile) {
-                    OutputDeviceProfile.BLUETOOTH -> AppIcons.BluetoothAudio
-                    OutputDeviceProfile.WIRED_HEADPHONES -> AppIcons.Headphones
-                    OutputDeviceProfile.SPEAKER -> AppIcons.Speaker
-                }
-                Icon(
-                    imageVector = outIcon,
-                    contentDescription = null,
-                    tint = tokens.accentPrimary,
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(modifier = Modifier.width(5.dp))
-                Text(
-                    text = outputDeviceName,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = tokens.textSecondary,
+                    ),
+                    color = tokens.textPrimary,
                     maxLines = 1,
-                    modifier = Modifier.weight(1f, fill = false)
+                    overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.width(8.dp))
                 Surface(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .clickable(onClick = onOpenQuickGuide),
-                    color = tokens.accentPrimary.copy(alpha = 0.12f),
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, tokens.accentPrimary.copy(alpha = 0.45f))
+                    color = tokens.elevatedSurface,
+                    shape = RoundedCornerShape(6.dp),
+                    border = BorderStroke(1.dp, tokens.borderSubtle)
                 ) {
                     Text(
-                        text = stringResource(R.string.btn_quick_guide),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tokens.accentPrimary,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        text = "v${com.equiliser.dsp.BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 9.5.sp,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = tokens.textSecondary,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
-            }
-            Row(
-                modifier = Modifier.onGloballyPositioned { coords ->
-                    onRegisterSpotlightTarget(SpotlightTarget.AI_SMART_AUTO, coords.boundsInRoot())
-                },
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FilterChip(
-                    selected = smartAutoEnabled,
-                    onClick = { onToggleSmartAuto(!smartAutoEnabled) },
-                    label = {
-                        Text(
-                            text = "Smart Auto",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = tokens.accentPrimary.copy(alpha = 0.18f),
-                        selectedLabelColor = tokens.accentPrimary,
-                        containerColor = tokens.elevatedSurface,
-                        labelColor = tokens.textSecondary
-                    ),
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = smartAutoEnabled,
-                        borderColor = tokens.borderSubtle,
-                        selectedBorderColor = tokens.accentPrimary
-                    )
-                )
-                Surface(
-                    color = tokens.accentPrimary.copy(alpha = 0.12f),
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, tokens.accentPrimary.copy(alpha = 0.45f))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Shield,
-                            contentDescription = null,
-                            tint = tokens.accentPrimary,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            "VOLUME GUARD [SAFE]",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = tokens.accentPrimary,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FilterChip(
-                    selected = aiAdaptiveEnabled,
-                    onClick = { onToggleAiAdaptive(!aiAdaptiveEnabled) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = AppIcons.AutoAwesome,
-                            contentDescription = null,
-                            tint = if (aiAdaptiveEnabled) tokens.accentSecondary else tokens.textSecondary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    },
-                    label = {
-                        Text(
-                            text = stringResource(R.string.chip_ai_adaptive_short),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = tokens.accentSecondary.copy(alpha = 0.20f),
-                        selectedLabelColor = tokens.accentSecondary,
-                        containerColor = tokens.elevatedSurface,
-                        labelColor = tokens.textSecondary
-                    ),
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = aiAdaptiveEnabled,
-                        borderColor = tokens.borderSubtle,
-                        selectedBorderColor = tokens.accentSecondary
-                    )
-                )
-                if (aiAdaptiveEnabled) {
-                    Surface(
-                        color = tokens.accentSecondary.copy(alpha = 0.14f),
+                when {
+                    isCallActive -> Surface(
+                        color = tokens.accentSecondary.copy(alpha = 0.16f),
                         shape = RoundedCornerShape(50),
                         border = BorderStroke(1.dp, tokens.accentSecondary.copy(alpha = 0.45f))
                     ) {
                         Text(
-                            text = "100% OFFLINE AI",
-                            style = MaterialTheme.typography.labelSmall,
+                            text = stringResource(R.string.status_call_clarity_on),
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
                             color = tokens.accentSecondary,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            maxLines = 1,
+                            softWrap = false
                         )
+                    }
+                    karaokeActive -> Surface(
+                        color = tokens.accentPrimary.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, tokens.accentPrimary.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = stringResource(R.string.status_karaoke_on),
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                            color = tokens.accentPrimary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    else -> StudioStatusPill(
+                        state = if (!dspEnabled) EngineRuntimeState.BYPASSED else engineRuntimeState
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onOpenQuickGuide,
+                    modifier = Modifier.testTag("header_quick_guide_btn")
+                ) {
+                    Surface(
+                        modifier = Modifier.size(34.dp),
+                        color = tokens.elevatedSurface,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, tokens.borderSubtle)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "?",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = tokens.textSecondary
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .onGloballyPositioned { coords ->
+                            onRegisterSpotlightTarget(SpotlightTarget.POWER_TOGGLE, coords.boundsInRoot())
+                        }
+                        .springPressScale(powerInteraction, pressedScale = 0.92f, reducedMotion = reducedMotion)
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = powerInteraction,
+                            indication = null,
+                            onClick = onToggleDsp
+                        )
+                        .testTag("master_power_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        modifier = Modifier.size(42.dp),
+                        color = if (dspEnabled) tokens.accentPrimary.copy(alpha = 0.16f) else tokens.elevatedSurface,
+                        shape = CircleShape,
+                        border = BorderStroke(
+                            width = 1.5.dp,
+                            color = if (dspEnabled) tokens.accentPrimary else tokens.borderSubtle
+                        )
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = AppIcons.PowerSettingsNew,
+                                contentDescription = stringResource(R.string.cd_toggle_dsp),
+                                tint = if (dspEnabled) tokens.accentPrimary else tokens.textMuted,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
                     }
                 }
             }
         }
 
+        // Row 2: Horizontal pill bar — Active Output, AI Adaptive toggle (with live telemetry), Volume Guard
         Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .onGloballyPositioned { coords ->
+                    onRegisterSpotlightTarget(SpotlightTarget.AI_SMART_AUTO, coords.boundsInRoot())
+                },
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val outIcon = when (outputProfile) {
+                OutputDeviceProfile.BLUETOOTH -> AppIcons.BluetoothAudio
+                OutputDeviceProfile.WIRED_HEADPHONES -> AppIcons.Headphones
+                OutputDeviceProfile.SPEAKER -> AppIcons.Speaker
+            }
+            Surface(
+                color = tokens.elevatedSurface,
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, tokens.borderSubtle)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = outIcon,
+                        contentDescription = outputDeviceName,
+                        tint = tokens.accentPrimary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = outputDeviceName,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = tokens.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        softWrap = false
+                    )
+                }
+            }
+
             Surface(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onToggleUiSounds),
-                color = if (uiSoundsEnabled) tokens.elevatedSurface else tokens.cardSurface,
-                shape = CircleShape,
+                    .heightIn(min = 32.dp)
+                    .clip(RoundedCornerShape(50))
+                    .clickable { onToggleAiAdaptive(!aiAdaptiveEnabled) }
+                    .testTag("header_ai_adaptive_chip"),
+                color = if (aiAdaptiveEnabled) tokens.accentSecondary.copy(alpha = 0.16f) else tokens.elevatedSurface,
+                shape = RoundedCornerShape(50),
                 border = BorderStroke(
                     width = 1.dp,
-                    color = if (uiSoundsEnabled) tokens.accentSecondary.copy(alpha = 0.55f) else tokens.borderSubtle
+                    color = if (aiAdaptiveEnabled) tokens.accentSecondary.copy(alpha = 0.55f) else tokens.borderSubtle
                 )
             ) {
-                Box(contentAlignment = Alignment.Center) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.AutoAwesome,
+                        contentDescription = "AI Adaptive",
+                        tint = if (aiAdaptiveEnabled) tokens.accentSecondary else tokens.textSecondary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = if (aiAdaptiveEnabled && adaptiveModeLabel.isNotBlank() && adaptiveModeLabel != "Manual Preset") {
+                            adaptiveModeLabel
+                        } else {
+                            stringResource(R.string.chip_ai_adaptive_short)
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = if (aiAdaptiveEnabled) tokens.accentSecondary else tokens.textSecondary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            Surface(
+                color = tokens.accentSecondary.copy(alpha = 0.10f),
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, tokens.accentSecondary.copy(alpha = 0.30f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Shield,
+                        contentDescription = "Volume Guard Safe",
+                        tint = tokens.accentSecondary,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = "Volume Guard • SAFE",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = tokens.accentSecondary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            if (smartAutoEnabled) {
+                Surface(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable { onToggleSmartAuto(false) },
+                    color = tokens.accentPrimary.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, tokens.accentPrimary.copy(alpha = 0.45f))
+                ) {
+                    Text(
+                        text = "Smart Auto ON",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = tokens.accentPrimary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            Surface(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable(onClick = onToggleUiSounds),
+                color = tokens.elevatedSurface,
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, tokens.borderSubtle)
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
                     Icon(
                         imageVector = if (uiSoundsEnabled) AppIcons.VolumeUp else AppIcons.VolumeOff,
                         contentDescription = stringResource(if (uiSoundsEnabled) R.string.cd_mute_sounds else R.string.cd_enable_sounds),
-                        tint = if (uiSoundsEnabled) tokens.accentSecondary else tokens.textMuted,
-                        modifier = Modifier.size(19.dp)
+                        tint = if (uiSoundsEnabled) tokens.textSecondary else tokens.textMuted,
+                        modifier = Modifier.size(14.dp)
                     )
                 }
             }
 
             Surface(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
+                    .clip(RoundedCornerShape(50))
                     .clickable(onClick = onOpenPrivacySheet),
                 color = tokens.elevatedSurface,
-                shape = CircleShape,
+                shape = RoundedCornerShape(50),
                 border = BorderStroke(1.dp, tokens.borderSubtle)
             ) {
-                Box(contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
                     Icon(
                         imageVector = AppIcons.Shield,
                         contentDescription = stringResource(R.string.cd_privacy_security),
-                        tint = tokens.accentPrimary,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-            }
-
-            Surface(
-                modifier = Modifier
-                    .size(46.dp)
-                    .onGloballyPositioned { coords ->
-                        onRegisterSpotlightTarget(SpotlightTarget.POWER_TOGGLE, coords.boundsInRoot())
-                    }
-                    .springPressScale(powerInteraction, pressedScale = 0.90f, reducedMotion = reducedMotion)
-                    .clip(CircleShape)
-                    .clickable(
-                        interactionSource = powerInteraction,
-                        indication = null,
-                        onClick = onToggleDsp
-                    ),
-                color = if (dspEnabled) tokens.accentPrimary.copy(alpha = 0.18f) else tokens.cardSurface,
-                shape = CircleShape,
-                border = BorderStroke(
-                    width = 1.5.dp,
-                    color = if (dspEnabled) tokens.accentPrimary else tokens.borderSubtle
-                )
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = AppIcons.PowerSettingsNew,
-                        contentDescription = stringResource(R.string.cd_toggle_dsp),
-                        tint = if (dspEnabled) tokens.accentPrimary else tokens.textMuted,
-                        modifier = Modifier.size(24.dp)
+                        tint = tokens.textSecondary,
+                        modifier = Modifier.size(14.dp)
                     )
                 }
             }

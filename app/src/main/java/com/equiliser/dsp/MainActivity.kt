@@ -21,6 +21,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import com.equiliser.dsp.crash.CrashReporter
 import com.equiliser.dsp.service.EquiliserDspService
 import com.equiliser.dsp.ui.EquiliserScreen
@@ -227,18 +229,20 @@ class MainActivity : AppCompatActivity() {
         super.onStart()
         runCatching { viewModel.setUiForegroundVisible(true) }
         val app = application as EquiliserApp
-        window.decorView.post {
-            if (isFinishing || isDestroyed) return@post
+        lifecycleScope.launch {
+            val cfg = runCatching { app.repository.awaitLoadedConfig() }
+                .onFailure { CrashReporter.recordNonFatal(app, "onStartHydrate", it) }
+                .getOrDefault(app.repository.configFlow.value)
+            if (isFinishing || isDestroyed) return@launch
             runCatching {
-                val cfg = app.repository.configFlow.value
                 if (cfg.dspEnabled) {
                     app.ensureSessionActive()
                     if (!cfg.permanentBackgroundMode) {
-                        EquiliserDspService.clearAllNotifications(this)
+                        EquiliserDspService.clearAllNotifications(this@MainActivity)
                     }
-                    EquiliserDspService.ensureRunning(this, cfg.permanentBackgroundMode)
+                    EquiliserDspService.ensureRunning(this@MainActivity, cfg.permanentBackgroundMode)
                 } else {
-                    EquiliserDspService.clearAllNotifications(this)
+                    EquiliserDspService.clearAllNotifications(this@MainActivity)
                 }
             }.onFailure {
                 CrashReporter.recordNonFatal(app, "onStartSync", it)
@@ -263,6 +267,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         viewModel.setUiForegroundVisible(false)
+        val app = application as EquiliserApp
+        app.appScope.launch {
+            runCatching { app.repository.flushPendingWrites() }
+        }
         super.onStop()
     }
 
