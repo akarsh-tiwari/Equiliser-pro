@@ -2156,7 +2156,7 @@ public final class EquiliserStore: ObservableObject {
         return EqPreset(
             id: "custom_live",
             name: (activePreset?.name ?? "Studio Curve") + " (Custom)",
-            subtitle: "Exported from Equiliser Pro for macOS — v1.0.5",
+            subtitle: "Exported from Equiliser Pro for macOS — v1.0.6",
             category: "Custom",
             isBuiltIn: false,
             bands: config.bands,
@@ -2284,7 +2284,7 @@ public final class EquiliserStore: ObservableObject {
 
     public func exportCrossPlatformBackupPanel() {
         let panel = NSSavePanel()
-        panel.title = "Export Full Equiliser Pro JSON Backup (v1.0.5)"
+        panel.title = "Export Full Equiliser Pro JSON Backup (v1.0.6)"
         panel.nameFieldStringValue = "equiliser_pro_v3_full_backup.json"
         panel.allowedContentTypes = [.json]
         if panel.runModal() == .OK, let url = panel.url {
@@ -2362,7 +2362,7 @@ public final class EquiliserStore: ObservableObject {
         if let url = URL(string: "https://github.com/akarsh-tiwari/Equiliser-pro/releases") {
             NSWorkspace.shared.open(url)
         }
-        bannerMessage = "Thank you for supporting Equiliser Pro v1.0.5!"
+        bannerMessage = "Thank you for supporting Equiliser Pro v1.0.6!"
     }
 
     public func snoozeRatingBanner() {

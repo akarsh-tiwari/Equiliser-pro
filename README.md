@@ -6,7 +6,7 @@
 
 **Cross-Platform Studio Audio DSP & Adaptive AI Equalizer for Android, macOS, Windows & Safari**
 
-[![Latest Release](https://img.shields.io/badge/release-v1.0.5-FF7A2F?style=flat-square&logo=github&logoColor=white)](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest)
+[![Latest Release](https://img.shields.io/badge/release-v1.0.6-FF7A2F?style=flat-square&logo=github&logoColor=white)](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest)
 [![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20macOS%20%7C%20Windows%20%7C%20Safari-14B8A6?style=flat-square)](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest)
 [![CI Status](https://img.shields.io/github/actions/workflow/status/akarsh-tiwari/Equiliser-pro/ci.yml?branch=main&style=flat-square&label=CI)](.github/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Commercial-334155?style=flat-square)](PRIVACY_POLICY.md)
@@ -15,16 +15,16 @@
 
 ---
 
-## Quick Downloads (`v1.0.5`)
+## Quick Downloads (`v1.0.6`)
 
 All release artifacts are published via GitHub Actions with SHA-256 checksums (`SHA256SUMS.txt`).
 
 | Platform | Package | Target / Compatibility | Download |
 |---|---|---|---|
-| **Android** | `Equiliser-Pro-v1.0.5-release.apk` | Android 9+ (phones, foldables, tablets) | [Latest Release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
-| **macOS** | `Equiliser-Pro-v1.0.5-macOS.dmg` | macOS 14.2+ (Apple Silicon / M1–M4 ready) | [Latest Release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
-| **Windows** | `Equiliser-Setup-v1.0.5.exe` / `Equiliser.exe` / `Equiliser-v1.0.5.msi` | Windows 10 / 11 (x64) | [Latest Release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
-| **Safari Extension** | `Equiliser-Pro-v1.0.5-Safari-Extension.zip` | Safari 17+ (Web Extension MV3 + Web Studio) | [Latest Release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
+| **Android** | `Equiliser-Pro-v1.0.6-release.apk` | Android 9+ (phones, foldables, tablets) | [Latest Release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
+| **macOS** | `Equiliser-Pro-v1.0.6-macOS.dmg` | macOS 14.2+ (Apple Silicon / M1–M4 ready) | [Latest Release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
+| **Windows** | `Equiliser-Setup-v1.0.6.exe` / `Equiliser.exe` / `Equiliser-v1.0.6.msi` | Windows 10 / 11 (x64) | [Latest Release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
+| **Safari Extension** | `Equiliser-Pro-v1.0.6-Safari-Extension.zip` | Safari 17+ (Web Extension MV3 + Web Studio) | [Latest Release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
 
 > **SHA-256 Verification:** Download `SHA256SUMS.txt` alongside your installer from the [latest release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) and verify integrity locally before installing:
 > ```bash
@@ -92,11 +92,11 @@ All release artifacts are published via GitHub Actions with SHA-256 checksums (`
 4. **Menu Bar & Login Item:** Enable **Keep Alive in Menu Bar** and **Launch at Login** in settings so the DSP agent stays running with near-zero idle power (silence gate suspends to `0.0%` CPU).
 
 ### Windows (10 / 11 x64)
-1. Run `Equiliser-Setup-v1.0.5.exe`, `Equiliser-v1.0.5.msi`, or the portable `Equiliser.exe`.
+1. Run `Equiliser-Setup-v1.0.6.exe`, `Equiliser-v1.0.6.msi`, or the portable `Equiliser.exe`.
 2. Equiliser runs system-wide via the native WASAPI C++20 engine with a persistent System Tray controller and per-session audio routing.
 
 ### Safari (17+)
-1. Unzip `Equiliser-Pro-v1.0.5-Safari-Extension.zip`.
+1. Unzip `Equiliser-Pro-v1.0.6-Safari-Extension.zip`.
 2. Open **Safari → Settings → Advanced** and enable **Show features for web developers**.
 3. Under **Develop**, allow unsigned extensions (or convert `extension/` with `xcrun safari-web-extension-converter`), then enable **Equiliser Pro** in **Safari → Settings → Extensions**.
 
