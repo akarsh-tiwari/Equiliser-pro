@@ -265,6 +265,7 @@ class HardwareAudioLockController(context: Context) {
     }
 
     @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
     private fun queryActiveA2dpCodecType(): Int? {
         if (!hasBluetoothConnectPermission()) return null
         val proxy = a2dpProxy ?: return null
@@ -346,6 +347,7 @@ class HardwareAudioLockController(context: Context) {
          * Deterministic classifier combining Android A2DP `BluetoothCodecConfig` type IDs with
          * known headphone hardware codec capabilities (LDAC 990 / aptX Lossless / LHDC / AAC / SBC).
          */
+        @Suppress("DEPRECATION")
         fun classifyBluetoothCodec(codecType: Int?, deviceName: String): BluetoothCodecKind {
             if (codecType != null) {
                 when (codecType) {

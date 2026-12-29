@@ -286,13 +286,15 @@ class AdaptivePersonalizationEngine(context: Context) {
     @Suppress("SENSELESS_COMPARISON")
     private fun sanitize(raw: PersistedPersonalizationState?): PersistedPersonalizationState {
         if (raw == null) return PersistedPersonalizationState()
-        fun cleanMap(src: Map<String?, LearnedEqTasteProfile?>?): Map<String, LearnedEqTasteProfile> {
+        fun cleanMap(src: Map<*, *>?): Map<String, LearnedEqTasteProfile> {
             val out = LinkedHashMap<String, LearnedEqTasteProfile>()
-            for ((k, v) in src.orEmpty()) {
-                if (k.isNullOrBlank() || v == null) continue
-                val rawBands = (v.bandOffsetsDb as List<Float?>?).orEmpty()
+            for ((rawKey, rawVal) in src.orEmpty()) {
+                val k = rawKey as? String ?: continue
+                if (k.isBlank()) continue
+                val v = rawVal as? LearnedEqTasteProfile ?: continue
+                val rawBands: List<*> = (v.bandOffsetsDb as? List<*>).orEmpty()
                 val safeBands = List(10) { idx ->
-                    val b = rawBands.getOrNull(idx) ?: 0f
+                    val b = (rawBands.getOrNull(idx) as? Number)?.toFloat() ?: 0f
                     if (b.isFinite()) b.coerceIn(-MAX_DELTA_PER_BAND_DB, MAX_DELTA_PER_BAND_DB) else 0f
                 }
                 out[k] = v.copy(
@@ -307,10 +309,10 @@ class AdaptivePersonalizationEngine(context: Context) {
         }
         return PersistedPersonalizationState(
             version = 1,
-            deviceProfiles = cleanMap(raw.deviceProfiles as Map<String?, LearnedEqTasteProfile?>?),
-            appProfiles = cleanMap(raw.appProfiles as Map<String?, LearnedEqTasteProfile?>?),
-            categoryProfiles = cleanMap(raw.categoryProfiles as Map<String?, LearnedEqTasteProfile?>?),
-            timeProfiles = cleanMap(raw.timeProfiles as Map<String?, LearnedEqTasteProfile?>?)
+            deviceProfiles = cleanMap(raw.deviceProfiles),
+            appProfiles = cleanMap(raw.appProfiles),
+            categoryProfiles = cleanMap(raw.categoryProfiles),
+            timeProfiles = cleanMap(raw.timeProfiles)
         )
     }
 }

@@ -258,7 +258,7 @@ object SpatialStageProcessor {
                 TargetCurveMorphEngine.evaluateAtFrequencyDb(fc, targetCurveMorph)
             } else 0f
 
-            val (earLeftDb, earRightDb) = if (hearingActive && hearingProfile != null) {
+            val (earLeftDb, earRightDb) = if (hearingActive) {
                 AudiogramCalibrationEngine.evaluatePerEarCompensationAtHz(fc, hearingProfile)
             } else 0f to 0f
 
