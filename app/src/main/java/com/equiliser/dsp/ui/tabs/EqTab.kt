@@ -2,6 +2,7 @@ package com.equiliser.dsp.ui.tabs
 
 import android.view.View
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,8 +11,12 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -26,10 +31,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.equiliser.dsp.R
 import com.equiliser.dsp.audio.dsp.eq.ConsoleSlot
 import com.equiliser.dsp.audio.dsp.eq.StudioEqConsoleState
 import com.equiliser.dsp.audio.dsp.telemetry.BroadcastMeterSnapshot
@@ -61,9 +68,12 @@ fun EqTab(
     view: View,
     onRequestRecordAudioRationale: () -> Unit,
     onRegisterSpotlightTarget: (SpotlightTarget, Rect) -> Unit = { _, _ -> },
+    isSimpleMode: Boolean = false,
+    onSwitchToProMode: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalEquiliserTokens.current
+    val activeEqBands = state.config.effectiveEqBands()
 
     Column(
         modifier = modifier
@@ -71,11 +81,237 @@ fun EqTab(
             .testTag("tab_eq_root"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Roon-Style Live Signal-Chain Telemetry HUD
+        if (isSimpleMode) {
+            // Simple Mode 1: Clean Frequency Curve Preview
+            FrequencyResponseGraph(
+                bands = activeEqBands,
+                bassBoostPercent = state.config.bassBoostPercent,
+                effectivePreampDb = state.effectivePreampDb,
+                netOutputPeakDb = state.netOutputPeakDb,
+                limiterEnabled = state.config.limiterEnabled,
+                dspEnabled = state.config.dspEnabled && !consoleState.isHoldBypassActive,
+                stageMode = state.config.stageMode,
+                selectedBandIndex = state.selectedBandIndex,
+                onSelectBand = { viewModel.selectBand(it) },
+                autoEqProfileId = state.config.autoEqProfileId,
+                subBassPunchPercent = state.config.subBassPunchPercent,
+                fidelityEnhancerPercent = state.config.fidelityEnhancerPercent,
+                nightModeEnabled = state.config.nightModeEnabled,
+                karaokeVocalRemoverEnabled = state.config.karaokeVocalRemoverEnabled,
+                karaokeStrengthPercent = state.config.karaokeStrengthPercent,
+                visualizerFrameFlow = visualizerFrameFlow,
+                isParametricMode = false,
+                lockedBandIndices = consoleState.lockedBandIndices,
+                onDragStartRecordUndo = { viewModel.recordUndoCheckpoint() },
+                onBandDragged = { idx, freq, gain -> viewModel.applyBandDrag(idx, freq, gain) },
+                onBandQChanged = { idx, q -> viewModel.setBandQFactor(idx, q) },
+                modifier = Modifier.onGloballyPositioned { coords ->
+                    onRegisterSpotlightTarget(SpotlightTarget.EQ_GRAPH_AND_TABS, coords.boundsInRoot())
+                }
+            )
+
+            // Simple Mode 2: Master Tone 3-Band Bass / Mid / Treble
+            val bassDb = listOf(0, 1, 2).mapNotNull { state.config.bands.getOrNull(it)?.gainDb }.average().toFloat()
+                .takeIf { it.isFinite() } ?: 0f
+            val midDb = listOf(3, 4, 5, 6).mapNotNull { state.config.bands.getOrNull(it)?.gainDb }.average().toFloat()
+                .takeIf { it.isFinite() } ?: 0f
+            val trebleDb = listOf(7, 8, 9).mapNotNull { state.config.bands.getOrNull(it)?.gainDb }.average().toFloat()
+                .takeIf { it.isFinite() } ?: 0f
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("simple_master_tone_card"),
+                shape = RoundedCornerShape(18.dp),
+                color = tokens.cardSurface,
+                border = BorderStroke(1.dp, tokens.borderSubtle)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.simple_master_tone_title),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = tokens.accentPrimary
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.playUiTap(view)
+                                viewModel.recordUndoCheckpoint()
+                                viewModel.resetAllBandsFlat()
+                            },
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 40.dp)
+                                .testTag("simple_reset_flat_btn")
+                        ) {
+                            Text(stringResource(R.string.btn_reset_flat), style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+
+                    SimpleToneSliderRow(
+                        label = stringResource(R.string.simple_tone_bass),
+                        valueDb = bassDb,
+                        testTag = "simple_tone_bass_slider",
+                        onChange = { viewModel.setMasterToneBandGroup("bass", it) }
+                    )
+                    SimpleToneSliderRow(
+                        label = stringResource(R.string.simple_tone_mid),
+                        valueDb = midDb,
+                        testTag = "simple_tone_mid_slider",
+                        onChange = { viewModel.setMasterToneBandGroup("mid", it) }
+                    )
+                    SimpleToneSliderRow(
+                        label = stringResource(R.string.simple_tone_treble),
+                        valueDb = trebleDb,
+                        testTag = "simple_tone_treble_slider",
+                        onChange = { viewModel.setMasterToneBandGroup("treble", it) }
+                    )
+                }
+            }
+
+            // Simple Mode 3: Quick Presets Strip
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("simple_quick_presets_card"),
+                shape = RoundedCornerShape(18.dp),
+                color = tokens.cardSurface,
+                border = BorderStroke(1.dp, tokens.borderSubtle)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.simple_quick_presets_title),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = tokens.textMuted
+                    )
+                    val favSet = state.config.favoritePresetIds.toSet()
+                    val quickList = (state.allPresets.filter { it.id in favSet } + state.allPresets)
+                        .distinctBy { it.id }
+                        .take(8)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        quickList.forEach { preset ->
+                            val selected = preset.id == state.config.activePresetId
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    viewModel.playUiTap(view)
+                                    viewModel.selectPreset(preset.id)
+                                },
+                                label = {
+                                    Text(
+                                        text = preset.name.substringBefore(" ("),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = tokens.accentPrimary.copy(alpha = 0.2f),
+                                    selectedLabelColor = tokens.accentPrimary,
+                                    containerColor = tokens.elevatedSurface,
+                                    labelColor = tokens.textPrimary
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Simple Mode 4: One-tap LiteRT AI AutoPilot Toggle
+            val aiOn = state.config.aiAdaptivePresetMode || state.config.aiControlMode != AiControlMode.MANUAL_CUSTOM
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("simple_ai_autopilot_card"),
+                shape = RoundedCornerShape(18.dp),
+                color = tokens.cardSurface,
+                border = BorderStroke(
+                    1.dp,
+                    if (aiOn) tokens.accentSecondary.copy(alpha = 0.5f) else tokens.borderSubtle
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = stringResource(R.string.simple_ai_autopilot_title),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (aiOn) tokens.accentSecondary else tokens.textPrimary
+                        )
+                        Text(
+                            text = when {
+                                !aiOn -> stringResource(R.string.simple_ai_autopilot_desc)
+                                !state.isAudioActuallyPlaying -> stringResource(R.string.ai_standby_waiting)
+                                else -> state.adaptiveModeLabel
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (aiOn && state.isAudioActuallyPlaying) tokens.accentSecondary else tokens.textSecondary
+                        )
+                    }
+                    Switch(
+                        checked = aiOn,
+                        onCheckedChange = { enable ->
+                            viewModel.playUiTap(view)
+                            if (enable && !state.permissions.hasRecordAudio) {
+                                onRequestRecordAudioRationale()
+                            }
+                            viewModel.setAiAdaptivePresetMode(enable)
+                            viewModel.setAiControlMode(
+                                if (enable) AiControlMode.AUTONOMOUS_AI_AUTOPILOT else AiControlMode.MANUAL_CUSTOM
+                            )
+                        },
+                        modifier = Modifier.testTag("simple_ai_autopilot_switch"),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = if (tokens.isLight) Color.White else Color.Black,
+                            checkedTrackColor = tokens.accentSecondary,
+                            uncheckedThumbColor = tokens.textSecondary,
+                            uncheckedTrackColor = tokens.elevatedSurface
+                        )
+                    )
+                }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    viewModel.playUiTap(view)
+                    onSwitchToProMode()
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("eq_switch_to_pro_btn")
+            ) {
+                Text(stringResource(R.string.cta_open_pro_eq), style = MaterialTheme.typography.labelSmall)
+            }
+            return@Column
+        }
+
+        // Pro Mode 1: Roon-Style Live Signal-Chain Telemetry HUD
         RoonSignalChainHudCard(telemetry = signalChain)
 
-        // 2. Interactive Frequency Response Graph (Direct Drag Freq/Gain, Pinch Q, Per-Band Lock)
-        val activeEqBands = state.config.effectiveEqBands()
+        // Pro Mode 2: Interactive Frequency Response Graph (Direct Drag Freq/Gain, Pinch Q, Per-Band Lock)
         FrequencyResponseGraph(
             bands = activeEqBands,
             bassBoostPercent = state.config.bassBoostPercent,
@@ -460,5 +696,45 @@ private fun StudioPreampCard(
                 modifier = Modifier.testTag("studio_preamp_slider")
             )
         }
+    }
+}
+
+@Composable
+private fun SimpleToneSliderRow(
+    label: String,
+    valueDb: Float,
+    testTag: String,
+    onChange: (Float) -> Unit
+) {
+    val tokens = LocalEquiliserTokens.current
+    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = tokens.textPrimary
+            )
+            Text(
+                text = String.format(Locale.US, "%+.1f dB", valueDb),
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                color = tokens.accentPrimary
+            )
+        }
+        Slider(
+            value = valueDb.coerceIn(-12f, 12f),
+            onValueChange = onChange,
+            valueRange = -12f..12f,
+            modifier = Modifier.testTag(testTag),
+            colors = SliderDefaults.colors(
+                thumbColor = tokens.accentPrimary,
+                activeTrackColor = tokens.accentPrimary,
+                inactiveTrackColor = tokens.elevatedSurface
+            )
+        )
     }
 }

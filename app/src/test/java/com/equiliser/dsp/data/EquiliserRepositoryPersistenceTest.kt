@@ -183,8 +183,35 @@ class EquiliserRepositoryPersistenceTest {
     fun engineRuntimeStateBadgeLabelsMatchContract() {
         assertEquals("STANDBY", EngineRuntimeState.STANDBY.badgeLabel)
         assertEquals("RECOVERING", EngineRuntimeState.RECOVERING.badgeLabel)
-        assertEquals("DSP ACTIVE", EngineRuntimeState.ACTIVE.badgeLabel)
+        assertEquals("ACTIVE", EngineRuntimeState.ACTIVE.badgeLabel)
         assertEquals("STANDBY", EngineRuntimeState.BYPASSED.badgeLabel)
+    }
+
+    @Test
+    fun simpleModeTogglePersistsAcrossColdRestart() = runBlocking {
+        val storage = InMemoryEquiliserConfigStorage()
+        val firstSession = EquiliserRepository(
+            storage = storage,
+            encryptFn = { "enc:$it" },
+            decryptFn = { it?.removePrefix("enc:") },
+            autoHydrate = false
+        )
+        val initial = firstSession.awaitLoadedConfig()
+        assertTrue(initial.isSimpleMode)
+        assertFalse(initial.visualizerSyntheticFallback)
+
+        firstSession.setSimpleMode(false)
+        firstSession.flushPendingWrites()
+
+        val restarted = EquiliserRepository(
+            storage = storage,
+            encryptFn = { "enc:$it" },
+            decryptFn = { it?.removePrefix("enc:") },
+            autoHydrate = false
+        )
+        val restored = restarted.awaitLoadedConfig()
+        assertFalse(restored.isSimpleMode)
+        assertFalse(restored.visualizerSyntheticFallback)
     }
 
     @Test

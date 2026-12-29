@@ -83,6 +83,24 @@ class DspEngineManager(context: Context) {
         private const val EFFECT_PRIORITY = Int.MAX_VALUE
         private const val LOOKAHEAD_FRAME_MS = 5.0f
         private val MBC_CUTOFFS_HZ = DynamicsStageProcessor.DEFAULT_MBC_CUTOFFS_HZ
+
+        /**
+         * Pure state resolver separating idle standby from real active-session recovery errors.
+         */
+        fun resolveRuntimeState(
+            dspEnabled: Boolean,
+            sessionSuspended: Boolean,
+            isIdleAutoSuspended: Boolean,
+            playbackActive: Boolean,
+            isRecovering: Boolean,
+            hasVerifiedEnabledEffect: Boolean
+        ): EngineRuntimeState = when {
+            !dspEnabled || sessionSuspended -> EngineRuntimeState.BYPASSED
+            isRecovering && playbackActive -> EngineRuntimeState.RECOVERING
+            isIdleAutoSuspended || !playbackActive -> EngineRuntimeState.STANDBY
+            hasVerifiedEnabledEffect -> EngineRuntimeState.ACTIVE
+            else -> EngineRuntimeState.STANDBY
+        }
     }
 
     val broadcastTelemetryEngine = BroadcastTelemetryEngine()
@@ -484,8 +502,7 @@ class DspEngineManager(context: Context) {
             val anyExplicitlyActive = activeConfigs.any { cfg ->
                 val usage = cfg.audioAttributes.usage
                 val isMediaLike = usage == AudioAttributes.USAGE_MEDIA ||
-                    usage == AudioAttributes.USAGE_GAME ||
-                    usage == AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
+                    usage == AudioAttributes.USAGE_GAME
                 isMediaLike && (runCatching { isActiveMethod.invoke(cfg) as? Boolean }.getOrNull() == true)
             }
             if (anyExplicitlyActive) return true
@@ -502,6 +519,8 @@ class DspEngineManager(context: Context) {
         }
         return false
     }
+
+    fun hasActiveMediaSession(): Boolean = knownAppSessions.isNotEmpty() || isPlaybackLikelyActive()
 
     private fun hasReadPhoneStatePermission(): Boolean {
         return ContextCompat.checkSelfPermission(
@@ -832,24 +851,42 @@ class DspEngineManager(context: Context) {
         val gen = engineGeneration.get()
         if (sessionSuspended || !latestConfig.dspEnabled) return
         startCallbacks()
-        if (_isIdleAutoSuspendedFlow.value && !runCatching { audioManager.isMusicActive }.getOrDefault(false)) {
+        val inCallNow = detectVoiceCallActive(null)
+        val playingNow = isPlaybackLikelyActive() || (inCallNow && latestConfig.callClarityEnabled)
+        // Do NOT spin recovery retries or display RECOVERING when no media/call session is active.
+        if (!playingNow && !inCallNow) {
+            isRecovering.set(false)
+            publishSessionSnapshot()
             return
         }
-        isRecovering.set(true)
-        _engineRuntimeState.value = EngineRuntimeState.RECOVERING
         dspScope.launch {
+            var enteredRecovery = false
             try {
                 if (engineGeneration.get() != gen || sessionSuspended || !latestConfig.dspEnabled) return@launch
                 if (_isIdleAutoSuspendedFlow.value) {
                     _isIdleAutoSuspendedFlow.value = false
                 }
+                val hasHealthyEffect = activeBundles.values.any { bundle ->
+                    runCatching {
+                        bundle.dynamics?.enabled == true || bundle.fallbackEqualizer?.enabled == true
+                    }.getOrDefault(false)
+                }
+                if (hasHealthyEffect) {
+                    applyParametersToAllBundles(latestConfig)
+                    reconcileOrbitLoop()
+                    return@launch
+                }
+                // Only enter RECOVERING when an active playback/call session actually failed to attach
+                enteredRecovery = true
+                isRecovering.set(true)
+                _engineRuntimeState.value = EngineRuntimeState.RECOVERING
                 reconcileSessionsInternal()
-                if (activeBundles.values.none { bundle ->
-                        runCatching {
-                            bundle.dynamics?.enabled == true || bundle.fallbackEqualizer?.enabled == true
-                        }.getOrDefault(false)
-                    }
-                ) {
+                val reattached = activeBundles.values.any { bundle ->
+                    runCatching {
+                        bundle.dynamics?.enabled == true || bundle.fallbackEqualizer?.enabled == true
+                    }.getOrDefault(false)
+                }
+                if (!reattached) {
                     activeBundles.values.forEach { it.releaseSafe() }
                     activeBundles.clear()
                     reconcileSessionsInternal()
@@ -858,7 +895,9 @@ class DspEngineManager(context: Context) {
                 reconcileOrbitLoop()
             } finally {
                 if (engineGeneration.get() == gen) {
-                    isRecovering.set(false)
+                    if (enteredRecovery) {
+                        isRecovering.set(false)
+                    }
                     publishSessionSnapshot()
                 }
             }
@@ -920,11 +959,15 @@ class DspEngineManager(context: Context) {
         sleepFadeAttenuationDb = 0.0f
         sessionSuspended = false
         _isIdleAutoSuspendedFlow.value = false
-        isRecovering.set(config.dspEnabled)
-        if (config.dspEnabled) {
-            _engineRuntimeState.value = EngineRuntimeState.RECOVERING
-        }
+        isRecovering.set(false)
         startCallbacks()
+        val inCallNow = detectVoiceCallActive(null)
+        val playingNow = isPlaybackLikelyActive() || (inCallNow && config.callClarityEnabled)
+        _engineRuntimeState.value = when {
+            !config.dspEnabled -> EngineRuntimeState.BYPASSED
+            playingNow -> EngineRuntimeState.STANDBY
+            else -> EngineRuntimeState.STANDBY
+        }
         applyConfig(config)
         dspScope.launch {
             if (engineGeneration.get() != gen || sessionSuspended || !latestConfig.dspEnabled) return@launch
@@ -1931,8 +1974,7 @@ class DspEngineManager(context: Context) {
 
         val inCallClarity = _isCallActiveFlow.value && latestConfig.callClarityEnabled
         val perAppActive = if (latestConfig.perAppEqEnabled && !inCallClarity) _activePerAppOverrideFlow.value else null
-        val playbackActive = _isAudioPlayingFlow.value || inCallClarity ||
-            runCatching { audioManager.isMusicActive }.getOrDefault(false)
+        val playbackActive = _isAudioPlayingFlow.value || inCallClarity || isPlaybackLikelyActive()
         val activePowerLabel = when {
             latestConfig.gamingFpsMode.enabled -> "FPS ${latestConfig.gamingFpsMode.profile.displayName} • Gunshot Limiter"
             latestConfig.bikeMode.enabled -> "Bike Wind-Noise HPF (${latestConfig.bikeMode.windNoiseHpfHz.toInt()} Hz)"
@@ -1944,23 +1986,24 @@ class DspEngineManager(context: Context) {
                 bundle.dynamics?.enabled == true || bundle.fallbackEqualizer?.enabled == true
             }.getOrDefault(false)
         }
-        _engineRuntimeState.value = when {
-            !latestConfig.dspEnabled || sessionSuspended -> EngineRuntimeState.BYPASSED
-            isRecovering.get() -> EngineRuntimeState.RECOVERING
-            _isIdleAutoSuspendedFlow.value -> EngineRuntimeState.STANDBY
-            hasVerifiedEnabledEffect -> EngineRuntimeState.ACTIVE
-            else -> EngineRuntimeState.STANDBY
-        }
+        _engineRuntimeState.value = resolveRuntimeState(
+            dspEnabled = latestConfig.dspEnabled,
+            sessionSuspended = sessionSuspended,
+            isIdleAutoSuspended = _isIdleAutoSuspendedFlow.value,
+            playbackActive = playbackActive,
+            isRecovering = isRecovering.get(),
+            hasVerifiedEnabledEffect = hasVerifiedEnabledEffect
+        )
 
         _engineStatusMessage.value = when {
             RuntimeIntegrityGuard.verify(appContext).isCompromised -> "Integrity Verification Failed"
             !latestConfig.dspEnabled -> "DSP Engine Bypassed"
-            isRecovering.get() -> "Recovering DSP Session…"
+            isRecovering.get() && playbackActive -> "Recovering DSP Session…"
             _isIdleAutoSuspendedFlow.value -> "Smart Auto-Off Standby (${latestConfig.smartIdleTimeoutMinutes}m Idle • Instant Resume)"
             inCallClarity -> "Call Clarity & Voice Boost Active"
+            !playbackActive -> "Standby • Waiting for Audio"
             activePowerLabel != null -> activePowerLabel
             perAppActive != null -> "Per-App EQ • ${perAppActive.appName}"
-            latestConfig.ultraLowBatteryMode && !playbackActive -> "Ultra-Low Battery Idle Sleep (0.0% DSP)"
             list.isEmpty() -> "Waiting for Audio Stream"
             list.any { it.isGlobalMix } -> {
                 val extra = list.count { !it.isGlobalMix }

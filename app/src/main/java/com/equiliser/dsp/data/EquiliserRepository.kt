@@ -186,7 +186,7 @@ class EquiliserRepository internal constructor(
             visualizerPalette = VisualizerPalette.MATCH_THEME,
             visualizerSensitivity = 1.15f,
             visualizerSmoothing = 0.55f,
-            visualizerSyntheticFallback = true,
+            visualizerSyntheticFallback = false,
             edgeLightingEnabled = false,
             edgeOverlayOverOtherApps = false,
             edgeTriggerMode = EdgeTriggerMode.FULL_SPECTRUM,
@@ -378,7 +378,7 @@ class EquiliserRepository internal constructor(
 
         val isUpgradeToV6 = cfg.schemaVersion < 6
         val isUpgradeToV9 = cfg.schemaVersion < 9
-        val cleanSyntheticFallback = if (isUpgradeToV9) true else cfg.visualizerSyntheticFallback
+        val cleanSyntheticFallback = if (isUpgradeToV9) false else false
         val cleanCallClarity = if (isUpgradeToV6) true else cfg.callClarityEnabled
         val cleanBtAuto = if (isUpgradeToV6) true else cfg.bluetoothAutoPresetEnabled
         val cleanSmartIdleEnabled = if (isUpgradeToV6) true else cfg.smartIdleAutoOffEnabled
@@ -589,7 +589,8 @@ class EquiliserRepository internal constructor(
             proPeqBands = cleanProPeqBands,
             phaseMode = cleanPhaseMode,
             studioSpatialFx = cleanStudioFx,
-            bikeMode = cleanBikeMode
+            bikeMode = cleanBikeMode,
+            isSimpleMode = cfg.isSimpleMode
         )
     }
 
@@ -695,6 +696,10 @@ class EquiliserRepository internal constructor(
 
     suspend fun setQuickTileTapMode(mode: QuickTileTapMode) {
         updateConfig { it.copy(quickTileTapMode = mode) }
+    }
+
+    suspend fun setSimpleMode(enabled: Boolean) {
+        updateConfig { it.copy(isSimpleMode = enabled) }
     }
 
     suspend fun applyPreset(presetId: String, currentOutput: ConnectedAudioOutput?) {

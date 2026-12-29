@@ -30,18 +30,20 @@ class EdgeLightingOverlayController(context: Context) {
         frame: VisualizerFrame,
         uiVisible: Boolean,
         sessionActive: Boolean,
-        screenInteractive: Boolean = true
+        screenInteractive: Boolean = true,
+        isAudioActuallyPlaying: Boolean = frame.isAudioActive
     ) {
         // Attach TYPE_APPLICATION_OVERLAY ONLY when user explicitly enabled Overlay Over Other Apps,
-        // screen is ON, app session is active, Equiliser UI is in background, and music is actively playing.
-        // Immediately removeViewImmediate on screen off, pause, UI foreground, or Recents swipe so
-        // zero GPU/battery is used and Android's "displayed over other apps" banner never lingers.
+        // screen is ON, app session is active, Equiliser UI is in background, and real music is playing
+        // past the RMS silence gate. Immediately removeViewImmediate on screen off, pause, silence,
+        // UI foreground, or Recents swipe so zero GPU/battery is used.
         val shouldAttach = sessionActive &&
             config.dspEnabled &&
             screenInteractive &&
             config.edgeLightingEnabled &&
             config.edgeOverlayOverOtherApps &&
             !uiVisible &&
+            isAudioActuallyPlaying &&
             frame.isAudioActive &&
             canDrawOverlays()
         if (!shouldAttach) {
@@ -52,7 +54,7 @@ class EdgeLightingOverlayController(context: Context) {
         if (overlayView == null) {
             attachInternal()
         }
-        overlayView?.updateState(config, frame)
+        overlayView?.updateState(config, frame, isAudioActuallyPlaying = isAudioActuallyPlaying)
     }
 
     private fun attachInternal() {

@@ -309,7 +309,7 @@ enum class OutputDeviceProfile(
 enum class EngineRuntimeState(val badgeLabel: String) {
     STANDBY("STANDBY"),
     RECOVERING("RECOVERING"),
-    ACTIVE("DSP ACTIVE"),
+    ACTIVE("ACTIVE"),
     BYPASSED("STANDBY")
 }
 
@@ -630,7 +630,7 @@ data class PersistedDspConfig(
     @SerializedName("visualizerPalette") val visualizerPalette: VisualizerPalette = VisualizerPalette.MATCH_THEME,
     @SerializedName("visualizerSensitivity") val visualizerSensitivity: Float = 1.15f,
     @SerializedName("visualizerSmoothing") val visualizerSmoothing: Float = 0.55f,
-    @SerializedName("visualizerSyntheticFallback") val visualizerSyntheticFallback: Boolean = true,
+    @SerializedName("visualizerSyntheticFallback") val visualizerSyntheticFallback: Boolean = false,
     @SerializedName("edgeLightingEnabled") val edgeLightingEnabled: Boolean = false,
     @SerializedName("edgeOverlayOverOtherApps") val edgeOverlayOverOtherApps: Boolean = false,
     @SerializedName("edgeTriggerMode") val edgeTriggerMode: EdgeTriggerMode = EdgeTriggerMode.FULL_SPECTRUM,
@@ -699,7 +699,8 @@ data class PersistedDspConfig(
     @SerializedName("phaseMode") val phaseMode: EqPhaseMode = EqPhaseMode.MINIMUM_PHASE,
     @SerializedName("studioSpatialFx") val studioSpatialFx: com.equiliser.dsp.audio.dsp.spatial.StudioSpatialFxState = com.equiliser.dsp.audio.dsp.spatial.StudioSpatialFxState(),
     @SerializedName("bikeMode") val bikeMode: com.equiliser.dsp.audio.power.BikeModeState = com.equiliser.dsp.audio.power.BikeModeState(),
-    @SerializedName("coreDspV2Enabled") val coreDspV2Enabled: Boolean = false
+    @SerializedName("coreDspV2Enabled") val coreDspV2Enabled: Boolean = false,
+    @SerializedName("isSimpleMode") val isSimpleMode: Boolean = true
 ) {
     val isAutoOrAiActive: Boolean
         get() = autoGenrePresetMode || aiAdaptivePresetMode ||

@@ -19,6 +19,32 @@ data class PromptEqSynthesis(
 
 object AiRuntimeCoordinator {
 
+    const val LABEL_AI_STANDBY = "AI Standby • Waiting for Audio"
+    const val LABEL_AI_ADAPTING = "AI Adapting • Neural Continuous"
+
+    fun shouldRunInference(
+        isAudioPlaying: Boolean,
+        isAudioActive: Boolean,
+        isCallActive: Boolean
+    ): Boolean = isAudioPlaying && isAudioActive && !isCallActive
+
+    fun resolveAiStatusLabel(
+        aiAdaptiveEnabled: Boolean,
+        isAudioActuallyPlaying: Boolean,
+        rawAdaptiveLabel: String
+    ): String {
+        if (!aiAdaptiveEnabled) return "Manual Preset"
+        if (!isAudioActuallyPlaying) return LABEL_AI_STANDBY
+        return if (
+            rawAdaptiveLabel.startsWith("AI Adapting") ||
+            rawAdaptiveLabel.startsWith("AI Adaptive")
+        ) {
+            rawAdaptiveLabel
+        } else {
+            LABEL_AI_ADAPTING
+        }
+    }
+
     fun resolveEffectiveRuntimeConfig(
         context: Context,
         base: PersistedDspConfig,

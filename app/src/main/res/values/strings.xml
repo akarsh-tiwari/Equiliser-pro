@@ -196,4 +196,38 @@
     <string name="btn_close">Close</string>
     <string name="btn_got_it">Got It</string>
     <string name="btn_cancel">Cancel</string>
+
+    <!-- Simple / Pro Mode & Standby Labels (v1.0.6) -->
+    <string name="mode_simple">Simple</string>
+    <string name="mode_pro">Pro</string>
+    <string name="status_standby">STANDBY</string>
+    <string name="status_idle_no_audio">IDLE • NO AUDIO</string>
+    <string name="status_ai_standby">AI Standby</string>
+    <string name="ai_standby_waiting">AI Standby • Waiting for Audio</string>
+    <string name="cd_system_tools">System &amp; Tools menu</string>
+    <string name="simple_master_tone_title">MASTER TONE (3-BAND)</string>
+    <string name="simple_tone_bass">Bass</string>
+    <string name="simple_tone_mid">Mid</string>
+    <string name="simple_tone_treble">Treble</string>
+    <string name="simple_quick_presets_title">QUICK PRESETS</string>
+    <string name="simple_ai_autopilot_title">LiteRT AI AutoPilot</string>
+    <string name="simple_ai_autopilot_desc">Offline neural EQ adapting continuously to active music</string>
+    <string name="cta_open_pro_eq">Switch to Pro Mode (10/16-Band PEQ &amp; Meters)</string>
+
+    <!-- System & Tools Menu -->
+    <string name="system_tools_title">System &amp; Tools</string>
+    <string name="tool_update_checker">Update Checker (v%1$s)</string>
+    <string name="tool_update_checker_sub">Verify latest GitHub release &amp; SHA-256 checksum</string>
+    <string name="tool_tasker_shortcuts">Tasker &amp; Shortcuts</string>
+    <string name="tool_tasker_shortcuts_sub">External routines, deep links &amp; quick automation</string>
+    <string name="tool_permissions_privacy">Permissions &amp; Privacy Center</string>
+    <string name="tool_permissions_privacy_sub">Zero-telemetry audit &amp; optional permissions</string>
+    <string name="tool_crash_logs">Crash Logs</string>
+    <string name="tool_crash_logs_sub">View, copy, or clear local diagnostics</string>
+    <string name="tool_background_themes">Background Themes</string>
+    <string name="tool_background_themes_sub">Studio Obsidian &amp; custom accent palettes</string>
+    <string name="tool_ui_sounds">UI Sound Effects</string>
+    <string name="tool_ui_sounds_sub">Tactile clicks &amp; preset feedback</string>
+    <string name="tool_spotlight_guide">Spotlight Guide</string>
+    <string name="tool_spotlight_guide_sub">Interactive quick walkthrough</string>
 </resources>

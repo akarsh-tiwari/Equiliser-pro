@@ -35,6 +35,7 @@ import com.equiliser.dsp.audio.calibration.HardwareAudioLockController
 import com.equiliser.dsp.audio.calibration.HeadTrackingSpatialController
 import com.equiliser.dsp.audio.calibration.MicAcousticCalibrationEngine
 import com.equiliser.dsp.audio.calibration.ReferenceTrackMatchEqEngine
+import com.equiliser.dsp.audio.dsp.ai.AiRuntimeCoordinator
 import com.equiliser.dsp.model.AiControlMode
 import com.equiliser.dsp.model.AudioContentCategory
 import com.equiliser.dsp.model.AutoEqHeadphoneProfile
@@ -326,7 +327,10 @@ class EquiliserApp : Application() {
                 }
                 val cfg = repository.configFlow.value
                 val cinemaOn = isSessionActive && cfg.dspEnabled &&
-                    cfg.cinemaNightDialogueBoostEnabled && !dspEngine.isCallActiveFlow.value
+                    cfg.cinemaNightDialogueBoostEnabled &&
+                    !dspEngine.isCallActiveFlow.value &&
+                    dspEngine.isAudioPlayingFlow.value &&
+                    frame.isAudioActive
                 if (cinemaOn) {
                     if (now - lastCinemaEvalMs >= 250L) {
                         lastCinemaEvalMs = now
@@ -545,6 +549,19 @@ class EquiliserApp : Application() {
                 ) {
                     return@collect
                 }
+                val canInfer = AiRuntimeCoordinator.shouldRunInference(
+                    isAudioPlaying = dspEngine.isAudioPlayingFlow.value,
+                    isAudioActive = frame.isAudioActive && !frame.isUsingFallbackSynthesis,
+                    isCallActive = dspEngine.isCallActiveFlow.value
+                )
+                if (!canInfer || visualizerEngine.isSleepingFlow.value) {
+                    autoPresetClassifier.onSleep()
+                    liteRtClassifier.onSleep()
+                    if (cfg.aiAdaptivePresetMode) {
+                        dspEngine.setSmartAutoModeLabel(AiRuntimeCoordinator.LABEL_AI_STANDBY)
+                    }
+                    return@collect
+                }
                 val nowMs = SystemClock.elapsedRealtime()
                 val ctx = dspEngine.playbackContextFlow.value
                 val modePrefix = if (cfg.aiAdaptivePresetMode) "AI Adapting" else "Smart Auto"
@@ -569,10 +586,6 @@ class EquiliserApp : Application() {
                         dspEngine.setSmartAutoModeLabel(directLabel)
                         return@collect
                     }
-                }
-
-                if (!frame.isAudioActive || frame.isUsingFallbackSynthesis) {
-                    return@collect
                 }
 
                 var neuralPrediction: MultiHeadNeuralPrediction? = null

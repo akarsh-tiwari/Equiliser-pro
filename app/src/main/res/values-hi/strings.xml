@@ -189,4 +189,38 @@
     <string name="btn_close">बंद करें</string>
     <string name="btn_got_it">समझ गया</string>
     <string name="btn_cancel">रद्द करें</string>
+
+    <!-- Simple / Pro Mode & Standby Labels (v1.0.6) -->
+    <string name="mode_simple">सरल</string>
+    <string name="mode_pro">प्रो</string>
+    <string name="status_standby">स्टैंडबाय</string>
+    <string name="status_idle_no_audio">निष्क्रिय • कोई ऑडियो नहीं</string>
+    <string name="status_ai_standby">AI स्टैंडबाय</string>
+    <string name="ai_standby_waiting">AI स्टैंडबाय • ऑडियो की प्रतीक्षा</string>
+    <string name="cd_system_tools">सिस्टम और टूल्स मेनू</string>
+    <string name="simple_master_tone_title">मास्टर टोन (3-बैंड)</string>
+    <string name="simple_tone_bass">बेस</string>
+    <string name="simple_tone_mid">मिड</string>
+    <string name="simple_tone_treble">ट्रेबल</string>
+    <string name="simple_quick_presets_title">त्वरित प्रीसेट</string>
+    <string name="simple_ai_autopilot_title">LiteRT AI ऑटोपायलट</string>
+    <string name="simple_ai_autopilot_desc">सक्रिय संगीत के अनुसार लगातार बदलने वाला ऑफ़लाइन न्यूरल EQ</string>
+    <string name="cta_open_pro_eq">प्रो मोड पर जाएँ (10/16-बैंड PEQ और मीटर)</string>
+
+    <!-- System & Tools Menu -->
+    <string name="system_tools_title">सिस्टम और टूल्स</string>
+    <string name="tool_update_checker">अपडेट जाँच (v%1$s)</string>
+    <string name="tool_update_checker_sub">नवीनतम GitHub रिलीज़ और SHA-256 चेकसम सत्यापित करें</string>
+    <string name="tool_tasker_shortcuts">Tasker और शॉर्टकट</string>
+    <string name="tool_tasker_shortcuts_sub">बाहरी रूटीन, डीप लिंक और त्वरित ऑटोमेशन</string>
+    <string name="tool_permissions_privacy">अनुमतियाँ और गोपनीयता केंद्र</string>
+    <string name="tool_permissions_privacy_sub">ज़ीरो-टेलीमेट्री ऑडिट और वैकल्पिक अनुमतियाँ</string>
+    <string name="tool_crash_logs">क्रैश लॉग</string>
+    <string name="tool_crash_logs_sub">स्थानीय डायग्नोस्टिक्स देखें, कॉपी करें या साफ़ करें</string>
+    <string name="tool_background_themes">बैकग्राउंड थीम</string>
+    <string name="tool_background_themes_sub">स्टूडियो ऑब्सिडियन और कस्टम रंग पैलेट</string>
+    <string name="tool_ui_sounds">UI साउंड इफेक्ट्स</string>
+    <string name="tool_ui_sounds_sub">टैप क्लिक और प्रीसेट फ़ीडबैक</string>
+    <string name="tool_spotlight_guide">स्पॉटलाइट गाइड</string>
+    <string name="tool_spotlight_guide_sub">इंटरैक्टिव त्वरित मार्गदर्शन</string>
 </resources>

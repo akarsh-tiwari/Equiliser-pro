@@ -247,11 +247,11 @@ fun LiveVisualizerCard(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Smooth scrollable mode selector strip (never truncates "Mirror Spectrum")
+                // Smooth scrollable mode selector strip (never clips the 4th+ chip)
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    contentPadding = PaddingValues(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     items(VisualizerStyle.entries) { mode ->
                         val selected = mode == style
@@ -508,8 +508,7 @@ private fun VisualizerCanvasViewport(
             Text(
                 text = when {
                     !hasRecordAudioPermission && !frame.isAudioActive -> "PERMISSION NEEDED"
-                    !frame.isAudioActive -> "IDLE • ZERO BATTERY"
-                    frame.isUsingFallbackSynthesis -> "REACTIVE PULSE • 60FPS"
+                    !frame.isAudioActive -> "IDLE • NO AUDIO"
                     else -> "LIVE FFT • 60FPS"
                 },
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -540,7 +539,17 @@ private fun DrawScope.drawClassicSpectrumBars(frame: VisualizerFrame, colors: Pa
 
     for (i in 0 until n) {
         val x = i * (barW + gap)
-        val h = (bins[i].coerceIn(0.02f, 1f) * size.height * 0.92f).coerceAtLeast(3.dp.toPx())
+        val amp = bins[i].coerceIn(0f, 1f)
+        if (!frame.isAudioActive && amp <= 0.004f) {
+            drawRoundRect(
+                color = colors.primary.copy(alpha = 0.22f),
+                topLeft = Offset(x, size.height - 1.5.dp.toPx()),
+                size = Size(barW, 1.5.dp.toPx()),
+                cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+            )
+            continue
+        }
+        val h = (amp * size.height * 0.92f).coerceAtLeast(2.dp.toPx())
         val topY = size.height - h
         drawRoundRect(
             brush = brush,
@@ -549,7 +558,7 @@ private fun DrawScope.drawClassicSpectrumBars(frame: VisualizerFrame, colors: Pa
             cornerRadius = CornerRadius(barW / 2f, barW / 2f)
         )
 
-        val peakH = (peaks[i].coerceIn(0.02f, 1f) * size.height * 0.94f)
+        val peakH = (peaks[i].coerceIn(0f, 1f) * size.height * 0.94f)
         val capY = (size.height - peakH - 3.dp.toPx()).coerceIn(0f, size.height - 2.dp.toPx())
         drawRoundRect(
             color = colors.tertiary.copy(alpha = 0.9f),
@@ -596,7 +605,7 @@ private fun DrawScope.drawCircularRadialHalo(frame: VisualizerFrame, colors: Pal
     val totalSpikes = bins.size * 2
     for (i in 0 until totalSpikes) {
         val binIdx = if (i < bins.size) i else (totalSpikes - 1 - i)
-        val amp = bins[binIdx].coerceIn(0.03f, 1f)
+        val amp = bins[binIdx].coerceIn(0f, 1f)
         val angle = (i.toFloat() / totalSpikes.toFloat()) * (2f * PI.toFloat()) + frame.phaseRad * 0.5f
         val rStart = baseR + 3.dp.toPx()
         val rEnd = rStart + amp * maxSpike

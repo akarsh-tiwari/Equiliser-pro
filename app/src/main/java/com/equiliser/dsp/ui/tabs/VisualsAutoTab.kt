@@ -69,6 +69,8 @@ fun VisualsAutoTab(
     onOpenCarModeSheet: () -> Unit = {},
     onOpenEcosystemSyncSheet: () -> Unit = {},
     onRegisterSpotlightTarget: (SpotlightTarget, Rect) -> Unit = { _, _ -> },
+    isSimpleMode: Boolean = false,
+    onSwitchToProMode: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalEquiliserTokens.current
@@ -146,8 +148,84 @@ fun VisualsAutoTab(
             onColorThemeChange = { viewModel.setEdgeColorTheme(it) },
             onCustomColorChange = { viewModel.setEdgeCustomColorArgb(it) },
             onOpenFullCustomizer = onOpenEdgeCustomizerSheet,
+            isAudioActuallyPlaying = state.isAudioActuallyPlaying,
             onUiTap = { viewModel.playUiTap(it) }
         )
+
+        if (isSimpleMode) {
+            // Simple Mode 3: Sleep Timer + Daily Power Modes only (clutter-free)
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("simple_visuals_utilities_card"),
+                shape = RoundedCornerShape(18.dp),
+                color = tokens.cardSurface,
+                border = BorderStroke(1.dp, tokens.borderSubtle)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "SLEEP TIMER & DAILY POWER MODES",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = tokens.accentPrimary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                viewModel.playUiTap(view)
+                                onOpenSleepTimerSheet()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("simple_sleep_timer_btn")
+                        ) {
+                            Text(
+                                if (state.sleepTimerState.isActive) {
+                                    "Sleep: ${state.sleepTimerState.formattedRemaining()}"
+                                } else {
+                                    "Sleep Timer"
+                                }
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.playUiTap(view)
+                                onOpenPowerModesSheet()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("simple_power_modes_btn")
+                        ) {
+                            Text("Power Modes")
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.playUiTap(view)
+                            onSwitchToProMode()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("visuals_switch_to_pro_btn")
+                    ) {
+                        Text(
+                            "Switch to Pro Mode (Diagnostics, LAN Studio, Sync)",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+            }
+            return@Column
+        }
 
         // 3. Diagnostic Tester + Gaming / Car / Ambient Quick Modes + Ear Health
         Surface(

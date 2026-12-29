@@ -109,6 +109,7 @@ fun EdgeLightingCard(
     onColorThemeChange: (EdgeColorTheme) -> Unit,
     onCustomColorChange: (Long) -> Unit,
     onOpenFullCustomizer: () -> Unit,
+    isAudioActuallyPlaying: Boolean = true,
     onUiTap: (View?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -158,13 +159,14 @@ fun EdgeLightingCard(
                         Text(
                             text = when {
                                 !enabled -> "Theme-matched reactive border glow (Zero-battery idle suspend)"
+                                !isAudioActuallyPlaying -> "STANDBY • Waiting for Audio (Auto-detaches on pause)"
                                 overlayOverOtherApps && canDrawOverlays ->
                                     "${triggerMode.shortLabel} • Outside-App Overlay (Auto-detaches on pause)"
                                 else ->
                                     "${triggerMode.shortLabel} • In-App 4-Sided Glow (${colorTheme.title})"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (enabled) tokens.accentSecondary else tokens.textMuted
+                            color = if (enabled && isAudioActuallyPlaying) tokens.accentSecondary else tokens.textMuted
                         )
                     }
                 }

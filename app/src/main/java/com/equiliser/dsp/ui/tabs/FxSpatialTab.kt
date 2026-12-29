@@ -68,6 +68,8 @@ fun FxSpatialTab(
     onOpenPerAppRules: () -> Unit,
     onCheckForUpdates: () -> Unit = {},
     onOpenDiagnosticSuite: () -> Unit = {},
+    isSimpleMode: Boolean = false,
+    onSwitchToProMode: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalEquiliserTokens.current
@@ -80,6 +82,125 @@ fun FxSpatialTab(
             .testTag("tab_fx_spatial_root"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (isSimpleMode) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("simple_fx_essentials_card"),
+                shape = RoundedCornerShape(18.dp),
+                color = tokens.cardSurface,
+                border = BorderStroke(1.dp, tokens.borderSubtle)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "EVERYDAY SOUND ENHANCEMENTS",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = tokens.accentPrimary
+                    )
+
+                    // Bass Boost
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Bass Boost",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = tokens.textPrimary
+                            )
+                            Text(
+                                text = "${state.config.bassBoostPercent.toInt()}%",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                color = tokens.accentPrimary
+                            )
+                        }
+                        Slider(
+                            value = state.config.bassBoostPercent,
+                            onValueChange = { viewModel.setBassBoostPercent(it) },
+                            valueRange = 0f..100f,
+                            modifier = Modifier.testTag("simple_bass_boost_slider"),
+                            colors = SliderDefaults.colors(
+                                thumbColor = tokens.accentPrimary,
+                                activeTrackColor = tokens.accentPrimary
+                            )
+                        )
+                    }
+
+                    // Virtualizer / Spatial
+                    val virtOn = state.config.virtualizerPercent > 1f
+                    FxToggleRow(
+                        title = "Virtualizer / Spatial Widener",
+                        subtitle = if (virtOn) "${state.config.virtualizerPercent.toInt()}% soundstage width" else "Wider stereo staging for headphones & speakers",
+                        checked = virtOn,
+                        tag = "simple_virtualizer_switch",
+                        onCheckedChange = { enable ->
+                            viewModel.playUiTap(view)
+                            viewModel.setVirtualizerPercent(if (enable) 50f else 0f)
+                        }
+                    )
+                    if (virtOn) {
+                        Slider(
+                            value = state.config.virtualizerPercent,
+                            onValueChange = { viewModel.setVirtualizerPercent(it) },
+                            valueRange = 0f..100f,
+                            modifier = Modifier.testTag("simple_virtualizer_slider"),
+                            colors = SliderDefaults.colors(
+                                thumbColor = tokens.accentSecondary,
+                                activeTrackColor = tokens.accentSecondary
+                            )
+                        )
+                    }
+
+                    // Loudness / Night Mode
+                    FxToggleRow(
+                        title = "Loudness / Night Mode",
+                        subtitle = "Soft-knee dialogue lift with gentle peak control for late listening",
+                        checked = state.config.nightModeEnabled,
+                        tag = "simple_night_mode_switch",
+                        onCheckedChange = { enable ->
+                            viewModel.playUiTap(view)
+                            viewModel.setNightModeEnabled(enable)
+                        }
+                    )
+
+                    // Simple 3D Spatial toggle
+                    val spatial3dOn = state.config.binaural3dEnabled
+                    FxToggleRow(
+                        title = "3D Spatial Audio",
+                        subtitle = "Natural HRTF binaural room depth with unity-gain safety",
+                        checked = spatial3dOn,
+                        tag = "simple_spatial_3d_switch",
+                        onCheckedChange = { enable ->
+                            viewModel.playUiTap(view)
+                            viewModel.setBinaural3dEnabled(enable)
+                        }
+                    )
+
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.playUiTap(view)
+                            onSwitchToProMode()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("fx_switch_to_pro_btn")
+                    ) {
+                        Text(
+                            "Switch to Pro Mode (Dynamic EQ, Mid/Side, Convolver IR)",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+            }
+            return@Column
+        }
         // 1. Head-Tracked Spatial Audio (Android 13+ Spatializer + Earbud IMU / Gyro + SOFA HRTF + BS2B)
         Surface(
             modifier = Modifier

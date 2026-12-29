@@ -125,9 +125,13 @@ import com.equiliser.dsp.ui.components.QuickGuideDialog
 import com.equiliser.dsp.ui.components.RecordAudioRationaleDialog
 import com.equiliser.dsp.ui.components.SharePresetDialog
 import com.equiliser.dsp.ui.components.SleepTimerSheet
+import com.equiliser.dsp.ui.components.BackgroundThemesSheet
+import com.equiliser.dsp.ui.components.CrashLogsDialog
 import com.equiliser.dsp.ui.components.SpotlightGuideOverlay
 import com.equiliser.dsp.ui.components.SpotlightTarget
 import com.equiliser.dsp.ui.components.SubmitCommunityPresetDialog
+import com.equiliser.dsp.ui.components.SystemToolsMenuSheet
+import com.equiliser.dsp.ui.components.TaskerAndShortcutsDialog
 import com.equiliser.dsp.ui.components.UpdateCheckerDialog
 import com.equiliser.dsp.ui.components.UsageStatsRationaleDialog
 import com.equiliser.dsp.ui.components.VolumeBoostSafetyWarningDialog
@@ -208,6 +212,10 @@ fun EquiliserScreen(
     var showPowerModesSheet by remember { mutableStateOf(false) }
     var showCarModeSheet by remember { mutableStateOf(false) }
     var showEcosystemSyncSheet by remember { mutableStateOf(false) }
+    var showSystemToolsSheet by remember { mutableStateOf(false) }
+    var showTaskerDialog by remember { mutableStateOf(false) }
+    var showCrashLogsDialog by remember { mutableStateOf(false) }
+    var showBackgroundThemesSheet by remember { mutableStateOf(false) }
     var activeTab by remember { mutableStateOf(StudioTab.EQ) }
 
     BackHandler(enabled = activeTab != StudioTab.EQ) {
@@ -280,6 +288,7 @@ fun EquiliserScreen(
         showImportEqProDialog || showPasteAutoEqDialog || showEdgeCustomizerSheet ||
         showPrivacySheet || showAudiogramSheet || showMicCalibrationSheet || showDiagnosticSheet ||
         showPowerModesSheet || showCarModeSheet || showEcosystemSyncSheet ||
+        showSystemToolsSheet || showTaskerDialog || showCrashLogsDialog || showBackgroundThemesSheet ||
         showQuickGuide || showSpotlightGuide || showOnboarding || showWhatsNew ||
         showRatingPrompt || showRecordAudioRationale || showOverlayRationale ||
         showUsageStatsRationale || showBatteryOptimizationRationale || showUpdateCheckerDialog
@@ -288,6 +297,10 @@ fun EquiliserScreen(
     BackHandler(enabled = anyOverlayOpen) {
         when {
             showUpdateCheckerDialog -> showUpdateCheckerDialog = false
+            showTaskerDialog -> showTaskerDialog = false
+            showCrashLogsDialog -> showCrashLogsDialog = false
+            showBackgroundThemesSheet -> showBackgroundThemesSheet = false
+            showSystemToolsSheet -> showSystemToolsSheet = false
             showUsageStatsRationale -> showUsageStatsRationale = false
             showBatteryOptimizationRationale -> showBatteryOptimizationRationale = false
             showPowerModesSheet -> showPowerModesSheet = false
@@ -450,6 +463,7 @@ fun EquiliserScreen(
                 HeaderBar(
                     dspEnabled = state.config.dspEnabled,
                     engineRuntimeState = state.engineRuntimeState,
+                    isSimpleMode = state.config.isSimpleMode,
                     isCallActive = state.isCallActive && state.config.callClarityEnabled,
                     karaokeActive = state.config.dspEnabled && state.config.karaokeVocalRemoverEnabled,
                     smartAutoEnabled = state.config.autoGenrePresetMode,
@@ -458,6 +472,19 @@ fun EquiliserScreen(
                     uiSoundsEnabled = !isMediaMuted,
                     outputProfile = state.connectedOutput.profile,
                     outputDeviceName = state.connectedOutput.deviceName,
+                    onToggleSimpleMode = { simple ->
+                        viewModel.playUiTap(view)
+                        viewModel.setSimpleMode(simple)
+                    },
+                    onOpenOutputSwitcher = {
+                        viewModel.playUiTap(view)
+                        viewModel.refreshPairedBluetoothDevices(context)
+                        showBluetoothSheet = true
+                    },
+                    onOpenSystemTools = {
+                        viewModel.playUiTap(view)
+                        showSystemToolsSheet = true
+                    },
                     onToggleUiSounds = {
                         isMediaMuted = viewModel.toggleMediaMute()
                         if (!isMediaMuted) viewModel.playUiTap(view)
@@ -465,12 +492,6 @@ fun EquiliserScreen(
                     onOpenPrivacySheet = {
                         viewModel.playUiTap(view)
                         showPrivacySheet = true
-                    },
-                    onOpenQuickGuide = {
-                        viewModel.playUiTap(view)
-                        activeTab = StudioTab.EQ
-                        coroutineScope.launch { mainScrollState.scrollTo(0) }
-                        showSpotlightGuide = true
                     },
                     onToggleSmartAuto = {
                         viewModel.playUiTap(view)
@@ -572,6 +593,11 @@ fun EquiliserScreen(
                             visualizerFrameFlow = viewModel.visualizerFrame,
                             viewModel = viewModel,
                             view = view,
+                            isSimpleMode = state.config.isSimpleMode,
+                            onSwitchToProMode = {
+                                viewModel.playUiTap(view)
+                                viewModel.setSimpleMode(false)
+                            },
                             onRequestRecordAudioRationale = { showRecordAudioRationale = true },
                             onRegisterSpotlightTarget = { target, rect ->
                                 spotlightBounds[target] = rect
@@ -586,6 +612,11 @@ fun EquiliserScreen(
                             context = context,
                             viewModel = viewModel,
                             view = view,
+                            isSimpleMode = state.config.isSimpleMode,
+                            onSwitchToProMode = {
+                                viewModel.playUiTap(view)
+                                viewModel.setSimpleMode(false)
+                            },
                             onOpenAutoEqSheet = { showAutoEqSheet = true },
                             onOpenWhatsNew = { showWhatsNew = true },
                             onLaunchInAppReview = onLaunchInAppReview,
@@ -616,6 +647,11 @@ fun EquiliserScreen(
                             context = context,
                             viewModel = viewModel,
                             view = view,
+                            isSimpleMode = state.config.isSimpleMode,
+                            onSwitchToProMode = {
+                                viewModel.playUiTap(view)
+                                viewModel.setSimpleMode(false)
+                            },
                             onOpenPresetManager = {
                                 presetSheetInitialTab = PresetCategoryTab.ALL
                                 showPresetSheet = true
@@ -647,6 +683,11 @@ fun EquiliserScreen(
                             context = context,
                             viewModel = viewModel,
                             view = view,
+                            isSimpleMode = state.config.isSimpleMode,
+                            onSwitchToProMode = {
+                                viewModel.playUiTap(view)
+                                viewModel.setSimpleMode(false)
+                            },
                             onRequestRecordAudioRationale = { showRecordAudioRationale = true },
                             onRequestOverlayRationale = {
                                 overlayRationaleForMiniPill = false
@@ -688,10 +729,11 @@ fun EquiliserScreen(
             }
         }
 
-        if (state.config.dspEnabled && state.config.edgeLightingEnabled) {
+        if (state.config.dspEnabled && state.config.edgeLightingEnabled && state.isAudioActuallyPlaying) {
             InAppEdgeGlowOverlay(
                 config = state.config,
-                frameFlow = viewModel.visualizerFrame
+                frameFlow = viewModel.visualizerFrame,
+                isAudioActuallyPlaying = state.isAudioActuallyPlaying
             )
         }
 
@@ -1279,12 +1321,76 @@ fun EquiliserScreen(
             onDismiss = { showEcosystemSyncSheet = false }
         )
     }
+
+    if (showSystemToolsSheet) {
+        SystemToolsMenuSheet(
+            uiSoundsEnabled = state.config.uiSoundsEnabled,
+            onToggleUiSounds = { enabled ->
+                viewModel.setUiSoundsEnabled(enabled)
+                if (enabled) viewModel.playUiTap(view)
+            },
+            onOpenUpdateChecker = {
+                showUpdateCheckerDialog = true
+                viewModel.checkForAppUpdates()
+            },
+            onOpenTaskerShortcuts = { showTaskerDialog = true },
+            onOpenPrivacyCenter = { showPrivacySheet = true },
+            onOpenCrashLogs = { showCrashLogsDialog = true },
+            onOpenBackgroundThemes = { showBackgroundThemesSheet = true },
+            onOpenSpotlightGuide = {
+                activeTab = StudioTab.EQ
+                coroutineScope.launch { mainScrollState.scrollTo(0) }
+                showSpotlightGuide = true
+            },
+            onDismiss = { showSystemToolsSheet = false }
+        )
+    }
+
+    if (showTaskerDialog) {
+        TaskerAndShortcutsDialog(
+            context = context,
+            externalAutomationEnabled = state.config.externalAutomationEnabled,
+            onToggleExternalAutomation = { enabled -> viewModel.setExternalAutomationEnabled(enabled) },
+            onCopiedNotice = { msg -> viewModel.showBanner(msg) },
+            onDismiss = { showTaskerDialog = false }
+        )
+    }
+
+    if (showCrashLogsDialog) {
+        CrashLogsDialog(
+            context = context,
+            logText = remember(showCrashLogsDialog) { viewModel.readLastCrashLogText(context) },
+            onClearLogs = {
+                viewModel.clearLastCrashLog(context)
+                viewModel.showBanner("Local crash logs cleared")
+            },
+            onCopiedNotice = { msg -> viewModel.showBanner(msg) },
+            onDismiss = { showCrashLogsDialog = false }
+        )
+    }
+
+    if (showBackgroundThemesSheet) {
+        BackgroundThemesSheet(
+            activeTheme = state.config.backgroundTheme,
+            customBgPrimaryArgb = state.config.customBackgroundPrimaryArgb,
+            customBgSecondaryArgb = state.config.customBackgroundSecondaryArgb,
+            customBgSolidOnly = state.config.customBackgroundSolidOnly,
+            customAccentArgb = state.config.customThemeAccentArgb,
+            onSelectTheme = { viewModel.setBackgroundTheme(it) },
+            onCustomBgPrimaryChange = { viewModel.setCustomBackgroundPrimary(it) },
+            onCustomBgSecondaryChange = { viewModel.setCustomBackgroundSecondary(it) },
+            onCustomBgSolidOnlyChange = { viewModel.setCustomBackgroundSolidOnly(it) },
+            onCustomAccentChange = { viewModel.setCustomThemeAccent(it) },
+            onDismiss = { showBackgroundThemesSheet = false }
+        )
+    }
 }
 
 @Composable
 private fun InAppEdgeGlowOverlay(
     config: PersistedDspConfig,
-    frameFlow: StateFlow<VisualizerFrame>
+    frameFlow: StateFlow<VisualizerFrame>,
+    isAudioActuallyPlaying: Boolean
 ) {
     val frame by frameFlow.collectAsStateWithLifecycle()
     AndroidView(
@@ -1296,7 +1402,7 @@ private fun InAppEdgeGlowOverlay(
             }
         },
         update = { view ->
-            view.updateState(config, frame)
+            view.updateState(config, frame, isAudioActuallyPlaying = isAudioActuallyPlaying)
         },
         modifier = Modifier.fillMaxSize()
     )
@@ -1306,6 +1412,7 @@ private fun InAppEdgeGlowOverlay(
 private fun HeaderBar(
     dspEnabled: Boolean,
     engineRuntimeState: EngineRuntimeState,
+    isSimpleMode: Boolean,
     isCallActive: Boolean,
     karaokeActive: Boolean = false,
     smartAutoEnabled: Boolean,
@@ -1314,9 +1421,11 @@ private fun HeaderBar(
     uiSoundsEnabled: Boolean,
     outputProfile: OutputDeviceProfile,
     outputDeviceName: String,
+    onToggleSimpleMode: (Boolean) -> Unit,
+    onOpenOutputSwitcher: () -> Unit,
+    onOpenSystemTools: () -> Unit,
     onToggleUiSounds: () -> Unit,
     onOpenPrivacySheet: () -> Unit,
-    onOpenQuickGuide: () -> Unit,
     onToggleSmartAuto: (Boolean) -> Unit,
     onToggleAiAdaptive: (Boolean) -> Unit,
     onToggleDsp: () -> Unit,
@@ -1408,20 +1517,21 @@ private fun HeaderBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
-                    onClick = onOpenQuickGuide,
-                    modifier = Modifier.testTag("header_quick_guide_btn")
+                    onClick = onOpenSystemTools,
+                    modifier = Modifier.testTag("header_system_tools_btn")
                 ) {
                     Surface(
-                        modifier = Modifier.size(34.dp),
+                        modifier = Modifier.size(36.dp),
                         color = tokens.elevatedSurface,
                         shape = CircleShape,
                         border = BorderStroke(1.dp, tokens.borderSubtle)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "?",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = tokens.textSecondary
+                            Icon(
+                                imageVector = AppIcons.MoreVert,
+                                contentDescription = stringResource(R.string.cd_system_tools),
+                                tint = tokens.textSecondary,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -1465,7 +1575,7 @@ private fun HeaderBar(
             }
         }
 
-        // Row 2: Horizontal pill bar — Active Output, AI Adaptive toggle (with live telemetry), Volume Guard
+        // Row 2: Horizontal pill bar — Simple|Pro toggle, Output Switcher, AI Status, Volume Guard
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1476,12 +1586,71 @@ private fun HeaderBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Surface(
+                modifier = Modifier.testTag("header_simple_pro_switch"),
+                color = tokens.elevatedSurface,
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, tokens.borderSubtle)
+            ) {
+                Row(
+                    modifier = Modifier.padding(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { if (!isSimpleMode) onToggleSimpleMode(true) }
+                            .testTag("header_mode_simple_btn"),
+                        color = if (isSimpleMode) tokens.accentPrimary else Color.Transparent,
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.mode_simple),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (isSimpleMode) {
+                                if (tokens.isLight) Color.White else Color.Black
+                            } else {
+                                tokens.textSecondary
+                            },
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { if (isSimpleMode) onToggleSimpleMode(false) }
+                            .testTag("header_mode_pro_btn"),
+                        color = if (!isSimpleMode) tokens.accentSecondary else Color.Transparent,
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.mode_pro),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (!isSimpleMode) {
+                                if (tokens.isLight) Color.White else Color.Black
+                            } else {
+                                tokens.textSecondary
+                            },
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+
             val outIcon = when (outputProfile) {
                 OutputDeviceProfile.BLUETOOTH -> AppIcons.BluetoothAudio
                 OutputDeviceProfile.WIRED_HEADPHONES -> AppIcons.Headphones
                 OutputDeviceProfile.SPEAKER -> AppIcons.Speaker
             }
             Surface(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable(onClick = onOpenOutputSwitcher)
+                    .testTag("header_output_device_pill"),
                 color = tokens.elevatedSurface,
                 shape = RoundedCornerShape(50),
                 border = BorderStroke(1.dp, tokens.borderSubtle)

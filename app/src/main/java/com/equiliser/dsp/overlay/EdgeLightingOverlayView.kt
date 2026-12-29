@@ -77,36 +77,38 @@ class EdgeLightingOverlayView(context: Context) : View(context) {
     private var smoothedLoudness: Float = 0f
     private var lastInvalidateUptimeMs: Long = 0L
 
-    fun updateState(newConfig: PersistedDspConfig, frame: VisualizerFrame) {
+    fun updateState(
+        newConfig: PersistedDspConfig,
+        frame: VisualizerFrame,
+        isAudioActuallyPlaying: Boolean = frame.isAudioActive
+    ) {
         val configChanged = newConfig != config
         config = newConfig
         latestFrame = frame
 
-        val targetAlpha = if (newConfig.edgeLightingEnabled && frame.isAudioActive) 1f else 0f
-        masterFadeAlpha += (targetAlpha - masterFadeAlpha) * (if (targetAlpha > masterFadeAlpha) 0.42f else 0.18f)
-
-        val sens = newConfig.edgePulseSensitivity.coerceIn(0.4f, 2.5f)
-        val rawBass = if (frame.isAudioActive) (frame.subBassLevel * sens).coerceIn(0f, 1f) else 0f
-        val bassCoeff = if (rawBass > smoothedBassPulse) 0.46f else 0.14f
-        smoothedBassPulse += (rawBass - smoothedBassPulse) * bassCoeff
-
-        val rawLoud = if (frame.isAudioActive) {
-            (max(frame.subBassLevel * 0.5f + frame.vocalMidLevel * 0.5f, frame.highShimmerLevel * 0.6f) * sens).coerceIn(0f, 1f)
-        } else {
-            0f
-        }
-        val loudCoeff = if (rawLoud > smoothedLoudness) 0.16f else 0.08f
-        smoothedLoudness += (rawLoud - smoothedLoudness) * loudCoeff
-
-        if (masterFadeAlpha <= 0.015f && !frame.isAudioActive) {
+        val activeAudio = newConfig.dspEnabled && newConfig.edgeLightingEnabled && isAudioActuallyPlaying && frame.isAudioActive
+        if (!activeAudio) {
             masterFadeAlpha = 0f
             smoothedBassPulse = 0f
             smoothedLoudness = 0f
+            lastInvalidateUptimeMs = 0L
             if (visibility != GONE) {
                 visibility = GONE
+                invalidate()
             }
             return
         }
+
+        masterFadeAlpha += (1f - masterFadeAlpha) * 0.42f
+
+        val sens = newConfig.edgePulseSensitivity.coerceIn(0.4f, 2.5f)
+        val rawBass = (frame.subBassLevel * sens).coerceIn(0f, 1f)
+        val bassCoeff = if (rawBass > smoothedBassPulse) 0.46f else 0.14f
+        smoothedBassPulse += (rawBass - smoothedBassPulse) * bassCoeff
+
+        val rawLoud = (max(frame.subBassLevel * 0.5f + frame.vocalMidLevel * 0.5f, frame.highShimmerLevel * 0.6f) * sens).coerceIn(0f, 1f)
+        val loudCoeff = if (rawLoud > smoothedLoudness) 0.16f else 0.08f
+        smoothedLoudness += (rawLoud - smoothedLoudness) * loudCoeff
 
         if (visibility != VISIBLE) {
             visibility = VISIBLE

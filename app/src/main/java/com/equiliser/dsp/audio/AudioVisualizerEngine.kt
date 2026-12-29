@@ -52,17 +52,41 @@ class AudioVisualizerEngine(
         private const val TAG = "AudioVisualizerEngine"
         private const val BIN_COUNT = DspConstants.VISUALIZER_BIN_COUNT
         private const val WAVE_COUNT = DspConstants.VISUALIZER_WAVE_POINTS
-        private const val SILENCE_SLEEP_TIMEOUT_MS = 3_500L
-        private const val SILENCE_RMS_THRESHOLD = 0.006f
-        private const val SILENCE_FFT_PEAK_THRESHOLD = 0.022f
-        private const val PCM_FRESH_WINDOW_MS = 550L
-        private const val FALLBACK_ATTACH_GRACE_MS = 850L
-        private const val MUSIC_ACTIVE_POLL_INTERVAL_MS = 250L
+        const val SILENCE_SLEEP_TIMEOUT_MS = 1_200L
+        const val SILENCE_RMS_DBFS_THRESHOLD = -60.0f
+        const val SILENCE_RMS_THRESHOLD = 0.001f // -60 dBFS linear amplitude (20*log10(0.001) = -60)
+        private const val SILENCE_FFT_PEAK_THRESHOLD = 0.008f
+        private const val PCM_FRESH_WINDOW_MS = 450L
+        private const val DECAY_TO_ZERO_DURATION_MS = 300L
+        private const val MUSIC_ACTIVE_POLL_INTERVAL_MS = 200L
         private const val SESSION_FALLBACK_PROBE_MS = 1_200L
         private const val RECONNECT_FLAT_TIMEOUT_MS = 1_500L
         private const val RECONNECT_BACKOFF_INITIAL_MS = 1_500L
         private const val RECONNECT_BACKOFF_MAX_MS = 12_000L
         private const val UI_IDLE_WATCHDOG_MS = 500L
+
+        /**
+         * Returns true when the given linear RMS amplitude is strictly below -60 dBFS.
+         */
+        fun isBelowSilenceThreshold(rmsLinear: Float): Boolean {
+            if (!rmsLinear.isFinite() || rmsLinear <= 0f) return true
+            val dbfs = 20.0 * log10(rmsLinear.toDouble())
+            return dbfs < SILENCE_RMS_DBFS_THRESHOLD.toDouble()
+        }
+
+        /**
+         * Evaluates whether real audio playback has entered idle/silent sleep.
+         */
+        fun isSilenceGateTripped(
+            isPlaybackActive: Boolean,
+            nowMs: Long,
+            lastRealSignalMs: Long,
+            timeoutMs: Long = SILENCE_SLEEP_TIMEOUT_MS
+        ): Boolean {
+            if (!isPlaybackActive) return true
+            if (lastRealSignalMs <= 0L) return true
+            return (nowMs - lastRealSignalMs) >= timeoutMs
+        }
     }
 
     private val appContext = context.applicationContext
@@ -275,21 +299,15 @@ class AudioVisualizerEngine(
         lastMusicActiveCheckMs = nowMs
         val musicActive = rawMusicActive || hasFreshPcm
 
-        // Suspend and release hardware visualizer immediately only when BOTH isMusicActive and AudioPlaybackConfiguration/MediaSession report idle
+        // Suspend and release hardware visualizer immediately when playback reports idle and no fresh PCM exists
         if (!musicActive) {
             silenceSleepLatched = false
             sawRealPcmInSession = false
             return false
         }
 
-        // Strict True Sleep: stay suspended after 4s of RMS silence unless visual fallback is allowed for active music
-        val allowBgOverlayFallback = screenInteractive && !uiVisible &&
-            cfg.edgeLightingEnabled && cfg.edgeOverlayOverOtherApps && cfg.visualizerSyntheticFallback
-        if (silenceSleepLatched &&
-            !hasFreshPcm &&
-            !allowBgOverlayFallback &&
-            !(screenInteractive && uiVisible && (cfg.visualizerEnabled || cfg.edgeLightingEnabled))
-        ) {
+        // Strict True Sleep (foreground AND background): stay suspended after >1200ms of RMS < -60 dBFS silence
+        if (silenceSleepLatched && !hasFreshPcm) {
             return false
         }
 
@@ -481,7 +499,7 @@ class AudioVisualizerEngine(
             }
         }
         val rms = sqrt(sumSq / WAVE_COUNT.toFloat())
-        if (rms > SILENCE_RMS_THRESHOLD || peakDelta > 0.025f) {
+        if (!isBelowSilenceThreshold(rms) || peakDelta > 0.004f) {
             lastRealSignalTimeMs = SystemClock.elapsedRealtime()
             silenceSleepLatched = false
             sawRealPcmInSession = true
@@ -535,6 +553,7 @@ class AudioVisualizerEngine(
     private fun startRenderLoop() {
         val currentJob = engineScope.launch {
             var lastPlaybackSeenMs = SystemClock.elapsedRealtime()
+            var decayStartMs = 0L
             while (isActive) {
                 val cfg = latestConfig
                 val nowMs = SystemClock.elapsedRealtime()
@@ -546,11 +565,54 @@ class AudioVisualizerEngine(
                     lastPlaybackSeenMs = nowMs
                 }
 
-                if (sessionSuspended || (!musicPlaying && !hasFreshPcm && (nowMs - lastPlaybackSeenMs) >= SILENCE_SLEEP_TIMEOUT_MS)) {
+                if (sessionSuspended) {
+                    clearBuffersToZero()
                     sawRealPcmInSession = false
                     _isSleepingFlow.value = true
                     _frameFlow.value = VisualizerFrame()
                     break
+                }
+
+                val playbackStopped = !musicPlaying && !hasFreshPcm
+                val silentAnchorMs = max(lastRealSignalTimeMs, lastAttachTimeMs)
+                val silenceGateTripped = hasRecordAudioPermission() &&
+                    visualizer != null &&
+                    !hasFreshPcm &&
+                    silentAnchorMs > 0L &&
+                    (nowMs - silentAnchorMs) >= SILENCE_SLEEP_TIMEOUT_MS
+                val noPermissionNoPcm = !hasRecordAudioPermission() && !hasFreshPcm &&
+                    lastAttachTimeMs > 0L &&
+                    (nowMs - lastAttachTimeMs) >= SILENCE_SLEEP_TIMEOUT_MS
+
+                if (playbackStopped || silenceGateTripped || noPermissionNoPcm) {
+                    if (decayStartMs == 0L) {
+                        decayStartMs = nowMs
+                    }
+                    val decayElapsed = nowMs - decayStartMs
+                    val stillVisibleEnergy = decayBuffersTowardZero(
+                        elapsedMs = decayElapsed,
+                        totalMs = DECAY_TO_ZERO_DURATION_MS
+                    )
+                    if (stillVisibleEnergy && decayElapsed < DECAY_TO_ZERO_DURATION_MS && visualActive) {
+                        emitCurrentFrame(
+                            cfg = cfg,
+                            visualActive = true,
+                            isActiveAudio = false,
+                            usingFallback = false
+                        )
+                        delay(16L)
+                        continue
+                    }
+                    clearBuffersToZero()
+                    sawRealPcmInSession = false
+                    if (silenceGateTripped || noPermissionNoPcm) {
+                        silenceSleepLatched = true
+                    }
+                    _isSleepingFlow.value = true
+                    _frameFlow.value = VisualizerFrame()
+                    break
+                } else {
+                    decayStartMs = 0L
                 }
 
                 val hasHardwareCapture = hasRecordAudioPermission() && visualizer != null
@@ -598,31 +660,9 @@ class AudioVisualizerEngine(
                         attachHardwareVisualizer(nextSession, needWaveform, targetRateMhz)
                     }
                 }
-                val hasActiveCapture = hasRecordAudioPermission() && visualizer != null
-                val graceAnchorMs = if (playbackProbeStartMs > 0L) playbackProbeStartMs else lastAttachTimeMs
-                val pastAttachGrace = graceAnchorMs > 0L && (nowMs - graceAnchorMs) >= FALLBACK_ATTACH_GRACE_MS
-                // Auto-synthesize reactive music pulse on DRM/offloaded audio when enabled and raw PCM is unavailable.
-                val allowFallback = cfg.visualizerSyntheticFallback &&
-                    musicPlaying &&
-                    visualActive &&
-                    (!hasActiveCapture || (!sawRealPcmInSession && pastAttachGrace))
-
-                // RMS silence detector: after 4s of silence in background, suspend capture & wakeups
-                // UNLESS smart DRM/offload fallback is actively driving the outside-app Edge Glow during music playback.
-                val silentAnchorMs = max(lastRealSignalTimeMs, lastAttachTimeMs)
-                if (hasRecordAudioPermission() &&
-                    visualizer != null &&
-                    !uiVisible &&
-                    !allowFallback &&
-                    !(cfg.visualizerSyntheticFallback && visualActive && musicPlaying) &&
-                    silentAnchorMs > 0L &&
-                    (nowMs - silentAnchorMs) >= SILENCE_SLEEP_TIMEOUT_MS
-                ) {
-                    silenceSleepLatched = true
-                    _isSleepingFlow.value = true
-                    _frameFlow.value = VisualizerFrame()
-                    break
-                }
+                // Synthetic sine-wave fallback is strictly disabled so idle, paused, silent, or DRM-muted
+                // sessions never fabricate fake movement. Only real PCM/FFT energy activates visuals.
+                val allowFallback = false
 
                 val sensitivity = cfg.visualizerSensitivity.coerceIn(0.4f, 2.5f)
                 val smoothFactor = cfg.visualizerSmoothing.coerceIn(0.15f, 0.85f)
@@ -648,15 +688,6 @@ class AudioVisualizerEngine(
                             }
                         }
                     }
-                } else if (allowFallback) {
-                    usingFallback = true
-                    synthesizeReactiveMusicFrame(
-                        nowMs = nowMs,
-                        cfg = cfg,
-                        sensitivity = sensitivity,
-                        outBins = targetBins,
-                        outWave = targetWave
-                    )
                 }
 
                 var maxSmooth = 0f
@@ -703,63 +734,22 @@ class AudioVisualizerEngine(
                 val rmsRaw = sqrt((smoothSubBass * smoothSubBass * 0.45f + smoothVocalMid * smoothVocalMid * 0.35f + smoothHighShimmer * smoothHighShimmer * 0.20f))
                 smoothRms = rmsRaw.coerceIn(0f, 1f)
 
-                val isActiveAudio = hasFreshPcm || allowFallback || maxSmooth > 0.015f
+                val isActiveAudio = hasFreshPcm && maxSmooth > 0.004f
                 val speed = cfg.edgeSpeed.coerceIn(0.3f, 2.5f)
                 if (isActiveAudio && visualActive) {
                     phaseAccumulator = (phaseAccumulator + (0.055f + smoothSubBass * 0.080f) * speed) % (2f * PI.toFloat())
                 }
 
-                val outSpec: FloatArray
-                val outPeak: FloatArray
-                val outWave: FloatArray
-                if (visualActive) {
-                    outSpec = smoothBins.copyOf()
-                    outPeak = peakHoldBins.copyOf()
-                    outWave = if (attachedNeedWaveform || usingFallback) smoothWave.copyOf() else bgWaveA
-                } else {
-                    bgPingPong = !bgPingPong
-                    outSpec = if (bgPingPong) bgSpectrumA else bgSpectrumB
-                    outPeak = if (bgPingPong) bgPeakA else bgPeakB
-                    outWave = if (bgPingPong) bgWaveA else bgWaveB
-                    smoothBins.copyInto(outSpec)
-                    peakHoldBins.copyInto(outPeak)
-                    if (attachedNeedWaveform || usingFallback) {
-                        smoothWave.copyInto(outWave)
-                    } else {
-                        outWave.fill(0f)
-                    }
-                }
-
-                _frameFlow.value = VisualizerFrame(
-                    spectrum = outSpec,
-                    peakHold = outPeak,
-                    waveform = outWave,
-                    subBassLevel = if (smoothSubBass < 0.005f) 0f else smoothSubBass,
-                    vocalMidLevel = if (smoothVocalMid < 0.005f) 0f else smoothVocalMid,
-                    highShimmerLevel = if (smoothHighShimmer < 0.005f) 0f else smoothHighShimmer,
-                    overallRms = if (smoothRms < 0.005f) 0f else smoothRms,
-                    isAudioActive = isActiveAudio,
-                    isUsingFallbackSynthesis = usingFallback,
-                    phaseRad = phaseAccumulator,
-                    frameTimestampNs = System.nanoTime()
+                emitCurrentFrame(
+                    cfg = cfg,
+                    visualActive = visualActive,
+                    isActiveAudio = isActiveAudio,
+                    usingFallback = usingFallback
                 )
 
                 if (!isActiveAudio) {
-                    val sustainedSilent = !musicPlaying && !hasFreshPcm && (nowMs - lastPlaybackSeenMs) >= SILENCE_SLEEP_TIMEOUT_MS
-                    if (sustainedSilent) {
-                        _frameFlow.value = VisualizerFrame()
-                        _isSleepingFlow.value = true
-                        break
-                    }
-                    val waitingForFallbackGrace = cfg.visualizerSyntheticFallback && musicPlaying && visualActive
-                    if (!uiVisible && hasActiveCapture && !waitingForFallbackGrace && silentAnchorMs > 0L && (nowMs - silentAnchorMs) >= SILENCE_SLEEP_TIMEOUT_MS) {
-                        _frameFlow.value = VisualizerFrame()
-                        silenceSleepLatched = true
-                        _isSleepingFlow.value = true
-                        break
-                    }
-                    // Low-overhead poll while waiting for audio frame or attach grace.
-                    delay(if (visualActive) 120L else 250L)
+                    // Low-overhead wait while probing initial PCM signal before silence gate trips.
+                    delay(if (visualActive) 100L else 250L)
                     continue
                 }
                 // Smooth 60fps (16ms) when visuals/edge light are visible on screen; 4Hz (250ms) when only Auto/AI Adaptive runs
@@ -776,40 +766,83 @@ class AudioVisualizerEngine(
         loopJob = currentJob
     }
 
-    private fun synthesizeReactiveMusicFrame(
-        nowMs: Long,
+    private fun emitCurrentFrame(
         cfg: PersistedDspConfig,
-        sensitivity: Float,
-        outBins: FloatArray,
-        outWave: FloatArray
+        visualActive: Boolean,
+        isActiveAudio: Boolean,
+        usingFallback: Boolean
     ) {
-        val t = nowMs / 1000.0
-        // Musical 122 BPM kick + offbeat groove + vocal envelope modulated by user's active EQ gains
-        val beatPhase = (t * (122.0 / 60.0)) % 1.0
-        val kickEnvelope = (1.0 - beatPhase).coerceIn(0.0, 1.0).pow(3.6)
-        val snareEnvelope = (1.0 - ((t * (61.0 / 60.0) + 0.5) % 1.0)).coerceIn(0.0, 1.0).pow(4.2)
-        val vocalSwell = 0.42 + 0.34 * sin(t * 2.7) * cos(t * 1.3)
+        val outSpec: FloatArray
+        val outPeak: FloatArray
+        val outWave: FloatArray
+        if (visualActive) {
+            outSpec = smoothBins.copyOf()
+            outPeak = peakHoldBins.copyOf()
+            outWave = if (attachedNeedWaveform || usingFallback) smoothWave.copyOf() else bgWaveA
+        } else {
+            bgPingPong = !bgPingPong
+            outSpec = if (bgPingPong) bgSpectrumA else bgSpectrumB
+            outPeak = if (bgPingPong) bgPeakA else bgPeakB
+            outWave = if (bgPingPong) bgWaveA else bgWaveB
+            smoothBins.copyInto(outSpec)
+            peakHoldBins.copyInto(outPeak)
+            if (attachedNeedWaveform || usingFallback) {
+                smoothWave.copyInto(outWave)
+            } else {
+                outWave.fill(0f)
+            }
+        }
 
-        val bassEqLift = ((cfg.bands.getOrNull(0)?.gainDb ?: 0f) + (cfg.bands.getOrNull(1)?.gainDb ?: 0f)) / 24f
-        val vocalEqLift = ((cfg.bands.getOrNull(6)?.gainDb ?: 0f) + (cfg.bands.getOrNull(7)?.gainDb ?: 0f)) / 24f
+        _frameFlow.value = VisualizerFrame(
+            spectrum = outSpec,
+            peakHold = outPeak,
+            waveform = outWave,
+            subBassLevel = if (smoothSubBass < 0.005f) 0f else smoothSubBass,
+            vocalMidLevel = if (smoothVocalMid < 0.005f) 0f else smoothVocalMid,
+            highShimmerLevel = if (smoothHighShimmer < 0.005f) 0f else smoothHighShimmer,
+            overallRms = if (smoothRms < 0.005f) 0f else smoothRms,
+            isAudioActive = isActiveAudio,
+            isUsingFallbackSynthesis = usingFallback,
+            phaseRad = phaseAccumulator,
+            frameTimestampNs = System.nanoTime()
+        )
+    }
 
+    private fun decayBuffersTowardZero(elapsedMs: Long, totalMs: Long): Boolean {
+        val remaining = (1f - (elapsedMs.toFloat() / totalMs.coerceAtLeast(1L).toFloat())).coerceIn(0f, 1f)
+        val factor = if (remaining <= 0f) 0f else (remaining * remaining).coerceIn(0f, 0.85f)
+        var maxEnergy = 0f
         for (i in 0 until BIN_COUNT) {
-            val normPos = i.toDouble() / (BIN_COUNT - 1).toDouble()
-            val subComponent = if (i < 8) kickEnvelope * (1.0 - normPos * 2.4).coerceAtLeast(0.15) * (0.75 + bassEqLift * 0.35) else 0.0
-            val midComponent = vocalSwell * kotlin.math.exp(-((normPos - 0.55) * 3.8).pow(2.0)) * (0.70 + vocalEqLift * 0.30)
-            val hatComponent = (0.22 + snareEnvelope * 0.48) * kotlin.math.exp(-((normPos - 0.84) * 4.5).pow(2.0))
-            val ripple = 0.08 * sin(t * 7.5 + i * 0.65) + 0.05 * cos(t * 11.3 - i * 0.4)
-            val combined = ((subComponent + midComponent + hatComponent + ripple).coerceAtLeast(0.03) * sensitivity * 0.78)
-            outBins[i] = combined.toFloat().coerceIn(0f, 0.96f)
+            smoothBins[i] *= factor
+            if (smoothBins[i] < 0.004f) smoothBins[i] = 0f
+            peakHoldBins[i] *= factor
+            if (peakHoldBins[i] < 0.004f) peakHoldBins[i] = 0f
+            maxEnergy = max(maxEnergy, max(smoothBins[i], peakHoldBins[i]))
         }
-
         for (i in 0 until WAVE_COUNT) {
-            val x = i.toDouble() / WAVE_COUNT.toDouble() * 2.0 * PI
-            val low = sin(x * 2.0 + t * 9.0) * kickEnvelope * 0.55
-            val mid = sin(x * 5.0 - t * 14.0) * vocalSwell * 0.32
-            val high = sin(x * 11.0 + t * 21.0) * snareEnvelope * 0.16
-            outWave[i] = ((low + mid + high) * sensitivity * 0.75).toFloat().coerceIn(-0.95f, 0.95f)
+            smoothWave[i] *= factor
+            if (abs(smoothWave[i]) < 0.003f) smoothWave[i] = 0f
+            maxEnergy = max(maxEnergy, abs(smoothWave[i]))
         }
+        smoothSubBass *= factor
+        smoothVocalMid *= factor
+        smoothHighShimmer *= factor
+        smoothRms *= factor
+        if (smoothSubBass < 0.004f) smoothSubBass = 0f
+        if (smoothVocalMid < 0.004f) smoothVocalMid = 0f
+        if (smoothHighShimmer < 0.004f) smoothHighShimmer = 0f
+        if (smoothRms < 0.004f) smoothRms = 0f
+        return maxEnergy > 0.004f
+    }
+
+    private fun clearBuffersToZero() {
+        smoothBins.fill(0f)
+        peakHoldBins.fill(0f)
+        smoothWave.fill(0f)
+        smoothSubBass = 0f
+        smoothVocalMid = 0f
+        smoothHighShimmer = 0f
+        smoothRms = 0f
     }
 
     private fun computeLogBinEdges(binCount: Int, minHz: Float, maxHz: Float): FloatArray {

@@ -73,6 +73,8 @@ fun PresetsAutoEqTab(
     onOpenAudiogramSheet: () -> Unit = {},
     onOpenMicCalibrationSheet: () -> Unit = {},
     onRegisterSpotlightTarget: (SpotlightTarget, Rect) -> Unit = { _, _ -> },
+    isSimpleMode: Boolean = false,
+    onSwitchToProMode: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalEquiliserTokens.current
@@ -257,48 +259,93 @@ fun PresetsAutoEqTab(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
+                if (isSimpleMode) {
+                    Button(
                         onClick = {
                             viewModel.playUiTap(view)
-                            onOpenSavePresetDialog()
+                            if (state.isPreviewPlaying) {
+                                viewModel.stopPresetPreview()
+                            } else {
+                                viewModel.triggerPresetPreview()
+                            }
                         },
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .defaultMinSize(minHeight = 48.dp)
-                            .testTag("save_custom_preset_btn")
+                            .testTag("simple_audio_preview_btn"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (state.isPreviewPlaying) AccentAmber else tokens.accentSecondary
+                        )
                     ) {
-                        Text("Save")
+                        Text(
+                            if (state.isPreviewPlaying) "Stop Audio Preview" else "Preview Sound (2.5s)",
+                            fontWeight = FontWeight.Bold
+                        )
                     }
+
                     OutlinedButton(
                         onClick = {
                             viewModel.playUiTap(view)
-                            state.activePreset?.let(onShareActivePreset)
+                            onSwitchToProMode()
                         },
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .defaultMinSize(minHeight = 48.dp)
-                            .testTag("qr_share_preset_btn")
+                            .testTag("presets_switch_to_pro_btn")
                     ) {
-                        Text("QR Share")
+                        Text(
+                            "Switch to Pro Mode (Target Morph, Audiogram, Mic Sweep)",
+                            style = MaterialTheme.typography.labelSmall
+                        )
                     }
-                    OutlinedButton(
-                        onClick = {
-                            viewModel.playUiTap(view)
-                            onImportEqProDialog()
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("import_eqpro_btn")
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Import")
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.playUiTap(view)
+                                onOpenSavePresetDialog()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("save_custom_preset_btn")
+                        ) {
+                            Text("Save")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.playUiTap(view)
+                                state.activePreset?.let(onShareActivePreset)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("qr_share_preset_btn")
+                        ) {
+                            Text("QR Share")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.playUiTap(view)
+                                onImportEqProDialog()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("import_eqpro_btn")
+                        ) {
+                            Text("Import")
+                        }
                     }
                 }
             }
+        }
+
+        if (isSimpleMode) {
+            return@Column
         }
 
         // 3. Flagship Target Curve Morphing Panel (Harman 2019 <-> IEF Neutral <-> Diffuse Field <-> B&K 5128 + Tilt + Bass Shelf)

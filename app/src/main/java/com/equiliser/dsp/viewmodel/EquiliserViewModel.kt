@@ -138,6 +138,7 @@ data class EquiliserUiState(
     val isClippingRisk: Boolean = false,
     val isCallActive: Boolean = false,
     val isPreviewPlaying: Boolean = false,
+    val isAudioActuallyPlaying: Boolean = false,
     val adaptiveModeLabel: String = "Studio Reference Baseline",
     val activePerAppOverride: AppEqProfile? = null,
     val isIdleAutoSuspended: Boolean = false,
@@ -279,7 +280,8 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
         val statusMsg: String,
         val callActive: Boolean,
         val previewPlaying: Boolean,
-        val runtimeState: EngineRuntimeState
+        val runtimeState: EngineRuntimeState,
+        val isAudioActuallyPlaying: Boolean
     )
 
     private val automationFlow = combine(
@@ -313,9 +315,12 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
             app.dspEngine.engineStatusMessage,
             app.dspEngine.isCallActiveFlow,
             app.uiSoundController.isPreviewPlaying,
-            app.dspEngine.engineRuntimeState
-        ) { statusMsg, callActive, previewPlaying, runtimeState ->
-            EngineStatusSnapshot(statusMsg, callActive, previewPlaying, runtimeState)
+            app.dspEngine.engineRuntimeState,
+            combine(app.dspEngine.isAudioPlayingFlow, app.visualizerEngine.isSleepingFlow) { playing, sleeping ->
+                playing && !sleeping
+            }
+        ) { statusMsg, callActive, previewPlaying, runtimeState, actuallyPlaying ->
+            EngineStatusSnapshot(statusMsg, callActive, previewPlaying, runtimeState, actuallyPlaying)
         },
         combine(_selectedBandIndex, _dolbyStatus, _permissions) { idx, dolby, perms ->
             Triple(idx, dolby, perms)
@@ -326,18 +331,23 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
         val callActive = statusBundle.callActive
         val previewPlaying = statusBundle.previewPlaying
         val runtimeState = statusBundle.runtimeState
+        val isAudioActuallyPlaying = statusBundle.isAudioActuallyPlaying
         val allPresets = BuiltInPresets.ALL + cfg.customPresets
         val activePreset = repo.findPreset(cfg.activePresetId, cfg.customPresets)
         val resolvedAdaptiveLabel = when {
-            cfg.aiAdaptivePresetMode -> {
-                if (adaptiveLabel.startsWith("AI Adapting") || adaptiveLabel.startsWith("AI Adaptive")) {
+            cfg.aiAdaptivePresetMode -> AiRuntimeCoordinator.resolveAiStatusLabel(
+                aiAdaptiveEnabled = true,
+                isAudioActuallyPlaying = isAudioActuallyPlaying,
+                rawAdaptiveLabel = adaptiveLabel
+            )
+            cfg.autoGenrePresetMode -> {
+                if (!isAudioActuallyPlaying) {
+                    AiRuntimeCoordinator.LABEL_AI_STANDBY
+                } else if (adaptiveLabel.startsWith("Smart Auto")) {
                     adaptiveLabel
                 } else {
-                    "AI Adapting • ${activePreset?.name ?: "Listening…"}"
+                    "Smart Auto • ${activePreset?.name ?: "Listening…"}"
                 }
-            }
-            cfg.autoGenrePresetMode -> {
-                if (adaptiveLabel.startsWith("Smart Auto")) adaptiveLabel else "Smart Auto • ${activePreset?.name ?: "Listening…"}"
             }
             else -> "Manual Preset"
         }
@@ -382,6 +392,7 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
             isClippingRisk = netPeak > 0.15f,
             isCallActive = callActive,
             isPreviewPlaying = previewPlaying,
+            isAudioActuallyPlaying = isAudioActuallyPlaying,
             adaptiveModeLabel = resolvedAdaptiveLabel,
             activePerAppOverride = autoSnap.perAppOverride,
             isIdleAutoSuspended = autoSnap.isIdleSuspended,
@@ -2844,5 +2855,57 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun clearApkVerification() {
         _apkVerificationResult.value = null
+    }
+
+    fun setSimpleMode(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.setSimpleMode(enabled)
+        }
+    }
+
+    /**
+     * Adjusts Simple Mode 3-band Master Tone sliders while preserving relative curve tilt
+     * across the underlying 10-band ISO equalizer and enforcing clamping + auto-preamp safety.
+     */
+    fun setMasterToneBandGroup(group: String, targetGainDb: Float) {
+        val clampedTarget = targetGainDb.coerceIn(-12f, 12f)
+        val bandIndices = when (group) {
+            "bass" -> listOf(0, 1, 2)
+            "mid" -> listOf(3, 4, 5, 6)
+            "treble" -> listOf(7, 8, 9)
+            else -> return
+        }
+        viewModelScope.launch {
+            recordUndoCheckpoint()
+            repo.updateConfig { cfg ->
+                val updated = cfg.bands.toMutableList()
+                val avg = bandIndices.mapNotNull { updated.getOrNull(it)?.gainDb }.average().toFloat()
+                    .takeIf { it.isFinite() } ?: 0f
+                val delta = clampedTarget - avg
+                for (i in bandIndices) {
+                    val b = updated.getOrNull(i) ?: continue
+                    updated[i] = b.copy(gainDb = (b.gainDb + delta).coerceIn(-12f, 12f)).clamped()
+                }
+                cfg.copy(bands = updated, isModifiedFromPreset = true)
+            }
+            app.recordUserManualEqTweak(updatedBands = repo.configFlow.value.bands)
+        }
+    }
+
+    fun readLastCrashLogText(context: Context): String {
+        val crashFile = java.io.File(context.filesDir, CrashReporter.CRASH_FILE_NAME)
+        return if (crashFile.exists()) {
+            runCatching { crashFile.readText(Charsets.UTF_8) }.getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: "Crash log file is empty."
+        } else {
+            "No crashes recorded. Equiliser Pro is running cleanly."
+        }
+    }
+
+    fun clearLastCrashLog(context: Context) {
+        val crashFile = java.io.File(context.filesDir, CrashReporter.CRASH_FILE_NAME)
+        runCatching { if (crashFile.exists()) crashFile.delete() }
+        _bannerMessage.value = "Crash logs cleared"
     }
 }

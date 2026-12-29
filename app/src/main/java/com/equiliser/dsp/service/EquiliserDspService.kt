@@ -229,10 +229,14 @@ class EquiliserDspService : Service() {
             val app = application as EquiliserApp
             val cfg = app.repository.configFlow.value
             val callActive = app.dspEngine.isCallActiveFlow.value
-            if (cfg.dspEnabled && (app.isSessionActive || cfg.permanentBackgroundMode || callActive)) {
+            val playbackActive = app.dspEngine.isPlaybackLikelyActive(configs)
+            if (cfg.dspEnabled && (playbackActive || callActive)) {
                 app.ensureSessionActive()
                 app.dspEngine.verifyAndReattachActiveSessions()
                 app.visualizerEngine.notifyPlaybackWakeSignal()
+            } else if (cfg.dspEnabled && (app.isSessionActive || cfg.permanentBackgroundMode)) {
+                // Idle playback change: update standby state cleanly without triggering recovery retries
+                app.dspEngine.verifyAndReattachActiveSessions()
             }
             if (callActive) {
                 app.dspEngine.reconcileAudioModeNow()
@@ -472,9 +476,16 @@ class EquiliserDspService : Service() {
                 app.repository.configFlow,
                 app.visualizerEngine.frameFlow,
                 app.visualizerEngine.uiVisibleFlow,
-                app.visualizerEngine.screenInteractiveFlow
-            ) { cfg, frame, uiVisible, screenInteractive ->
-                OverlaySyncState(cfg, frame, uiVisible, screenInteractive)
+                app.visualizerEngine.screenInteractiveFlow,
+                app.dspEngine.isAudioPlayingFlow
+            ) { cfg, frame, uiVisible, screenInteractive, isAudioPlaying ->
+                OverlaySyncState(
+                    config = cfg,
+                    frame = frame,
+                    uiVisible = uiVisible,
+                    screenInteractive = screenInteractive,
+                    isAudioActuallyPlaying = isAudioPlaying && frame.isAudioActive
+                )
             }.collect { st ->
                 if (::edgeOverlayController.isInitialized) {
                     runCatching {
@@ -483,7 +494,8 @@ class EquiliserDspService : Service() {
                             frame = st.frame,
                             uiVisible = st.uiVisible,
                             sessionActive = app.isSessionActive,
-                            screenInteractive = st.screenInteractive
+                            screenInteractive = st.screenInteractive,
+                            isAudioActuallyPlaying = st.isAudioActuallyPlaying
                         )
                     }.onFailure {
                         CrashReporter.recordNonFatal(this@EquiliserDspService, "edgeOverlayController.sync", it)
@@ -516,7 +528,8 @@ class EquiliserDspService : Service() {
         val config: PersistedDspConfig,
         val frame: com.equiliser.dsp.model.VisualizerFrame,
         val uiVisible: Boolean,
-        val screenInteractive: Boolean
+        val screenInteractive: Boolean,
+        val isAudioActuallyPlaying: Boolean
     )
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
