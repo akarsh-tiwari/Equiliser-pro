@@ -24,16 +24,16 @@
 
 ---
 
-## 📦 Quick Downloads (`v1.0.6`)
+## 📦 Quick Downloads (`v1.1.0`)
 
 All release artifacts are built and published via GitHub Actions with SHA-256 checksums (`SHA256SUMS.txt`).
 
 | Platform | Package | Target / Compatibility | Download |
 |---|---|---|---|
-| **Android** | `Equiliser-Pro-v1.0.6-release.apk` | Android 9+ (phones, foldables, tablets) | [Latest Release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
-| **macOS** | `Equiliser-Pro-v1.0.6-macOS.dmg` | macOS 14.2+ (Apple Silicon / M1–M4 ready) | [Latest Release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
-| **Windows** | `Equiliser-Setup-v1.0.6.exe` / `Equiliser.exe` / `Equiliser-v1.0.6.msi` | Windows 10 / 11 (x64) | [Latest Release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
-| **Safari Extension** | `Equiliser-Pro-v1.0.6-Safari-Extension.zip` | Safari 17+ (Web Extension MV3 + Web Studio) | [Latest Release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
+| **Android** | `Equiliser-Pro-v1.1.0-release.apk` | Android 9+ (phones, foldables, tablets) | [Latest Release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
+| **macOS** | `Equiliser-Pro-v1.1.0-macOS.dmg` | macOS 14.2+ (Apple Silicon / M1–M4 ready) | [Latest Release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
+| **Windows** | `Equiliser-Setup-v1.1.0.exe` / `Equiliser.exe` / `Equiliser-v1.1.0.msi` | Windows 10 / 11 (x64) | [Latest Release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
+| **Safari Extension** | `Equiliser-Pro-v1.1.0-Safari-Extension.zip` | Safari 17+ (Web Extension MV3 + Web Studio) | [Latest Release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
 
 > **SHA-256 Verification:** Download `SHA256SUMS.txt` alongside your installer from the [latest release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) and verify integrity locally before installing:
 > ```bash
@@ -112,7 +112,7 @@ All release artifacts are built and published via GitHub Actions with SHA-256 ch
 <details>
 <summary><b>🪟 Windows (10 / 11 x64)</b></summary>
 
-1. Run `Equiliser-Setup-v1.0.6.exe`, `Equiliser-v1.0.6.msi`, or the portable `Equiliser.exe`.
+1. Run `Equiliser-Setup-v1.1.0.exe`, `Equiliser-v1.1.0.msi`, or the portable `Equiliser.exe`.
 2. Equiliser uses the native **WASAPI loopback** engine (captures the shared Windows **endpoint output mix**, not per-app PCM interception) with a persistent System Tray controller, per-app session volume controls, and executable-triggered preset switching.
 3. Optional `EquiliserProAPO.dll` uses cross-session `Global\EquiliserProApoShmV1` shared memory (with `Local\` fallback when non-elevated). `register_apo.ps1` registers the COM class; binding it to an endpoint's `FxProperties` requires a signed APO driver/INF package.
 
@@ -121,7 +121,7 @@ All release artifacts are built and published via GitHub Actions with SHA-256 ch
 <details>
 <summary><b>🧭 Safari (17+)</b></summary>
 
-1. Unzip `Equiliser-Pro-v1.0.6-Safari-Extension.zip`.
+1. Unzip `Equiliser-Pro-v1.1.0-Safari-Extension.zip`.
 2. Open **Safari → Settings → Advanced** and enable **Show features for web developers**.
 4. **Runtime Note:** No precompiled `.wasm` binary is currently bundled in the Safari release zip; the extension runs the verified local JavaScript / Web Audio DSP fallback engine (`dsp_core.mjs`).
 

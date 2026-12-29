@@ -1061,7 +1061,7 @@ function renderUI() {
   applyLocalization();
   updateHeaderReadouts();
 
-  // What's New v1.0.6 changelog banner
+  // What's New v1.1.0 changelog banner
   els.whatsNewBanner.hidden = (Number(state.whatsNewDismissedVersion) || 0) >= APP_BUILD_VERSION;
 
   // 3-Day / 5-Session Rating Banner
@@ -1565,7 +1565,7 @@ function getCurrentPresetSnapshotForExport() {
   return {
     id: active ? active.id : "custom_export",
     name: active ? active.name : "Equiliser Safari Preset",
-    subtitle: active ? active.subtitle : "Exported from Equiliser Pro Safari v1.0.6",
+    subtitle: active ? active.subtitle : "Exported from Equiliser Pro Safari v1.1.0",
     bands: state.bands.map((b) => ({ ...b })),
     preampDb: state.preampDb,
     autoPreamp: state.autoPreamp,

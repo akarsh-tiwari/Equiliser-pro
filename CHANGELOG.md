@@ -2,6 +2,35 @@
 
 All notable changes to **Equiliser Pro** are documented in this file. The root `VERSION` file is the single source of truth across Android, macOS, Windows, and Safari.
 
+## [1.1.0] - 2026-12-30
+
+### Batch 1 — Android Crash Safety, Security & Asset Cleanup
+- **R8 Full Mode + Gson Keep Rules (`app/proguard-rules.pro`):** Added explicit `-keep` and enum `values()`/`valueOf()` rules for all Gson-serialized classes and enums outside `model.**`/`community.**`.
+- **Android 15/16 (`targetSdk = 36`) FGS & Mic Compliance:** Blocked forbidden `BOOT_COMPLETED` `mediaPlayback` FGS starts on API 35+, removed `LOCKED_BOOT_COMPLETED`, eliminated illegal background `startService()` fallbacks, passed `fromBackgroundReceiver = true` from Tasker/Wearable callers, and gated opt-in ambient noise `AudioRecord(MIC)` polling strictly to foreground UI (`uiVisibleFlow && screenInteractiveFlow`).
+- **Runtime Integrity & KeyStore Encryption:** Enabled real constant-time SHA-256 certificate verification in `RuntimeIntegrityGuard` (debug-safe, 10s dynamic hook/debugger TTL), removed silent plaintext fallback in `EncryptedPreferenceVault` (fail-closed), and purged plaintext `persisted_dsp_shadow_v5` shadow backups from `EquiliserRepository`.
+- **Community & Cloud Sync Security:** Prevented Bearer token leakage to `raw.githubusercontent.com`, hardened `validateHttpsEndpoint()` against SSRF bypasses (CGNAT, `0.0.0.0`, IPv6 loopback/mapped/ULA, non-canonical IPv4, userinfo, metadata hosts, DNS resolution at request time), disabled redirects, capped HTTP reads at 1 MiB, isolated credentials per backend, URL-encoded `presetId`, fixed engagement double-counting, and raised minimum PBKDF2 iterations to `100_000`.
+- **Manifest Tightening & Cleanup:** Moved internal alarm and widget tap actions to unexported `InternalAlarmReceiver` / `WidgetActionReceiver`, defaulted `externalAutomationEnabled = false` (opt-in), and removed 50 unused screenshots (~29 MB) from `public/assets/aistudio/`.
+
+### Batch 2 — Android Features, Wiring & Resource Leaks
+- **16-Band Pro PEQ:** Fixed band index clamping, undo/redo snapshots, band locks, console slots, and `PRO_PEQ_SHORT_LABELS` across `EquiliserViewModel` and `EqualizerBandsSection`.
+- **Watch Party & `MediaProjection`:** Enforced API 34+ `FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION` ordering, `MediaProjection.Callback`, `STATE_INITIALIZED` checks, and full socket/track/recorder cleanup.
+- **Head Tracking & Floating Mini Pill:** Made `recenter()` thread-safe with deferred capture and NaN/Inf guards; split Floating Mini Pill out of the 60 Hz FFT loop into `pillOverlayJob` with render caching and dynamic `WindowMetrics`/inset drag clamping across rotation.
+- **Wiring, Races & Leaks:** Wired `attachGlobalMix`, removed dead synthetic visualizer switch, aligned Cloud Sync passphrase UI check to `>= 8`, fixed `TaskerCommandParser` URI parsing, eliminated cold-start DataStore races, fixed leaks/timeouts/rate limits in `LiteRtAudioClassifier`, `QrEqProCodec`, `LanStudioProtocol`, `InAppUpdateChecker`, `UpdateCheckWorker`, and `CrashReporter`, and hardened all 6 calibration/power engines. Added `Batch2FixesTest.kt`.
+
+### Batch 3 — Shared C++20 SIMD `core-dsp` Audio Engine Fixes
+- Fixed swapped **BS2B crossfeed** `gLo`/`gHi` coefficients, reset state, and HRIR preservation across sample-rate changes.
+- Added zero-allocation O(1) monotonic-deque **lookahead limiter** peak-hold window (`resetTail()` preserves LUFS history).
+- Fixed **`TripleBuffer::peekLatest()`** data race using an atomic seqlock snapshot (acquire/release fences).
+- Eliminated **`eq_core_set_sample_rate` / `eq_core_reset`** races via lock-free atomic staging applied on RT block boundaries.
+- Hardened **WAV IR parser** against 32-bit overflow, added Blackman-windowed **sinc resampling** for sample-rate mismatches, and phase-aligned convolver **dry/wet delay**.
+- Fixed **silence-gate tail drain** (`outPeak` check + `drainAndResetTails()`) and **24-band resonance suppressor** low-frequency bin collapse (sample-rate-aware 1024/2048/4096-pt pre-allocated FFTs). Added 7 targeted regression tests (ASan+UBSan clean).
+
+### Batch 4 — Windows, macOS, Safari, CI & Documentation Parity
+- Fixed Windows JS↔C++ parameter mismatches, `Global\`/`Local\` APO shared-memory fallback, elevated `register_apo.ps1` checks, and loopback endpoint-mix labels.
+- Fixed macOS `libequiliser_core.dylib` `@rpath` bundling and inside-out signing, `.github/workflows/release.yml` ↔ `notarize_mac.sh` `APPLE_NOTARY_KEY_BASE64` handling, and AUv3 metadata (`0x00010006` / `65542`).
+- Tightened Safari CSP (`form-action 'none'`), synced privacy copy, and clearly documented JS/WebAudio fallback mode (no `.wasm` binary bundled).
+- Aligned `README.md`, `PRIVACY_POLICY.md`, and `scripts/verify_all.py` with Batch 1–4 runtime behavior.
+
 ## [1.0.6] - 2026-12-28
 
 ### Batch 4 — Cross-Platform Parity, Packaging, Security Accuracy & CI Fixes

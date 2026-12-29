@@ -1,7 +1,7 @@
 # Equiliser Pro — Privacy Policy & Cross-Platform Data Safety Disclosure
 
 **Effective Date:** December 27, 2026  
-**Version:** `1.0.6`  
+**Version:** `1.1.0`  
 **Identifiers:** `com.equiliser.dsp` (Android) · `com.equiliser.dsp.mac` (macOS) · `com.equiliser.dsp.windows` (Windows) · `com.equiliser.dsp.safari` (Safari)  
 **Repository:** [akarsh-tiwari/Equiliser-pro](https://github.com/akarsh-tiwari/Equiliser-pro)
 

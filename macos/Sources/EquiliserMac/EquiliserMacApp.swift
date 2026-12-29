@@ -253,7 +253,7 @@ struct EquiliserMacApp: App {
     }
 
     var body: some Scene {
-        Window("Equiliser Pro v1.0.6 (Apple Silicon vDSP)", id: "studio") {
+        Window("Equiliser Pro v1.1.0 (Apple Silicon vDSP)", id: "studio") {
             SafariTranslucentMainView(store: store)
                 .frame(minWidth: 1020, minHeight: 700)
                 .onAppear {
