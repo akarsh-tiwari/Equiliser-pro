@@ -114,9 +114,8 @@ private class DataStoreEquiliserConfigStorage(
             if (snapshot.encryptedV5 != null) {
                 prefs[Keys.ENCRYPTED_CONFIG_V5] = snapshot.encryptedV5
             }
-            if (snapshot.shadowBackupJson != null) {
-                prefs[Keys.SHADOW_BACKUP_JSON] = snapshot.shadowBackupJson
-            }
+            // Purge any legacy plaintext shadow backup from disk immediately.
+            prefs.remove(Keys.SHADOW_BACKUP_JSON)
             prefs.remove(Keys.ENCRYPTED_CONFIG_V4)
             prefs.remove(Keys.CONFIG_V3_JSON)
             prefs.remove(Keys.CONFIG_JSON)
@@ -202,16 +201,15 @@ class EquiliserRepository internal constructor(
     private fun parseSnapshot(snap: StoredConfigSnapshot): PersistedDspConfig {
         val v5Decrypted = decryptFn(snap.encryptedV5)
         val v4Decrypted = decryptFn(snap.encryptedV4)
-        val shadowRaw = snap.shadowBackupJson
         val v3Raw = snap.rawV3
-        val raw = v5Decrypted ?: shadowRaw ?: v4Decrypted ?: v3Raw ?: snap.rawV2 ?: snap.rawV1
+        val raw = v5Decrypted ?: v4Decrypted ?: v3Raw ?: snap.rawV2 ?: snap.rawV1
         return if (raw.isNullOrBlank()) {
             defaultInitialConfig()
         } else {
             runCatching {
                 val parsed = sanitizeConfig(gson.fromJson(raw, PersistedDspConfig::class.java))
                 when {
-                    v5Decrypted != null || shadowRaw != null -> parsed
+                    v5Decrypted != null -> parsed
                     v4Decrypted != null || v3Raw != null -> parsed.copy(autoPreviewOnPresetTap = false)
                     else -> parsed.copy(
                         permanentBackgroundMode = true,
@@ -280,7 +278,7 @@ class EquiliserRepository internal constructor(
                 storage.writeSnapshot(
                     StoredConfigSnapshot(
                         encryptedV5 = encryptFn(encoded),
-                        shadowBackupJson = encoded
+                        shadowBackupJson = null
                     )
                 )
             }
@@ -632,17 +630,22 @@ class EquiliserRepository internal constructor(
 
     suspend fun updateConfig(transform: (PersistedDspConfig) -> PersistedDspConfig): PersistedDspConfig {
         return editMutex.withLock {
-            val current = runCatching {
-                parseSnapshot(storage.readSnapshot())
-            }.getOrElse { _configFlow.value }
+            val current = if (_isHydratedFlow.value) {
+                _configFlow.value
+            } else {
+                runCatching { parseSnapshot(storage.readSnapshot()) }
+                    .getOrElse { _configFlow.value }
+            }
             val updated = sanitizeConfig(transform(current))
             val encoded = gson.toJson(updated)
-            storage.writeSnapshot(
-                StoredConfigSnapshot(
-                    encryptedV5 = encryptFn(encoded),
-                    shadowBackupJson = encoded
+            runCatching {
+                storage.writeSnapshot(
+                    StoredConfigSnapshot(
+                        encryptedV5 = encryptFn(encoded),
+                        shadowBackupJson = null
+                    )
                 )
-            )
+            }
             _configFlow.value = updated
             _isHydratedFlow.value = true
             if (!initialLoadComplete.isCompleted) {

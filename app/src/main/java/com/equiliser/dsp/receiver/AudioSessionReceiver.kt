@@ -6,20 +6,16 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.media.audiofx.AudioEffect
+import android.os.Build
 import com.equiliser.dsp.EquiliserApp
 import com.equiliser.dsp.audio.BluetoothPresetController
 import com.equiliser.dsp.service.EquiliserDspService
 
 /**
- * Listens for player audio sessions, boot/package-update events, restart guard alarms,
+ * Listens for player audio sessions, boot/package-update events,
  * and Bluetooth A2DP/ACL connection events.
  */
 class AudioSessionReceiver : BroadcastReceiver() {
-
-    companion object {
-        const val ACTION_RESTART_DSP_GUARD = "com.equiliser.dsp.action.RESTART_DSP_GUARD"
-        const val ACTION_SLEEP_TIMER_EXPIRED = "com.equiliser.dsp.action.SLEEP_TIMER_EXPIRED"
-    }
 
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
@@ -53,10 +49,11 @@ class AudioSessionReceiver : BroadcastReceiver() {
                 }
             }
 
-            Intent.ACTION_BOOT_COMPLETED,
-            Intent.ACTION_LOCKED_BOOT_COMPLETED,
-            Intent.ACTION_MY_PACKAGE_REPLACED,
-            ACTION_RESTART_DSP_GUARD -> {
+            Intent.ACTION_BOOT_COMPLETED -> {
+                // Android 15/16 (API 35+) forbids starting mediaPlayback FGS from BOOT_COMPLETED.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                    return
+                }
                 if (cfg.permanentBackgroundMode && cfg.dspEnabled) {
                     app.ensureSessionActive()
                     EquiliserDspService.ensureRunning(
@@ -67,8 +64,15 @@ class AudioSessionReceiver : BroadcastReceiver() {
                 }
             }
 
-            ACTION_SLEEP_TIMER_EXPIRED -> {
-                app.sleepTimerController.onBackupAlarmFired()
+            Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                if (cfg.permanentBackgroundMode && cfg.dspEnabled) {
+                    app.ensureSessionActive()
+                    EquiliserDspService.ensureRunning(
+                        context = context,
+                        permanentBackground = true,
+                        fromBackgroundReceiver = true
+                    )
+                }
             }
 
             BluetoothDevice.ACTION_ACL_CONNECTED,

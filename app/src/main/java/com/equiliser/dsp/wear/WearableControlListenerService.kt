@@ -44,7 +44,7 @@ class WearableControlListenerService : WearableListenerService() {
                         "off", "false", "0" -> false
                         else -> !current
                     }
-                    app.setDspEnabledFromExternalControl(target)
+                    app.setDspEnabledFromExternalControl(target, fromBackgroundReceiver = true)
                     sendStatusAck(messageEvent.sourceNodeId, app)
                 }
             }
@@ -57,7 +57,7 @@ class WearableControlListenerService : WearableListenerService() {
                         if (favorites.isNotEmpty()) {
                             val idx = favorites.indexOfFirst { it.id == cfg.activePresetId }
                             val nextPreset = favorites[(idx + 1).mod(favorites.size)]
-                            app.selectPresetFromExternalControl(nextPreset.id)
+                            app.selectPresetFromExternalControl(nextPreset.id, fromBackgroundReceiver = true)
                         }
                     } else {
                         val allPresets = BuiltInPresets.ALL + cfg.customPresets
@@ -67,7 +67,7 @@ class WearableControlListenerService : WearableListenerService() {
                                     it.name.contains(payload, ignoreCase = true)
                             }
                         if (resolved != null) {
-                            app.selectPresetFromExternalControl(resolved.id)
+                            app.selectPresetFromExternalControl(resolved.id, fromBackgroundReceiver = true)
                         }
                     }
                     sendStatusAck(messageEvent.sourceNodeId, app)

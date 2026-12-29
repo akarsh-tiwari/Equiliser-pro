@@ -33,7 +33,7 @@ import com.equiliser.dsp.crash.CrashReporter
 import com.equiliser.dsp.model.PersistedDspConfig
 import com.equiliser.dsp.overlay.EdgeLightingOverlayController
 import com.equiliser.dsp.preset.BuiltInPresets
-import com.equiliser.dsp.receiver.AudioSessionReceiver
+import com.equiliser.dsp.receiver.InternalAlarmReceiver
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -131,9 +131,11 @@ class EquiliserDspService : Service() {
                 }.getOrDefault(false)
                 if (!fgOk) {
                     startTracker.onForegroundStartFailed()
-                    startTracker.onNonForegroundStartQueued()
-                    runCatching {
-                        appCtx.startService(intent.putExtra(EXTRA_STARTED_AS_FOREGROUND, false))
+                    if (!fromBackgroundReceiver || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                        startTracker.onNonForegroundStartQueued()
+                        runCatching {
+                            appCtx.startService(intent.putExtra(EXTRA_STARTED_AS_FOREGROUND, false))
+                        }
                     }
                 }
             } else if (!fromBackgroundReceiver || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
@@ -644,7 +646,10 @@ class EquiliserDspService : Service() {
             }
             app.dspEngine.verifyAndReattachActiveSessions()
             val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || pm?.isIgnoringBatteryOptimizations(packageName) == true) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM &&
+                    pm?.isIgnoringBatteryOptimizations(packageName) == true)
+            ) {
                 scheduleRestartGuardAlarm()
             }
         }
@@ -752,8 +757,8 @@ class EquiliserDspService : Service() {
     private fun scheduleRestartGuardAlarm() {
         runCatching {
             val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-            val restartIntent = Intent(this, AudioSessionReceiver::class.java).apply {
-                action = AudioSessionReceiver.ACTION_RESTART_DSP_GUARD
+            val restartIntent = Intent(this, InternalAlarmReceiver::class.java).apply {
+                action = InternalAlarmReceiver.ACTION_RESTART_DSP_GUARD
             }
             val pi = PendingIntent.getBroadcast(
                 this,

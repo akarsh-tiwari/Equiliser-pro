@@ -42,21 +42,19 @@ object EncryptedPreferenceVault {
     }
 
     fun encrypt(plainUtf8: String): String {
-        return runCatching {
-            val cipher = Cipher.getInstance(CIPHER_TRANSFORM)
-            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-            val iv = cipher.iv
-            val encrypted = cipher.doFinal(plainUtf8.toByteArray(Charsets.UTF_8))
-            val combined = ByteArray(iv.size + encrypted.size)
-            System.arraycopy(iv, 0, combined, 0, iv.size)
-            System.arraycopy(encrypted, 0, combined, iv.size, encrypted.size)
-            PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP)
-        }.getOrElse { plainUtf8 }
+        val cipher = Cipher.getInstance(CIPHER_TRANSFORM)
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        val iv = cipher.iv
+        val encrypted = cipher.doFinal(plainUtf8.toByteArray(Charsets.UTF_8))
+        val combined = ByteArray(iv.size + encrypted.size)
+        System.arraycopy(iv, 0, combined, 0, iv.size)
+        System.arraycopy(encrypted, 0, combined, iv.size, encrypted.size)
+        return PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP)
     }
 
     fun decrypt(stored: String?): String? {
         if (stored.isNullOrBlank()) return null
-        if (!stored.startsWith(PREFIX)) return stored
+        if (!stored.startsWith(PREFIX)) return null
 
         return runCatching {
             val payload = Base64.decode(stored.removePrefix(PREFIX), Base64.NO_WRAP)

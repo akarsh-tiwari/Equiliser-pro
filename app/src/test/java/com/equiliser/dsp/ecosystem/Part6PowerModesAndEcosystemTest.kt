@@ -466,5 +466,18 @@ class Part6PowerModesAndEcosystemTest {
         assertTrue(EncryptedCloudCrypto.validateHttpsEndpoint("http://api.github.com/gists").isFailure)
         assertTrue(EncryptedCloudCrypto.validateHttpsEndpoint("https://192.168.1.10/vault").isFailure)
         assertTrue(EncryptedCloudCrypto.validateHttpsEndpoint("https://localhost/vault").isFailure)
+        assertTrue(EncryptedCloudCrypto.validateHttpsEndpoint("https://0.0.0.0/vault").isFailure)
+        assertTrue(EncryptedCloudCrypto.validateHttpsEndpoint("https://100.64.0.1/vault").isFailure)
+        assertTrue(EncryptedCloudCrypto.validateHttpsEndpoint("https://169.254.169.254/latest/meta-data").isFailure)
+        assertTrue(EncryptedCloudCrypto.validateHttpsEndpoint("https://[::1]/vault").isFailure)
+        assertTrue(EncryptedCloudCrypto.validateHttpsEndpoint("https://[::ffff:127.0.0.1]/vault").isFailure)
+        assertTrue(EncryptedCloudCrypto.validateHttpsEndpoint("https://[fc00::1]/vault").isFailure)
+        assertTrue(EncryptedCloudCrypto.validateHttpsEndpoint("https://2130706433/vault").isFailure)
+        assertTrue(EncryptedCloudCrypto.validateHttpsEndpoint("https://0x7f000001/vault").isFailure)
+        assertTrue(EncryptedCloudCrypto.validateHttpsEndpoint("https://user:pass@api.github.com/gists").isFailure)
+
+        // Reject downgraded KDF iteration counts (< 100_000)
+        val downgraded = envelope.replace("\"iterations\":120000", "\"iterations\":10000")
+        assertTrue(EncryptedCloudCrypto.decryptEnvelopeJson(downgraded, "equiliser-e2e-passphrase").isFailure)
     }
 }

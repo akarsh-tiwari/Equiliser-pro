@@ -13,7 +13,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.URI
 import java.net.URL
@@ -132,7 +136,7 @@ object EncryptedCloudCrypto {
         require(envelope.format == FORMAT_VERSION) {
             "Unsupported encrypted sync format: ${envelope.format}"
         }
-        require(envelope.iterations in 10_000..1_000_000) {
+        require(envelope.iterations in 100_000..1_000_000) {
             "Invalid KDF iteration count."
         }
         val b64 = Base64.getDecoder()
@@ -162,20 +166,123 @@ object EncryptedCloudCrypto {
         }
     }
 
-    fun validateHttpsEndpoint(rawUrl: String): Result<URI> = runCatching {
+    const val MAX_HTTP_RESPONSE_BYTES = 1_048_576
+
+    fun readBoundedUtf8(stream: InputStream?, maxBytes: Int = MAX_HTTP_RESPONSE_BYTES): String {
+        if (stream == null) return ""
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        stream.use { input ->
+            while (true) {
+                val read = input.read(buf)
+                if (read < 0) break
+                total += read
+                if (total > maxBytes) {
+                    throw IllegalStateException("Response exceeds maximum allowed size ($maxBytes bytes).")
+                }
+                out.write(buf, 0, read)
+            }
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
+
+    private fun isBlockedIpv4Bytes(b: ByteArray): Boolean {
+        val b0 = b[0].toInt() and 0xFF
+        val b1 = b[1].toInt() and 0xFF
+        val b2 = b[2].toInt() and 0xFF
+        return when {
+            b0 == 0 -> true                                // 0.0.0.0/8 (unspecified/this network)
+            b0 == 10 -> true                               // 10.0.0.0/8 (RFC1918)
+            b0 == 100 && b1 in 64..127 -> true             // 100.64.0.0/10 (CGNAT)
+            b0 == 127 -> true                              // 127.0.0.0/8 (loopback)
+            b0 == 169 && b1 == 254 -> true                 // 169.254.0.0/16 (link-local / cloud metadata)
+            b0 == 172 && b1 in 16..31 -> true              // 172.16.0.0/12 (RFC1918)
+            b0 == 192 && b1 == 0 && b2 == 0 -> true        // 192.0.0.0/24 (IETF protocol assignments)
+            b0 == 192 && b1 == 168 -> true                 // 192.168.0.0/16 (RFC1918)
+            b0 == 198 && b1 in 18..19 -> true              // 198.18.0.0/15 (benchmarking)
+            b0 >= 224 -> true                              // multicast + reserved (224.0.0.0/3)
+            else -> false
+        }
+    }
+
+    fun isBlockedIpAddress(addr: InetAddress): Boolean {
+        if (addr.isAnyLocalAddress || addr.isLoopbackAddress || addr.isLinkLocalAddress ||
+            addr.isSiteLocalAddress || addr.isMulticastAddress
+        ) {
+            return true
+        }
+        val bytes = addr.address
+        if (addr is Inet4Address && bytes.size == 4) {
+            return isBlockedIpv4Bytes(bytes)
+        }
+        if (addr is Inet6Address && bytes.size == 16) {
+            // Unique Local Address fc00::/7
+            if ((bytes[0].toInt() and 0xFE) == 0xFC) return true
+            // IPv4-mapped IPv6 ::ffff:0:0/96
+            val isV4Mapped = (0..9).all { bytes[it] == 0.toByte() } &&
+                bytes[10] == 0xFF.toByte() && bytes[11] == 0xFF.toByte()
+            if (isV4Mapped) {
+                return isBlockedIpv4Bytes(bytes.copyOfRange(12, 16))
+            }
+        }
+        return false
+    }
+
+    private fun looksLikeNonCanonicalIpv4(host: String): Boolean {
+        // Pure integer (e.g. 2130706433), hex (0x7f000001), or leading-zero octal dotted forms
+        if (host.matches(Regex("^\\d+$"))) return true
+        if (host.startsWith("0x", ignoreCase = true)) return true
+        val parts = host.split('.')
+        if (parts.size in 2..4 && parts.all { it.matches(Regex("^(0x[0-9a-fA-F]+|\\d+)$")) }) {
+            if (parts.size != 4) return true
+            if (parts.any { it.startsWith("0x", ignoreCase = true) || (it.length > 1 && it.startsWith("0")) }) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun validateHttpsEndpoint(rawUrl: String, resolveDns: Boolean = false): Result<URI> = runCatching {
         val trimmed = rawUrl.trim()
         require(trimmed.startsWith("https://", ignoreCase = true)) {
             "Cloud sync endpoint must use HTTPS."
         }
         val uri = URI(trimmed)
-        val host = uri.host?.lowercase() ?: throw IllegalArgumentException("Missing host in sync URL.")
-        require(host != "localhost" && host != "127.0.0.1" && host != "::1" && !host.endsWith(".local")) {
-            "Loopback and .local hosts are blocked for cloud sync endpoints."
+        require(uri.scheme.equals("https", ignoreCase = true)) {
+            "Cloud sync endpoint must use HTTPS."
         }
-        if (host.matches(Regex("^\\d+\\.\\d+\\.\\d+\\.\\d+$"))) {
+        require(uri.rawUserInfo.isNullOrEmpty()) {
+            "Embedded credentials in sync URL are blocked."
+        }
+        val rawHost = uri.host?.trim()?.lowercase() ?: throw IllegalArgumentException("Missing host in sync URL.")
+        val host = rawHost.removePrefix("[").removeSuffix("]")
+        require(host.isNotEmpty()) { "Missing host in sync URL." }
+        require(
+            host != "localhost" &&
+                host != "metadata.google.internal" &&
+                host != "metadata" &&
+                !host.endsWith(".localhost") &&
+                !host.endsWith(".local") &&
+                !host.endsWith(".internal")
+        ) {
+            "Loopback and local hosts are blocked for cloud sync endpoints."
+        }
+        require(!looksLikeNonCanonicalIpv4(host)) {
+            "Non-canonical IP address syntax is blocked for cloud sync endpoints."
+        }
+
+        val isIpLiteral = host.matches(Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")) || host.contains(':')
+        if (isIpLiteral) {
             val addr = InetAddress.getByName(host)
-            require(!addr.isSiteLocalAddress && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
-                "Private IP addresses are blocked for cloud sync endpoints."
+            require(!isBlockedIpAddress(addr)) {
+                "Private or loopback IP addresses are blocked for cloud sync endpoints."
+            }
+        } else if (resolveDns) {
+            val addresses = InetAddress.getAllByName(host)
+            require(addresses.isNotEmpty()) { "Sync host did not resolve to any IP address." }
+            require(addresses.none { isBlockedIpAddress(it) }) {
+                "Cloud sync endpoint resolves to a private or loopback IP address."
             }
         }
         uri
@@ -283,6 +390,7 @@ class GitHubGistSyncProvider : CloudSyncProvider {
     private fun executeJsonRequest(urlStr: String, method: String, token: String, body: String?): String {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = method
+            instanceFollowRedirects = false
             connectTimeout = 8_000
             readTimeout = 10_000
             setRequestProperty("Accept", "application/vnd.github+json")
@@ -300,7 +408,7 @@ class GitHubGistSyncProvider : CloudSyncProvider {
             }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val text = stream?.bufferedReader()?.use { it.readText().take(MAX_RESPONSE_BYTES) }.orEmpty()
+            val text = EncryptedCloudCrypto.readBoundedUtf8(stream, MAX_RESPONSE_BYTES)
             if (code !in 200..299) {
                 throw IllegalStateException("GitHub Gist HTTP $code")
             }
@@ -363,6 +471,7 @@ class GoogleDriveAppDataSyncProvider : CloudSyncProvider {
 
             val conn = (URL("$DRIVE_FILES_API/$fileId?alt=media").openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
+                instanceFollowRedirects = false
                 connectTimeout = 8_000
                 readTimeout = 10_000
                 setRequestProperty("Authorization", "Bearer $token")
@@ -371,7 +480,7 @@ class GoogleDriveAppDataSyncProvider : CloudSyncProvider {
                 if (conn.responseCode !in 200..299) {
                     throw IllegalStateException("Google Drive download HTTP ${conn.responseCode}")
                 }
-                val content = conn.inputStream.bufferedReader().use { it.readText() }
+                val content = EncryptedCloudCrypto.readBoundedUtf8(conn.inputStream)
                 fileId to content
             } finally {
                 conn.disconnect()
@@ -384,13 +493,14 @@ class GoogleDriveAppDataSyncProvider : CloudSyncProvider {
         val url = "$DRIVE_FILES_API?spaces=appDataFolder&q=$q&fields=files(id,name,modifiedTime)&pageSize=5"
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
+            instanceFollowRedirects = false
             connectTimeout = 8_000
             readTimeout = 10_000
             setRequestProperty("Authorization", "Bearer $token")
         }
         return try {
             if (conn.responseCode !in 200..299) return null
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val body = EncryptedCloudCrypto.readBoundedUtf8(conn.inputStream)
             val files = JsonParser.parseString(body).asJsonObject.getAsJsonArray("files") ?: return null
             if (files.size() > 0) files[0].asJsonObject.get("id")?.asString else null
         } finally {
@@ -413,6 +523,7 @@ class GoogleDriveAppDataSyncProvider : CloudSyncProvider {
         val conn = (URL("$DRIVE_UPLOAD_API?uploadType=multipart&fields=id").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
+            instanceFollowRedirects = false
             connectTimeout = 8_000
             readTimeout = 12_000
             setRequestProperty("Authorization", "Bearer $token")
@@ -423,7 +534,7 @@ class GoogleDriveAppDataSyncProvider : CloudSyncProvider {
             if (conn.responseCode !in 200..299) {
                 throw IllegalStateException("Google Drive create HTTP ${conn.responseCode}")
             }
-            val resp = conn.inputStream.bufferedReader().use { it.readText() }
+            val resp = EncryptedCloudCrypto.readBoundedUtf8(conn.inputStream)
             JsonParser.parseString(resp).asJsonObject.get("id")?.asString
                 ?: throw IllegalStateException("Google Drive response missing file ID.")
         } finally {
@@ -435,6 +546,7 @@ class GoogleDriveAppDataSyncProvider : CloudSyncProvider {
         val conn = (URL("$DRIVE_UPLOAD_API/$fileId?uploadType=media").openConnection() as HttpURLConnection).apply {
             requestMethod = "PATCH"
             doOutput = true
+            instanceFollowRedirects = false
             connectTimeout = 8_000
             readTimeout = 12_000
             setRequestProperty("Authorization", "Bearer $token")
@@ -463,10 +575,11 @@ class CustomHttpsCloudSyncProvider(
         existingRemoteId: String?
     ): Result<CloudSyncPushResult> = withContext(Dispatchers.IO) {
         runCatching {
-            val uri = EncryptedCloudCrypto.validateHttpsEndpoint(endpointUrlProvider()).getOrThrow()
+            val uri = EncryptedCloudCrypto.validateHttpsEndpoint(endpointUrlProvider(), resolveDns = true).getOrThrow()
             val conn = (uri.toURL().openConnection() as HttpURLConnection).apply {
                 requestMethod = "PUT"
                 doOutput = true
+                instanceFollowRedirects = false
                 connectTimeout = 8_000
                 readTimeout = 10_000
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
@@ -495,9 +608,10 @@ class CustomHttpsCloudSyncProvider(
         existingRemoteId: String?
     ): Result<Pair<String, String>> = withContext(Dispatchers.IO) {
         runCatching {
-            val uri = EncryptedCloudCrypto.validateHttpsEndpoint(endpointUrlProvider()).getOrThrow()
+            val uri = EncryptedCloudCrypto.validateHttpsEndpoint(endpointUrlProvider(), resolveDns = true).getOrThrow()
             val conn = (uri.toURL().openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
+                instanceFollowRedirects = false
                 connectTimeout = 8_000
                 readTimeout = 10_000
                 setRequestProperty("Accept", "application/json")
@@ -509,7 +623,7 @@ class CustomHttpsCloudSyncProvider(
                 if (conn.responseCode !in 200..299) {
                     throw IllegalStateException("Custom Sync download HTTP ${conn.responseCode}")
                 }
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val body = EncryptedCloudCrypto.readBoundedUtf8(conn.inputStream)
                 uri.toString() to body
             } finally {
                 conn.disconnect()
@@ -543,36 +657,47 @@ class EncryptedCloudSyncManager(
     private val _state = MutableStateFlow(loadInitialState())
     val state: StateFlow<CloudSyncUiState> = _state.asStateFlow()
 
+    private fun tokenKey(backend: CloudSyncBackendType): String = "${KEY_TOKEN_ENC}_${backend.name}"
+    private fun remoteIdKey(backend: CloudSyncBackendType): String = "${KEY_REMOTE_ID}_${backend.name}"
+
     private fun loadInitialState(): CloudSyncUiState {
         val backendName = prefs.getString(KEY_BACKEND, CloudSyncBackendType.GITHUB_GIST.name)
         val backend = CloudSyncBackendType.entries.firstOrNull { it.name == backendName }
             ?: CloudSyncBackendType.GITHUB_GIST
-        val hasToken = !getDecryptedToken().isNullOrBlank()
+        val hasToken = !getDecryptedToken(backend).isNullOrBlank()
         return CloudSyncUiState(
             backendType = backend,
             customEndpointUrl = prefs.getString(KEY_CUSTOM_URL, "").orEmpty(),
             hasTokenConfigured = hasToken,
-            remoteVaultId = prefs.getString(KEY_REMOTE_ID, "").orEmpty(),
+            remoteVaultId = prefs.getString(remoteIdKey(backend), "").orEmpty(),
             lastSyncEpochMs = prefs.getLong(KEY_LAST_SYNC_MS, 0L)
         )
     }
 
-    private fun getDecryptedToken(): String? {
-        return EncryptedPreferenceVault.decrypt(prefs.getString(KEY_TOKEN_ENC, null))
+    private fun getDecryptedToken(backend: CloudSyncBackendType = _state.value.backendType): String? {
+        return EncryptedPreferenceVault.decrypt(prefs.getString(tokenKey(backend), null))
     }
 
     fun selectBackend(backendType: CloudSyncBackendType) {
         prefs.edit().putString(KEY_BACKEND, backendType.name).apply()
         _state.value = _state.value.copy(
             backendType = backendType,
+            hasTokenConfigured = !getDecryptedToken(backendType).isNullOrBlank(),
+            remoteVaultId = prefs.getString(remoteIdKey(backendType), "").orEmpty(),
             statusMessage = "Selected ${backendType.label}"
         )
     }
 
     fun configureCredentials(token: String?, customEndpointUrl: String? = null) {
+        val backend = _state.value.backendType
         val edit = prefs.edit()
+        var encryptError: String? = null
         if (!token.isNullOrBlank()) {
-            edit.putString(KEY_TOKEN_ENC, EncryptedPreferenceVault.encrypt(token.trim()))
+            val encrypted = runCatching { EncryptedPreferenceVault.encrypt(token.trim()) }
+            encrypted.fold(
+                onSuccess = { edit.putString(tokenKey(backend), it) },
+                onFailure = { err -> encryptError = err.message ?: "KeyStore encryption failed" }
+            )
         }
         if (customEndpointUrl != null) {
             edit.putString(KEY_CUSTOM_URL, customEndpointUrl.trim())
@@ -580,13 +705,17 @@ class EncryptedCloudSyncManager(
         edit.apply()
         _state.value = _state.value.copy(
             customEndpointUrl = customEndpointUrl?.trim() ?: _state.value.customEndpointUrl,
-            hasTokenConfigured = !getDecryptedToken().isNullOrBlank(),
-            statusMessage = "Cloud sync credentials encrypted in AndroidKeyStore"
+            hasTokenConfigured = !getDecryptedToken(backend).isNullOrBlank(),
+            statusMessage = encryptError?.let { "Failed to encrypt token: $it" }
+                ?: "Cloud sync credentials encrypted in AndroidKeyStore"
         )
     }
 
     fun clearCredentials() {
+        val backend = _state.value.backendType
         prefs.edit()
+            .remove(tokenKey(backend))
+            .remove(remoteIdKey(backend))
             .remove(KEY_TOKEN_ENC)
             .remove(KEY_REMOTE_ID)
             .apply()
@@ -601,7 +730,8 @@ class EncryptedCloudSyncManager(
         backupJson: String,
         passphrase: String
     ): Result<CloudSyncPushResult> {
-        val token = getDecryptedToken().orEmpty()
+        val backend = _state.value.backendType
+        val token = getDecryptedToken(backend).orEmpty()
         _state.value = _state.value.copy(isSyncing = true, statusMessage = "Encrypting (AES-256-GCM) & uploading...")
         val encrypted = EncryptedCloudCrypto.encryptToEnvelopeJson(
             plaintextUtf8 = backupJson,
@@ -624,7 +754,7 @@ class EncryptedCloudSyncManager(
         result.fold(
             onSuccess = { pushed ->
                 prefs.edit()
-                    .putString(KEY_REMOTE_ID, pushed.remoteId)
+                    .putString(remoteIdKey(backend), pushed.remoteId)
                     .putLong(KEY_LAST_SYNC_MS, pushed.updatedAtEpochMs)
                     .apply()
                 _state.value = _state.value.copy(
@@ -645,7 +775,8 @@ class EncryptedCloudSyncManager(
     }
 
     suspend fun pullAndDecryptBackup(passphrase: String): Result<String> {
-        val token = getDecryptedToken().orEmpty()
+        val backend = _state.value.backendType
+        val token = getDecryptedToken(backend).orEmpty()
         _state.value = _state.value.copy(isSyncing = true, statusMessage = "Fetching encrypted backup...")
         val pulled = activeProvider().pullEnvelope(
             accessToken = token,
@@ -662,7 +793,7 @@ class EncryptedCloudSyncManager(
             onSuccess = {
                 val now = System.currentTimeMillis()
                 prefs.edit()
-                    .putString(KEY_REMOTE_ID, remoteId)
+                    .putString(remoteIdKey(backend), remoteId)
                     .putLong(KEY_LAST_SYNC_MS, now)
                     .apply()
                 _state.value = _state.value.copy(

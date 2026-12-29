@@ -12,11 +12,6 @@ import com.equiliser.dsp.EquiliserApp
 import com.equiliser.dsp.MainActivity
 import com.equiliser.dsp.R
 import com.equiliser.dsp.preset.BuiltInPresets
-import kotlinx.coroutines.CoroutineExceptionHandler
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 
 class EquiliserWidgetProvider : AppWidgetProvider() {
 
@@ -24,10 +19,6 @@ class EquiliserWidgetProvider : AppWidgetProvider() {
         const val ACTION_WIDGET_TOGGLE_DSP = "com.equiliser.dsp.widget.ACTION_TOGGLE_DSP"
         const val ACTION_WIDGET_SELECT_PRESET = "com.equiliser.dsp.widget.ACTION_SELECT_PRESET"
         const val EXTRA_PRESET_ID = "extra_widget_preset_id"
-
-        private val widgetScope = CoroutineScope(
-            SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, _ -> }
-        )
 
         private val PRESET_BUTTON_IDS = intArrayOf(
             R.id.widget_preset_1,
@@ -73,7 +64,7 @@ class EquiliserWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.widget_header_area, openAppPending)
 
             // ON / OFF direct background toggle (does not open app)
-            val toggleIntent = Intent(context, EquiliserWidgetProvider::class.java).apply {
+            val toggleIntent = Intent(context, WidgetActionReceiver::class.java).apply {
                 action = ACTION_WIDGET_TOGGLE_DSP
             }
             val togglePending = PendingIntent.getBroadcast(
@@ -144,7 +135,7 @@ class EquiliserWidgetProvider : AppWidgetProvider() {
                         "setBackgroundResource",
                         if (isSelected) R.drawable.bg_widget_preset_active else R.drawable.bg_widget_preset_inactive
                     )
-                    val presetIntent = Intent(context, EquiliserWidgetProvider::class.java).apply {
+                    val presetIntent = Intent(context, WidgetActionReceiver::class.java).apply {
                         action = ACTION_WIDGET_SELECT_PRESET
                         putExtra(EXTRA_PRESET_ID, slotPreset.id)
                     }
@@ -170,39 +161,6 @@ class EquiliserWidgetProvider : AppWidgetProvider() {
         val views = buildRemoteViews(context)
         for (appWidgetId in appWidgetIds) {
             appWidgetManager.updateAppWidget(appWidgetId, views)
-        }
-    }
-
-    override fun onReceive(context: Context, intent: Intent) {
-        super.onReceive(context, intent)
-        val app = context.applicationContext as? EquiliserApp ?: return
-        when (intent.action) {
-            ACTION_WIDGET_TOGGLE_DSP -> {
-                val pending = goAsync()
-                widgetScope.launch {
-                    try {
-                        val currentCfg = app.repository.awaitLoadedConfig()
-                        val nextEnabled = !currentCfg.dspEnabled
-                        app.setDspEnabledFromExternalControl(nextEnabled)
-                    } finally {
-                        refreshAllWidgets(context)
-                        pending.finish()
-                    }
-                }
-            }
-            ACTION_WIDGET_SELECT_PRESET -> {
-                val presetId = intent.getStringExtra(EXTRA_PRESET_ID) ?: return
-                val pending = goAsync()
-                widgetScope.launch {
-                    try {
-                        app.repository.awaitLoadedConfig()
-                        app.selectPresetFromExternalControl(presetId)
-                    } finally {
-                        refreshAllWidgets(context)
-                        pending.finish()
-                    }
-                }
-            }
         }
     }
 }

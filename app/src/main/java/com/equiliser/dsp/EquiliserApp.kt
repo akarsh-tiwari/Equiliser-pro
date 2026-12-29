@@ -376,6 +376,8 @@ class EquiliserApp : Application() {
                     Manifest.permission.RECORD_AUDIO
                 ) == PackageManager.PERMISSION_GRANTED
                 val shouldSample = isSessionActive &&
+                    visualizerEngine.uiVisibleFlow.value &&
+                    visualizerEngine.screenInteractiveFlow.value &&
                     cfg.dspEnabled &&
                     cfg.adaptiveNoiseCompensationOptIn &&
                     hasMicPerm &&
@@ -824,7 +826,10 @@ class EquiliserApp : Application() {
         }
     }
 
-    suspend fun setDspEnabledFromExternalControl(enabled: Boolean) {
+    suspend fun setDspEnabledFromExternalControl(
+        enabled: Boolean,
+        fromBackgroundReceiver: Boolean = false
+    ) {
         externalControlMutex.withLock {
             if (!enabled) {
                 sleepTimerController.cancel()
@@ -848,14 +853,21 @@ class EquiliserApp : Application() {
                 visualizerEngine.onConfigChanged(cfg)
                 visualizerEngine.setSessionSuspended(false)
                 visualizerEngine.refreshCaptureSession()
-                EquiliserDspService.ensureRunning(this, cfg.permanentBackgroundMode)
+                EquiliserDspService.ensureRunning(
+                    this,
+                    cfg.permanentBackgroundMode,
+                    fromBackgroundReceiver = fromBackgroundReceiver
+                )
             }
             EquiliserWidgetProvider.refreshAllWidgets(this)
             EquiliserTileService.requestTileSync(this)
         }
     }
 
-    suspend fun selectPresetFromExternalControl(presetId: String) {
+    suspend fun selectPresetFromExternalControl(
+        presetId: String,
+        fromBackgroundReceiver: Boolean = false
+    ) {
         externalControlMutex.withLock {
             uiSoundController.stopPreview(dspEngine)
             val out = deviceMonitor.currentOutput.value
@@ -864,7 +876,11 @@ class EquiliserApp : Application() {
             val cfg = repository.configFlow.value
             dspEngine.applyConfig(cfg)
             visualizerEngine.onConfigChanged(cfg)
-            EquiliserDspService.ensureRunning(this, cfg.permanentBackgroundMode)
+            EquiliserDspService.ensureRunning(
+                this,
+                cfg.permanentBackgroundMode,
+                fromBackgroundReceiver = fromBackgroundReceiver
+            )
             EquiliserWidgetProvider.refreshAllWidgets(this)
             EquiliserTileService.requestTileSync(this)
         }
@@ -916,7 +932,10 @@ class EquiliserApp : Application() {
         }
     }
 
-    suspend fun executeAutomationCommand(command: com.equiliser.dsp.automation.AutomationCommand) {
+    suspend fun executeAutomationCommand(
+        command: com.equiliser.dsp.automation.AutomationCommand,
+        fromBackgroundReceiver: Boolean = false
+    ) {
         externalControlMutex.withLock {
             when (command) {
                 is com.equiliser.dsp.automation.AutomationCommand.SetPreset -> {
@@ -992,7 +1011,11 @@ class EquiliserApp : Application() {
             if (cfg.dspEnabled) {
                 dspEngine.applyConfig(cfg)
                 visualizerEngine.onConfigChanged(cfg)
-                EquiliserDspService.ensureRunning(this, cfg.permanentBackgroundMode)
+                EquiliserDspService.ensureRunning(
+                    this,
+                    cfg.permanentBackgroundMode,
+                    fromBackgroundReceiver = fromBackgroundReceiver
+                )
             }
             EquiliserWidgetProvider.refreshAllWidgets(this)
             EquiliserTileService.requestTileSync(this)

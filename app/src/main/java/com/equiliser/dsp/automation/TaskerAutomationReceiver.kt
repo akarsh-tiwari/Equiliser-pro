@@ -28,7 +28,7 @@ class TaskerAutomationReceiver : BroadcastReceiver() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, _ -> })
         scope.launch {
             try {
-                app.executeAutomationCommand(parsed)
+                app.executeAutomationCommand(parsed, fromBackgroundReceiver = true)
             } finally {
                 pendingResult.finish()
             }

@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.util.UUID
 
 data class CommunityPresetItem(
@@ -76,24 +77,39 @@ class HttpCommunityBackendClient(
     private val apiBaseUrlProvider: () -> String,
     private val bearerTokenProvider: () -> String?
 ) : CommunityBackendClient {
+    companion object {
+        private const val MAX_RESPONSE_BYTES = 1_048_576
+    }
+
     private val gson = Gson()
 
     override suspend fun fetchFeed(): CommunityPresetsFeed? = withContext(Dispatchers.IO) {
         val apiBase = apiBaseUrlProvider().trim().trimEnd('/')
-        val url = if (apiBase.startsWith("https://")) "$apiBase/presets" else feedUrlProvider()
+        val usingCustomApi = apiBase.startsWith("https://", ignoreCase = true)
+        val url = if (usingCustomApi) "$apiBase/presets" else feedUrlProvider()
+        if (com.equiliser.dsp.ecosystem.EncryptedCloudCrypto.validateHttpsEndpoint(url, resolveDns = true).isFailure) {
+            return@withContext null
+        }
         runCatching {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
+                instanceFollowRedirects = false
                 connectTimeout = 4_000
                 readTimeout = 4_500
                 setRequestProperty("Accept", "application/json")
-                bearerTokenProvider()?.takeIf { it.isNotBlank() }?.let {
-                    setRequestProperty("Authorization", "Bearer $it")
+                // Only send Bearer auth to the configured custom API endpoint, never to the public GitHub fallback URL.
+                if (usingCustomApi) {
+                    bearerTokenProvider()?.takeIf { it.isNotBlank() }?.let {
+                        setRequestProperty("Authorization", "Bearer $it")
+                    }
                 }
             }
             try {
                 if (conn.responseCode in 200..299) {
-                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val body = com.equiliser.dsp.ecosystem.EncryptedCloudCrypto.readBoundedUtf8(
+                        conn.inputStream,
+                        MAX_RESPONSE_BYTES
+                    )
                     gson.fromJson(body, CommunityPresetsFeed::class.java)
                 } else {
                     null
@@ -104,25 +120,36 @@ class HttpCommunityBackendClient(
         }.getOrNull()
     }
 
-    override suspend fun syncUpvote(presetId: String, delta: Int): Boolean =
-        postAction("/presets/$presetId/upvote", mapOf("delta" to delta))
+    override suspend fun syncUpvote(presetId: String, delta: Int): Boolean {
+        val encodedId = encodePathSegment(presetId) ?: return false
+        return postAction("/presets/$encodedId/upvote", mapOf("delta" to delta))
+    }
 
-    override suspend fun syncDownload(presetId: String): Boolean =
-        postAction("/presets/$presetId/download", mapOf("delta" to 1))
+    override suspend fun syncDownload(presetId: String): Boolean {
+        val encodedId = encodePathSegment(presetId) ?: return false
+        return postAction("/presets/$encodedId/download", mapOf("delta" to 1))
+    }
 
     override suspend fun publishPreset(item: CommunityPresetItem): Boolean =
         postAction("/presets", item)
 
+    private fun encodePathSegment(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.length > 128) return null
+        return runCatching { URLEncoder.encode(trimmed, "UTF-8").replace("+", "%20") }.getOrNull()
+    }
+
     private suspend fun postAction(path: String, bodyObj: Any): Boolean = withContext(Dispatchers.IO) {
         val apiBase = apiBaseUrlProvider().trim().trimEnd('/')
-        if (!apiBase.startsWith("https://")) return@withContext false
-        if (com.equiliser.dsp.ecosystem.EncryptedCloudCrypto.validateHttpsEndpoint(apiBase).isFailure) {
+        if (!apiBase.startsWith("https://", ignoreCase = true)) return@withContext false
+        if (com.equiliser.dsp.ecosystem.EncryptedCloudCrypto.validateHttpsEndpoint(apiBase, resolveDns = true).isFailure) {
             return@withContext false
         }
         runCatching {
             val conn = (URL(apiBase + path).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 doOutput = true
+                instanceFollowRedirects = false
                 connectTimeout = 4_500
                 readTimeout = 6_000
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
@@ -185,7 +212,10 @@ class CommunityPresetRepository(
             com.equiliser.dsp.ecosystem.EncryptedCloudCrypto.validateHttpsEndpoint(trimmed).getOrThrow()
         }
         val edit = prefs.edit().putString(KEY_BACKEND_API_URL, trimmed)
-        if (bearerToken != null) {
+        if (trimmed.isEmpty()) {
+            // Clearing the custom API endpoint must also drop any stored bearer token.
+            edit.remove(KEY_BACKEND_TOKEN_ENC)
+        } else if (bearerToken != null) {
             if (bearerToken.isBlank()) {
                 edit.remove(KEY_BACKEND_TOKEN_ENC)
             } else {
@@ -313,6 +343,7 @@ class CommunityPresetRepository(
         }
         val remaining = mutableListOf<PendingCommunityAction>()
         var flushed = 0
+        val edit = prefs.edit()
         for (action in queue) {
             val ok = when (action.type) {
                 "upvote" -> backendClient.syncUpvote(action.presetId, action.delta)
@@ -322,8 +353,18 @@ class CommunityPresetRepository(
                 }?.let { backendClient.publishPreset(it) } ?: true
                 else -> true
             }
-            if (ok) flushed++ else remaining.add(action)
+            if (ok) {
+                flushed++
+                if (action.type == "download") {
+                    val key = KEY_EXTRA_DOWNLOADS_PREFIX + action.presetId
+                    val next = (prefs.getInt(key, 0) - action.delta).coerceAtLeast(0)
+                    edit.putInt(key, next)
+                }
+            } else {
+                remaining.add(action)
+            }
         }
+        edit.apply()
         savePendingActions(remaining)
         CommunitySyncSummary(flushed, remaining.size, configured)
     }
@@ -449,13 +490,18 @@ class CommunityPresetRepository(
 
     private fun decorateWithLocalEngagement(items: List<CommunityPresetItem>): List<CommunityPresetItem> {
         val upvotedSet = prefs.getStringSet(KEY_UPVOTED_IDS, emptySet()).orEmpty()
+        val pendingUpvoteIds = loadPendingActions()
+            .filter { it.type == "upvote" && it.delta > 0 }
+            .map { it.presetId }
+            .toSet()
         return items.map { item ->
             val isUp = item.id in upvotedSet
             val extraDl = prefs.getInt(KEY_EXTRA_DOWNLOADS_PREFIX + item.id, 0)
+            val addLocalUpvote = isUp && !item.isUpvotedByUser && item.id in pendingUpvoteIds
             item.copy(
-                upvotes = item.upvotes + if (isUp) 1 else 0,
+                upvotes = item.upvotes + if (addLocalUpvote) 1 else 0,
                 downloads = item.downloads + extraDl,
-                isUpvotedByUser = isUp
+                isUpvotedByUser = isUp || item.isUpvotedByUser
             )
         }
     }

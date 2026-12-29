@@ -36,6 +36,40 @@
     public static ** valueOf(java.lang.String);
 }
 
+# Keep Gson-serialized power mode, spatial FX, calibration, and ecosystem models/enums intact
+-keep class com.equiliser.dsp.audio.power.GamingFpsModeState { *; }
+-keep class com.equiliser.dsp.audio.power.CarModeState { *; }
+-keep class com.equiliser.dsp.audio.power.BikeModeState { *; }
+-keep class com.equiliser.dsp.audio.power.AmbientMixerState { *; }
+-keep class com.equiliser.dsp.audio.power.EarHealthSnapshot { *; }
+-keep class com.equiliser.dsp.audio.power.GamingFpsGameProfile { *; }
+-keep class com.equiliser.dsp.audio.power.CarRoadNoiseLevel { *; }
+-keep class com.equiliser.dsp.audio.power.EarHealthRiskLevel { *; }
+-keepclassmembers enum com.equiliser.dsp.audio.power.** {
+    @com.google.gson.annotations.SerializedName <fields>;
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+-keep class com.equiliser.dsp.audio.dsp.spatial.StudioSpatialFxState { *; }
+-keep class com.equiliser.dsp.audio.HearingProfile { *; }
+-keep class com.equiliser.dsp.audio.EqProPresetFile { *; }
+-keep class com.equiliser.dsp.audio.AiRulesProfile { *; }
+-keep class com.equiliser.dsp.ecosystem.CloudSyncBackendType { *; }
+-keep class com.equiliser.dsp.ecosystem.EncryptedSyncEnvelope { *; }
+-keep class com.equiliser.dsp.ecosystem.LanStudioProtocol$MessageType { *; }
+-keep class com.equiliser.dsp.ecosystem.LanStudioProtocol$LanMessage { *; }
+-keep class com.equiliser.dsp.ecosystem.QrEqProCodec$CompactQrPresetPayload { *; }
+-keepclassmembers enum com.equiliser.dsp.ecosystem.CloudSyncBackendType {
+    @com.google.gson.annotations.SerializedName <fields>;
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+-keepclassmembers enum com.equiliser.dsp.ecosystem.LanStudioProtocol$MessageType {
+    @com.google.gson.annotations.SerializedName <fields>;
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+
 # TensorFlow Lite / Google AI Edge LiteRT & JNI native methods
 -keep class org.tensorflow.lite.** { *; }
 -keep class com.google.ai.edge.litert.** { *; }

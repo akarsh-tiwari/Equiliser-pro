@@ -92,7 +92,7 @@ class EquiliserRepositoryPersistenceTest {
     }
 
     @Test
-    fun decryptFailureFallsBackToShadowBackupWithoutResettingDefaults() = runBlocking {
+    fun noPlaintextShadowBackupWrittenAndDecryptFailureFailsClosed() = runBlocking {
         val storage = InMemoryEquiliserConfigStorage()
         val writer = EquiliserRepository(
             storage = storage,
@@ -109,8 +109,10 @@ class EquiliserRepositoryPersistenceTest {
             )
         }
         writer.flushPendingWrites()
+        assertEquals(null, storage.snapshot.shadowBackupJson)
 
-        // Simulate keystore rotation where encryptedV5 cannot be decrypted
+        // Simulate keystore rotation where encryptedV5 cannot be decrypted even if a legacy shadow blob exists
+        storage.snapshot = storage.snapshot.copy(shadowBackupJson = """{"activePresetId":"electronic_bass_boost"}""")
         val rotatedReader = EquiliserRepository(
             storage = storage,
             encryptFn = { "new:$it" },
@@ -118,9 +120,7 @@ class EquiliserRepositoryPersistenceTest {
             autoHydrate = false
         )
         val restored = rotatedReader.awaitLoadedConfig()
-        assertEquals("electronic_bass_boost", restored.activePresetId)
-        assertEquals(EdgeColorTheme.OBSIDIAN_HALO, restored.edgeColorTheme)
-        assertEquals(AppBackgroundTheme.STUDIO_OBSIDIAN, restored.backgroundTheme)
+        assertEquals("harman_over_ear_2018", restored.activePresetId)
     }
 
     @Test

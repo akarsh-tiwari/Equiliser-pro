@@ -9,7 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import com.equiliser.dsp.model.DspConstants
-import com.equiliser.dsp.receiver.AudioSessionReceiver
+import com.equiliser.dsp.receiver.InternalAlarmReceiver
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -171,8 +171,8 @@ class SleepTimerController(
     }
 
     private fun buildBackupAlarmPendingIntent(): PendingIntent {
-        val intent = Intent(appContext, AudioSessionReceiver::class.java).apply {
-            action = AudioSessionReceiver.ACTION_SLEEP_TIMER_EXPIRED
+        val intent = Intent(appContext, InternalAlarmReceiver::class.java).apply {
+            action = InternalAlarmReceiver.ACTION_SLEEP_TIMER_EXPIRED
         }
         return PendingIntent.getBroadcast(
             appContext,

@@ -79,14 +79,36 @@ object RuntimeIntegrityGuard {
         0xDB.toByte(), 0x15.toByte(), 0xC2.toByte(), 0xAE.toByte()
     )
 
+    private const val DYNAMIC_CHECK_TTL_MS = 10_000L
+
+    private data class StaticIntegrity(
+        val validSignature: Boolean,
+        val packageIntact: Boolean,
+        val installerSource: String?
+    )
+
+    @Volatile
+    private var cachedStatic: StaticIntegrity? = null
+
+    @Volatile
+    private var lastDynamicCheckMs: Long = 0L
+
     @Volatile
     private var cachedReport: IntegrityReport? = null
 
     fun verify(context: Context): IntegrityReport {
-        cachedReport?.let { return it }
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        val prevReport = cachedReport
+        val staticChecks = cachedStatic ?: StaticIntegrity(
+            validSignature = verifySignature(context),
+            packageIntact = context.packageName == decodeStr(EXPECTED_PKG),
+            installerSource = readInstallerPackage(context)
+        ).also { cachedStatic = it }
 
-        val pkgOk = context.packageName == decodeStr(EXPECTED_PKG)
-        val sigOk = verifySignature(context)
+        if (prevReport != null && (nowMs - lastDynamicCheckMs) in 0L..DYNAMIC_CHECK_TTL_MS) {
+            return prevReport
+        }
+
         val debugActive = if (BuildConfig.DEBUG) {
             false
         } else {
@@ -94,19 +116,20 @@ object RuntimeIntegrityGuard {
             flagDebuggable || Debug.isDebuggerConnected() || Debug.waitingForDebugger() || hasTracerPid()
         }
         val hooksFound = if (BuildConfig.DEBUG) false else detectRuntimeHooks()
-        val installer = readInstallerPackage(context)
 
         val report = IntegrityReport(
-            validSignature = sigOk,
-            packageIntact = pkgOk,
+            validSignature = staticChecks.validSignature,
+            packageIntact = staticChecks.packageIntact,
             hookDetected = hooksFound,
             debuggerAttached = debugActive,
-            installerSource = installer
+            installerSource = staticChecks.installerSource
         )
+        lastDynamicCheckMs = nowMs
         cachedReport = report
         return report
     }
 
+    @Suppress("DEPRECATION")
     private fun verifySignature(context: Context): Boolean {
         return runCatching {
             val pm = context.packageManager
@@ -120,7 +143,18 @@ object RuntimeIntegrityGuard {
                 return certs.isNotEmpty()
             }
 
-            certs.any { sig -> sig.toByteArray().isNotEmpty() }
+            val expectedDigest = unmaskBytes(RELEASE_CERT_SHA256_MASKED)
+            val sha256 = MessageDigest.getInstance("SHA-256")
+            certs.any { sig ->
+                val rawBytes = sig.toByteArray()
+                if (rawBytes.isEmpty()) {
+                    false
+                } else {
+                    val actualDigest = sha256.digest(rawBytes)
+                    sha256.reset()
+                    MessageDigest.isEqual(actualDigest, expectedDigest)
+                }
+            }
         }.getOrDefault(false)
     }
 

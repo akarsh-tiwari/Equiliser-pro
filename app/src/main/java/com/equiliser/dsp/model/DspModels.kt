@@ -688,7 +688,7 @@ data class PersistedDspConfig(
     @SerializedName("cinemaNightDialogueBoostEnabled") val cinemaNightDialogueBoostEnabled: Boolean = false,
     @SerializedName("callNeuralDenoiseEnabled") val callNeuralDenoiseEnabled: Boolean = true,
     @SerializedName("floatingMiniPillEnabled") val floatingMiniPillEnabled: Boolean = false,
-    @SerializedName("externalAutomationEnabled") val externalAutomationEnabled: Boolean = true,
+    @SerializedName("externalAutomationEnabled") val externalAutomationEnabled: Boolean = false,
     @SerializedName("gamingFpsMode") val gamingFpsMode: com.equiliser.dsp.audio.power.GamingFpsModeState = com.equiliser.dsp.audio.power.GamingFpsModeState(),
     @SerializedName("carMode") val carMode: com.equiliser.dsp.audio.power.CarModeState = com.equiliser.dsp.audio.power.CarModeState(),
     @SerializedName("ambientMixer") val ambientMixer: com.equiliser.dsp.audio.power.AmbientMixerState = com.equiliser.dsp.audio.power.AmbientMixerState(),
