@@ -1,8 +1,14 @@
 package com.equiliser.dsp
 
+import android.Manifest
 import android.app.Application
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.os.SystemClock
+import androidx.core.content.ContextCompat
 import com.equiliser.dsp.audio.AdaptiveCurveBlender
 import com.equiliser.dsp.audio.AdaptiveNoiseCompensatedEq
 import com.equiliser.dsp.audio.AdaptivePersonalizationEngine
@@ -308,13 +314,117 @@ class EquiliserApp : Application() {
 
         appScope.launch {
             var lastLanSpecMs = 0L
+            var lastCinemaEvalMs = 0L
+            var lastCinemaActive = false
             visualizerEngine.frameFlow.collect { frame ->
+                val now = SystemClock.elapsedRealtime()
                 if (lanStudioController.state.value.connectedClientsCount > 0) {
-                    val now = SystemClock.elapsedRealtime()
                     if (now - lastLanSpecMs >= 65L) {
                         lastLanSpecMs = now
                         lanStudioController.broadcastSpectrumFrame(frame.spectrum)
                     }
+                }
+                val cfg = repository.configFlow.value
+                val cinemaOn = isSessionActive && cfg.dspEnabled &&
+                    cfg.cinemaNightDialogueBoostEnabled && !dspEngine.isCallActiveFlow.value
+                if (cinemaOn) {
+                    if (now - lastCinemaEvalMs >= 250L) {
+                        lastCinemaEvalMs = now
+                        val spec = frame.spectrum
+                        val subEnergy = ((spec.getOrElse(0) { 0f } + spec.getOrElse(1) { 0f }) * 0.5f).coerceIn(0f, 1f)
+                        val midVocal = ((spec.getOrElse(4) { 0f } + spec.getOrElse(5) { 0f } + spec.getOrElse(6) { 0f }) / 3f).coerceIn(0f, 1f)
+                        val highs = ((spec.getOrElse(7) { 0f } + spec.getOrElse(8) { 0f }) * 0.5f).coerceIn(0f, 1f)
+                        val props = com.equiliser.dsp.audio.MultiHeadAudioProperties(
+                            vocalDensity = midVocal,
+                            stringsGuitar = highs,
+                            tablaPercussion = spec.getOrElse(2) { 0f }.coerceIn(0f, 1f),
+                            subBassEnergy = subEnergy,
+                            roomAmbience = spec.getOrElse(3) { 0f }.coerceIn(0f, 1f),
+                            sibilanceHarshness = spec.getOrElse(8) { 0f }.coerceIn(0f, 1f),
+                            dynamicRange = ((frame.peakHold.maxOrNull() ?: frame.overallRms) - frame.overallRms).coerceIn(0f, 1f),
+                            studioBrightness = highs
+                        )
+                        val stemOut = stemAwareCinemaEngine.compute(
+                            properties = props,
+                            mode = com.equiliser.dsp.audio.StemEqMode.NIGHT_CINEMA
+                        )
+                        dspEngine.setStemCinemaOffsetsDb(stemOut.bandDeltasDb)
+                        lastCinemaActive = true
+                    }
+                } else if (lastCinemaActive) {
+                    lastCinemaActive = false
+                    dspEngine.setStemCinemaOffsetsDb(FloatArray(10))
+                }
+            }
+        }
+
+        // Opt-in RAM-only ambient noise masking compensator (zero disk I/O, volatile scratch wiped immediately)
+        appScope.launch(Dispatchers.IO) {
+            var lastAmbientActive = false
+            val sampleRate = 16_000
+            val transientShortBuf = ShortArray(2048)
+            val transientFloatBuf = FloatArray(2048)
+            while (true) {
+                kotlinx.coroutines.delay(2_500L)
+                val cfg = repository.configFlow.value
+                val hasMicPerm = ContextCompat.checkSelfPermission(
+                    this@EquiliserApp,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                val shouldSample = isSessionActive &&
+                    cfg.dspEnabled &&
+                    cfg.adaptiveNoiseCompensationOptIn &&
+                    hasMicPerm &&
+                    !dspEngine.isCallActiveFlow.value
+
+                if (!shouldSample) {
+                    if (lastAmbientActive) {
+                        lastAmbientActive = false
+                        dspEngine.setAmbientNoiseOffsetsDb(FloatArray(10))
+                    }
+                    continue
+                }
+
+                adaptiveNoiseCompensator.isOptInEnabled = true
+                var recorder: AudioRecord? = null
+                try {
+                    val minBytes = AudioRecord.getMinBufferSize(
+                        sampleRate,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT
+                    ).coerceAtLeast(transientShortBuf.size * 2)
+                    recorder = AudioRecord(
+                        MediaRecorder.AudioSource.MIC,
+                        sampleRate,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        minBytes
+                    )
+                    if (recorder.state == AudioRecord.STATE_INITIALIZED) {
+                        recorder.startRecording()
+                        val read = recorder.read(transientShortBuf, 0, transientShortBuf.size)
+                        if (read > 0) {
+                            for (i in 0 until read) {
+                                transientFloatBuf[i] = transientShortBuf[i] / 32768.0f
+                            }
+                            for (i in read until transientFloatBuf.size) {
+                                transientFloatBuf[i] = 0f
+                            }
+                            val result = adaptiveNoiseCompensator.analyzeTransientMicBufferInRamOnly(
+                                transientSamples = transientFloatBuf,
+                                sampleRateHz = sampleRate
+                            )
+                            dspEngine.setAmbientNoiseOffsetsDb(result.compensationBandsDb)
+                            lastAmbientActive = true
+                        }
+                    }
+                } catch (_: Throwable) {
+                    // Fail safely if microphone is busy or denied by OS privacy toggle
+                } finally {
+                    transientShortBuf.fill(0)
+                    transientFloatBuf.fill(0f)
+                    runCatching { recorder?.stop() }
+                    runCatching { recorder?.release() }
                 }
             }
         }

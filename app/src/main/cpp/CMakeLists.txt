@@ -6,7 +6,10 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Disable standalone tests and shared lib when embedded inside Android APK build
+# Android global system EQ attaches via Android AudioFX (DynamicsProcessing / AudioEffect)
+# while libequiliser_core_jni provides full 64-bit SIMD C++20 DSP for internal PCM streams
+# (Watch Party host/guest PCM, calibration/audition preview, and LTAS Match EQ analysis).
+# Disable standalone tests and shared lib when embedded inside Android APK build.
 set(EQ_CORE_BUILD_SHARED OFF CACHE BOOL "" FORCE)
 set(EQ_CORE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 

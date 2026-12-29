@@ -739,6 +739,7 @@ export const POPULAR_DOMAIN_TEMPLATES = [
 
 export const BACKGROUND_THEMES = [
   { key: "MATTE_CARBON", title: "Matte Carbon & Vermilion", accent: "#FF3B00", accent2: "#FF3B00", bgTop: "#0F0F11", bgBottom: "#0F0F11", bgGlass: "#0F0F11", cardBg: "#17171A", border: "#26262B", textMain: "#f4f4f5", textDim: "#9b9ba3", isLight: false },
+  { key: "STUDIO_OBSIDIAN", title: "Studio Obsidian (Warm Orange / Teal)", accent: "#FF7A2F", accent2: "#14B8A6", bgTop: "#090B0F", bgBottom: "#12161F", bgGlass: "#090B0F", cardBg: "#191F2C", border: "#232B3A", textMain: "#f4f6fa", textDim: "#9aa6bc", isLight: false },
   { key: "AMOLED_PITCH_BLACK", title: "Pure AMOLED Pitch Black", accent: "#00e5ff", accent2: "#00e676", bgTop: "#000000", bgBottom: "#000000", bgGlass: "rgba(0, 0, 0, 0.96)", cardBg: "#0a0e14", border: "#1f2a38", textMain: "#f2f7fa", textDim: "#8ea0b2", isLight: false },
   { key: "FROSTED_TRANSLUCENT_GLASS", title: "Frosted Translucent Glass", accent: "#38d4ff", accent2: "#5ce6b0", bgTop: "#0c1524", bgBottom: "#132238", bgGlass: "rgba(16, 26, 42, 0.78)", cardBg: "rgba(255, 255, 255, 0.06)", border: "rgba(167, 211, 255, 0.24)", textMain: "#f4f8ff", textDim: "#9fb5ce", isLight: false },
   { key: "MIDNIGHT_CYBERPUNK_NEON", title: "Midnight Cyberpunk Neon", accent: "#ff2e93", accent2: "#00f0ff", bgTop: "#0b0518", bgBottom: "#1e0836", bgGlass: "rgba(18, 9, 38, 0.88)", cardBg: "rgba(33, 19, 60, 0.72)", border: "rgba(184, 77, 255, 0.38)", textMain: "#faf2ff", textDim: "#c2a8e8", isLight: false },
@@ -1016,6 +1017,58 @@ export function defaultConfig() {
       manualCodecOverride: "AUTO",
       manualDacOverride: "AUTO",
       manualDeviceLabel: ""
+    },
+    studioSpatialFx: {
+      dynamicEqEnabled: false,
+      dynamicEqThresholdDb: -18,
+      dynamicEqRatio: 2.5,
+      resonanceSuppressorEnabled: false,
+      resonanceSuppressorDepth: 0.45,
+      midSideEnabled: false,
+      midGainDb: 0.0,
+      sideGainDb: 0.0,
+      analogExciterEnabled: false,
+      analogExciterDrive: 0.25,
+      convolverEnabled: false,
+      convolverPreset: "NONE",
+      convolverWet: 0.22
+    },
+    aiControlMode: "MANUAL_CUSTOM",
+    aiRules: {
+      format: "equiliser_ai_rules",
+      vocalPriority: 0.5,
+      tightBass: true,
+      maxBassBoostDb: 4.5,
+      zeroHarshTreble: true,
+      maxTrebleCeilingDb: 2.0,
+      allowOverrideLearning: true
+    },
+    gamingFpsMode: {
+      enabled: false,
+      profile: "BGMI",
+      footstepBoostDb: 4.2,
+      gunshotLimiterEnabled: true,
+      gunshotThresholdDbfs: -5.5
+    },
+    carMode: {
+      enabled: false,
+      roadNoiseLevel: "HIGHWAY"
+    },
+    bikeMode: {
+      enabled: false,
+      windNoiseHpfHz: 115,
+      ambientAwarenessPassThrough: false,
+      helmetVocalBoostDb: 2.8
+    },
+    ambientMixer: {
+      enabled: false,
+      soundType: "RAIN",
+      masterVolume: 0.32
+    },
+    earHealthSafety: {
+      maxDbLockEnabled: false,
+      maxDbLimit: 85,
+      dailyDosePercent: 0
     }
   };
 }
@@ -1163,6 +1216,79 @@ export function sanitizeConfig(raw) {
     manualDeviceLabel: typeof rawHw.manualDeviceLabel === "string" ? rawHw.manualDeviceLabel.slice(0, 96) : ""
   };
 
+  const rawStudio = raw.studioSpatialFx && typeof raw.studioSpatialFx === "object" ? raw.studioSpatialFx : {};
+  const validConv = new Set(["NONE", "STUDIO_ROOM", "CONCERT_HALL", "WARM_TAPE"]);
+  const studioSpatialFx = {
+    dynamicEqEnabled: Boolean(rawStudio.dynamicEqEnabled),
+    dynamicEqThresholdDb: Number.isFinite(Number(rawStudio.dynamicEqThresholdDb)) ? Math.max(-36, Math.min(-4, Number(rawStudio.dynamicEqThresholdDb))) : -18,
+    dynamicEqRatio: Number.isFinite(Number(rawStudio.dynamicEqRatio)) ? Math.max(1.2, Math.min(8.0, Number(rawStudio.dynamicEqRatio))) : 2.5,
+    resonanceSuppressorEnabled: Boolean(rawStudio.resonanceSuppressorEnabled),
+    resonanceSuppressorDepth: Number.isFinite(Number(rawStudio.resonanceSuppressorDepth)) ? Math.max(0, Math.min(1, Number(rawStudio.resonanceSuppressorDepth))) : 0.45,
+    midSideEnabled: Boolean(rawStudio.midSideEnabled),
+    midGainDb: Number.isFinite(Number(rawStudio.midGainDb)) ? Math.max(-6, Math.min(6, Number(rawStudio.midGainDb))) : 0.0,
+    sideGainDb: Number.isFinite(Number(rawStudio.sideGainDb)) ? Math.max(-6, Math.min(6, Number(rawStudio.sideGainDb))) : 0.0,
+    analogExciterEnabled: Boolean(rawStudio.analogExciterEnabled),
+    analogExciterDrive: Number.isFinite(Number(rawStudio.analogExciterDrive)) ? Math.max(0, Math.min(1, Number(rawStudio.analogExciterDrive))) : 0.25,
+    convolverEnabled: Boolean(rawStudio.convolverEnabled),
+    convolverPreset: validConv.has(rawStudio.convolverPreset) ? rawStudio.convolverPreset : "NONE",
+    convolverWet: Number.isFinite(Number(rawStudio.convolverWet)) ? Math.max(0, Math.min(0.85, Number(rawStudio.convolverWet))) : 0.22
+  };
+
+  const validAiModes = new Set(["MANUAL_CUSTOM", "HYBRID_GUIDED_AI", "AUTONOMOUS_AI_AUTOPILOT"]);
+  const aiControlMode = validAiModes.has(raw.aiControlMode) ? raw.aiControlMode : "MANUAL_CUSTOM";
+
+  const rawAiRules = raw.aiRules && typeof raw.aiRules === "object" ? raw.aiRules : {};
+  const aiRules = {
+    format: "equiliser_ai_rules",
+    vocalPriority: Number.isFinite(Number(rawAiRules.vocalPriority)) ? Math.max(0, Math.min(1, Number(rawAiRules.vocalPriority))) : 0.5,
+    tightBass: rawAiRules.tightBass !== false,
+    maxBassBoostDb: Number.isFinite(Number(rawAiRules.maxBassBoostDb)) ? Math.max(0, Math.min(9, Number(rawAiRules.maxBassBoostDb))) : 4.5,
+    zeroHarshTreble: rawAiRules.zeroHarshTreble !== false,
+    maxTrebleCeilingDb: Number.isFinite(Number(rawAiRules.maxTrebleCeilingDb)) ? Math.max(-3, Math.min(6, Number(rawAiRules.maxTrebleCeilingDb))) : 2.0,
+    allowOverrideLearning: rawAiRules.allowOverrideLearning !== false
+  };
+
+  const rawGaming = raw.gamingFpsMode && typeof raw.gamingFpsMode === "object" ? raw.gamingFpsMode : {};
+  const gamingFpsMode = {
+    enabled: Boolean(rawGaming.enabled),
+    profile: String(rawGaming.profile || "BGMI").toUpperCase() === "CODM" ? "CODM" : "BGMI",
+    footstepBoostDb: Number.isFinite(Number(rawGaming.footstepBoostDb)) ? Math.max(0, Math.min(6.5, Number(rawGaming.footstepBoostDb))) : 4.2,
+    gunshotLimiterEnabled: rawGaming.gunshotLimiterEnabled !== false,
+    gunshotThresholdDbfs: Number.isFinite(Number(rawGaming.gunshotThresholdDbfs)) ? Math.max(-12, Math.min(-1, Number(rawGaming.gunshotThresholdDbfs))) : -5.5
+  };
+
+  const rawCar = raw.carMode && typeof raw.carMode === "object" ? raw.carMode : {};
+  const validRoad = new Set(["CITY", "HIGHWAY", "METRO_TRANSIT", "OPEN_CABIN"]);
+  const carMode = {
+    enabled: Boolean(rawCar.enabled),
+    roadNoiseLevel: validRoad.has(String(rawCar.roadNoiseLevel || "").toUpperCase())
+      ? String(rawCar.roadNoiseLevel).toUpperCase()
+      : "HIGHWAY"
+  };
+
+  const rawBike = raw.bikeMode && typeof raw.bikeMode === "object" ? raw.bikeMode : {};
+  const bikeMode = {
+    enabled: Boolean(rawBike.enabled),
+    windNoiseHpfHz: Number.isFinite(Number(rawBike.windNoiseHpfHz)) ? Math.max(80, Math.min(160, Number(rawBike.windNoiseHpfHz))) : 115,
+    ambientAwarenessPassThrough: Boolean(rawBike.ambientAwarenessPassThrough),
+    helmetVocalBoostDb: Number.isFinite(Number(rawBike.helmetVocalBoostDb)) ? Math.max(0, Math.min(5, Number(rawBike.helmetVocalBoostDb))) : 2.8
+  };
+
+  const rawAmb = raw.ambientMixer && typeof raw.ambientMixer === "object" ? raw.ambientMixer : {};
+  const validAmb = new Set(["RAIN", "BROWN_NOISE", "VINYL_CRACKLE"]);
+  const ambientMixer = {
+    enabled: Boolean(rawAmb.enabled),
+    soundType: validAmb.has(String(rawAmb.soundType || "").toUpperCase()) ? String(rawAmb.soundType).toUpperCase() : "RAIN",
+    masterVolume: Number.isFinite(Number(rawAmb.masterVolume)) ? Math.max(0, Math.min(1, Number(rawAmb.masterVolume))) : 0.32
+  };
+
+  const rawEar = raw.earHealthSafety && typeof raw.earHealthSafety === "object" ? raw.earHealthSafety : {};
+  const earHealthSafety = {
+    maxDbLockEnabled: Boolean(rawEar.maxDbLockEnabled),
+    maxDbLimit: Number.isFinite(Number(rawEar.maxDbLimit)) ? Math.max(70, Math.min(95, Number(rawEar.maxDbLimit))) : 85,
+    dailyDosePercent: Number.isFinite(Number(rawEar.dailyDosePercent)) ? Math.max(0, Math.min(1000, Number(rawEar.dailyDosePercent))) : 0
+  };
+
   return {
     ...base,
     ...raw,
@@ -1212,7 +1338,15 @@ export function sanitizeConfig(raw) {
     hearingProfile,
     micCalibration,
     spatialHrtf,
-    hardwareProfile
+    hardwareProfile,
+    studioSpatialFx,
+    aiControlMode,
+    aiRules,
+    gamingFpsMode,
+    carMode,
+    bikeMode,
+    ambientMixer,
+    earHealthSafety
   };
 }
 

@@ -2,6 +2,7 @@ package com.equiliser.dsp.audio
 
 import com.equiliser.dsp.model.DspConstants
 import com.equiliser.dsp.model.EqBandConfig
+import com.equiliser.dsp.model.EqFilterType
 import com.equiliser.dsp.model.EqStageMode
 import com.equiliser.dsp.preset.AutoEqDatabase
 import kotlin.math.PI
@@ -219,9 +220,9 @@ object BiquadMath {
 
     private fun highPassCoeffs(freqHz: Double, qFactor: Double = 0.707): BiquadCoeffs? {
         if (freqHz <= 20.5) return null
-        val w0 = 2.0 * PI * freqHz.coerceIn(20.0, 400.0) / SAMPLE_RATE
+        val w0 = 2.0 * PI * freqHz.coerceIn(20.0, 18000.0) / SAMPLE_RATE
         val cosW0 = cos(w0)
-        val alpha = sin(w0) / (2.0 * qFactor.coerceIn(0.5, 2.0))
+        val alpha = sin(w0) / (2.0 * qFactor.coerceIn(0.4, 4.0))
         val onePlusCos = 1.0 + cosW0
         return BiquadCoeffs(
             b0 = onePlusCos / 2.0,
@@ -231,6 +232,51 @@ object BiquadMath {
             a1 = -2.0 * cosW0,
             a2 = 1.0 - alpha
         )
+    }
+
+    private fun lowPassCoeffs(freqHz: Double, qFactor: Double = 0.707): BiquadCoeffs? {
+        if (freqHz >= 19800.0) return null
+        val w0 = 2.0 * PI * freqHz.coerceIn(40.0, 19800.0) / SAMPLE_RATE
+        val cosW0 = cos(w0)
+        val alpha = sin(w0) / (2.0 * qFactor.coerceIn(0.4, 4.0))
+        val oneMinusCos = 1.0 - cosW0
+        return BiquadCoeffs(
+            b0 = oneMinusCos / 2.0,
+            b1 = oneMinusCos,
+            b2 = oneMinusCos / 2.0,
+            a0 = 1.0 + alpha,
+            a1 = -2.0 * cosW0,
+            a2 = 1.0 - alpha
+        )
+    }
+
+    private fun notchCoeffs(freqHz: Double, qFactor: Double): BiquadCoeffs {
+        val w0 = 2.0 * PI * freqHz.coerceIn(20.0, 20000.0) / SAMPLE_RATE
+        val cosW0 = cos(w0)
+        val alpha = sin(w0) / (2.0 * qFactor.coerceIn(0.5, 6.0))
+        return BiquadCoeffs(
+            b0 = 1.0,
+            b1 = -2.0 * cosW0,
+            b2 = 1.0,
+            a0 = 1.0 + alpha,
+            a1 = -2.0 * cosW0,
+            a2 = 1.0 - alpha
+        )
+    }
+
+    private fun bandCoeffs(band: EqBandConfig): BiquadCoeffs? {
+        if (!band.enabled) return null
+        val freq = band.frequencyHz.toDouble()
+        val gain = band.gainDb.toDouble()
+        val q = band.qFactor.toDouble()
+        return when (band.filterType) {
+            EqFilterType.PEAK -> peakingCoeffs(freq, gain, q)
+            EqFilterType.LOW_SHELF -> lowShelfCoeffs(freq.coerceIn(20.0, 4000.0), gain, (q / 1.41).coerceIn(0.4, 1.5))
+            EqFilterType.HIGH_SHELF -> highShelfCoeffs(freq.coerceIn(200.0, 20000.0), gain, (q / 1.41).coerceIn(0.4, 1.5))
+            EqFilterType.NOTCH -> notchCoeffs(freq, q.coerceAtLeast(1.0))
+            EqFilterType.HIGH_PASS -> highPassCoeffs(freq, q)
+            EqFilterType.LOW_PASS -> lowPassCoeffs(freq, q)
+        }
     }
 
     fun evaluateCompositeResponse(
@@ -249,12 +295,7 @@ object BiquadMath {
         highPassCoeffs(highPassHz.toDouble())?.let { activeFilters.add(it) }
         collectAutoEqFilters(autoEqProfileId, activeFilters)
         for (band in bands) {
-            if (!band.enabled) continue
-            peakingCoeffs(
-                freqHz = band.frequencyHz.toDouble(),
-                gainDb = band.gainDb.toDouble(),
-                qFactor = band.qFactor.toDouble()
-            )?.let { activeFilters.add(it) }
+            bandCoeffs(band)?.let { activeFilters.add(it) }
         }
         collectPreStageContourFilters(bassBoostPercent, subBassPunchPercent, nightModeEnabled, activeFilters)
         collectPostStageContourFilters(
@@ -273,12 +314,7 @@ object BiquadMath {
     ): FloatArray {
         val activeFilters = ArrayList<BiquadCoeffs>(bands.size)
         for (band in bands) {
-            if (!band.enabled) continue
-            peakingCoeffs(
-                freqHz = band.frequencyHz.toDouble(),
-                gainDb = band.gainDb.toDouble(),
-                qFactor = band.qFactor.toDouble()
-            )?.let { activeFilters.add(it) }
+            bandCoeffs(band)?.let { activeFilters.add(it) }
         }
         return evaluateFilters(sampleFrequencies, activeFilters)
     }

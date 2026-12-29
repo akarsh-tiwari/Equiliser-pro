@@ -72,7 +72,10 @@ enum class CarRoadNoiseLevel(
     HIGHWAY("Highway Road-Noise", vocalBoostDb = 4.0f, punchBoostDb = 3.0f, highPassHz = 55f),
 
     @SerializedName("OPEN_CABIN")
-    OPEN_CABIN("Windows Down / Rough Road", vocalBoostDb = 5.5f, punchBoostDb = 3.5f, highPassHz = 65f)
+    OPEN_CABIN("Windows Down / Rough Road", vocalBoostDb = 5.5f, punchBoostDb = 3.5f, highPassHz = 65f),
+
+    @SerializedName("METRO_TRANSIT")
+    METRO_TRANSIT("Metro / Train Commute", vocalBoostDb = 4.5f, punchBoostDb = 2.0f, highPassHz = 70f)
 }
 
 data class CarModeState(
@@ -81,6 +84,13 @@ data class CarModeState(
     @SerializedName("autoActivatedByDeviceName") val autoActivatedByDeviceName: String? = null,
     @SerializedName("roadNoiseLevel") val roadNoiseLevel: CarRoadNoiseLevel = CarRoadNoiseLevel.HIGHWAY,
     @SerializedName("cabinPunchEnabled") val cabinPunchEnabled: Boolean = true
+)
+
+data class BikeModeState(
+    @SerializedName("enabled") val enabled: Boolean = false,
+    @SerializedName("windNoiseHpfHz") val windNoiseHpfHz: Float = 110f,
+    @SerializedName("ambientAwarenessPassThrough") val ambientAwarenessPassThrough: Boolean = true,
+    @SerializedName("helmetVocalBoostDb") val helmetVocalBoostDb: Float = 3.5f
 )
 
 data class PowerModeDspModifier(
@@ -172,7 +182,8 @@ object DailyPowerModesEngine {
     fun computeModifier(
         gaming: GamingFpsModeState,
         car: CarModeState,
-        earHealthMaxBoostLockEnabled: Boolean = false
+        earHealthMaxBoostLockEnabled: Boolean = false,
+        bike: BikeModeState = BikeModeState()
     ): PowerModeDspModifier {
         val offsets = FloatArray(10)
         var highPass = 0f
@@ -226,7 +237,32 @@ object DailyPowerModesEngine {
             limAttack = 2.0f
             limRelease = 85.0f
             limRatio = 16.0f
-            label = "Car Mode • ${car.roadNoiseLevel.displayName}"
+            label = if (car.roadNoiseLevel == CarRoadNoiseLevel.METRO_TRANSIT) {
+                "Transit Mode • ${car.roadNoiseLevel.displayName}"
+            } else {
+                "Car Mode • ${car.roadNoiseLevel.displayName}"
+            }
+        } else if (bike.enabled) {
+            val vocal = bike.helmetVocalBoostDb.coerceIn(0f, 6.0f)
+            val safeHpf = bike.windNoiseHpfHz.coerceIn(75f, 180f)
+            // Aggressive wind-buffet HPF + helmet speech clarity + ambient traffic ceiling
+            offsets[0] += -5.5f                  // 31 Hz helmet wind-buffet cut
+            offsets[1] += -4.5f                  // 62 Hz low wind-noise cut
+            offsets[2] += -2.5f                  // 125 Hz wind-boom attenuation
+            offsets[3] += -0.8f                  // 250 Hz helmet resonance trim
+            offsets[4] += 0.6f                   // 500 Hz speech body
+            offsets[5] += vocal * 0.75f          // 1 kHz navigation/vocal core
+            offsets[6] += vocal * 1.00f          // 2 kHz helmet clarity
+            offsets[7] += vocal * 0.80f          // 4 kHz consonant edge
+            offsets[8] += if (bike.ambientAwarenessPassThrough) -0.8f else 0.4f
+            offsets[9] += -1.2f                  // 16 kHz reduce wind hiss
+
+            highPass = maxOf(highPass, safeHpf)
+            limThresh = if (bike.ambientAwarenessPassThrough) -2.5f else -1.0f
+            limAttack = 1.5f
+            limRelease = 75.0f
+            limRatio = 18.0f
+            label = "Bike / Wind Mode (${safeHpf.toInt()} Hz HPF)"
         }
 
         var peakBoost = 0f
@@ -235,8 +271,13 @@ object DailyPowerModesEngine {
             if (offsets[i] > peakBoost) peakBoost = offsets[i]
         }
 
-        // Preserve unity headroom so neither Gaming nor Car mode clips the output bus
-        val headroomTrim = if (peakBoost > 0.5f) -(peakBoost * 0.55f).coerceAtMost(4.5f) else 0f
+        // Preserve unity headroom so neither Gaming, Car, Transit, nor Bike mode clips the output bus
+        val baseTrim = if (peakBoost > 0.5f) -(peakBoost * 0.55f).coerceAtMost(4.5f) else 0f
+        val headroomTrim = if (bike.enabled && bike.ambientAwarenessPassThrough && !gaming.enabled && !car.enabled) {
+            minOf(baseTrim, -2.0f)
+        } else {
+            baseTrim
+        }
         if (earHealthMaxBoostLockEnabled) {
             val safeCeiling = -1.5f
             limThresh = if (limThresh != null) minOf(limThresh, safeCeiling) else safeCeiling

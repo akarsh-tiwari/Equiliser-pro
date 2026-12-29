@@ -41,7 +41,7 @@ export function isCarBluetoothName(deviceName) {
   return CAR_BT_KEYWORDS.some((k) => lower.includes(k));
 }
 
-export function computePowerModeModifier({ gaming = {}, car = {} } = {}) {
+export function computePowerModeModifier({ gaming = {}, car = {}, bike = {} } = {}) {
   const bandOffsetsDb = new Array(10).fill(0);
   let highPassOverrideHz = null;
   let preampTrimDb = 0;
@@ -74,7 +74,13 @@ export function computePowerModeModifier({ gaming = {}, car = {} } = {}) {
 
   if (car.enabled) {
     const level = String(car.roadNoiseLevel || "HIGHWAY").toUpperCase();
-    const roadScale = level === "CITY" ? 0.72 : level === "OPEN_CABIN" ? 1.28 : 1.0;
+    const roadScale = level === "CITY"
+      ? 0.72
+      : level === "METRO_TRANSIT"
+        ? 1.18
+        : level === "OPEN_CABIN"
+          ? 1.28
+          : 1.0;
     const punch = car.cabinPunchEnabled !== false ? 1.0 : 0.35;
     const curve = [
       -2.6 * roadScale,
@@ -89,10 +95,39 @@ export function computePowerModeModifier({ gaming = {}, car = {} } = {}) {
       0.8 * roadScale
     ];
     for (let i = 0; i < 10; i++) bandOffsetsDb[i] += curve[i];
-    const carHpf = level === "CITY" ? 42.0 : level === "OPEN_CABIN" ? 60.0 : 52.0;
+    const carHpf = level === "CITY"
+      ? 42.0
+      : level === "METRO_TRANSIT"
+        ? 78.0
+        : level === "OPEN_CABIN"
+          ? 60.0
+          : 52.0;
     highPassOverrideHz = highPassOverrideHz == null ? carHpf : Math.max(highPassOverrideHz, carHpf);
     preampTrimDb -= 0.8;
     tags.push(`CAR:${level}`);
+  }
+
+  if (bike.enabled) {
+    const windHpf = Math.min(Math.max(Number(bike.windNoiseHpfHz ?? 110.0), 80.0), 160.0);
+    const vocalBoost = Math.min(Math.max(Number(bike.helmetVocalBoostDb ?? 3.5), 0.0), 6.0);
+    const passThrough = bike.ambientAwarenessPassThrough !== false;
+    const vScale = vocalBoost / 3.5;
+    const bikeCurve = [
+      -4.5,
+      -3.2,
+      -1.2,
+      0.4,
+      1.6 * vScale,
+      3.0 * vScale,
+      3.5 * vScale,
+      2.4 * vScale,
+      passThrough ? 1.5 : 0.4,
+      passThrough ? 1.0 : -0.4
+    ];
+    for (let i = 0; i < 10; i++) bandOffsetsDb[i] += bikeCurve[i];
+    highPassOverrideHz = highPassOverrideHz == null ? windHpf : Math.max(highPassOverrideHz, windHpf);
+    preampTrimDb -= 0.9;
+    tags.push(`BIKE:${Math.round(windHpf)}Hz`);
   }
 
   for (let i = 0; i < 10; i++) {

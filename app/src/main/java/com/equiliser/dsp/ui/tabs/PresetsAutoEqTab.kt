@@ -695,85 +695,77 @@ fun PresetsAutoEqTab(
                     }
                 }
 
-                if (selectedEditableFile == "hearing_profile.json") {
-                    OutlinedTextField(
-                        value = filePreviewJson,
-                        onValueChange = {
-                            filePreviewJson = it
-                            jsonValidationError = null
-                        },
-                        label = { Text("Edit hearing_profile.json (10 ISO dB HL thresholds per ear)") },
-                        textStyle = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            color = tokens.textPrimary
-                        ),
-                        minLines = 6,
-                        maxLines = 12,
-                        isError = jsonValidationError != null,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("hearing_profile_json_editor")
+                val editorLabel = when (selectedEditableFile) {
+                    "hearing_profile.json" -> "Edit hearing_profile.json (10 ISO dB HL thresholds per ear)"
+                    "ai_rules.json" -> "Edit ai_rules.json (vocalPriority, tightBass, maxBassBoostDb, naturalRules)"
+                    else -> "Edit .eqpro preset JSON (name, preampDb, 10 ISO bands)"
+                }
+                OutlinedTextField(
+                    value = filePreviewJson,
+                    onValueChange = {
+                        filePreviewJson = it
+                        jsonValidationError = null
+                    },
+                    label = { Text(editorLabel) },
+                    textStyle = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        color = tokens.textPrimary
+                    ),
+                    minLines = 6,
+                    maxLines = 12,
+                    isError = jsonValidationError != null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("hearing_profile_json_editor")
+                )
+
+                jsonValidationError?.let { err ->
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("hearing_profile_json_error")
                     )
+                }
 
-                    jsonValidationError?.let { err ->
-                        Text(
-                            text = err,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.testTag("hearing_profile_json_error")
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = {
-                                viewModel.playUiTap(view)
-                                val result = viewModel.importEditableHearingProfileJson(filePreviewJson)
-                                result.onSuccess {
-                                    jsonValidationError = null
-                                    filePreviewJson = viewModel.exportEditableStudioFileJson("hearing_profile.json")
-                                }.onFailure { ex ->
-                                    jsonValidationError = ex.message ?: "Invalid hearing_profile.json format"
-                                }
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("save_hearing_profile_json_btn"),
-                            colors = ButtonDefaults.buttonColors(containerColor = AccentEmerald)
-                        ) {
-                            Text("Validate & Apply", fontWeight = FontWeight.Bold)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                viewModel.playUiTap(view)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            viewModel.playUiTap(view)
+                            val result: Result<Any> = when (selectedEditableFile) {
+                                "hearing_profile.json" -> viewModel.importEditableHearingProfileJson(filePreviewJson)
+                                "ai_rules.json" -> viewModel.importEditableAiRulesJson(filePreviewJson)
+                                else -> viewModel.importEditableEqProJson(filePreviewJson)
+                            }
+                            result.onSuccess {
                                 jsonValidationError = null
-                                filePreviewJson = viewModel.exportEditableStudioFileJson("hearing_profile.json")
-                            },
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("reset_hearing_profile_json_btn")
-                        ) {
-                            Text("Reload")
-                        }
-                    }
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = tokens.elevatedSurface,
-                        border = BorderStroke(1.dp, tokens.borderSubtle),
-                        modifier = Modifier.fillMaxWidth()
+                                filePreviewJson = viewModel.exportEditableStudioFileJson(selectedEditableFile)
+                            }.onFailure { ex ->
+                                jsonValidationError = ex.message ?: "Invalid $selectedEditableFile format"
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("save_hearing_profile_json_btn"),
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentEmerald)
                     ) {
-                        Text(
-                            text = filePreviewJson.take(420),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = tokens.textSecondary,
-                            modifier = Modifier.padding(10.dp)
-                        )
+                        Text("Validate & Apply", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.playUiTap(view)
+                            jsonValidationError = null
+                            filePreviewJson = viewModel.exportEditableStudioFileJson(selectedEditableFile)
+                        },
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("reset_hearing_profile_json_btn")
+                    ) {
+                        Text("Reload")
                     }
                 }
 

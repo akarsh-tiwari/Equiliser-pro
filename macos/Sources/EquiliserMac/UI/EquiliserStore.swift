@@ -39,6 +39,21 @@ public struct MacThemeTokens {
 
     public static func resolve(_ config: PersistedDspConfig) -> MacThemeTokens {
         switch config.backgroundTheme {
+        case .STUDIO_OBSIDIAN:
+            return MacThemeTokens(
+                theme: .STUDIO_OBSIDIAN,
+                bgTop: Color(red: 0.035, green: 0.043, blue: 0.059),
+                bgBottom: Color(red: 0.035, green: 0.043, blue: 0.059),
+                cardSurface: Color(red: 0.071, green: 0.086, blue: 0.122),
+                elevatedSurface: Color(red: 0.098, green: 0.122, blue: 0.173),
+                borderSubtle: Color(red: 0.137, green: 0.169, blue: 0.227),
+                accentPrimary: Color(red: 1.0, green: 0.478, blue: 0.184),
+                accentSecondary: Color(red: 0.078, green: 0.722, blue: 0.651),
+                textPrimary: Color(red: 0.945, green: 0.961, blue: 0.976),
+                textSecondary: Color(red: 0.620, green: 0.678, blue: 0.761),
+                isLight: false,
+                isFrostedGlass: false
+            )
         case .AMOLED_PITCH_BLACK:
             return MacThemeTokens(
                 theme: .AMOLED_PITCH_BLACK,
@@ -211,24 +226,83 @@ public final class EquiliserStore: ObservableObject {
     public let aiClassifier = MacAiAudioClassifier()
     public let aiPersonalizationEngine = MacAdaptivePersonalizationEngine()
     public let backgroundAiCoordinator = MacBackgroundAiCoordinator()
+    public let neuralV2Engine = MacLiteRtV2NeuralEngine()
+    public let zeroFeelMorpher = MacZeroFeelAutoPilotMorpher()
+    public let aiProfileStore = MacAiProfileIsolationStore()
+    public let trackSmartMemory = MacTrackSmartMemory()
+
+    @Published public private(set) var earHealthSplDbA: Double = 62.0
+    @Published public private(set) var earHealthDailyDosePercent: Double = 0.0
+    @Published public private(set) var earHealthRisk: MacEarHealthRiskLevel = .safe
+    @Published public private(set) var lanPairingPin: String = MacLanStudioProtocol.generateSixDigitPin()
+    @Published public private(set) var lastQrExportCode: String = ""
+    @Published public private(set) var watchPartyClockSync: MacWatchPartyClockSync = MacWatchPartyClockSync(offsetUs: 0, rttUs: 0)
+    @Published public private(set) var lastEncryptedCloudEnvelope: String = ""
+    @Published public private(set) var neuralV2StatusSummary: String = "Manual Custom • AI Standby"
+
+    public func setAiControlMode(_ mode: MacAiControlMode) {
+        aiProfileStore.setMode(mode)
+        if mode == .manualCustom {
+            let currentGains = config.bands.map(\.gainDb)
+            aiProfileStore.saveManualPreset(
+                MacEqProPresetFile(
+                    id: config.activePresetId,
+                    name: activePreset?.name ?? "Custom",
+                    bandsDb: currentGains,
+                    preampDb: config.preampDb,
+                    lockedAgainstAi: true
+                )
+            )
+            audioEngine.clearAdaptiveBandOffsets()
+            zeroFeelMorpher.reset()
+            aiAdaptiveEnabled = false
+            neuralV2StatusSummary = "Manual Custom • Locked Against AI"
+        } else {
+            aiAdaptiveEnabled = true
+            neuralV2StatusSummary = mode == .autonomousAiAutopilot
+                ? "Autonomous AI Auto-Pilot (\(neuralV2Engine.backend.displayLabel))"
+                : "Hybrid Guided AI (\(neuralV2Engine.backend.displayLabel))"
+        }
+        UserDefaults.standard.set(aiAdaptiveEnabled, forKey: "equiliser_mac_ai_adaptive_enabled_v103")
+        persistAndSync { cfg in
+            cfg.aiControlMode = mode
+            cfg.autoGenrePresetMode = (mode != .manualCustom)
+        }
+    }
 
     public func toggleAiAdaptiveEq(_ enabled: Bool) {
         aiAdaptiveEnabled = enabled
         UserDefaults.standard.set(enabled, forKey: "equiliser_mac_ai_adaptive_enabled_v103")
         if !enabled {
             aiClassifier.reset()
+            zeroFeelMorpher.reset()
+            audioEngine.clearAdaptiveBandOffsets()
+            aiProfileStore.setMode(.manualCustom)
             aiConfidence = 0.0
+            neuralV2StatusSummary = "Manual Custom • AI Standby"
+            persistAndSync { cfg in
+                cfg.aiControlMode = .manualCustom
+                cfg.autoGenrePresetMode = false
+            }
         } else {
-            config.autoGenrePresetMode = true
+            let nextMode: MacAiControlMode = config.aiControlMode == .manualCustom ? .hybridGuidedAi : config.aiControlMode
+            aiProfileStore.setMode(nextMode)
+            neuralV2StatusSummary = "\(nextMode.rawValue) • \(neuralV2Engine.backend.displayLabel)"
+            persistAndSync { cfg in
+                cfg.aiControlMode = nextMode
+                cfg.autoGenrePresetMode = true
+            }
         }
         bannerMessage = enabled
-            ? "AI Adaptive EQ ON — 8-genre acoustic analysis & 3.0s debounce active"
+            ? "AI Adaptive EQ ON — LiteRT v2 Multi-Head + 8-genre 3.0s debounce active"
             : "AI Adaptive EQ OFF"
     }
 
     public func resetAiPersonalization() {
         aiPersonalizationEngine.resetAll()
         aiClassifier.reset()
+        zeroFeelMorpher.reset()
+        audioEngine.clearAdaptiveBandOffsets()
         aiConfidence = 0.0
         bannerMessage = "AI personalization offsets reset to flat defaults"
     }
@@ -824,8 +898,23 @@ public final class EquiliserStore: ObservableObject {
             }
         }
 
-        // 3. E-Core QOS_CLASS_BACKGROUND AI Adaptive EQ (triggers ONLY on active stream/track changes)
-        if aiAdaptiveEnabled && !isSilenceGateSleeping {
+        // 3. E-Core QOS_CLASS_BACKGROUND AI Adaptive EQ + LiteRT v2 Multi-Head + Ear Health Dose
+        let isHeadphones = connectedOutput.profile == .WIRED_HEADPHONES || connectedOutput.profile == .BLUETOOTH || connectedOutput.profile == .USB_DAC
+        let boostDb = max(0.0, (config.volumeBoostPercent - 100.0) / 10.0)
+        let rmsNorm = min(max(Double(visualizerModel.frame.overallRms) * 1.45, 0.0), 1.0)
+        let estimatedSpl = MacEarHealthMath.estimateSplDbA(
+            volumeFraction: visualizerModel.frame.isAudioActive ? max(0.25, rmsNorm) : 0.0,
+            volumeBoostDb: boostDb,
+            preampDb: config.preampDb,
+            isHeadphones: isHeadphones
+        )
+        earHealthSplDbA = estimatedSpl
+        if visualizerModel.frame.isAudioActive {
+            earHealthDailyDosePercent = min(150.0, earHealthDailyDosePercent + MacEarHealthMath.computeDoseIncrementPercent(splDbA: estimatedSpl, deltaSeconds: 1.8))
+        }
+        earHealthRisk = MacEarHealthMath.classifyRisk(dailyDosePercent: earHealthDailyDosePercent, estimatedSplDbA: estimatedSpl)
+
+        if (aiAdaptiveEnabled || config.aiControlMode != .manualCustom) && !isSilenceGateSleeping {
             let activeIds = procs
                 .filter { $0.isRunningOutput }
                 .map { "\($0.bundleId):\($0.pid)" }
@@ -835,6 +924,17 @@ public final class EquiliserStore: ObservableObject {
             let isAudioActive = audioEngine.kernel.isAudioCurrentlyActive()
             let sampleRate = connectedOutput.sampleRateHz > 0 ? connectedOutput.sampleRateHz : 48_000.0
             let kernelRef = audioEngine.kernel
+            if isAudioActive {
+                let pcm = kernelRef.copyLatestPreEqSamples(count: 512)
+                let feats = MacAudioFeatureExtractor.extract(samples: pcm, sampleRate: sampleRate)
+                let prediction = neuralV2Engine.predict(features: feats)
+                let antiMask = MacStudioAiModules.computeMultiInstrumentAntiMasking(properties: prediction.properties)
+                let candidate = (0..<10).map { i in prediction.dspDeltas.peqBandDeltasDb[i] + antiMask[i] }
+                let resolved = aiProfileStore.resolveEffectiveBands(aiCandidateDb: candidate, manualPresetId: config.activePresetId)
+                let morphed = zeroFeelMorpher.morph(targetBandsDb: resolved, timestampSec: ProcessInfo.processInfo.systemUptime)
+                audioEngine.applyAdaptiveBandOffsets(morphed, baseConfig: buildEngineConfig(from: config))
+                neuralV2StatusSummary = "\(config.aiControlMode.rawValue) • Vocal \(Int(prediction.properties.vocalDensity * 100))% • Sub \(Int(prediction.properties.subBassEnergy * 100))%"
+            }
             backgroundAiCoordinator.evaluateOnStreamChange(
                 streamSignature: streamSig,
                 isAudioActive: isAudioActive,
@@ -849,6 +949,7 @@ public final class EquiliserStore: ObservableObject {
                         self.aiDetectedClass = result.contentClass
                         self.aiConfidence = result.confidence
                         if result.shouldSwitchPreset,
+                           self.config.aiControlMode != .manualCustom,
                            let matched = MacBuiltInPresets.findById(result.recommendedPresetId) {
                             self.applyAutoDetectedPreset(matched)
                         }
@@ -2507,6 +2608,210 @@ public final class EquiliserStore: ObservableObject {
     public func activeHardwareSampleRateHz() -> Double {
         let rate = audioEngine.activeHardwareSampleRateHz()
         return rate > 8000.0 ? rate : (connectedOutput.sampleRateHz > 8000.0 ? connectedOutput.sampleRateHz : 48000.0)
+    }
+
+    // MARK: - Reversible Studio FX, CoreDSP v2, Daily Power Modes & Part 6 Ecosystem
+
+    public func updateStudioSpatialFx(_ mutate: (inout MacStudioSpatialFxState) -> Void) {
+        persistAndSync { cfg in
+            mutate(&cfg.studioSpatialFx)
+        }
+    }
+
+    public func setUseCoreDspV2(_ enabled: Bool) {
+        persistAndSync { cfg in
+            cfg.useCoreDspV2 = enabled
+        }
+        bannerMessage = enabled
+            ? "CoreDSP C++20 v2 bridge requested (\(audioEngine.coreDspBridge.coreVersion))"
+            : "Accelerate vDSP M-Series kernel active"
+    }
+
+    public func updateGamingFpsMode(_ mutate: (inout MacGamingFpsState) -> Void) {
+        persistAndSync { cfg in
+            mutate(&cfg.gamingFpsMode)
+        }
+    }
+
+    public func updateCarMode(_ mutate: (inout MacCarModeState) -> Void) {
+        persistAndSync { cfg in
+            mutate(&cfg.carMode)
+        }
+    }
+
+    public func updateBikeMode(_ mutate: (inout MacBikeModeState) -> Void) {
+        persistAndSync { cfg in
+            mutate(&cfg.bikeMode)
+        }
+    }
+
+    public func updateAmbientMixer(_ mutate: (inout MacAmbientMixerState) -> Void) {
+        persistAndSync { cfg in
+            mutate(&cfg.ambientMixer)
+        }
+    }
+
+    public func setEarHealthSafetyLock(enabled: Bool, maxBoostDb: Double) {
+        let clampedMax = min(max(maxBoostDb, 0.0), 10.0)
+        persistAndSync { cfg in
+            cfg.earHealthMaxDbLockEnabled = enabled
+            cfg.earHealthMaxBoostDb = clampedMax
+            if enabled {
+                let currentBoostDb = max(0.0, (cfg.volumeBoostPercent - 100.0) / 10.0)
+                let enforcedDb = MacEarHealthMath.enforceSafetyLock(
+                    requestedBoostDb: currentBoostDb,
+                    lockEnabled: true,
+                    maxAllowedBoostDb: clampedMax
+                )
+                cfg.volumeBoostPercent = 100.0 + enforcedDb * 10.0
+            }
+        }
+    }
+
+    public func resetEarHealthDailyDose() {
+        earHealthDailyDosePercent = 0.0
+        earHealthRisk = MacEarHealthMath.classifyRisk(dailyDosePercent: 0.0, estimatedSplDbA: earHealthSplDbA)
+    }
+
+    public func rotateLanPairingPin() {
+        lanPairingPin = MacLanStudioProtocol.generateSixDigitPin()
+        bannerMessage = "LAN Remote Pairing PIN rotated: \(lanPairingPin)"
+    }
+
+    public func exportCurrentPresetQrCode() -> String {
+        let gains = config.bands.map(\.gainDb)
+        let encoded = (try? MacQrEqProCodec.encodePresetToQrString(
+            name: activePreset?.name ?? "Equiliser Pro Curve",
+            subtitle: activePreset?.subtitle ?? "macOS Studio EQ",
+            gainsDb: gains,
+            preampDb: config.preampDb,
+            bassBoostPercent: config.bassBoostPercent,
+            virtualizerPercent: config.virtualizerPercent,
+            autoEqProfileId: config.autoEqProfileId
+        )) ?? ""
+        lastQrExportCode = encoded
+        if !encoded.isEmpty {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(encoded, forType: .string)
+            bannerMessage = "Copied EQQR2 preset code to clipboard"
+        }
+        return encoded
+    }
+
+    @discardableResult
+    public func importPresetFromQrCode(_ qrString: String) -> Bool {
+        guard let payload = try? MacQrEqProCodec.decodeQrString(qrString) else {
+            bannerMessage = "Invalid EQQR2 code or CRC32 checksum mismatch"
+            return false
+        }
+        persistAndSync { cfg in
+            for i in 0..<min(10, min(cfg.bands.count, payload.g.count)) {
+                cfg.bands[i].gainDb = Double(payload.g[i]) / 10.0
+            }
+            cfg.preampDb = Double(payload.p) / 10.0
+            cfg.bassBoostPercent = Double(payload.b)
+            cfg.virtualizerPercent = Double(payload.r)
+            cfg.autoEqProfileId = payload.a
+            cfg.isModifiedFromPreset = true
+        }
+        bannerMessage = "Imported QR preset '\(payload.n)'"
+        return true
+    }
+
+    public func updateWatchPartyClockSample(t1: Int64, t2: Int64, t3: Int64, t4: Int64) {
+        watchPartyClockSync = MacWatchPartyProtocol.computeClockSync(t1: t1, t2: t2, t3: t3, t4: t4)
+    }
+
+    public func encryptConfigForCloud(passphrase: String) -> Result<String, Error> {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        do {
+            let plainData = try encoder.encode(config)
+            let plainJson = String(decoding: plainData, as: UTF8.self)
+            let envelope = try MacEncryptedCloudCrypto.encryptToEnvelopeJson(
+                plaintext: plainJson,
+                passphrase: passphrase,
+                deviceName: Host.current().localizedName ?? "Mac"
+            )
+            lastEncryptedCloudEnvelope = envelope
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(envelope, forType: .string)
+            bannerMessage = "Encrypted AES-256-GCM cloud sync envelope copied"
+            return .success(envelope)
+        } catch {
+            bannerMessage = "Cloud encrypt failed: \(error.localizedDescription)"
+            return .failure(error)
+        }
+    }
+
+    public func decryptAndRestoreCloudEnvelope(_ envelopeJson: String, passphrase: String) -> Result<String, Error> {
+        do {
+            let plain = try MacEncryptedCloudCrypto.decryptEnvelopeJson(envelopeJson, passphrase: passphrase)
+            let decoded = try JSONDecoder().decode(PersistedDspConfig.self, from: Data(plain.utf8))
+            let clean = Self.sanitized(decoded)
+            config = clean
+            syncEffectiveEngineParameters()
+            writeConfigToDisk(clean)
+            bannerMessage = "Restored encrypted AES-256-GCM cloud profile"
+            return .success("Restored profile (\(clean.activePresetId))")
+        } catch {
+            bannerMessage = "Cloud decrypt failed: \(error.localizedDescription)"
+            return .failure(error)
+        }
+    }
+
+    public func exportEditableAiRulesJson() -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(aiProfileStore.aiRules) {
+            return String(decoding: data, as: UTF8.self)
+        }
+        return "{}"
+    }
+
+    public func importEditableAiRulesJson(_ json: String) -> Result<String, Error> {
+        do {
+            let rules = try JSONDecoder().decode(MacAiRulesProfile.self, from: Data(json.utf8))
+            aiProfileStore.setAiRules(rules)
+            bannerMessage = "Validated & applied ai_rules.json"
+            return .success("Applied ai_rules.json (vocalPriority \(Int(rules.vocalPriority * 100))%)")
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    public func exportEditableEqProJson() -> String {
+        let file = MacEqProPresetFile(
+            id: config.activePresetId,
+            name: activePreset?.name ?? "Custom",
+            bandsDb: config.bands.map(\.gainDb),
+            preampDb: config.preampDb,
+            lockedAgainstAi: config.aiControlMode == .manualCustom
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(file) {
+            return String(decoding: data, as: UTF8.self)
+        }
+        return "{}"
+    }
+
+    public func importEditableEqProJson(_ json: String) -> Result<String, Error> {
+        do {
+            let file = try JSONDecoder().decode(MacEqProPresetFile.self, from: Data(json.utf8))
+            aiProfileStore.saveManualPreset(file)
+            persistAndSync { cfg in
+                for i in 0..<min(10, min(cfg.bands.count, file.bandsDb.count)) {
+                    cfg.bands[i].gainDb = min(max(file.bandsDb[i], -12.0), 12.0)
+                }
+                cfg.preampDb = min(max(file.preampDb, DspConstants.minPreampDb), DspConstants.maxPreampDb)
+                cfg.isModifiedFromPreset = true
+            }
+            bannerMessage = "Validated & applied .eqpro preset '\(file.name)'"
+            return .success("Applied .eqpro preset '\(file.name)'")
+        } catch {
+            return .failure(error)
+        }
     }
 
     public func shutdownForTermination() {

@@ -196,8 +196,8 @@ body {
 
 .nav-tabs {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 4px;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 3px;
   background: rgba(255, 255, 255, 0.04);
   padding: 3px;
   border-radius: 10px;
@@ -1168,3 +1168,53 @@ select:focus,
   margin-top: 5px;
 }
 
+body[data-theme="STUDIO_OBSIDIAN"] {
+  --bg-glass: #090B0F;
+  --card-bg: #191F2C;
+  --card-border: #232B3A;
+  --cyan: #FF7A2F;
+  --mint: #14B8A6;
+  --text-main: #f4f6fa;
+  --text-dim: #9aa6bc;
+  background: linear-gradient(180deg, #090B0F, #12161F);
+}
+
+body[data-theme="STUDIO_OBSIDIAN"] .output-presets-card {
+  background: #12161F;
+  border-color: #232B3A;
+}
+
+body[data-theme="STUDIO_OBSIDIAN"] .output-preset-card {
+  background: #191F2C;
+  border-color: #232B3A;
+}
+
+body[data-theme="STUDIO_OBSIDIAN"] .output-preset-card.active,
+body[data-theme="STUDIO_OBSIDIAN"] .output-preset-card:hover {
+  border-color: #FF7A2F;
+  background: rgba(255, 122, 47, 0.14);
+}
+
+body[data-theme="STUDIO_OBSIDIAN"] .output-preset-icon,
+body[data-theme="STUDIO_OBSIDIAN"] .mono,
+body[data-theme="STUDIO_OBSIDIAN"] .fader-val {
+  color: #FF7A2F;
+}
+
+body[data-theme="STUDIO_OBSIDIAN"] .pill.active,
+body[data-theme="STUDIO_OBSIDIAN"] .inline-chk,
+body[data-theme="STUDIO_OBSIDIAN"] .ghost-btn.accent {
+  color: #14B8A6;
+  border-color: rgba(20, 184, 166, 0.55);
+  background: rgba(20, 184, 166, 0.14);
+}
+
+body[data-theme="STUDIO_OBSIDIAN"] .rotary-dial {
+  background: conic-gradient(from 225deg, #FF7A2F 0% var(--knob-progress, 0%), #2c3547 var(--knob-progress, 0%) 75%, transparent 75% 100%);
+  box-shadow: 0 0 11px rgba(255, 122, 47, 0.28), inset 0 0 0 3px #090B0F;
+}
+
+body[data-theme="STUDIO_OBSIDIAN"] .rotary-indicator {
+  background: #FF7A2F;
+  box-shadow: 0 0 7px #FF7A2F;
+}

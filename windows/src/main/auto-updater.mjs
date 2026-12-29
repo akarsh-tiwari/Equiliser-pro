@@ -223,7 +223,7 @@ export class WindowsAutoUpdater {
     cacheFilePath = null,
     nowImpl = () => Date.now()
   } = {}) {
-    this.currentVersion = String(currentVersion || "1.0.5");
+    this.currentVersion = String(currentVersion || "1.0.6");
     this.preferredChannel = preferredChannel;
     this.fetchImpl = fetchImpl;
     this.cacheFilePath = cacheFilePath;

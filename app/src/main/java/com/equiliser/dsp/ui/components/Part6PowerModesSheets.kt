@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.equiliser.dsp.audio.power.AmbientMixerState
+import com.equiliser.dsp.audio.power.BikeModeState
 import com.equiliser.dsp.audio.power.CarModeState
 import com.equiliser.dsp.audio.power.CarRoadNoiseLevel
 import com.equiliser.dsp.audio.power.EarHealthRiskLevel
@@ -57,14 +58,15 @@ import kotlin.math.roundToInt
 
 /**
  * PART 6 — Daily Power Modes Sheet:
- * Gaming FPS Footstep Boost & Gunshot Limiter, Ambient Focus/Sleep Sound Mixer,
- * Safe Listening & Ear Health Tracker, Floating Mini EQ Pill, 1-Tap Home Shortcuts,
- * and Samsung Routines / Tasker Triggers.
+ * Gaming FPS Footstep Boost & Gunshot Limiter, Bike Commute Wind-Noise HPF,
+ * Ambient Focus/Sleep Sound Mixer, Safe Listening & Ear Health Tracker,
+ * Floating Mini EQ Pill, 1-Tap Home Shortcuts, and Samsung Routines / Tasker Triggers.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DailyPowerModesSheet(
     gamingFpsMode: GamingFpsModeState,
+    bikeMode: BikeModeState = BikeModeState(),
     ambientMixer: AmbientMixerState,
     earHealth: EarHealthSnapshot,
     floatingMiniPillEnabled: Boolean,
@@ -72,6 +74,7 @@ fun DailyPowerModesSheet(
     externalAutomationEnabled: Boolean,
     activePresetName: String,
     onUpdateGamingFps: (Boolean, GamingFpsGameProfile, Float, Boolean, Float) -> Unit,
+    onUpdateBikeMode: (Boolean, Float, Boolean, Float) -> Unit = { _, _, _, _ -> },
     onUpdateAmbientMixer: (Boolean, Float, Float, Float, Float, Boolean) -> Unit,
     onSetEarHealthLock: (Boolean, Float) -> Unit,
     onResetEarHealthToday: () -> Unit,
@@ -265,6 +268,113 @@ fun DailyPowerModesSheet(
                                 )
                             },
                             valueRange = -12f..-1f
+                        )
+                    }
+                }
+            }
+
+            // 1b. Bike / Helmet Commute Mode (Wind-Noise HPF + Safe Ambient Ceiling)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = tokens.elevatedSurface,
+                border = BorderStroke(
+                    1.dp,
+                    if (bikeMode.enabled) tokens.accentPrimary else tokens.borderSubtle
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Bike / Helmet Commute Mode",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = tokens.textPrimary
+                            )
+                            Text(
+                                text = "Wind-noise high-pass filter (${bikeMode.windNoiseHpfHz.roundToInt()} Hz) + helmet vocal clarity",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.textMuted
+                            )
+                        }
+                        Switch(
+                            checked = bikeMode.enabled,
+                            onCheckedChange = { en ->
+                                onUpdateBikeMode(
+                                    en,
+                                    bikeMode.windNoiseHpfHz,
+                                    bikeMode.ambientAwarenessPassThrough,
+                                    bikeMode.helmetVocalBoostDb
+                                )
+                            },
+                            modifier = Modifier.testTag("bike_mode_toggle")
+                        )
+                    }
+
+                    Text(
+                        text = "Wind-Noise HPF Cutoff: ${bikeMode.windNoiseHpfHz.roundToInt()} Hz",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.accentPrimary
+                    )
+                    Slider(
+                        value = bikeMode.windNoiseHpfHz,
+                        onValueChange = { hz ->
+                            onUpdateBikeMode(
+                                bikeMode.enabled,
+                                hz.roundToInt().toFloat(),
+                                bikeMode.ambientAwarenessPassThrough,
+                                bikeMode.helmetVocalBoostDb
+                            )
+                        },
+                        valueRange = 60f..200f
+                    )
+
+                    Text(
+                        text = String.format(Locale.US, "Helmet Vocal Clarity: +%.1f dB", bikeMode.helmetVocalBoostDb),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.textSecondary
+                    )
+                    Slider(
+                        value = bikeMode.helmetVocalBoostDb,
+                        onValueChange = { v ->
+                            onUpdateBikeMode(
+                                bikeMode.enabled,
+                                bikeMode.windNoiseHpfHz,
+                                bikeMode.ambientAwarenessPassThrough,
+                                (v * 10f).roundToInt() / 10f
+                            )
+                        },
+                        valueRange = 0f..6f
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Ambient Traffic Awareness Ceiling (-4 dBFS)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.textSecondary
+                        )
+                        Switch(
+                            checked = bikeMode.ambientAwarenessPassThrough,
+                            onCheckedChange = { pass ->
+                                onUpdateBikeMode(
+                                    bikeMode.enabled,
+                                    bikeMode.windNoiseHpfHz,
+                                    pass,
+                                    bikeMode.helmetVocalBoostDb
+                                )
+                            }
                         )
                     }
                 }

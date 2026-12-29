@@ -34,7 +34,7 @@
         <span class="banner-badge" data-i18n="whats_new_banner_badge">NEW</span>
         <div class="banner-copy">
           <strong data-i18n="whats_new_banner_title">What's New in Equiliser Pro — v1.0.6</strong>
-          <span data-i18n="whats_new_banner_sub">Unity-gain earphone loudness, full-DSP Speaker presets, 50 AutoEq headphones, Per-Website EQ, Auto Call Clarity &amp; हिंदी UI</span>
+          <span data-i18n="whats_new_banner_sub">Unity-gain earphone loudness, full-DSP Speaker presets, 825+ AutoEq headphones, Per-Website EQ, Auto Call Clarity &amp; हिंदी UI</span>
         </div>
       </div>
       <div class="banner-actions">
@@ -339,6 +339,128 @@
           </div>
         </div>
       </section>
+
+      <!-- Studio Mastering FX Rack (Reversible) -->
+      <section class="mini-card">
+        <div class="card-head">
+          <span data-i18n="studio_fx_rack_title">STUDIO MASTERING FX RACK (REVERSIBLE)</span>
+          <span class="mono">UNITY GAIN</span>
+        </div>
+        <div class="toggles-two-col" style="margin-bottom:4px;">
+          <label class="toggle-line"><span>Dynamic EQ</span><input id="sfDynEqChk" type="checkbox" /></label>
+          <label class="toggle-line"><span>24-Band Suppressor</span><input id="sfResSupChk" type="checkbox" /></label>
+          <label class="toggle-line"><span>M/S Gain Control</span><input id="sfMsGainChk" type="checkbox" /></label>
+          <label class="toggle-line"><span>Analog Exciter</span><input id="sfExciterChk" type="checkbox" /></label>
+        </div>
+        <div class="p5-two-sliders">
+          <div>
+            <div class="slider-row"><span>Dyn Threshold</span><strong id="sfDynThreshVal" class="mono">-18 dB</strong></div>
+            <input id="sfDynThreshSlider" type="range" min="-36" max="-4" step="1" value="-18" />
+          </div>
+          <div>
+            <div class="slider-row"><span>Suppressor Depth</span><strong id="sfResDepthVal" class="mono">45%</strong></div>
+            <input id="sfResDepthSlider" type="range" min="0" max="100" step="5" value="45" />
+          </div>
+        </div>
+        <div class="p5-two-sliders">
+          <div>
+            <div class="slider-row"><span>Mid Gain</span><strong id="sfMidGainVal" class="mono">0.0 dB</strong></div>
+            <input id="sfMidGainSlider" type="range" min="-6" max="6" step="0.5" value="0" />
+          </div>
+          <div>
+            <div class="slider-row"><span>Side Gain</span><strong id="sfSideGainVal" class="mono">0.0 dB</strong></div>
+            <input id="sfSideGainSlider" type="range" min="-6" max="6" step="0.5" value="0" />
+          </div>
+        </div>
+        <div class="p5-two-sliders">
+          <div>
+            <div class="slider-row"><span>Exciter Drive</span><strong id="sfExciterDriveVal" class="mono">25%</strong></div>
+            <input id="sfExciterDriveSlider" type="range" min="0" max="100" step="5" value="25" />
+          </div>
+          <div>
+            <div class="slider-row"><span>Convolver Wet</span><strong id="sfConvWetVal" class="mono">22%</strong></div>
+            <input id="sfConvWetSlider" type="range" min="0" max="85" step="5" value="22" />
+          </div>
+        </div>
+        <div class="preset-bar" style="margin-top:4px;">
+          <label class="inline-chk"><input id="sfConvChk" type="checkbox" /><span>FIR IR</span></label>
+          <select id="sfConvPresetSel" aria-label="FIR Convolver IR Preset">
+            <option value="NONE">Bypass (None)</option>
+            <option value="STUDIO_ROOM">Studio Room IR</option>
+            <option value="CONCERT_HALL">Concert Hall IR</option>
+            <option value="WARM_TAPE">Warm Analog Tape IR</option>
+          </select>
+        </div>
+      </section>
+
+      <!-- Daily Power Modes (Gaming FPS, Car / Metro Transit, Bike Mode) -->
+      <section class="mini-card">
+        <div class="card-head">
+          <span data-i18n="power_modes_title">DAILY POWER MODES (GAMING / CAR / METRO / BIKE)</span>
+          <span class="mono">PART 6</span>
+        </div>
+        <div class="toggles-two-col">
+          <label class="toggle-line"><span>Gaming FPS Radar</span><input id="sfGamingChk" type="checkbox" /></label>
+          <label class="toggle-line"><span>Gunshot Limiter</span><input id="sfGunshotChk" type="checkbox" checked /></label>
+          <label class="toggle-line"><span>Car / Metro Mode</span><input id="sfCarChk" type="checkbox" /></label>
+          <label class="toggle-line"><span data-i18n="bike_mode_label">Bike Wind-HPF Mode</span><input id="sfBikeChk" type="checkbox" /></label>
+        </div>
+        <div class="p5-two-sliders" style="margin-top:4px;">
+          <select id="sfGamingProfileSel" aria-label="Gaming Profile">
+            <option value="BGMI">FPS Profile: BGMI</option>
+            <option value="CODM">FPS Profile: CODM</option>
+          </select>
+          <select id="sfCarRoadSel" aria-label="Road Noise Level">
+            <option value="CITY">Car: City (42 Hz HPF)</option>
+            <option value="HIGHWAY">Car: Highway (52 Hz HPF)</option>
+            <option value="METRO_TRANSIT">Metro Transit (78 Hz HPF)</option>
+            <option value="OPEN_CABIN">Open Cabin (60 Hz HPF)</option>
+          </select>
+        </div>
+        <div class="p5-two-sliders" style="margin-top:4px;">
+          <div>
+            <div class="slider-row"><span>Bike Wind HPF</span><strong id="sfBikeHpfVal" class="mono">115 Hz</strong></div>
+            <input id="sfBikeHpfSlider" type="range" min="80" max="160" step="5" value="115" />
+          </div>
+          <div>
+            <div class="slider-row"><span>Helmet Vocals</span><strong id="sfBikeVocalVal" class="mono">+2.8 dB</strong></div>
+            <input id="sfBikeVocalSlider" type="range" min="0" max="5" step="0.2" value="2.8" />
+          </div>
+        </div>
+        <label class="toggle-line" style="margin-top:2px;">
+          <span>Bike Ambient Awareness Pass-Through</span>
+          <input id="sfBikeAwareChk" type="checkbox" />
+        </label>
+      </section>
+
+      <!-- Ambient Focus Mixer & WHO Ear Health Guard -->
+      <section class="controls-grid">
+        <div class="mini-card">
+          <div class="card-head">
+            <span data-i18n="ambient_mixer_title">AMBIENT FOCUS MIXER</span>
+            <label class="inline-chk"><input id="sfAmbChk" type="checkbox" /><span>Play</span></label>
+          </div>
+          <select id="sfAmbTypeSel" class="full-w" aria-label="Ambient Sound">
+            <option value="RAIN">Rainfall (Filtered)</option>
+            <option value="BROWN_NOISE">Deep Brown Noise</option>
+            <option value="VINYL_CRACKLE">Warm Vinyl Crackle</option>
+          </select>
+          <div class="slider-row" style="margin-top:5px;"><span>Ambient Level</span><strong id="sfAmbVolVal" class="mono">32%</strong></div>
+          <input id="sfAmbVolSlider" type="range" min="0" max="100" step="2" value="32" />
+        </div>
+
+        <div class="mini-card">
+          <div class="card-head">
+            <span data-i18n="ear_health_title">WHO EAR HEALTH</span>
+            <span id="sfSplBadge" class="mono">55 dB(A)</span>
+          </div>
+          <div class="slider-row"><span>WHO Daily Dose</span><strong id="sfDoseBadge" class="mono">0.0%</strong></div>
+          <label class="toggle-line" style="margin-top:3px;"><span>Max-dB Lock</span><input id="sfEarLockChk" type="checkbox" /></label>
+          <div class="slider-row" style="margin-top:3px;"><span>Safety Ceiling</span><strong id="sfEarLimitVal" class="mono">85 dB</strong></div>
+          <input id="sfEarLimitSlider" type="range" min="70" max="95" step="1" value="85" />
+          <button id="sfEarResetBtn" class="ghost-btn tiny full-w micro-btn" type="button">Reset Dose</button>
+        </div>
+      </section>
     </div>
 
     <!-- TAB 5: PART 5 CALIBRATION LAB (Target Morph, Match EQ, Audiogram, Mic Cal, Spatial HRTF/BS2B, Diagnostics, Hardware) -->
@@ -527,6 +649,31 @@
         <div id="sfHwBadges" class="p5-badges-row"></div>
         <div id="sfHwSummary" class="p5-hint"></div>
       </section>
+
+      <!-- 6. LiteRT.js v2 AI Auto-Pilot & 3-Mode Profile Isolation -->
+      <section class="mini-card">
+        <div class="card-head">
+          <span data-i18n="ai_autopilot_title">LITERT.JS V2 AI AUTO-PILOT &amp; 3-MODE ISOLATION</span>
+          <span id="sfAiBackendBadge" class="mono">LiteRT.js</span>
+        </div>
+        <div class="preset-bar" style="margin-bottom:5px;">
+          <select id="sfAiModeSel" aria-label="AI Control Mode">
+            <option value="MANUAL_CUSTOM">Mode 1: Manual Custom (Locked)</option>
+            <option value="HYBRID_GUIDED_AI">Mode 2: Hybrid Guided AI</option>
+            <option value="AUTONOMOUS_AI_AUTOPILOT">Mode 3: Autonomous Auto-Pilot</option>
+          </select>
+        </div>
+        <div class="preset-bar">
+          <input id="sfAiPromptInput" class="text-input" type="text" placeholder="AI Sound Prompt (e.g. warm Bollywood vocals, tight bass, zero harsh)…" />
+          <button id="sfAiPromptApplyBtn" class="ghost-btn tiny accent micro-btn" type="button">Synthesize</button>
+        </div>
+        <div class="card-head" style="margin-top:6px;">
+          <span>ai_rules.json (Editable Hybrid Rules)</span>
+          <button id="sfAiRulesApplyBtn" class="ghost-btn tiny accent micro-btn" type="button">Apply Rules</button>
+        </div>
+        <textarea id="sfAiRulesJsonArea" class="p5-json" rows="3" spellcheck="false" aria-label="ai_rules.json editor"></textarea>
+        <div id="sfAiStatus" class="p5-hint">Manual Custom mode locks bands strictly against AI writes.</div>
+      </section>
     </div>
 
     <!-- TAB 6: COMMUNITY PRESETS + .EQPRO SHARE & FULL JSON BACKUP/RESTORE -->
@@ -560,6 +707,29 @@
             <span data-i18n="restore_json_btn">Restore JSON</span>
             <input id="importJsonInput" type="file" accept=".json,application/json" hidden />
           </label>
+        </div>
+      </section>
+
+      <!-- Part 6 Ecosystem: QR EQQR2, Watch Party NTP Sync & WebCrypto AES-256-GCM Cloud Vault -->
+      <section class="mini-card" style="margin-top:8px;">
+        <div class="card-head">
+          <span data-i18n="ecosystem_sync_title">PART 6 ECOSYSTEM (QR EQQR2 / WATCH PARTY / AES VAULT)</span>
+          <span class="mono">WEBCRYPTO</span>
+        </div>
+        <div class="preset-bar" style="margin-bottom:5px;">
+          <input id="sfQrCodeInput" class="text-input" type="text" placeholder="EQQR2:... preset payload" />
+          <button id="sfQrGenBtn" class="ghost-btn tiny accent micro-btn" type="button">Gen EQQR2</button>
+          <button id="sfQrDecodeBtn" class="ghost-btn tiny micro-btn" type="button">Load QR</button>
+        </div>
+        <div class="preset-bar" style="margin-bottom:5px;">
+          <input id="sfVaultPassInput" class="text-input" type="password" placeholder="AES-256-GCM passphrase (min 6 chars)…" />
+          <button id="sfVaultEncBtn" class="ghost-btn tiny accent micro-btn" type="button">Encrypt</button>
+          <button id="sfVaultDecBtn" class="ghost-btn tiny micro-btn" type="button">Decrypt</button>
+        </div>
+        <textarea id="sfVaultJsonArea" class="p5-json" rows="2" spellcheck="false" placeholder="Encrypted EQSYNC2 vault envelope…"></textarea>
+        <div class="preset-bar" style="margin-top:5px;">
+          <button id="sfWatchPartySyncBtn" class="ghost-btn tiny micro-btn" type="button">Watch Party NTP Sync Check</button>
+          <span id="sfEcosystemStatus" class="p5-hint" style="margin:0;flex:1;">Ready (WebCrypto AES-256-GCM + Deflate EQQR2).</span>
         </div>
       </section>
     </div>
@@ -606,7 +776,7 @@
       <div class="guide-body">
         <div class="guide-step"><strong data-i18n="wn_item_1_t">1. Unity-Gain Earphone Staging &amp; Persistent Web Audio DSP</strong><span data-i18n="wn_item_1_d">RMS-weighted unity-gain headroom eliminates earphone volume drops with -0.5 dBFS soft-limiter protection, 450ms ramping, and automatic Call Clarity on Meet, Zoom &amp; Teams.</span></div>
         <div class="guide-step"><strong data-i18n="wn_item_2_t">2. Full-DSP Speaker Presets + Unified Speaker Profile</strong><span data-i18n="wn_item_2_d">Unified Speaker plus upgraded Home Theater, Party Speaker &amp; Small Speaker presets now apply EQ, Bass Boost, Makeup Gain, Spatial Width, Studio MBC &amp; Rumble Protection.</span></div>
-        <div class="guide-step"><strong data-i18n="wn_item_3_t">3. 50 AutoEq Headphone Profiles + Per-Website EQ</strong><span data-i18n="wn_item_3_d">50 calibrated headphone profiles with instant search &amp; category chips, plus automatic Per-Domain EQ rules.</span></div>
+        <div class="guide-step"><strong data-i18n="wn_item_3_t">3. 825+ AutoEq Headphone Profiles + Per-Website EQ</strong><span data-i18n="wn_item_3_d">825+ calibrated headphone profiles with instant search &amp; category chips, plus automatic Per-Domain EQ rules.</span></div>
         <div class="guide-step"><strong data-i18n="wn_item_4_t">4. Sleep Timer, Mid-Side Karaoke, Safe Booster &amp; .eqpro</strong><span data-i18n="wn_item_4_d">15/30/60/custom Sleep Timer with 15s fade-out, Mid-Side Karaoke Vocal Remover, 200% Safe Volume Booster, Community Presets, and .eqpro + Full JSON Backup/Restore.</span></div>
         <div class="guide-step"><strong data-i18n="wn_item_5_t">5. 60fps Animated Spline UI &amp; Complete हिंदी / English Toggle</strong><span data-i18n="wn_item_5_d">Smooth 60fps animated EQ curve transitions, 3-step onboarding tour, and instant Hindi/English localization.</span></div>
       </div>
@@ -644,9 +814,9 @@
           <p data-i18n="ob_step_1_desc">Attaches 10-band RBJ Biquad EQ + -0.5 dBFS Volume Guard to media with 450ms smooth ramping and automatic idle bypass on pause.</p>
         </div>
         <div id="obSlide1" class="ob-slide" hidden>
-          <span class="pill active" data-i18n="ob_step_2_badge">STEP 2 OF 3 • 50 AUTOEQ + PER-WEBSITE PROFILES</span>
+          <span class="pill active" data-i18n="ob_step_2_badge">STEP 2 OF 3 • 825+ AUTOEQ + PER-WEBSITE PROFILES</span>
           <h3 data-i18n="ob_step_2_title">Calibrate Headphones &amp; Auto-Switch Per Domain</h3>
-          <p data-i18n="ob_step_2_desc">Pick from 50 Harman AutoEq headphone curves and assign automatic domain presets (youtube.com → Podcast, open.spotify.com → Bass Boost, meet.google.com → Auto Call Clarity).</p>
+          <p data-i18n="ob_step_2_desc">Pick from 825+ Harman AutoEq headphone curves and assign automatic domain presets (youtube.com → Podcast, open.spotify.com → Bass Boost, meet.google.com → Auto Call Clarity).</p>
         </div>
         <div id="obSlide2" class="ob-slide" hidden>
           <span class="pill active" data-i18n="ob_step_3_badge">STEP 3 OF 3 • KARAOKE, SLEEP TIMER &amp; 100% PRIVACY</span>

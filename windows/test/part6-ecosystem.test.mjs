@@ -194,3 +194,48 @@ test("Part 6 Windows: Watch Party UDP packet CRC, jitter buffer & Encrypted Clou
   assert.equal(flush.remaining, 0);
   assert.equal(calls.length, 1);
 });
+
+test("Part 6 Windows: Metro Transit, Bike Mode wind-noise HPF, Studio Obsidian & studioSpatialFx config parity", async () => {
+  const metro = computePowerModeModifier({
+    car: { enabled: true, roadNoiseLevel: "METRO_TRANSIT", cabinPunchEnabled: true }
+  });
+  assert.equal(metro.highPassOverrideHz, 78.0);
+  assert.ok(metro.statusTag.includes("CAR:METRO_TRANSIT"));
+
+  const bike = computePowerModeModifier({
+    bike: { enabled: true, windNoiseHpfHz: 130, helmetVocalBoostDb: 4.0, ambientAwarenessPassThrough: true }
+  });
+  assert.equal(bike.highPassOverrideHz, 130.0);
+  assert.ok(bike.bandOffsetsDb[0] < -3.0);
+  assert.ok(bike.bandOffsetsDb[6] > 3.0);
+  assert.ok(bike.statusTag.includes("BIKE:130Hz"));
+
+  const { APP_BACKGROUND_THEMES, sanitizeWindowsConfig } = await import("../src/shared/dsp-core.mjs");
+  assert.ok(APP_BACKGROUND_THEMES.some((t) => t.id === "STUDIO_OBSIDIAN"));
+
+  const sanitized = sanitizeWindowsConfig({
+    backgroundTheme: "STUDIO_OBSIDIAN",
+    aiControlMode: "HYBRID_GUIDED_AI",
+    bikeMode: { enabled: true, windNoiseHpfHz: 125, helmetVocalBoostDb: 4.5 },
+    carMode: { enabled: true, roadNoiseLevel: "METRO_TRANSIT" },
+    studioSpatialFx: {
+      dynamicEqEnabled: true,
+      dynamicEqThresholdDb: -16,
+      midSideEqEnabled: true,
+      midGainDb: 2.5,
+      sideGainDb: -1.5,
+      firConvolverEnabled: true,
+      phaseMode: "LINEAR_PHASE_FFT",
+      useCoreDspV2: true
+    }
+  });
+  assert.equal(sanitized.backgroundTheme, "STUDIO_OBSIDIAN");
+  assert.equal(sanitized.aiControlMode, "HYBRID_GUIDED_AI");
+  assert.equal(sanitized.bikeMode.windNoiseHpfHz, 125);
+  assert.equal(sanitized.carMode.roadNoiseLevel, "METRO_TRANSIT");
+  assert.equal(sanitized.studioSpatialFx.dynamicEqEnabled, true);
+  assert.equal(sanitized.studioSpatialFx.phaseMode, "LINEAR_PHASE_FFT");
+
+  const { hasCompleteTranslationParity } = await import("../src/shared/i18n.mjs");
+  assert.equal(hasCompleteTranslationParity(), true);
+});

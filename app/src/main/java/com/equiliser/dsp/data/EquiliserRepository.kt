@@ -24,6 +24,8 @@ import com.equiliser.dsp.model.DspConstants
 import com.equiliser.dsp.model.EdgeColorTheme
 import com.equiliser.dsp.model.EdgeTriggerMode
 import com.equiliser.dsp.model.EqBandConfig
+import com.equiliser.dsp.model.EqFilterType
+import com.equiliser.dsp.model.EqPhaseMode
 import com.equiliser.dsp.model.EqPreset
 import com.equiliser.dsp.model.EqStageMode
 import com.equiliser.dsp.model.EquiliserBackupPayload
@@ -487,6 +489,42 @@ class EquiliserRepository internal constructor(
             ?: com.equiliser.dsp.audio.power.AmbientMixerState()
         val cleanEarMaxBoost = cfg.earHealthMaxBoostDb.finiteOr(3.0f)
             .coerceIn(0f, DspConstants.SAFE_VOLUME_BOOST_THRESHOLD_DB)
+        val rawProPeq = (cfg.proPeqBands as List<EqBandConfig?>?)
+        val cleanProPeqBands = if (rawProPeq != null && rawProPeq.size == 16 && rawProPeq.none { it == null }) {
+            rawProPeq.mapIndexed { idx, b ->
+                val band = b!!
+                band.copy(
+                    index = idx,
+                    frequencyHz = band.frequencyHz.finiteOr(DspConstants.PRO_PEQ_FREQUENCIES[idx]),
+                    gainDb = band.gainDb.finiteOr(0f),
+                    qFactor = band.qFactor.finiteOr(DspConstants.DEFAULT_Q_FACTOR),
+                    filterType = (band.filterType as EqFilterType?) ?: EqFilterType.PEAK
+                ).clamped()
+            }
+        } else {
+            PersistedDspConfig.defaultProPeqBands16()
+        }
+        val cleanPhaseMode = (cfg.phaseMode as EqPhaseMode?) ?: EqPhaseMode.MINIMUM_PHASE
+        val cleanStudioFx = (cfg.studioSpatialFx as com.equiliser.dsp.audio.dsp.spatial.StudioSpatialFxState?)?.let { fx ->
+            fx.copy(
+                dynamicEqThresholdDb = fx.dynamicEqThresholdDb.finiteOr(-18f).coerceIn(-36f, -4f),
+                suppressor24BandDepthPercent = fx.suppressor24BandDepthPercent.finiteOr(35f).coerceIn(0f, 100f),
+                midGainDb = fx.midGainDb.finiteOr(0f).coerceIn(-6f, 6f),
+                sideGainDb = fx.sideGainDb.finiteOr(0f).coerceIn(-6f, 6f),
+                analogExciterDrivePercent = fx.analogExciterDrivePercent.finiteOr(25f).coerceIn(0f, 100f),
+                firConvolverIrName = (fx.firConvolverIrName as String?)?.takeIf { it.isNotBlank() }
+                    ?: "Studio Reference Room (48 kHz .wav)",
+                crossfeedStrengthPercent = fx.crossfeedStrengthPercent.finiteOr(30f).coerceIn(0f, 100f),
+                hrtfRoomPreset = (fx.hrtfRoomPreset as String?)?.takeIf { it.isNotBlank() }
+                    ?: "Nearfield Mastering Booth"
+            )
+        } ?: com.equiliser.dsp.audio.dsp.spatial.StudioSpatialFxState()
+        val cleanBikeMode = (cfg.bikeMode as com.equiliser.dsp.audio.power.BikeModeState?)?.let { bike ->
+            bike.copy(
+                windNoiseHpfHz = bike.windNoiseHpfHz.finiteOr(110f).coerceIn(75f, 180f),
+                helmetVocalBoostDb = bike.helmetVocalBoostDb.finiteOr(3.5f).coerceIn(0f, 6f)
+            )
+        } ?: com.equiliser.dsp.audio.power.BikeModeState()
 
         return cfg.copy(
             schemaVersion = 9,
@@ -547,7 +585,11 @@ class EquiliserRepository internal constructor(
             gamingFpsMode = cleanGamingFps,
             carMode = cleanCarMode,
             ambientMixer = cleanAmbientMixer,
-            earHealthMaxBoostDb = cleanEarMaxBoost
+            earHealthMaxBoostDb = cleanEarMaxBoost,
+            proPeqBands = cleanProPeqBands,
+            phaseMode = cleanPhaseMode,
+            studioSpatialFx = cleanStudioFx,
+            bikeMode = cleanBikeMode
         )
     }
 

@@ -25,7 +25,7 @@ function getInstalledVersion() {
     if (manifest?.version) return String(manifest.version);
   } catch {
   }
-  return "1.0.5";
+  return "1.0.6";
 }
 
 async function readUpdateCache() {

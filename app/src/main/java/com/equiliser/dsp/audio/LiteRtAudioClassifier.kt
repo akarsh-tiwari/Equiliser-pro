@@ -259,6 +259,7 @@ class LiteRtAudioClassifier(context: Context) {
     private var lastInferenceMs = 0L
 
     private var interpreter: Interpreter? = null
+    private var activeDelegate: AutoCloseable? = null
     private var initAttempted = false
     private var mappedModel: MappedByteBuffer? = null
     private var outputTensorCount = 1
@@ -605,45 +606,80 @@ class LiteRtAudioClassifier(context: Context) {
         initAttempted = true
         try {
             val preferred = probePreferredBackend()
-            val cacheDir = prepareAotCacheDir()
-            val cacheMeta = File(cacheDir, AOT_CACHE_FILE_NAME)
-            val cacheHit = cacheMeta.isFile && cacheMeta.length() > 0L
-
             val buffer = loadModelFile()
             mappedModel = buffer
-            val options = Interpreter.Options().apply {
-                setNumThreads(2)
-                setUseXNNPACK(true)
+
+            var createdInterpreter: Interpreter? = null
+            var resolvedBackend = LiteRtAcceleratorBackend.LITERT_XNNPACK_CPU
+
+            // 1. Attempt genuine GPU delegate via reflection if GPU/NPU preferred and runtime present
+            if (preferred.isHardwareAccelerated) {
+                runCatching {
+                    val gpuClass = Class.forName("org.tensorflow.lite.gpu.GpuDelegate")
+                    val gpuDelegate = gpuClass.getDeclaredConstructor().newInstance()
+                    val delegateInterface = Class.forName("org.tensorflow.lite.Delegate")
+                    val opts = Interpreter.Options().apply { setNumThreads(2) }
+                    val addDelegateMethod = Interpreter.Options::class.java.getMethod("addDelegate", delegateInterface)
+                    addDelegateMethod.invoke(opts, gpuDelegate)
+                    val interp = Interpreter(buffer, opts)
+                    activeDelegate = gpuDelegate as? AutoCloseable
+                    createdInterpreter = interp
+                    resolvedBackend = LiteRtAcceleratorBackend.COMPILED_MODEL_ML_DRIFT_GPU
+                }.onFailure {
+                    runCatching { activeDelegate?.close() }
+                    activeDelegate = null
+                }
             }
-            val interp = Interpreter(buffer, options)
+
+            // 2. Attempt genuine NNAPI delegate on API 28+ if GPU delegate was unavailable
+            if (createdInterpreter == null && preferred.isHardwareAccelerated && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                runCatching {
+                    val nnClass = Class.forName("org.tensorflow.lite.nnapi.NnApiDelegate")
+                    val nnDelegate = nnClass.getDeclaredConstructor().newInstance()
+                    val delegateInterface = Class.forName("org.tensorflow.lite.Delegate")
+                    val opts = Interpreter.Options().apply { setNumThreads(2) }
+                    val addDelegateMethod = Interpreter.Options::class.java.getMethod("addDelegate", delegateInterface)
+                    addDelegateMethod.invoke(opts, nnDelegate)
+                    val interp = Interpreter(buffer, opts)
+                    activeDelegate = nnDelegate as? AutoCloseable
+                    createdInterpreter = interp
+                    resolvedBackend = if (
+                        preferred == LiteRtAcceleratorBackend.COMPILED_MODEL_NPU_QUALCOMM ||
+                        preferred == LiteRtAcceleratorBackend.COMPILED_MODEL_NPU_MEDIATEK ||
+                        preferred == LiteRtAcceleratorBackend.COMPILED_MODEL_NPU_TENSOR
+                    ) {
+                        preferred
+                    } else {
+                        LiteRtAcceleratorBackend.PLAY_SERVICES_LITERT
+                    }
+                }.onFailure {
+                    runCatching { activeDelegate?.close() }
+                    activeDelegate = null
+                }
+            }
+
+            // 3. Honest XNNPACK CPU fallback (never masquerade as NPU/GPU)
+            if (createdInterpreter == null) {
+                val options = Interpreter.Options().apply {
+                    setNumThreads(2)
+                    setUseXNNPACK(true)
+                }
+                createdInterpreter = Interpreter(buffer, options)
+                resolvedBackend = LiteRtAcceleratorBackend.LITERT_XNNPACK_CPU
+            }
+
+            val interp = createdInterpreter!!
             interpreter = interp
             outputTensorCount = runCatching { interp.outputTensorCount }.getOrDefault(1)
-            activeBackend = if (preferred == LiteRtAcceleratorBackend.SMART_AUTO_DSP_FALLBACK) {
-                LiteRtAcceleratorBackend.LITERT_XNNPACK_CPU
-            } else {
-                preferred
-            }
-            usedAotCache = cacheHit
-            runCatching {
-                cacheMeta.writeText(
-                    "model=$MODEL_ASSET_NAME\nbackend=${activeBackend.name}\noutputs=$outputTensorCount\n"
-                )
-            }
+            activeBackend = resolvedBackend
+            usedAotCache = false
         } catch (t: Throwable) {
             Log.d(TAG, "LiteRT v2.0 unavailable on this device, using Smart Auto DSP fallback: ${t.message}")
             isFallbackToDsp = true
             activeBackend = LiteRtAcceleratorBackend.SMART_AUTO_DSP_FALLBACK
+            usedAotCache = false
             releaseNativeOnly()
         }
-    }
-
-    private fun prepareAotCacheDir(): File {
-        val base = runCatching { appContext.codeCacheDir }.getOrNull() ?: appContext.cacheDir
-        val dir = File(base, AOT_CACHE_DIR_NAME)
-        if (!dir.exists()) {
-            dir.mkdirs()
-        }
-        return dir
     }
 
     private fun loadModelFile(): MappedByteBuffer {
@@ -660,10 +696,15 @@ class LiteRtAudioClassifier(context: Context) {
 
     private fun releaseNativeOnly() {
         val old = interpreter
+        val oldDelegate = activeDelegate
         interpreter = null
+        activeDelegate = null
         mappedModel = null
         if (old != null) {
             runCatching { old.close() }
+        }
+        if (oldDelegate != null) {
+            runCatching { oldDelegate.close() }
         }
     }
 }

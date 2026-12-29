@@ -10,11 +10,15 @@ import {
   decryptCloudBackupEnvelopeAsync,
   encodePresetToQrStringAsync,
   encryptCloudBackupEnvelopeAsync,
+  enforceEarHealthSafetyLock,
+  estimateSplDbA,
   isLocalLanHost,
   verifyLanAuthProofAsync
 } from "../shared/ecosystem_part6.mjs";
+import { BACKGROUND_THEMES, sanitizeConfig } from "../shared/dsp_core.mjs";
+import { hasCompleteTranslationParity } from "../shared/i18n.mjs";
 
-test("Part 6 Safari: Gaming FPS, Car Mode & Ear Health math", () => {
+test("Part 6 Safari: Gaming FPS, Car/Metro, Bike Mode & Ear Health math", () => {
   const mod = computePowerModeModifier({
     gaming: { enabled: true, profile: "BGMI", footstepBoostDb: 4.5, gunshotLimiterEnabled: true }
   });
@@ -22,6 +26,41 @@ test("Part 6 Safari: Gaming FPS, Car Mode & Ear Health math", () => {
   assert.ok(mod.bandOffsetsDb[6] > 3.0);
   assert.ok(mod.bandOffsetsDb[7] > 3.5);
   assert.ok(Math.abs(computeWhoDoseIncrementPercent(85.0, 28800) - 100.0) < 0.5);
+
+  const metro = computePowerModeModifier({ car: { enabled: true, roadNoiseLevel: "METRO_TRANSIT" } });
+  assert.equal(metro.highPassOverrideHz, 78.0);
+  assert.ok(metro.bandOffsetsDb[6] > 3.5);
+
+  const bike = computePowerModeModifier({
+    bike: { enabled: true, windNoiseHpfHz: 125, ambientAwarenessPassThrough: true, helmetVocalBoostDb: 3.4 }
+  });
+  assert.equal(bike.highPassOverrideHz, 125);
+  assert.ok(bike.bandOffsetsDb[0] < -3.0);
+  assert.ok(bike.bandOffsetsDb[6] >= 3.0);
+
+  const spl = estimateSplDbA(0.25, 100);
+  assert.ok(spl > 75 && spl < 90);
+  const lock = enforceEarHealthSafetyLock(180, { maxDbLockEnabled: true, maxDbLimit: 80 });
+  assert.equal(lock.effectiveBoostPercent, 100);
+  assert.equal(lock.clampedByLock, true);
+});
+
+test("Part 6 Safari: STUDIO_OBSIDIAN theme, Studio FX sanitization & i18n parity", () => {
+  assert.ok(BACKGROUND_THEMES.some((t) => t.key === "STUDIO_OBSIDIAN"));
+  const cfg = sanitizeConfig({
+    backgroundTheme: "STUDIO_OBSIDIAN",
+    aiControlMode: "HYBRID_GUIDED_AI",
+    studioSpatialFx: { dynamicEqEnabled: true, midGainDb: 99, sideGainDb: -99, convolverPreset: "CONCERT_HALL" },
+    bikeMode: { enabled: true, windNoiseHpfHz: 999 }
+  });
+  assert.equal(cfg.backgroundTheme, "STUDIO_OBSIDIAN");
+  assert.equal(cfg.aiControlMode, "HYBRID_GUIDED_AI");
+  assert.equal(cfg.studioSpatialFx.dynamicEqEnabled, true);
+  assert.equal(cfg.studioSpatialFx.midGainDb, 6);
+  assert.equal(cfg.studioSpatialFx.sideGainDb, -6);
+  assert.equal(cfg.studioSpatialFx.convolverPreset, "CONCERT_HALL");
+  assert.equal(cfg.bikeMode.windNoiseHpfHz, 160);
+  assert.equal(hasCompleteTranslationParity(), true);
 });
 
 test("Part 6 Safari: LAN Studio WebSocket RFC 6455 & HMAC-SHA256", async () => {

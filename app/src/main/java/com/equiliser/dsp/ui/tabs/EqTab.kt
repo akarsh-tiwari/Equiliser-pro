@@ -36,6 +36,7 @@ import com.equiliser.dsp.audio.dsp.telemetry.BroadcastMeterSnapshot
 import com.equiliser.dsp.audio.dsp.telemetry.SignalChainTelemetry
 import com.equiliser.dsp.model.AiControlMode
 import com.equiliser.dsp.model.DspConstants
+import com.equiliser.dsp.model.EqPhaseMode
 import com.equiliser.dsp.model.VisualizerFrame
 import com.equiliser.dsp.ui.components.BroadcastMeteringSuiteCard
 import com.equiliser.dsp.ui.components.EqualizerBandsSection
@@ -74,8 +75,9 @@ fun EqTab(
         RoonSignalChainHudCard(telemetry = signalChain)
 
         // 2. Interactive Frequency Response Graph (Direct Drag Freq/Gain, Pinch Q, Per-Band Lock)
+        val activeEqBands = state.config.effectiveEqBands()
         FrequencyResponseGraph(
-            bands = state.config.bands,
+            bands = activeEqBands,
             bassBoostPercent = state.config.bassBoostPercent,
             effectivePreampDb = state.effectivePreampDb,
             netOutputPeakDb = state.netOutputPeakDb,
@@ -158,9 +160,23 @@ fun EqTab(
             }
         )
 
-        // 6. 10-Band Equalizer Sliders & Q-Factor Controls
+        // 5b. Pro 16-Band Parametric EQ & Phase Mode Selector
+        ProPeqAndPhaseCard(
+            proPeqEnabled = state.config.proPeqEnabled,
+            phaseMode = state.config.phaseMode,
+            onToggleProPeq = {
+                viewModel.playUiTap(view)
+                viewModel.setProPeqEnabled(it)
+            },
+            onSelectPhaseMode = {
+                viewModel.playUiTap(view)
+                viewModel.setPhaseMode(it)
+            }
+        )
+
+        // 6. 10-Band ISO / 16-Band Pro Parametric Equalizer Sliders & Q-Factor Controls
         EqualizerBandsSection(
-            bands = state.config.bands,
+            bands = activeEqBands,
             selectedBandIndex = state.selectedBandIndex,
             stageMode = state.config.stageMode,
             dspEnabled = state.config.dspEnabled && !consoleState.isHoldBypassActive,
@@ -171,11 +187,112 @@ fun EqTab(
             onResetFlat = {
                 viewModel.recordUndoCheckpoint()
                 viewModel.resetAllBandsFlat()
+            },
+            onBandFilterTypeChange = { idx, ft ->
+                viewModel.playUiTap(view)
+                viewModel.setBandFilterType(idx, ft)
             }
         )
 
         // 7. Broadcast Metering Suite (LUFS, True Peak dBTP, GR dB, Clipping, DR, L/R Phase)
         BroadcastMeteringSuiteCard(meters = meters)
+    }
+}
+
+@Composable
+private fun ProPeqAndPhaseCard(
+    proPeqEnabled: Boolean,
+    phaseMode: EqPhaseMode,
+    onToggleProPeq: (Boolean) -> Unit,
+    onSelectPhaseMode: (EqPhaseMode) -> Unit
+) {
+    val tokens = LocalEquiliserTokens.current
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("pro_peq_phase_card"),
+        shape = RoundedCornerShape(18.dp),
+        color = tokens.cardSurface,
+        border = BorderStroke(1.dp, tokens.borderSubtle)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "16-BAND PRO PEQ & PHASE ENGINE",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = tokens.textPrimary
+                    )
+                    Text(
+                        text = if (proPeqEnabled) "16 log-spaced bands • Peak / Shelf / Notch / HPF / LPF" else "10 ISO bands • Classic Studio Graphic/PEQ",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.textSecondary
+                    )
+                }
+                Switch(
+                    checked = proPeqEnabled,
+                    onCheckedChange = onToggleProPeq,
+                    modifier = Modifier.testTag("pro_peq_16_switch"),
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = if (tokens.isLight) Color.White else Color.Black,
+                        checkedTrackColor = tokens.accentPrimary,
+                        uncheckedThumbColor = tokens.textSecondary,
+                        uncheckedTrackColor = tokens.elevatedSurface
+                    )
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                EqPhaseMode.entries.forEach { mode ->
+                    val selected = phaseMode == mode
+                    Surface(
+                        onClick = { onSelectPhaseMode(mode) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("phase_mode_${mode.name.lowercase()}"),
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) tokens.accentPrimary.copy(alpha = 0.20f) else tokens.elevatedSurface,
+                        border = BorderStroke(
+                            width = if (selected) 1.5.dp else 1.dp,
+                            color = if (selected) tokens.accentPrimary else tokens.borderSubtle
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = mode.title,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) tokens.accentPrimary else tokens.textPrimary
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (phaseMode == EqPhaseMode.LINEAR_PHASE_FFT) {
+                Text(
+                    text = "Linear-phase FFT runs in native core-dsp; Android AudioFX system sessions fall back to minimum-phase IIR.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.textMuted
+                )
+            }
+        }
     }
 }
 

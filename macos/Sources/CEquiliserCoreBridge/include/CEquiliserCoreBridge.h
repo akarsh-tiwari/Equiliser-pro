@@ -65,6 +65,34 @@ int32_t eq_core_bridge_apply_basic_params(
     double hrtf_elevation_deg
 );
 
+int32_t eq_core_bridge_apply_studio_fx(
+    EqCoreBridgeHandle* handle,
+    bool dynamic_eq_enabled,
+    double dynamic_eq_threshold_db,
+    bool mid_side_enabled,
+    double mid_gain_db,
+    double side_gain_db,
+    double stereo_width,
+    double mono_bass_cutoff_hz,
+    bool convolver_enabled,
+    double convolver_wet,
+    double convolver_gain_db
+);
+
+int32_t eq_core_bridge_load_ir_pcm(
+    EqCoreBridgeHandle* handle,
+    const float* left_ir,
+    const float* right_ir,
+    uint32_t ir_frames
+);
+
+int32_t eq_core_bridge_load_hrtf_ir(
+    EqCoreBridgeHandle* handle,
+    const float* left_hrir,
+    const float* right_hrir,
+    uint32_t hrir_frames
+);
+
 int32_t eq_core_bridge_process_planar_f32(
     EqCoreBridgeHandle* handle,
     float* left,

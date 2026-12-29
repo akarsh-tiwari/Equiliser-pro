@@ -252,9 +252,38 @@ def sync_all(version: str, *, check_only: bool) -> list[str]:
         check_only=check_only,
         changed=changed,
     )
+    major, minor, patch = version.split(".")
     update_text_file(
         "core-dsp/CMakeLists.txt",
         [(rf"(project\(equiliser_core\s+VERSION\s+){ANY_SEMVER_PATTERN}", rf"\g<1>{version}")],
+        check_only=check_only,
+        changed=changed,
+    )
+    update_text_file(
+        "core-dsp/include/equiliser_core.h",
+        [
+            (r"(#define\s+EQ_CORE_VERSION_MAJOR\s+)\d+", rf"\g<1>{major}"),
+            (r"(#define\s+EQ_CORE_VERSION_MINOR\s+)\d+", rf"\g<1>{minor}"),
+            (r"(#define\s+EQ_CORE_VERSION_PATCH\s+)\d+", rf"\g<1>{patch}"),
+        ],
+        check_only=check_only,
+        changed=changed,
+    )
+    update_text_file(
+        "core-dsp/src/equiliser_core.cpp",
+        [(rf'(kVersionString\s*=\s*"){ANY_SEMVER_PATTERN}(")', rf"\g<1>{version}\g<2>")],
+        check_only=check_only,
+        changed=changed,
+    )
+    update_text_file(
+        "windows/src/main/auto-updater.mjs",
+        [(rf'(this\.currentVersion\s*=\s*String\(currentVersion\s*\|\|\s*"){ANY_SEMVER_PATTERN}("\))', rf"\g<1>{version}\g<2>")],
+        check_only=check_only,
+        changed=changed,
+    )
+    update_text_file(
+        "windows/src/shared/calibration-suite.mjs",
+        [(rf"(Equiliser Pro v){ANY_SEMVER_PATTERN}", rf"\g<1>{version}")],
         check_only=check_only,
         changed=changed,
     )
@@ -285,6 +314,18 @@ def sync_all(version: str, *, check_only: bool) -> list[str]:
             (rf'(APP_VERSION_STRING\s*=\s*"){ANY_SEMVER_PATTERN}(")', rf"\g<1>{version}\g<2>"),
             (rf'(APP_VERSION_LABEL\s*=\s*"v){ANY_SEMVER_PATTERN}(")', rf"\g<1>{version}\g<2>"),
         ],
+        check_only=check_only,
+        changed=changed,
+    )
+    update_text_file(
+        "safari/shared/calibration_suite.mjs",
+        [(rf"(Equiliser Pro v){ANY_SEMVER_PATTERN}", rf"\g<1>{version}")],
+        check_only=check_only,
+        changed=changed,
+    )
+    update_text_file(
+        "safari/src/background.js",
+        [(rf'(return\s+"){ANY_SEMVER_PATTERN}(";)', rf"\g<1>{version}\g<2>")],
         check_only=check_only,
         changed=changed,
     )

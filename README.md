@@ -107,7 +107,7 @@ All release artifacts are published via GitHub Actions with SHA-256 checksums (`
 ```
 Equiliser-pro/
 ├── core-dsp/       # Shared C++20 SIMD DSP engine (PEQ, M/S, DynEQ, Convolver, LTAS, Limiter)
-├── app/            # Android — Kotlin, Jetpack Compose, Material 3, Oboe / DynamicsProcessing, LiteRT v2
+├── app/            # Android — Kotlin, Jetpack Compose, Material 3, Android AudioFX (DynamicsProcessing) + libequiliser_core JNI, LiteRT v2
 ├── macos/          # macOS   — Swift 6, SwiftUI, CoreAudio Process Tap, Accelerate vDSP, AUv3
 ├── windows/        # Windows — Electron, native C++20 WASAPI addon, optional APO, auto-updater
 ├── safari/         # Safari  — Web Extension MV3, Web Audio API + WASM core-dsp bridge
@@ -136,7 +136,7 @@ cd safari && node --test && node scripts/build_safari.mjs         # Safari
 ```
 
 When contributing:
-- Do not hardcode credentials, API keys, or signing fallbacks—release signing uses environment secrets (`KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`).
+- Do not hardcode credentials, API keys, or signing fallbacks—CI/release signing uses environment secrets (`SIGNING_KEYSTORE_BASE64` / `SIGNING_KEYSTORE_PATH`, `SIGNING_KEYSTORE_PASSWORD`, `SIGNING_KEY_ALIAS`, `SIGNING_KEY_PASSWORD`, with legacy `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` compatibility in `app/build.gradle.kts`).
 - Run `python3 scripts/verify_all.py` and keep `scripts/sync_version.py --check` green before opening a pull request.
 
 ---

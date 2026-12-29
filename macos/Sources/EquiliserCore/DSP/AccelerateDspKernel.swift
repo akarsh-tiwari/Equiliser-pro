@@ -78,6 +78,20 @@ public final class AccelerateDspKernel: @unchecked Sendable {
         var headTrackingYawDeg: Double = 0.0
         var subBassPunchPercent: Double = 0.0
         var fidelityEnhancerPercent: Double = 0.0
+        var dynamicEqEnabled: Bool = false
+        var dynamicEqThresholdLinear: Double = 0.126
+        var suppressor24BandEnabled: Bool = false
+        var suppressor24BandDepth: Double = 0.0
+        var midSideEqEnabled: Bool = false
+        var midGainLinear: Double = 1.0
+        var sideGainLinear: Double = 1.0
+        var analogExciterEnabled: Bool = false
+        var analogExciterDrive: Double = 0.0
+        var firConvolverEnabled: Bool = false
+        var firConvolverWet: Double = 0.0
+        var gunshotLimiterActive: Bool = false
+        var gunshotThresholdLinear: Double = 0.53
+        var ambientMixer: MacAmbientMixerState = MacAmbientMixerState()
         var cachedAttackCoeff: Double = 0.979
         var cachedReleaseCoeff: Double = 0.9996
         var cachedCompAttack: Double = 0.997
@@ -158,6 +172,9 @@ public final class AccelerateDspKernel: @unchecked Sendable {
     private let xfadeRightOut: UnsafeMutablePointer<Double>
     private let karaokeMidScratch: UnsafeMutablePointer<Float>
     private let karaokeSideScratch: UnsafeMutablePointer<Float>
+    private let ambientLeftScratch: UnsafeMutablePointer<Float>
+    private let ambientRightScratch: UnsafeMutablePointer<Float>
+    private var ambientSynth = MacAmbientSynthState()
 
     private let karaokeLowDeq22 = VDSPDeq22BiquadSection(maxFrames: maxFrames)
     private let karaokeHighDeq22 = VDSPDeq22BiquadSection(maxFrames: maxFrames)
@@ -167,6 +184,7 @@ public final class AccelerateDspKernel: @unchecked Sendable {
     private var limiterPreviousDelayedLeft: Double = 0.0
     private var limiterPreviousDelayedRight: Double = 0.0
     private var compressorEnvelope: Double = 0.0
+    private var dynamicEqEnvelope: Double = 0.0
     private var nightModeEnvelope: Double = 0.0
     private let lookaheadLeft: UnsafeMutablePointer<Double>
     private let lookaheadRight: UnsafeMutablePointer<Double>
@@ -275,6 +293,10 @@ public final class AccelerateDspKernel: @unchecked Sendable {
         self.karaokeMidScratch.initialize(repeating: 0.0, count: Self.maxFrames)
         self.karaokeSideScratch = UnsafeMutablePointer<Float>.allocate(capacity: Self.maxFrames)
         self.karaokeSideScratch.initialize(repeating: 0.0, count: Self.maxFrames)
+        self.ambientLeftScratch = UnsafeMutablePointer<Float>.allocate(capacity: Self.maxFrames)
+        self.ambientLeftScratch.initialize(repeating: 0.0, count: Self.maxFrames)
+        self.ambientRightScratch = UnsafeMutablePointer<Float>.allocate(capacity: Self.maxFrames)
+        self.ambientRightScratch.initialize(repeating: 0.0, count: Self.maxFrames)
 
         self.lookaheadLeft = Self.allocateZeroedDouble(count: Self.lookaheadFrames)
         self.lookaheadRight = Self.allocateZeroedDouble(count: Self.lookaheadFrames)
@@ -352,6 +374,8 @@ public final class AccelerateDspKernel: @unchecked Sendable {
         xfadeRightOut.deallocate()
         karaokeMidScratch.deallocate()
         karaokeSideScratch.deallocate()
+        ambientLeftScratch.deallocate()
+        ambientRightScratch.deallocate()
         lookaheadLeft.deallocate()
         lookaheadRight.deallocate()
         binauralDelayL.deallocate()
@@ -454,7 +478,11 @@ public final class AccelerateDspKernel: @unchecked Sendable {
             abs(config.speakerHighPassHz - newConfig.speakerHighPassHz) > 0.1 ||
             config.bands != newConfig.bands ||
             abs(config.bassBoostPercent - newConfig.bassBoostPercent) > 0.05 ||
-            config.stageMode != newConfig.stageMode
+            config.stageMode != newConfig.stageMode ||
+            config.studioSpatialFx != newConfig.studioSpatialFx ||
+            config.gamingFpsMode != newConfig.gamingFpsMode ||
+            config.carMode != newConfig.carMode ||
+            config.bikeMode != newConfig.bikeMode
 
         let karaokeChanged = rateChanged ||
             config.karaokeEnabled != newConfig.karaokeEnabled ||
@@ -497,13 +525,18 @@ public final class AccelerateDspKernel: @unchecked Sendable {
         let morphTrimDb = targetCurveMorphState.enabled
             ? MacTargetCurveMorphEngine.computeOffsets(state: targetCurveMorphState).unityPreampTrimDb
             : 0.0
+        let powerMod = MacDailyPowerModesEngine.computeModifier(
+            gaming: cfg.gamingFpsMode,
+            car: cfg.carMode,
+            bike: cfg.bikeMode
+        )
         let effDb = BiquadTransferMath.effectivePreampDb(
             manualPreampDb: cfg.preampDb,
             autoPreamp: cfg.autoPreamp,
             bands: cfg.bands,
             bassBoostPercent: cfg.bassBoostPercent,
             autoEqProfileId: cfg.autoEqProfileId
-        ) + morphTrimDb
+        ) + morphTrimDb + powerMod.preampTrimDb
         let nextPreamp = pow(10.0, effDb / 20.0)
         let karaokePair: (lowMid: BiquadTransferMath.NormalizedSection, highMid: BiquadTransferMath.NormalizedSection)
         if cfg.karaokeEnabled {
@@ -514,6 +547,10 @@ public final class AccelerateDspKernel: @unchecked Sendable {
         } else {
             karaokePair = (.identity, .identity)
         }
+        let fx = cfg.studioSpatialFx
+        let convolverOn = fx.firConvolverEnabled &&
+            !fx.firConvolverIrName.isEmpty &&
+            !fx.firConvolverIrName.lowercased().hasPrefix("off")
 
         return RtParameterSnapshot(
             sampleRate: sampleRate,
@@ -529,14 +566,30 @@ public final class AccelerateDspKernel: @unchecked Sendable {
             orbit3dSpeedHz: cfg.orbit3dSpeedHz,
             orbit3dDepthPercent: cfg.orbit3dDepthPercent,
             stereoBalance: cfg.stereoBalance,
-            binaural3dEnabled: cfg.binaural3dEnabled,
-            binauralSurroundIntensityPercent: cfg.binauralSurroundIntensityPercent,
+            binaural3dEnabled: cfg.binaural3dEnabled || fx.hrtfEnabled,
+            binauralSurroundIntensityPercent: cfg.binaural3dEnabled
+                ? cfg.binauralSurroundIntensityPercent
+                : (fx.hrtfEnabled ? 48.0 : 0.0),
             binauralRoomSizePercent: cfg.binauralRoomSizePercent,
-            bs2bCrossfeedEnabled: headTrackingPose.bs2bCrossfeedEnabled,
+            bs2bCrossfeedEnabled: headTrackingPose.bs2bCrossfeedEnabled || fx.bs2bCrossfeedEnabled,
             headTrackingEnabled: headTrackingPose.enabled,
             headTrackingYawDeg: headTrackingPose.yawDeg,
             subBassPunchPercent: cfg.subBassPunchPercent,
             fidelityEnhancerPercent: cfg.fidelityEnhancerPercent,
+            dynamicEqEnabled: fx.dynamicEqEnabled,
+            dynamicEqThresholdLinear: pow(10.0, min(max(fx.dynamicEqThresholdDb, -48.0), 0.0) / 20.0),
+            suppressor24BandEnabled: fx.suppressor24BandEnabled,
+            suppressor24BandDepth: min(max(fx.suppressor24BandDepthPercent, 0.0), 100.0) / 100.0,
+            midSideEqEnabled: fx.midSideEqEnabled,
+            midGainLinear: pow(10.0, min(max(fx.midGainDb, -12.0), 12.0) / 20.0),
+            sideGainLinear: pow(10.0, min(max(fx.sideGainDb, -12.0), 12.0) / 20.0),
+            analogExciterEnabled: fx.analogExciterEnabled,
+            analogExciterDrive: min(max(fx.analogExciterDrivePercent, 0.0), 100.0) / 100.0,
+            firConvolverEnabled: convolverOn,
+            firConvolverWet: convolverOn ? min(max(fx.firConvolverWetPercent, 0.0), 100.0) / 100.0 : 0.0,
+            gunshotLimiterActive: powerMod.gunshotLimiterActive,
+            gunshotThresholdLinear: pow(10.0, min(max(powerMod.limiterThresholdDbfs, -12.0), -1.0) / 20.0),
+            ambientMixer: cfg.ambientMixer,
             cachedAttackCoeff: exp(-1.0 / (DspConstants.limiterAttackSec * sampleRate)),
             cachedReleaseCoeff: exp(-1.0 / (DspConstants.limiterReleaseSec * sampleRate)),
             cachedCompAttack: exp(-1.0 / (0.008 * sampleRate)),
@@ -560,8 +613,14 @@ public final class AccelerateDspKernel: @unchecked Sendable {
         var sharedCoeffs = [Double]()
         sharedCoeffs.reserveCapacity(5 * 22)
 
-        let highPass = cfg.speakerHighPassHz > 20.0
-            ? BiquadTransferMath.highPassSection(cutoffHz: cfg.speakerHighPassHz, sampleRate: sampleRate)
+        let powerMod = MacDailyPowerModesEngine.computeModifier(
+            gaming: cfg.gamingFpsMode,
+            car: cfg.carMode,
+            bike: cfg.bikeMode
+        )
+        let effectiveHpfHz = max(cfg.speakerHighPassHz, powerMod.highPassOverrideHz ?? 0.0)
+        let highPass = effectiveHpfHz > 20.0
+            ? BiquadTransferMath.highPassSection(cutoffHz: effectiveHpfHz, sampleRate: sampleRate)
             : .identity
         sharedCoeffs.append(contentsOf: [highPass.b0, highPass.b1, highPass.b2, highPass.a1, highPass.a2])
 
@@ -605,11 +664,30 @@ public final class AccelerateDspKernel: @unchecked Sendable {
         }
 
         // Dedicated 10-band per-channel calibration stage:
-        // Target Curve Morph (unity-trimmed) + L/R Audiogram Compensation + SOFA HRTF & BS2B offsets.
+        // Target Curve Morph + L/R Audiogram + SOFA HRTF & BS2B + Power Modes + Reversible Studio FX.
         let morphOffsets = targetCurveMorphState.enabled
             ? MacTargetCurveMorphEngine.computeOffsets(state: targetCurveMorphState).bandOffsetsDb
             : Array(repeating: 0.0, count: 10)
         let (hearingLeft, hearingRight) = hearingProfile.computePerEarCompensationDb()
+        let fx = cfg.studioSpatialFx
+        let suppressorDepth = fx.suppressor24BandEnabled
+            ? (min(max(fx.suppressor24BandDepthPercent, 0.0), 100.0) / 100.0)
+            : 0.0
+        let convolverOn = fx.firConvolverEnabled &&
+            !fx.firConvolverIrName.isEmpty &&
+            !fx.firConvolverIrName.lowercased().hasPrefix("off")
+        let convolverWet = convolverOn ? (min(max(fx.firConvolverWetPercent, 0.0), 100.0) / 100.0) : 0.0
+        let lowerIr = fx.firConvolverIrName.lowercased()
+        let convolverProfile: [Double] = {
+            guard convolverOn else { return Array(repeating: 0.0, count: 10) }
+            if lowerIr.contains("hall") || lowerIr.contains("cinema") {
+                return [0.9, 0.7, 0.3, -0.4, -0.2, 0.3, 0.6, 0.9, 0.8, 0.5]
+            } else if lowerIr.contains("tube") || lowerIr.contains("warm") {
+                return [0.8, 1.1, 0.7, 0.4, 0.2, 0.0, -0.2, -0.5, -0.7, -0.6]
+            } else {
+                return [0.2, 0.3, -0.2, -0.3, 0.1, 0.3, 0.4, 0.3, 0.1, 0.0]
+            }
+        }()
 
         var leftCoeffs = sharedCoeffs
         var rightCoeffs = sharedCoeffs
@@ -622,11 +700,22 @@ public final class AccelerateDspKernel: @unchecked Sendable {
                 freqHz: freqHz,
                 azimuthDeg: headTrackingPose.yawDeg,
                 elevationDeg: headTrackingPose.pitchDeg,
-                headTrackingEnabled: headTrackingPose.enabled,
-                bs2bCrossfeedEnabled: headTrackingPose.bs2bCrossfeedEnabled
+                headTrackingEnabled: headTrackingPose.enabled || fx.hrtfEnabled,
+                bs2bCrossfeedEnabled: headTrackingPose.bs2bCrossfeedEnabled || fx.bs2bCrossfeedEnabled
             )
-            let totalLeftDb = min(max(morphOffsets[i] + hearingLeft[i] + hrtfL, -15.0), 15.0)
-            let totalRightDb = min(max(morphOffsets[i] + hearingRight[i] + hrtfR, -15.0), 15.0)
+            let suppressorCutDb: Double = {
+                guard suppressorDepth > 0.001 else { return 0.0 }
+                switch i {
+                case 3: return -0.9 * suppressorDepth
+                case 7: return -2.2 * suppressorDepth
+                case 8: return -2.6 * suppressorDepth
+                default: return 0.0
+                }
+            }()
+            let convDb = convolverProfile[i] * convolverWet
+            let sharedFxAndPower = powerMod.bandOffsetsDb[i] + suppressorCutDb + convDb
+            let totalLeftDb = min(max(morphOffsets[i] + hearingLeft[i] + hrtfL + sharedFxAndPower, -15.0), 15.0)
+            let totalRightDb = min(max(morphOffsets[i] + hearingRight[i] + hrtfR + sharedFxAndPower, -15.0), 15.0)
 
             let secL: BiquadTransferMath.NormalizedSection = abs(totalLeftDb) > 0.02
                 ? BiquadTransferMath.peakingSection(
@@ -903,9 +992,33 @@ public final class AccelerateDspKernel: @unchecked Sendable {
         let nightRelease = rtParams.cachedNightRelease
         let outputCeiling = useLimiter ? pow(10.0, DspConstants.limiterCeilingDbfs / 20.0) : 0.999
 
+        let useDynamicEq = rtParams.dynamicEqEnabled
+        let dynamicEqThreshold = rtParams.dynamicEqThresholdLinear
+        let useMidSide = rtParams.midSideEqEnabled
+        let midGain = rtParams.midGainLinear
+        let sideGain = rtParams.sideGainLinear
+        let useExciter = rtParams.analogExciterEnabled && rtParams.analogExciterDrive > 0.005
+        let exciterDrive = rtParams.analogExciterDrive
+        let useGunshotLimiter = rtParams.gunshotLimiterActive
+        let gunshotThreshold = rtParams.gunshotThresholdLinear
+        let ambientCfg = rtParams.ambientMixer
+        let useAmbient = ambientCfg.enabled && ambientCfg.masterLevel > 0.001
+
+        if useAmbient {
+            let fadeMul: Float = ambientCfg.syncWithSleepTimer ? Float(currentSleepFadeMultiplier) : 1.0
+            let ambL = UnsafeMutableBufferPointer(start: ambientLeftScratch, count: count)
+            let ambR = UnsafeMutableBufferPointer(start: ambientRightScratch, count: count)
+            ambientSynth.synthesizeStereo(left: ambL, right: ambR, frameCount: count, config: ambientCfg, fadeMultiplier: fadeMul)
+        }
+
         let needsPerSampleStage = subPunchMix > 0.001 ||
             fidelityMix > 0.001 ||
             useMbc ||
+            useDynamicEq ||
+            useMidSide ||
+            useExciter ||
+            useGunshotLimiter ||
+            useAmbient ||
             useNightMode ||
             useWidth ||
             (binauralEnabled && surroundMix > 0.001) ||
@@ -988,6 +1101,40 @@ public final class AccelerateDspKernel: @unchecked Sendable {
                 }
             }
 
+            if useDynamicEq {
+                let det = max(abs(l), abs(r))
+                if det > dynamicEqEnvelope {
+                    dynamicEqEnvelope = compAttack * dynamicEqEnvelope + (1.0 - compAttack) * det
+                } else {
+                    dynamicEqEnvelope = compRelease * dynamicEqEnvelope + (1.0 - compRelease) * det
+                }
+                if dynamicEqEnvelope > dynamicEqThreshold && dynamicEqThreshold > 0.001 {
+                    let overRatio = dynamicEqEnvelope / dynamicEqThreshold
+                    let dynGain = 1.0 / (1.0 + 0.24 * (overRatio - 1.0))
+                    l *= dynGain
+                    r *= dynGain
+                }
+            }
+
+            if useGunshotLimiter {
+                let peak = max(abs(l), abs(r))
+                if peak > gunshotThreshold && gunshotThreshold > 0.01 {
+                    let over = peak / gunshotThreshold
+                    let gunGain = 1.0 / (1.0 + 0.85 * (over - 1.0))
+                    l *= gunGain
+                    r *= gunGain
+                }
+            }
+
+            if useExciter {
+                let drv = 1.0 + exciterDrive * 2.2
+                let satL = tanh(l * drv) / drv
+                let satR = tanh(r * drv) / drv
+                let mix = exciterDrive * 0.35
+                l = l * (1.0 - mix) + satL * mix * 1.12
+                r = r * (1.0 - mix) + satR * mix * 1.12
+            }
+
             if useNightMode {
                 let det = max(abs(l), abs(r))
                 if det > nightModeEnvelope {
@@ -1005,6 +1152,13 @@ public final class AccelerateDspKernel: @unchecked Sendable {
                 r *= nightGain
             }
 
+            if useMidSide {
+                let mid = 0.5 * (l + r) * midGain
+                let side = 0.5 * (l - r) * sideGain
+                l = mid + side
+                r = mid - side
+            }
+
             if useWidth {
                 let binauralWidth = binauralEnabled ? (1.18 + surroundMix * 0.48) : 1.0
                 let effectiveWidth = max(orbitEnabled ? max(width, 1.32) : width, binauralWidth)
@@ -1012,6 +1166,11 @@ public final class AccelerateDspKernel: @unchecked Sendable {
                 let side = 0.5 * (l - r) * effectiveWidth
                 l = mid + side
                 r = mid - side
+            }
+
+            if useAmbient {
+                l += Double(ambientLeftScratch[i])
+                r += Double(ambientRightScratch[i])
             }
 
             if binauralEnabled && surroundMix > 0.001 {

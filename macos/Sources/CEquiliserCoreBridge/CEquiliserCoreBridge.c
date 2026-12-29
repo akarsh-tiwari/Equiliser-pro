@@ -111,8 +111,11 @@ typedef void (*FnDestroy)(EqCoreBridgeHandle*);
 typedef int32_t (*FnReset)(EqCoreBridgeHandle*);
 typedef void (*FnDefaultParams)(EqBridgeParams*);
 typedef int32_t (*FnSetParams)(EqCoreBridgeHandle*, const EqBridgeParams*);
+typedef int32_t (*FnGetParams)(const EqCoreBridgeHandle*, EqBridgeParams*);
 typedef int32_t (*FnProcessPlanarF32)(EqCoreBridgeHandle*, float*, float*, uint32_t);
 typedef int32_t (*FnGetTelemetry)(const EqCoreBridgeHandle*, EqCoreBridgeTelemetry*);
+typedef int32_t (*FnLoadIrPcm)(EqCoreBridgeHandle*, const float*, const float*, uint32_t);
+typedef int32_t (*FnLoadHrtfIr)(EqCoreBridgeHandle*, const float*, const float*, uint32_t);
 
 static void* g_dylib = NULL;
 static FnVersion g_fn_version = NULL;
@@ -121,8 +124,11 @@ static FnDestroy g_fn_destroy = NULL;
 static FnReset g_fn_reset = NULL;
 static FnDefaultParams g_fn_default_params = NULL;
 static FnSetParams g_fn_set_params = NULL;
+static FnGetParams g_fn_get_params = NULL;
 static FnProcessPlanarF32 g_fn_process_f32 = NULL;
 static FnGetTelemetry g_fn_get_telemetry = NULL;
+static FnLoadIrPcm g_fn_load_ir_pcm = NULL;
+static FnLoadHrtfIr g_fn_load_hrtf_ir = NULL;
 
 static bool try_bind_handle(void* lib) {
     if (!lib) return false;
@@ -132,8 +138,11 @@ static bool try_bind_handle(void* lib) {
     FnReset fn_reset = (FnReset)dlsym(lib, "eq_core_reset");
     FnDefaultParams fn_def = (FnDefaultParams)dlsym(lib, "eq_core_default_params");
     FnSetParams fn_set = (FnSetParams)dlsym(lib, "eq_core_set_params");
+    FnGetParams fn_get = (FnGetParams)dlsym(lib, "eq_core_get_params");
     FnProcessPlanarF32 fn_proc = (FnProcessPlanarF32)dlsym(lib, "eq_core_process_planar_f32");
     FnGetTelemetry fn_tel = (FnGetTelemetry)dlsym(lib, "eq_core_get_telemetry");
+    FnLoadIrPcm fn_ir = (FnLoadIrPcm)dlsym(lib, "eq_core_load_ir_pcm");
+    FnLoadHrtfIr fn_hrtf = (FnLoadHrtfIr)dlsym(lib, "eq_core_load_hrtf_ir");
     if (!fn_ver || !fn_create || !fn_destroy || !fn_reset || !fn_def || !fn_set || !fn_proc || !fn_tel) {
         dlclose(lib);
         return false;
@@ -145,8 +154,11 @@ static bool try_bind_handle(void* lib) {
     g_fn_reset = fn_reset;
     g_fn_default_params = fn_def;
     g_fn_set_params = fn_set;
+    g_fn_get_params = fn_get;
     g_fn_process_f32 = fn_proc;
     g_fn_get_telemetry = fn_tel;
+    g_fn_load_ir_pcm = fn_ir;
+    g_fn_load_hrtf_ir = fn_hrtf;
     return true;
 }
 
@@ -238,7 +250,9 @@ int32_t eq_core_bridge_apply_basic_params(
         return -1;
     }
     EqBridgeParams p;
-    g_fn_default_params(&p);
+    if (!g_fn_get_params || g_fn_get_params(handle, &p) != 0) {
+        g_fn_default_params(&p);
+    }
     p.bypassed = bypassed ? 1 : 0;
     p.preamp_db = preamp_db;
     p.auto_preamp_enabled = auto_preamp ? 1 : 0;
@@ -269,6 +283,93 @@ int32_t eq_core_bridge_apply_basic_params(
     p.hrtf_azimuth_deg = hrtf_azimuth_deg;
     p.hrtf_elevation_deg = hrtf_elevation_deg;
     return g_fn_set_params(handle, &p);
+}
+
+int32_t eq_core_bridge_apply_studio_fx(
+    EqCoreBridgeHandle* handle,
+    bool dynamic_eq_enabled,
+    double dynamic_eq_threshold_db,
+    bool mid_side_enabled,
+    double mid_gain_db,
+    double side_gain_db,
+    double stereo_width,
+    double mono_bass_cutoff_hz,
+    bool convolver_enabled,
+    double convolver_wet,
+    double convolver_gain_db
+) {
+    if (!handle || !g_fn_default_params || !g_fn_set_params) {
+        return -1;
+    }
+    EqBridgeParams p;
+    if (!g_fn_get_params || g_fn_get_params(handle, &p) != 0) {
+        g_fn_default_params(&p);
+    }
+    p.dynamic_eq_enabled = dynamic_eq_enabled ? 1 : 0;
+    if (dynamic_eq_enabled) {
+        static const double kDynFreqs[3] = {250.0, 2800.0, 6800.0};
+        p.dynamic_eq_band_count = 3;
+        for (int i = 0; i < 3; ++i) {
+            p.dynamic_eq_bands[i].enabled = 1;
+            p.dynamic_eq_bands[i].frequency_hz = kDynFreqs[i];
+            p.dynamic_eq_bands[i].q = 2.0;
+            p.dynamic_eq_bands[i].threshold_db = dynamic_eq_threshold_db;
+            p.dynamic_eq_bands[i].ratio = 2.6;
+            p.dynamic_eq_bands[i].max_cut_db = 6.0;
+            p.dynamic_eq_bands[i].attack_ms = 10.0;
+            p.dynamic_eq_bands[i].release_ms = 110.0;
+        }
+    } else {
+        p.dynamic_eq_band_count = 0;
+    }
+    p.ms_eq_enabled = mid_side_enabled ? 1 : 0;
+    p.stereo_width = stereo_width;
+    p.mono_bass_cutoff_hz = mono_bass_cutoff_hz;
+    if (mid_side_enabled) {
+        p.ms_mid_band_count = 1;
+        p.ms_mid_bands[0].enabled = 1;
+        p.ms_mid_bands[0].type = 0; /* Peak */
+        p.ms_mid_bands[0].frequency_hz = 1200.0;
+        p.ms_mid_bands[0].gain_db = mid_gain_db;
+        p.ms_mid_bands[0].q = 0.9;
+        p.ms_side_band_count = 1;
+        p.ms_side_bands[0].enabled = 1;
+        p.ms_side_bands[0].type = 2; /* High shelf */
+        p.ms_side_bands[0].frequency_hz = 4200.0;
+        p.ms_side_bands[0].gain_db = side_gain_db;
+        p.ms_side_bands[0].q = 0.75;
+    } else {
+        p.ms_mid_band_count = 0;
+        p.ms_side_band_count = 0;
+    }
+    p.convolver_enabled = convolver_enabled ? 1 : 0;
+    p.convolver_wet = convolver_wet;
+    p.convolver_gain_db = convolver_gain_db;
+    return g_fn_set_params(handle, &p);
+}
+
+int32_t eq_core_bridge_load_ir_pcm(
+    EqCoreBridgeHandle* handle,
+    const float* left_ir,
+    const float* right_ir,
+    uint32_t ir_frames
+) {
+    if (!handle || !g_fn_load_ir_pcm || !left_ir || !right_ir || ir_frames == 0) {
+        return -1;
+    }
+    return g_fn_load_ir_pcm(handle, left_ir, right_ir, ir_frames);
+}
+
+int32_t eq_core_bridge_load_hrtf_ir(
+    EqCoreBridgeHandle* handle,
+    const float* left_hrir,
+    const float* right_hrir,
+    uint32_t hrir_frames
+) {
+    if (!handle || !g_fn_load_hrtf_ir || !left_hrir || !right_hrir || hrir_frames == 0) {
+        return -1;
+    }
+    return g_fn_load_hrtf_ir(handle, left_hrir, right_hrir, hrir_frames);
 }
 
 int32_t eq_core_bridge_process_planar_f32(

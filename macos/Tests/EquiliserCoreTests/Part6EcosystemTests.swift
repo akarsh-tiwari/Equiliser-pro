@@ -110,4 +110,39 @@ final class Part6EcosystemTests: XCTestCase {
         XCTAssertFalse(MacEncryptedCloudCrypto.validateSecureHttpsEndpoint("http://api.github.com/gists"))
         XCTAssertFalse(MacEncryptedCloudCrypto.validateSecureHttpsEndpoint("https://192.168.1.5/sync"))
     }
+
+    func testBikeModeAndMetroTransitAndStudioFxPersistence() throws {
+        let bike = MacBikeModeState(enabled: true, windNoiseHpfHz: 120.0, ambientAwarenessPassThrough: true, helmetVocalBoostDb: 3.0)
+        let bikeMod = MacDailyPowerModesEngine.computeModifier(gaming: MacGamingFpsState(), car: MacCarModeState(), bike: bike)
+        XCTAssertEqual(bikeMod.highPassOverrideHz, 120.0)
+        XCTAssertLessThan(bikeMod.bandOffsetsDb[0], -3.0)
+        XCTAssertGreaterThan(bikeMod.bandOffsetsDb[6], 2.0)
+
+        let metro = MacCarModeState(enabled: true, roadNoiseLevel: .metroTransit)
+        let metroMod = MacDailyPowerModesEngine.computeModifier(gaming: MacGamingFpsState(), car: metro)
+        XCTAssertEqual(metroMod.highPassOverrideHz, 78.0)
+
+        var cfg = PersistedDspConfig()
+        cfg.backgroundTheme = .STUDIO_OBSIDIAN
+        cfg.studioSpatialFx = MacStudioSpatialFxState(
+            dynamicEqEnabled: true,
+            suppressor24BandEnabled: true,
+            suppressor24BandDepthPercent: 60.0,
+            midSideEqEnabled: true,
+            midGainDb: 1.5,
+            sideGainDb: 2.0,
+            analogExciterEnabled: true,
+            analogExciterDrivePercent: 40.0,
+            firConvolverEnabled: true,
+            firConvolverIrName: "Studio Hall",
+            firConvolverWetPercent: 35.0
+        )
+        cfg.bikeMode = bike
+        let data = try JSONEncoder().encode(cfg)
+        let decoded = try JSONDecoder().decode(PersistedDspConfig.self, from: data)
+        XCTAssertEqual(decoded.backgroundTheme, .STUDIO_OBSIDIAN)
+        XCTAssertEqual(decoded.studioSpatialFx, cfg.studioSpatialFx)
+        XCTAssertEqual(decoded.bikeMode, bike)
+    }
 }
+

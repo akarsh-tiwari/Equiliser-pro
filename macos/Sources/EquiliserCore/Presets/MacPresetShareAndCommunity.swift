@@ -165,7 +165,7 @@ public enum MacPresetShareService {
 /// bundled 10-preset fallback, and local upvote/download engagement tracking.
 public final class MacCommunityPresetService: @unchecked Sendable {
 
-    public static let remoteFeedURL = URL(string: "https://raw.githubusercontent.com/equiliser-audio/community-presets/main/presets.json")!
+    public static let remoteFeedURL = URL(string: "https://raw.githubusercontent.com/akarsh-tiwari/Equiliser-pro/main/macos/Resources/community_presets.json")!
     private static let keyCachedJson = "com.equiliser.dsp.mac.community.cached_json"
     private static let keyUpvotedIds = "com.equiliser.dsp.mac.community.upvoted_ids"
     private static let keyExtraDownloadsPrefix = "com.equiliser.dsp.mac.community.extra_dl."

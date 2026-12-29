@@ -141,6 +141,7 @@ private final class CoreAudioProcessTapBridge: @unchecked Sendable {
     private static let maxFrames = 4096
 
     let kernel: AccelerateDspKernel
+    let coreDspBridge: CoreDspBridge?
     private var tapID: AudioObjectID = AudioObjectID(kAudioObjectUnknown)
     private var aggregateDeviceID: AudioDeviceID = AudioObjectID(kAudioObjectUnknown)
     private var ioProcID: AudioDeviceIOProcID?
@@ -171,9 +172,11 @@ private final class CoreAudioProcessTapBridge: @unchecked Sendable {
         excludeProcessObjectIds: [AudioObjectID],
         includeProcessObjectIds: [AudioObjectID]? = nil,
         sampleRate: Double,
-        kernel: AccelerateDspKernel
+        kernel: AccelerateDspKernel,
+        coreDspBridge: CoreDspBridge? = nil
     ) throws {
         self.kernel = kernel
+        self.coreDspBridge = coreDspBridge
         self.sampleRate = sampleRate
         self.outputDeviceId = outputDeviceId
         self.outputDeviceUID = outputDeviceUID
@@ -399,7 +402,14 @@ private final class CoreAudioProcessTapBridge: @unchecked Sendable {
             hasReceivedNonZeroSignal = true
         }
 
-        kernel.processStereoInPlace(left: scratchLeft, right: scratchRight, frameCount: frames)
+        let handledByCoreV2 = coreDspBridge?.processPlanar(
+            left: scratchLeft,
+            right: scratchRight,
+            frameCount: UInt32(frames)
+        ) ?? false
+        if !handledByCoreV2 {
+            kernel.processStereoInPlace(left: scratchLeft, right: scratchRight, frameCount: frames)
+        }
         volumeGuard.process(left: scratchLeft, right: scratchRight, frameCount: frames)
 
         if outList.count >= 2,
@@ -478,9 +488,18 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
     public static let defaultAutoIdleSilenceThresholdSec: TimeInterval = DspConstants.defaultIdleAutoSuspendSec
 
     public let kernel = AccelerateDspKernel(sampleRate: 48000.0, externalVolumeGuardEnabled: true)
+    public let coreDspBridge = CoreDspBridge(sampleRate: 48000.0, maxBlockSize: 4096, useCoreDspV2: false)
     private let auditionKernel = AccelerateDspKernel(sampleRate: 48000.0)
     public let bluetoothMonitor = MacBluetoothRouteMonitor()
     public let routeDebouncer = RouteSwitchDebouncer(debounceSec: DspConstants.routeSwitchDebounceSec)
+
+    public var useCoreDspV2: Bool {
+        get { coreDspBridge.useCoreDspV2 }
+        set {
+            coreDspBridge.useCoreDspV2 = newValue
+            syncParameters(lastAppliedConfig)
+        }
+    }
 
     private let engine = AVAudioEngine()
     private let playerNode = AVAudioPlayerNode()
@@ -860,6 +879,18 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
     public func syncParameters(_ rawConfig: PersistedDspConfig) {
         lastAppliedConfig = rawConfig
         let config = effectiveDspConfig(for: rawConfig)
+        coreDspBridge.useCoreDspV2 = config.useCoreDspV2
+        let fx = config.studioSpatialFx
+        studioDynamicEqEnabled = fx.dynamicEqEnabled
+        studioDynamicEqThresholdDb = fx.dynamicEqThresholdDb
+        studioSuppressor24BandDepth = fx.suppressor24BandEnabled ? (fx.suppressor24BandDepthPercent / 100.0) : 0.0
+        studioMidSideEqEnabled = fx.midSideEqEnabled
+        studioMidGainDb = fx.midGainDb
+        studioSideGainDb = fx.sideGainDb
+        studioAnalogExciterDrive = fx.analogExciterEnabled ? (fx.analogExciterDrivePercent / 100.0) : 0.0
+        studioFirConvolverIr = fx.firConvolverEnabled ? fx.firConvolverIrName : "Off (Bypass)"
+        studioLinearPhase = fx.linearPhaseEnabled
+
         let sr: Double
         if #available(macOS 14.2, *), let tap = processTapBridge as? CoreAudioProcessTapBridge {
             sr = tap.sampleRate
@@ -869,6 +900,11 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
         }
         kernel.updateConfig(config, sampleRate: sr)
         auditionKernel.updateConfig(config, sampleRate: 48000.0)
+        if fx.firConvolverEnabled && !fx.firConvolverIrName.lowercased().hasPrefix("off") {
+            let (leftIr, rightIr) = Self.synthesizeStudioImpulseResponse(name: fx.firConvolverIrName, sampleRate: sr)
+            coreDspBridge.loadImpulseResponsePcm(left: leftIr, right: rightIr)
+        }
+        syncCoreDspBridge(config: config)
         if isLoopbackRunning && !isAutoIdleSleeping && !isSystemSleeping {
             syncPerAppTaps(config: rawConfig)
         }
@@ -914,6 +950,154 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
                 }
             }
         }
+    }
+
+    private var studioDynamicEqEnabled: Bool = false
+    private var studioDynamicEqThresholdDb: Double = -18.0
+    private var studioSuppressor24BandDepth: Double = 0.0
+    private var studioMidSideEqEnabled: Bool = false
+    private var studioMidGainDb: Double = 0.0
+    private var studioSideGainDb: Double = 0.0
+    private var studioAnalogExciterDrive: Double = 0.0
+    private var studioFirConvolverIr: String = "Off (Bypass)"
+    private var studioLinearPhase: Bool = false
+
+    public func updateStudioFx(
+        dynamicEqEnabled: Bool,
+        dynamicEqThresholdDb: Double = -18.0,
+        suppressor24BandDepth: Double,
+        midSideEqEnabled: Bool,
+        midGainDb: Double = 0.0,
+        sideGainDb: Double = 0.0,
+        analogExciterDrive: Double,
+        firConvolverIr: String,
+        linearPhase: Bool = false
+    ) {
+        studioDynamicEqEnabled = dynamicEqEnabled
+        studioDynamicEqThresholdDb = min(max(dynamicEqThresholdDb, -48.0), 0.0)
+        studioSuppressor24BandDepth = min(max(suppressor24BandDepth, 0.0), 1.0)
+        studioMidSideEqEnabled = midSideEqEnabled
+        studioMidGainDb = min(max(midGainDb, -12.0), 12.0)
+        studioSideGainDb = min(max(sideGainDb, -12.0), 12.0)
+        studioAnalogExciterDrive = min(max(analogExciterDrive, 0.0), 1.0)
+        studioFirConvolverIr = firConvolverIr
+        studioLinearPhase = linearPhase
+
+        let convolverActive = !firConvolverIr.isEmpty && !firConvolverIr.lowercased().hasPrefix("off")
+        var updated = lastAppliedConfig
+        updated.studioSpatialFx.dynamicEqEnabled = studioDynamicEqEnabled
+        updated.studioSpatialFx.dynamicEqThresholdDb = studioDynamicEqThresholdDb
+        updated.studioSpatialFx.suppressor24BandEnabled = studioSuppressor24BandDepth > 0.005
+        updated.studioSpatialFx.suppressor24BandDepthPercent = studioSuppressor24BandDepth * 100.0
+        updated.studioSpatialFx.midSideEqEnabled = studioMidSideEqEnabled
+        updated.studioSpatialFx.midGainDb = studioMidGainDb
+        updated.studioSpatialFx.sideGainDb = studioSideGainDb
+        updated.studioSpatialFx.analogExciterEnabled = studioAnalogExciterDrive > 0.005
+        updated.studioSpatialFx.analogExciterDrivePercent = studioAnalogExciterDrive * 100.0
+        updated.studioSpatialFx.firConvolverEnabled = convolverActive
+        updated.studioSpatialFx.firConvolverIrName = firConvolverIr
+        updated.studioSpatialFx.linearPhaseEnabled = studioLinearPhase
+        lastAppliedConfig = updated
+
+        let eff = effectiveDspConfig(for: updated)
+        kernel.updateConfig(eff, sampleRate: activeHardwareSampleRateHz())
+        auditionKernel.updateConfig(eff, sampleRate: 48000.0)
+        if convolverActive {
+            let (leftIr, rightIr) = Self.synthesizeStudioImpulseResponse(name: firConvolverIr, sampleRate: activeHardwareSampleRateHz())
+            coreDspBridge.loadImpulseResponsePcm(left: leftIr, right: rightIr)
+        }
+
+        syncCoreDspBridge(config: eff)
+    }
+
+    public static func synthesizeStudioImpulseResponse(name: String, sampleRate: Double) -> ([Float], [Float]) {
+        let sr = max(sampleRate, 8000.0)
+        let length = 256
+        var left = Array(repeating: Float(0.0), count: length)
+        var right = Array(repeating: Float(0.0), count: length)
+        left[0] = 0.85
+        right[0] = 0.85
+        let lower = name.lowercased()
+        let decayRate: Double
+        let stereoSpread: Double
+        if lower.contains("hall") || lower.contains("symphony") || lower.contains("cinema") {
+            decayRate = 6.5
+            stereoSpread = 0.22
+        } else if lower.contains("studio") || lower.contains("nearfield") || lower.contains("mastering") {
+            decayRate = 18.0
+            stereoSpread = 0.08
+        } else {
+            decayRate = 12.0
+            stereoSpread = 0.14
+        }
+        for i in 1..<length {
+            let t = Double(i) / sr
+            let env = exp(-t * decayRate * 22.0)
+            let tapL = sin(Double(i) * 0.37) * 0.14 * env
+            let tapR = cos(Double(i) * 0.41) * (0.14 + stereoSpread * 0.25) * env
+            left[i] = Float(tapL)
+            right[i] = Float(tapR)
+        }
+        return (left, right)
+    }
+
+    private func syncCoreDspBridge(config: PersistedDspConfig) {
+        guard coreDspBridge.isCoreLibraryLoaded else { return }
+        var gains10 = Array(repeating: 0.0, count: 10)
+        for i in 0..<min(10, config.bands.count) {
+            let b = config.bands[i]
+            let adaptive = i < adaptiveOffsetsDb.count ? adaptiveOffsetsDb[i] : 0.0
+            gains10[i] = b.enabled ? (b.gainDb + adaptive) : 0.0
+        }
+        let fx = config.studioSpatialFx
+        let powerMod = MacDailyPowerModesEngine.computeModifier(
+            gaming: config.gamingFpsMode,
+            car: config.carMode,
+            bike: config.bikeMode
+        )
+        let exciterDrive = max(studioAnalogExciterDrive, config.fidelityEnhancerPercent / 100.0)
+        let exciterMode: Int32 = exciterDrive > 0.01 ? 1 : 0
+        for i in 0..<10 {
+            gains10[i] = min(max(gains10[i] + powerMod.bandOffsetsDb[i], -15.0), 15.0)
+        }
+        coreDspBridge.applyParameters(
+            bypassed: !config.dspEnabled,
+            preampDb: config.preampDb + powerMod.preampTrimDb,
+            autoPreamp: config.autoPreamp,
+            isoGainsDb: gains10,
+            linearPhase: studioLinearPhase || fx.linearPhaseEnabled,
+            resonanceDepth: studioSuppressor24BandDepth,
+            virtualBassAmount: min(max(config.subBassPunchPercent / 100.0, 0.0), 1.0),
+            excursionHpfHz: max(config.speakerHighPassHz, powerMod.highPassOverrideHz ?? 0.0),
+            multibandEnabled: config.mbcEnabled,
+            loudnessNormEnabled: config.volumeBoostPercent > 100.5,
+            targetLufs: -14.0,
+            limiterEnabled: config.limiterEnabled || powerMod.gunshotLimiterActive,
+            limiterCeilingDbfs: powerMod.gunshotLimiterActive ? min(DspConstants.limiterCeilingDbfs, powerMod.limiterThresholdDbfs) : DspConstants.limiterCeilingDbfs,
+            autoLoudnessEnabled: config.nightModeEnabled,
+            listeningVolumePct: config.nightModeEnabled ? 25.0 : 80.0,
+            exciterMode: exciterMode,
+            exciterDrive: exciterDrive,
+            exciterMix: exciterDrive > 0.01 ? 0.5 : 0.0,
+            bs2bEnabled: config.binaural3dEnabled || fx.bs2bCrossfeedEnabled,
+            hrtfEnabled: config.binaural3dEnabled || fx.hrtfEnabled,
+            hrtfAzimuthDeg: 0.0,
+            hrtfElevationDeg: 0.0
+        )
+        let convolverEnabled = fx.firConvolverEnabled && !studioFirConvolverIr.isEmpty && !studioFirConvolverIr.lowercased().hasPrefix("off")
+        let stereoWidth = min(max(1.0 + (config.virtualizerPercent / 100.0) * 0.65, 0.0), 2.0)
+        coreDspBridge.applyStudioFx(
+            dynamicEqEnabled: studioDynamicEqEnabled || fx.dynamicEqEnabled,
+            dynamicEqThresholdDb: studioDynamicEqThresholdDb,
+            midSideEnabled: studioMidSideEqEnabled || fx.midSideEqEnabled,
+            midGainDb: studioMidGainDb,
+            sideGainDb: studioSideGainDb,
+            stereoWidth: stereoWidth,
+            monoBassCutoffHz: (studioMidSideEqEnabled || fx.midSideEqEnabled) ? 120.0 : 0.0,
+            convolverEnabled: convolverEnabled,
+            convolverWet: convolverEnabled ? (fx.firConvolverWetPercent / 100.0) : 0.0,
+            convolverGainDb: 0.0
+        )
     }
 
     public func loadAndPlayAudioFile(url: URL, config: PersistedDspConfig) throws {
@@ -1049,7 +1233,8 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
             outputDeviceUID: outputUID,
             excludeProcessObjectIds: excludeIds,
             sampleRate: targetRate,
-            kernel: kernel
+            kernel: kernel,
+            coreDspBridge: coreDspBridge
         )
         self.processTapBridge = tap
         self.routeDebouncer.reset(committedUID: outputUID)

@@ -129,6 +129,7 @@ fun EcosystemSyncSheet(
     onPushWifiBackup: () -> Unit,
     onPullWifiBackup: () -> Unit,
     onStartWatchPartyHost: (peerIp: String) -> Unit,
+    onStartWatchPartySystemCapture: (peerIp: String) -> Unit = onStartWatchPartyHost,
     onJoinWatchPartyGuest: () -> Unit,
     onStopWatchParty: () -> Unit,
     onSelectCloudBackend: (CloudSyncBackendType) -> Unit,
@@ -364,7 +365,14 @@ fun EcosystemSyncSheet(
                         color = tokens.textSecondary
                     )
                     Text(
-                        text = "This device IP: ${watchPartyState.hostAddress} • Independent Local AutoEq + Audiogram active per phone",
+                        text = String.format(
+                            java.util.Locale.US,
+                            "This device IP: %s • Source: %s • RTT %.1f ms • Offset %+.1f ms",
+                            watchPartyState.hostAddress,
+                            watchPartyState.sourceMode.displayLabel,
+                            watchPartyState.estimatedRttMs,
+                            watchPartyState.clockOffsetMs
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = tokens.accentSecondary
                     )
@@ -382,14 +390,29 @@ fun EcosystemSyncSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
+                            onClick = { onStartWatchPartySystemCapture(watchPartyPeerIp) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("watch_party_host_system_btn")
+                        ) {
+                            Text("Host System Audio")
+                        }
+                        OutlinedButton(
                             onClick = { onStartWatchPartyHost(watchPartyPeerIp) },
                             modifier = Modifier
                                 .weight(1f)
                                 .defaultMinSize(minHeight = 48.dp)
                                 .testTag("watch_party_host_btn")
                         ) {
-                            Text("Host Stream")
+                            Text("Test Tone (220 Hz)")
                         }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         OutlinedButton(
                             onClick = onJoinWatchPartyGuest,
                             modifier = Modifier

@@ -32,15 +32,21 @@ public final class MacStudioHudViewModel: ObservableObject {
     @Published public var soundPromptText: String = ""
     @Published public var selectedEditableFile: String = "hearing_profile.json"
     @Published public var editableHearingJson: String = ""
+    @Published public var editableEqProJson: String = ""
+    @Published public var editableAiRulesJson: String = ""
     @Published public var hearingJsonError: String? = nil
     @Published public var hearingJsonStatus: String? = nil
+    @Published public var qrImportText: String = ""
+    @Published public var cloudPassphrase: String = ""
+    @Published public var cloudEnvelopeText: String = ""
+    @Published public var cloudStatusText: String = "AES-256-GCM • PBKDF2-HMAC-SHA256 (120k)"
     @Published public var dynamicEqEnabled: Bool = false
     @Published public var suppressor24BandDepth: Double = 35.0
     @Published public var midSideEqEnabled: Bool = false
     @Published public var midGainDb: Double = 0.0
     @Published public var sideGainDb: Double = 0.0
     @Published public var analogExciterDrive: Double = 25.0
-    @Published public var firConvolverIr: String = "Studio Reference Room (48 kHz .wav)"
+    @Published public var firConvolverIr: String = "Off (Bypass)"
     @Published public var crossfeedHrtfEnabled: Bool = false
     @Published public var targetMorphState: MacTargetCurveMorphState = MacTargetCurveMorphState(enabled: false)
     @Published public var targetMorphUnityTrimDb: Double = 0.0
@@ -79,6 +85,18 @@ public final class MacStudioHudViewModel: ObservableObject {
             store?.setHeadTrackingPose(pose)
         }
         hogModeEnabled = MacHardwareAudioLockController.isHogModeActiveOnDefaultOutput()
+        let fx = store.config.studioSpatialFx
+        dynamicEqEnabled = fx.dynamicEqEnabled
+        suppressor24BandDepth = fx.suppressor24BandDepthPercent
+        midSideEqEnabled = fx.midSideEqEnabled
+        midGainDb = fx.midGainDb
+        sideGainDb = fx.sideGainDb
+        analogExciterDrive = fx.analogExciterDrivePercent
+        firConvolverIr = fx.firConvolverIrName
+        bs2bCrossfeedEnabled = fx.bs2bCrossfeedEnabled
+        crossfeedHrtfEnabled = fx.hrtfEnabled
+        editableEqProJson = store.exportEditableEqProJson()
+        editableAiRulesJson = store.exportEditableAiRulesJson()
     }
 
     public func refreshTelemetry(store: EquiliserStore) {
@@ -304,26 +322,53 @@ public final class MacStudioHudViewModel: ObservableObject {
         }
     }
 
+    public func validateAndApplySelectedFile(store: EquiliserStore) {
+        switch selectedEditableFile {
+        case "hearing_profile.json":
+            validateAndApplyEditableHearingJson(store: store)
+        case "ai_rules.json":
+            switch store.importEditableAiRulesJson(editableAiRulesJson) {
+            case .success(let msg):
+                hearingJsonError = nil
+                hearingJsonStatus = msg
+            case .failure(let err):
+                hearingJsonError = "Invalid ai_rules.json: \(err.localizedDescription)"
+                hearingJsonStatus = nil
+            }
+        default:
+            switch store.importEditableEqProJson(editableEqProJson) {
+            case .success(let msg):
+                hearingJsonError = nil
+                hearingJsonStatus = msg
+            case .failure(let err):
+                hearingJsonError = "Invalid .eqpro JSON: \(err.localizedDescription)"
+                hearingJsonStatus = nil
+            }
+        }
+    }
+
+    public func reloadSelectedEditableFile(store: EquiliserStore) {
+        hearingJsonError = nil
+        switch selectedEditableFile {
+        case "hearing_profile.json":
+            reloadEditableHearingJson()
+        case "ai_rules.json":
+            editableAiRulesJson = store.exportEditableAiRulesJson()
+            hearingJsonStatus = "Reloaded active ai_rules.json"
+        default:
+            editableEqProJson = store.exportEditableEqProJson()
+            hearingJsonStatus = "Reloaded active .eqpro preset"
+        }
+    }
+
     public func editableFilePreview(store: EquiliserStore) -> String {
         switch selectedEditableFile {
         case "hearing_profile.json":
             return hearingProfile.exportJson()
         case "ai_rules.json":
-            return """
-            {
-              "schema": "equiliser_ai_rules_v2",
-              "aiControlMode": "\(aiMode.rawValue)",
-              "lockedBands": \(Array(consoleController.lockedBandIndices).sorted())
-            }
-            """
+            return store.exportEditableAiRulesJson()
         default:
-            return """
-            {
-              "format": "equiliser_pro_preset",
-              "activePresetId": "\(store.config.activePresetId)",
-              "preampDb": \(String(format: "%.1f", store.config.preampDb))
-            }
-            """
+            return store.exportEditableEqProJson()
         }
     }
 }
@@ -559,7 +604,7 @@ public struct MacFourTabStudioDeckView: View {
 
                 Spacer()
 
-                // AI 3-Mode Switch
+                // AI 3-Mode Switch (Strict Manual / Autonomous / Hybrid Isolation)
                 Picker("AI Mode", selection: $hudVm.aiMode) {
                     ForEach(MacStudioAiMode.allCases) { mode in
                         Text(mode.rawValue).tag(mode)
@@ -568,7 +613,14 @@ public struct MacFourTabStudioDeckView: View {
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 250)
                 .onChange(of: hudVm.aiMode) { _, newMode in
-                    store.toggleAiAdaptiveEq(newMode != .manualCustom)
+                    switch newMode {
+                    case .manualCustom:
+                        store.setAiControlMode(.manualCustom)
+                    case .autonomousAi:
+                        store.setAiControlMode(.autonomousAiAutopilot)
+                    case .hybridGuided:
+                        store.setAiControlMode(.hybridGuidedAi)
+                    }
                 }
             }
 
@@ -640,36 +692,149 @@ public struct MacFourTabStudioDeckView: View {
     }
 
     private var studioMasteringFxCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("FX & SPATIAL MASTERING RACK")
-                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                .foregroundStyle(tokens.accentPrimary)
-            Toggle("Dynamic EQ (Per-Band Threshold)", isOn: $hudVm.dynamicEqEnabled)
+        let fx = store.config.studioSpatialFx
+        let irOptions = ["Off (Bypass)", "Studio Booth", "Studio Hall", "Warm Tube", "Living Room"]
+        return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("24-Band Sibilance/Resonance Suppressor: \(Int(hudVm.suppressor24BandDepth))%")
-                    .font(.caption)
-                Slider(value: $hudVm.suppressor24BandDepth, in: 0...100)
+                Text("FX & SPATIAL MASTERING RACK")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundStyle(tokens.accentPrimary)
+                Spacer()
+                Toggle("CoreDSP C++20 v2", isOn: Binding(
+                    get: { store.config.useCoreDspV2 },
+                    set: { store.setUseCoreDspV2($0) }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.small)
             }
-            Toggle("Mid / Side (M/S) Independent EQ", isOn: $hudVm.midSideEqEnabled)
+
+            Toggle("Dynamic EQ (Per-Band Threshold)", isOn: Binding(
+                get: { fx.dynamicEqEnabled },
+                set: { enabled in
+                    hudVm.dynamicEqEnabled = enabled
+                    store.updateStudioSpatialFx { $0.dynamicEqEnabled = enabled }
+                }
+            ))
             HStack {
-                Text("Analog Tube Exciter: \(Int(hudVm.analogExciterDrive))%")
+                Toggle("24-Band Sibilance Suppressor", isOn: Binding(
+                    get: { fx.suppressor24BandEnabled },
+                    set: { enabled in store.updateStudioSpatialFx { $0.suppressor24BandEnabled = enabled } }
+                ))
+                Text("\(Int(fx.suppressor24BandDepthPercent))%")
                     .font(.caption)
-                Slider(value: $hudVm.analogExciterDrive, in: 0...100)
+                Slider(value: Binding(
+                    get: { fx.suppressor24BandDepthPercent },
+                    set: { val in
+                        hudVm.suppressor24BandDepth = val
+                        store.updateStudioSpatialFx {
+                            $0.suppressor24BandDepthPercent = val
+                            if val > 0.5 { $0.suppressor24BandEnabled = true }
+                        }
+                    }
+                ), in: 0...100)
             }
-            Toggle("BS2B Crossfeed & SOFA HRTF", isOn: $hudVm.bs2bCrossfeedEnabled)
-                .onChange(of: hudVm.bs2bCrossfeedEnabled) { _, enabled in
+
+            Toggle("Mid / Side (M/S) Independent EQ", isOn: Binding(
+                get: { fx.midSideEqEnabled },
+                set: { enabled in
+                    hudVm.midSideEqEnabled = enabled
+                    store.updateStudioSpatialFx { $0.midSideEqEnabled = enabled }
+                }
+            ))
+            if fx.midSideEqEnabled {
+                HStack(spacing: 12) {
+                    Text(String(format: "Mid %+.1f dB", fx.midGainDb)).font(.caption)
+                    Slider(value: Binding(
+                        get: { fx.midGainDb },
+                        set: { val in
+                            hudVm.midGainDb = val
+                            store.updateStudioSpatialFx { $0.midGainDb = val }
+                        }
+                    ), in: -6.0...6.0)
+                    Text(String(format: "Side %+.1f dB", fx.sideGainDb)).font(.caption)
+                    Slider(value: Binding(
+                        get: { fx.sideGainDb },
+                        set: { val in
+                            hudVm.sideGainDb = val
+                            store.updateStudioSpatialFx { $0.sideGainDb = val }
+                        }
+                    ), in: -6.0...6.0)
+                }
+            }
+
+            HStack {
+                Toggle("Analog Tube Exciter", isOn: Binding(
+                    get: { fx.analogExciterEnabled },
+                    set: { enabled in store.updateStudioSpatialFx { $0.analogExciterEnabled = enabled } }
+                ))
+                Text("\(Int(fx.analogExciterDrivePercent))%").font(.caption)
+                Slider(value: Binding(
+                    get: { fx.analogExciterDrivePercent },
+                    set: { val in
+                        hudVm.analogExciterDrive = val
+                        store.updateStudioSpatialFx {
+                            $0.analogExciterDrivePercent = val
+                            if val > 0.5 { $0.analogExciterEnabled = true }
+                        }
+                    }
+                ), in: 0...100)
+            }
+
+            HStack(spacing: 8) {
+                Toggle("FIR Convolver IR", isOn: Binding(
+                    get: { fx.firConvolverEnabled },
+                    set: { enabled in
+                        store.updateStudioSpatialFx {
+                            $0.firConvolverEnabled = enabled
+                            if enabled && $0.firConvolverIrName.lowercased().hasPrefix("off") {
+                                $0.firConvolverIrName = "Studio Booth"
+                            }
+                        }
+                    }
+                ))
+                Picker("IR Profile", selection: Binding(
+                    get: { irOptions.contains(fx.firConvolverIrName) ? fx.firConvolverIrName : "Off (Bypass)" },
+                    set: { ir in
+                        hudVm.firConvolverIr = ir
+                        store.updateStudioSpatialFx {
+                            $0.firConvolverIrName = ir
+                            $0.firConvolverEnabled = !ir.lowercased().hasPrefix("off")
+                        }
+                    }
+                )) {
+                    ForEach(irOptions, id: \.self) { ir in
+                        Text(ir).tag(ir)
+                    }
+                }
+                .frame(maxWidth: 160)
+                Text("Wet \(Int(fx.firConvolverWetPercent))%").font(.caption)
+                Slider(value: Binding(
+                    get: { fx.firConvolverWetPercent },
+                    set: { val in store.updateStudioSpatialFx { $0.firConvolverWetPercent = val } }
+                ), in: 0...100)
+                .frame(maxWidth: 110)
+            }
+
+            Toggle("BS2B Crossfeed & SOFA HRTF", isOn: Binding(
+                get: { fx.bs2bCrossfeedEnabled || hudVm.bs2bCrossfeedEnabled },
+                set: { enabled in
                     hudVm.bindHardwareCallbacksIfNeeded(store: store)
+                    hudVm.bs2bCrossfeedEnabled = enabled
                     headTracking.setBs2bCrossfeedEnabled(enabled)
                     store.setHeadTrackingPose(headTracking.pose)
-                    store.setBinaural3dEnabled(enabled || hudVm.headTrackingEnabled)
+                    store.updateStudioSpatialFx {
+                        $0.bs2bCrossfeedEnabled = enabled
+                        $0.hrtfEnabled = enabled || hudVm.headTrackingEnabled
+                    }
                 }
+            ))
             HStack {
                 Toggle("AirPods CoreMotion Head-Tracking", isOn: $hudVm.headTrackingEnabled)
                     .onChange(of: hudVm.headTrackingEnabled) { _, enabled in
                         hudVm.bindHardwareCallbacksIfNeeded(store: store)
                         headTracking.setHeadTrackingEnabled(enabled)
                         store.setHeadTrackingPose(headTracking.pose)
-                        store.setBinaural3dEnabled(enabled || hudVm.bs2bCrossfeedEnabled)
+                        store.updateStudioSpatialFx { $0.hrtfEnabled = enabled || fx.bs2bCrossfeedEnabled }
                     }
                 Button("Recenter") {
                     headTracking.recenter()
@@ -871,48 +1036,57 @@ public struct MacFourTabStudioDeckView: View {
                 }
             }
 
-            // Editable Studio Profile Files (Live Editable hearing_profile.json with validation)
+            // Editable Studio Profile Files (Live Editable hearing_profile.json, .eqpro, ai_rules.json)
             Picker("Editable File", selection: $hudVm.selectedEditableFile) {
                 Text("hearing_profile.json").tag("hearing_profile.json")
                 Text(".eqpro").tag(".eqpro")
                 Text("ai_rules.json").tag("ai_rules.json")
             }
             .pickerStyle(.segmented)
+            .onChange(of: hudVm.selectedEditableFile) { _, _ in
+                hudVm.reloadSelectedEditableFile(store: store)
+            }
 
-            if hudVm.selectedEditableFile == "hearing_profile.json" {
-                TextEditor(text: $hudVm.editableHearingJson)
-                    .font(.system(size: 10, design: .monospaced))
-                    .frame(minHeight: 110, maxHeight: 160)
-                    .padding(6)
-                    .background(tokens.elevatedSurface)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                if let err = hudVm.hearingJsonError {
-                    Text(err)
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(Color.red)
-                } else if let ok = hudVm.hearingJsonStatus {
-                    Text(ok)
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(Color.green)
-                }
-                HStack(spacing: 8) {
-                    Button("Validate & Apply JSON") {
-                        hudVm.validateAndApplyEditableHearingJson(store: store)
+            TextEditor(text: Binding(
+                get: {
+                    switch hudVm.selectedEditableFile {
+                    case "hearing_profile.json": return hudVm.editableHearingJson
+                    case "ai_rules.json": return hudVm.editableAiRulesJson
+                    default: return hudVm.editableEqProJson
                     }
-                    .buttonStyle(.borderedProminent)
-                    Button("Reload") {
-                        hudVm.reloadEditableHearingJson()
+                },
+                set: { updated in
+                    switch hudVm.selectedEditableFile {
+                    case "hearing_profile.json": hudVm.editableHearingJson = updated
+                    case "ai_rules.json": hudVm.editableAiRulesJson = updated
+                    default: hudVm.editableEqProJson = updated
                     }
-                    Spacer()
                 }
-            } else {
-                Text(hudVm.editableFilePreview(store: store))
+            ))
+            .font(.system(size: 10, design: .monospaced))
+            .frame(minHeight: 110, maxHeight: 160)
+            .padding(6)
+            .background(tokens.elevatedSurface)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            if let err = hudVm.hearingJsonError {
+                Text(err)
                     .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(tokens.textSecondary)
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(tokens.elevatedSurface)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .foregroundStyle(Color.red)
+            } else if let ok = hudVm.hearingJsonStatus {
+                Text(ok)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(Color.green)
+            }
+            HStack(spacing: 8) {
+                Button("Validate & Apply \(hudVm.selectedEditableFile)") {
+                    hudVm.validateAndApplySelectedFile(store: store)
+                }
+                .buttonStyle(.borderedProminent)
+                Button("Reload") {
+                    hudVm.reloadSelectedEditableFile(store: store)
+                }
+                Spacer()
             }
         }
         .padding(12)
@@ -1009,6 +1183,167 @@ public struct MacFourTabStudioDeckView: View {
                     Button("White") { calibrationRunner.playDiagnosticNoise(.white) }
                     Button("Brown") { calibrationRunner.playDiagnosticNoise(.brown) }
                 }
+            }
+
+            Divider()
+
+            // Part 6 Daily Power Modes (Gaming FPS, Car / Metro, Bike Wind-Cut)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(store.tr("power_modes_header"))
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(tokens.accentPrimary)
+                HStack(spacing: 12) {
+                    Toggle("Gaming FPS", isOn: Binding(
+                        get: { store.config.gamingFpsMode.enabled },
+                        set: { enabled in store.updateGamingFpsMode { $0.enabled = enabled } }
+                    ))
+                    Picker("FPS Profile", selection: Binding(
+                        get: { store.config.gamingFpsMode.profile },
+                        set: { p in store.updateGamingFpsMode { $0.profile = p } }
+                    )) {
+                        ForEach(MacGamingFpsProfile.allCases, id: \.self) { prof in
+                            Text(prof.displayName).tag(prof)
+                        }
+                    }
+                    .frame(maxWidth: 165)
+                    Toggle("Gunshot Limiter", isOn: Binding(
+                        get: { store.config.gamingFpsMode.gunshotLimiterEnabled },
+                        set: { enabled in store.updateGamingFpsMode { $0.gunshotLimiterEnabled = enabled } }
+                    ))
+                }
+                HStack(spacing: 12) {
+                    Toggle("Car / Metro Mode", isOn: Binding(
+                        get: { store.config.carMode.enabled },
+                        set: { enabled in store.updateCarMode { $0.enabled = enabled } }
+                    ))
+                    Picker("Road Noise", selection: Binding(
+                        get: { store.config.carMode.roadNoiseLevel },
+                        set: { lvl in store.updateCarMode { $0.roadNoiseLevel = lvl } }
+                    )) {
+                        ForEach(MacCarRoadNoiseLevel.allCases, id: \.self) { lvl in
+                            Text(lvl.displayName).tag(lvl)
+                        }
+                    }
+                    .frame(maxWidth: 165)
+                }
+                HStack(spacing: 12) {
+                    Toggle(store.tr("bike_mode_title"), isOn: Binding(
+                        get: { store.config.bikeMode.enabled },
+                        set: { enabled in store.updateBikeMode { $0.enabled = enabled } }
+                    ))
+                    Text("Wind HPF \(Int(store.config.bikeMode.windNoiseHpfHz)) Hz")
+                        .font(.caption)
+                    Slider(value: Binding(
+                        get: { store.config.bikeMode.windNoiseHpfHz },
+                        set: { hz in store.updateBikeMode { $0.windNoiseHpfHz = hz } }
+                    ), in: 75.0...160.0, step: 5.0)
+                    .frame(maxWidth: 140)
+                }
+            }
+
+            Divider()
+
+            // Ambient Focus & Sleep Mixer (Lock-Free Synthesis) + Ear Health WHO 85 dB(A) Guard
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(store.tr("ambient_mixer_header"))
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundStyle(tokens.accentSecondary)
+                    Spacer()
+                    Toggle("Enable", isOn: Binding(
+                        get: { store.config.ambientMixer.enabled },
+                        set: { enabled in store.updateAmbientMixer { $0.enabled = enabled } }
+                    ))
+                    .labelsHidden()
+                }
+                HStack(spacing: 10) {
+                    Text("Master \(Int(store.config.ambientMixer.masterLevel * 100))%").font(.caption)
+                    Slider(value: Binding(
+                        get: { store.config.ambientMixer.masterLevel },
+                        set: { v in store.updateAmbientMixer { $0.masterLevel = v } }
+                    ), in: 0...1)
+                    Text("Rain \(Int(store.config.ambientMixer.rainLevel * 100))%").font(.caption)
+                    Slider(value: Binding(
+                        get: { store.config.ambientMixer.rainLevel },
+                        set: { v in store.updateAmbientMixer { $0.rainLevel = v } }
+                    ), in: 0...1)
+                    Text("Brown \(Int(store.config.ambientMixer.brownNoiseLevel * 100))%").font(.caption)
+                    Slider(value: Binding(
+                        get: { store.config.ambientMixer.brownNoiseLevel },
+                        set: { v in store.updateAmbientMixer { $0.brownNoiseLevel = v } }
+                    ), in: 0...1)
+                    Text("Vinyl \(Int(store.config.ambientMixer.vinylCrackleLevel * 100))%").font(.caption)
+                    Slider(value: Binding(
+                        get: { store.config.ambientMixer.vinylCrackleLevel },
+                        set: { v in store.updateAmbientMixer { $0.vinylCrackleLevel = v } }
+                    ), in: 0...1)
+                }
+                HStack(spacing: 10) {
+                    Text(String(format: "EAR HEALTH: %.1f dB(A) • Dose %.1f%% • %@", store.earHealthSplDbA, store.earHealthDailyDosePercent, store.earHealthRisk.rawValue))
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundStyle(store.earHealthRisk == .safe ? Color.green : Color.orange)
+                    Spacer()
+                    Toggle("Max-dB Lock (\(Int(store.config.earHealthMaxBoostDb)) dB)", isOn: Binding(
+                        get: { store.config.earHealthMaxDbLockEnabled },
+                        set: { locked in store.setEarHealthSafetyLock(enabled: locked, maxBoostDb: store.config.earHealthMaxBoostDb) }
+                    ))
+                    Button("Reset Dose") { store.resetEarHealthDailyDose() }
+                }
+            }
+
+            Divider()
+
+            // Part 6 Ecosystem Sync: QR Presets, LAN Remote PIN, Watch Party Clock, AES-256-GCM Cloud Backup
+            VStack(alignment: .leading, spacing: 6) {
+                Text(store.tr("ecosystem_sync_header"))
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(tokens.accentPrimary)
+                HStack(spacing: 8) {
+                    Button("Copy QR Preset (EQQR2)") {
+                        hudVm.qrImportText = store.exportCurrentPresetQrCode()
+                    }
+                    TextField("Paste EQQR2:... code", text: $hudVm.qrImportText)
+                        .textFieldStyle(.roundedBorder)
+                    Button("Import QR") {
+                        _ = store.importPresetFromQrCode(hudVm.qrImportText)
+                    }
+                }
+                HStack(spacing: 10) {
+                    Text("LAN Remote PIN: \(store.lanPairingPin) (port \(MacLanStudioProtocol.defaultPort))")
+                        .font(.system(size: 10, design: .monospaced))
+                    Button("Rotate PIN") { store.rotateLanPairingPin() }
+                    Spacer()
+                    Text("Watch Party UDP:\(MacWatchPartyProtocol.defaultUdpPort) • Offset \(store.watchPartyClockSync.offsetUs)us • RTT \(store.watchPartyClockSync.rttUs)us")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(tokens.textSecondary)
+                }
+                HStack(spacing: 8) {
+                    SecureField("AES-256 Passphrase (6+ chars)", text: $hudVm.cloudPassphrase)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 210)
+                    Button("Encrypt Backup") {
+                        switch store.encryptConfigForCloud(passphrase: hudVm.cloudPassphrase) {
+                        case .success(let env):
+                            hudVm.cloudEnvelopeText = env
+                            hudVm.cloudStatusText = "Encrypted EQSYNC2 envelope copied"
+                        case .failure(let err):
+                            hudVm.cloudStatusText = err.localizedDescription
+                        }
+                    }
+                    Button("Decrypt & Restore") {
+                        switch store.decryptAndRestoreCloudEnvelope(hudVm.cloudEnvelopeText, passphrase: hudVm.cloudPassphrase) {
+                        case .success(let msg): hudVm.cloudStatusText = msg
+                        case .failure(let err): hudVm.cloudStatusText = err.localizedDescription
+                        }
+                    }
+                    Text(hudVm.cloudStatusText)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(tokens.textSecondary)
+                        .lineLimit(1)
+                }
+                TextField("EQSYNC2 encrypted envelope JSON", text: $hudVm.cloudEnvelopeText)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 10, design: .monospaced))
             }
         }
         .padding(12)

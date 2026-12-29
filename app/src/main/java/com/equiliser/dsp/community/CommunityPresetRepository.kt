@@ -154,7 +154,7 @@ class CommunityPresetRepository(
 
     companion object {
         private const val REMOTE_FEED_URL =
-            "https://raw.githubusercontent.com/equiliser-audio/community-presets/main/presets.json"
+            "https://raw.githubusercontent.com/akarsh-tiwari/Equiliser-pro/main/app/src/main/assets/community_presets.json"
         private const val ASSET_FALLBACK_NAME = "community_presets.json"
         private const val PREFS_NAME = "equiliser_community_hub_prefs"
         private const val KEY_CACHED_JSON = "cached_feed_json"

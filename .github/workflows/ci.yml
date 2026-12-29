@@ -3,12 +3,12 @@ name: Equiliser Pro CI
 on:
   push:
     branches:
-      - v1.0.5
       - main
+      - "release/**"
   pull_request:
     branches:
-      - v1.0.5
       - main
+      - "release/**"
   workflow_dispatch:
 
 permissions:

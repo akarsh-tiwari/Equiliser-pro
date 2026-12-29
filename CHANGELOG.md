@@ -2,6 +2,14 @@
 
 All notable changes to **Equiliser Pro** are documented in this file. The root `VERSION` file is the single source of truth across Android, macOS, Windows, and Safari.
 
+## [1.0.6] - 2026-12-28
+
+### Cross-Platform Parity, Wiring & Asset Fixes
+- **macOS AppIcon Regeneration:** Regenerated all 10 PNG sizes in `macos/Resources/AppIcon.appiconset/` and rebuilt `macos/Resources/AppIcon.icns` from `docs/assets/logo.png` with opaque orange/teal emblem and macOS squircle alpha framing.
+- **Full `core-dsp` & WASM C-ABI Parity:** Exported 16-band Pro PEQ (Minimum/Linear Phase), Dynamic EQ, Mid/Side EQ, FIR Convolver WAV/IR loader, LTAS Reference Match EQ, and custom HRTF IR bindings across WASM, Android JNI, macOS Swift/C bridge, Windows WASAPI + APO shared memory seqlock, and Safari Web Audio bridge.
+- **End-to-End Feature Wiring (Android, macOS, Windows, Safari):** Wired Studio FX controls (Dynamic EQ, 24-band Suppressor, Mid/Side EQ, FIR Convolver, BS2B Crossfeed), 16-band PEQ + Phase Mode, LiteRT v2.0 Auto-Pilot + isolated `.eqpro`/`hearing_profile.json`/`ai_rules.json` editors, Stem-Aware Cinema + opt-in RAM-only Metro/Bike adaptive modes, live `AudioPlaybackCapture` + NTP clock sync for Silent Watch Party, Part 6 Ecosystem UI (Gaming, Car/Metro/Bike, Ear Health, Ambient Mixer, LAN Studio, QR `.eqpro`, Encrypted Cloud Sync), and the **Studio Obsidian** theme across all 4 platforms.
+- **Single-Source Version & Release Hygiene:** Eliminated `1.0.5` version drift across `core-dsp`, auto-updater/background fallbacks, calibration headers, CI branch triggers, docs, and rebuilt `safari/extension/` to match `1.0.6`.
+
 ## [1.0.5] - 2026-12-27
 
 ### Branding & Visuals

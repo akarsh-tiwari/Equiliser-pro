@@ -179,6 +179,7 @@ public enum VisualizerPalette: String, Codable, CaseIterable, Identifiable, Send
 }
 
 public enum AppBackgroundTheme: String, Codable, CaseIterable, Identifiable, Sendable {
+    case STUDIO_OBSIDIAN
     case AMOLED_PITCH_BLACK
     case FROSTED_TRANSLUCENT_GLASS
     case MIDNIGHT_CYBERPUNK_NEON
@@ -190,6 +191,7 @@ public enum AppBackgroundTheme: String, Codable, CaseIterable, Identifiable, Sen
 
     public var title: String {
         switch self {
+        case .STUDIO_OBSIDIAN: return "Studio Obsidian"
         case .AMOLED_PITCH_BLACK: return "Matte Carbon & Vermilion"
         case .FROSTED_TRANSLUCENT_GLASS: return "Frosted macOS Translucent Glass"
         case .MIDNIGHT_CYBERPUNK_NEON: return "Midnight Cyberpunk Neon"
@@ -201,6 +203,7 @@ public enum AppBackgroundTheme: String, Codable, CaseIterable, Identifiable, Sen
 
     public var shortLabel: String {
         switch self {
+        case .STUDIO_OBSIDIAN: return "Studio Obsidian"
         case .AMOLED_PITCH_BLACK: return "Matte Carbon"
         case .FROSTED_TRANSLUCENT_GLASS: return "Frosted Glass"
         case .MIDNIGHT_CYBERPUNK_NEON: return "Cyberpunk"
@@ -212,6 +215,7 @@ public enum AppBackgroundTheme: String, Codable, CaseIterable, Identifiable, Sen
 
     public var subtitle: String {
         switch self {
+        case .STUDIO_OBSIDIAN: return "Deep Obsidian #090B0F with Studio Amber #FF7A2F & Teal #14B8A6"
         case .AMOLED_PITCH_BLACK: return "Matte Carbon #161618 with Vermilion #FF5522 accents"
         case .FROSTED_TRANSLUCENT_GLASS: return "Native NSVisualEffectView glassmorphism"
         case .MIDNIGHT_CYBERPUNK_NEON: return "Deep neon magenta-cyan dark gradient"
@@ -713,6 +717,58 @@ public struct GlobalHotkeyBindings: Codable, Equatable, Sendable {
     }
 }
 
+public struct MacStudioSpatialFxState: Codable, Equatable, Sendable {
+    public var dynamicEqEnabled: Bool
+    public var dynamicEqThresholdDb: Double
+    public var suppressor24BandEnabled: Bool
+    public var suppressor24BandDepthPercent: Double
+    public var midSideEqEnabled: Bool
+    public var midGainDb: Double
+    public var sideGainDb: Double
+    public var analogExciterEnabled: Bool
+    public var analogExciterDrivePercent: Double
+    public var firConvolverEnabled: Bool
+    public var firConvolverIrName: String
+    public var firConvolverWetPercent: Double
+    public var bs2bCrossfeedEnabled: Bool
+    public var hrtfEnabled: Bool
+    public var linearPhaseEnabled: Bool
+
+    public init(
+        dynamicEqEnabled: Bool = false,
+        dynamicEqThresholdDb: Double = -18.0,
+        suppressor24BandEnabled: Bool = false,
+        suppressor24BandDepthPercent: Double = 35.0,
+        midSideEqEnabled: Bool = false,
+        midGainDb: Double = 0.0,
+        sideGainDb: Double = 0.0,
+        analogExciterEnabled: Bool = false,
+        analogExciterDrivePercent: Double = 25.0,
+        firConvolverEnabled: Bool = false,
+        firConvolverIrName: String = "Off (Bypass)",
+        firConvolverWetPercent: Double = 42.0,
+        bs2bCrossfeedEnabled: Bool = false,
+        hrtfEnabled: Bool = false,
+        linearPhaseEnabled: Bool = false
+    ) {
+        self.dynamicEqEnabled = dynamicEqEnabled
+        self.dynamicEqThresholdDb = min(max(dynamicEqThresholdDb, -48.0), 0.0)
+        self.suppressor24BandEnabled = suppressor24BandEnabled
+        self.suppressor24BandDepthPercent = min(max(suppressor24BandDepthPercent, 0.0), 100.0)
+        self.midSideEqEnabled = midSideEqEnabled
+        self.midGainDb = min(max(midGainDb, -12.0), 12.0)
+        self.sideGainDb = min(max(sideGainDb, -12.0), 12.0)
+        self.analogExciterEnabled = analogExciterEnabled
+        self.analogExciterDrivePercent = min(max(analogExciterDrivePercent, 0.0), 100.0)
+        self.firConvolverEnabled = firConvolverEnabled
+        self.firConvolverIrName = firConvolverIrName
+        self.firConvolverWetPercent = min(max(firConvolverWetPercent, 0.0), 100.0)
+        self.bs2bCrossfeedEnabled = bs2bCrossfeedEnabled
+        self.hrtfEnabled = hrtfEnabled
+        self.linearPhaseEnabled = linearPhaseEnabled
+    }
+}
+
 public struct PersistedDspConfig: Codable, Equatable, Sendable {
     public var dspEnabled: Bool
     public var attachGlobalMix: Bool
@@ -780,6 +836,15 @@ public struct PersistedDspConfig: Codable, Equatable, Sendable {
     public var globalHotkeys: GlobalHotkeyBindings
     public var appLanguage: AppLanguage
     public var hasCompletedOnboarding: Bool
+    public var studioSpatialFx: MacStudioSpatialFxState
+    public var aiControlMode: MacAiControlMode
+    public var gamingFpsMode: MacGamingFpsState
+    public var carMode: MacCarModeState
+    public var bikeMode: MacBikeModeState
+    public var ambientMixer: MacAmbientMixerState
+    public var earHealthMaxDbLockEnabled: Bool
+    public var earHealthMaxBoostDb: Double
+    public var useCoreDspV2: Bool
 
     public static func defaultFlatBands() -> [EqBandConfig] {
         DspConstants.isoFrequencies.enumerated().map { idx, freq in
@@ -864,7 +929,16 @@ public struct PersistedDspConfig: Codable, Equatable, Sendable {
         deviceProfileMemory: [String: DeviceAudioMemory] = [:],
         globalHotkeys: GlobalHotkeyBindings = GlobalHotkeyBindings(),
         appLanguage: AppLanguage = .english,
-        hasCompletedOnboarding: Bool = false
+        hasCompletedOnboarding: Bool = false,
+        studioSpatialFx: MacStudioSpatialFxState = MacStudioSpatialFxState(),
+        aiControlMode: MacAiControlMode = .manualCustom,
+        gamingFpsMode: MacGamingFpsState = MacGamingFpsState(),
+        carMode: MacCarModeState = MacCarModeState(),
+        bikeMode: MacBikeModeState = MacBikeModeState(),
+        ambientMixer: MacAmbientMixerState = MacAmbientMixerState(),
+        earHealthMaxDbLockEnabled: Bool = false,
+        earHealthMaxBoostDb: Double = 4.0,
+        useCoreDspV2: Bool = false
     ) {
         self.dspEnabled = dspEnabled
         self.attachGlobalMix = attachGlobalMix
@@ -932,6 +1006,15 @@ public struct PersistedDspConfig: Codable, Equatable, Sendable {
         self.globalHotkeys = globalHotkeys
         self.appLanguage = appLanguage
         self.hasCompletedOnboarding = hasCompletedOnboarding
+        self.studioSpatialFx = studioSpatialFx
+        self.aiControlMode = aiControlMode
+        self.gamingFpsMode = gamingFpsMode
+        self.carMode = carMode
+        self.bikeMode = bikeMode
+        self.ambientMixer = ambientMixer
+        self.earHealthMaxDbLockEnabled = earHealthMaxDbLockEnabled
+        self.earHealthMaxBoostDb = earHealthMaxBoostDb
+        self.useCoreDspV2 = useCoreDspV2
     }
 
     public init(from decoder: Decoder) throws {
@@ -1003,6 +1086,15 @@ public struct PersistedDspConfig: Codable, Equatable, Sendable {
         globalHotkeys = try c.decodeIfPresent(GlobalHotkeyBindings.self, forKey: .globalHotkeys) ?? GlobalHotkeyBindings()
         appLanguage = try c.decodeIfPresent(AppLanguage.self, forKey: .appLanguage) ?? .english
         hasCompletedOnboarding = try c.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? false
+        studioSpatialFx = try c.decodeIfPresent(MacStudioSpatialFxState.self, forKey: .studioSpatialFx) ?? MacStudioSpatialFxState()
+        aiControlMode = try c.decodeIfPresent(MacAiControlMode.self, forKey: .aiControlMode) ?? .manualCustom
+        gamingFpsMode = try c.decodeIfPresent(MacGamingFpsState.self, forKey: .gamingFpsMode) ?? MacGamingFpsState()
+        carMode = try c.decodeIfPresent(MacCarModeState.self, forKey: .carMode) ?? MacCarModeState()
+        bikeMode = try c.decodeIfPresent(MacBikeModeState.self, forKey: .bikeMode) ?? MacBikeModeState()
+        ambientMixer = try c.decodeIfPresent(MacAmbientMixerState.self, forKey: .ambientMixer) ?? MacAmbientMixerState()
+        earHealthMaxDbLockEnabled = try c.decodeIfPresent(Bool.self, forKey: .earHealthMaxDbLockEnabled) ?? false
+        earHealthMaxBoostDb = try c.decodeIfPresent(Double.self, forKey: .earHealthMaxBoostDb) ?? 4.0
+        useCoreDspV2 = try c.decodeIfPresent(Bool.self, forKey: .useCoreDspV2) ?? false
     }
 }
 

@@ -305,7 +305,7 @@ test("Hindi & English complete translation parity, 3-day/5-session rating prompt
   assert.equal(translate("wn_title", "en"), "What's New in Equiliser Pro — Version 3");
   assert.ok(translate("wn_title", "hi").includes("Version 3"));
 
-  assert.equal(APP_BACKGROUND_THEMES.length, 9);
+  assert.equal(APP_BACKGROUND_THEMES.length, 10);
   assert.equal(VISUALIZER_STYLES.length, 8);
   assert.equal(VISUALIZER_PALETTES.length, 5);
   assert.equal(EDGE_TRIGGER_MODES.length, 3);

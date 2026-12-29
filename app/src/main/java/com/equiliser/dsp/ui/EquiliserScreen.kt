@@ -242,6 +242,23 @@ fun EquiliserScreen(
             viewModel.verifyPickedApkSha256(context, uri)
         }
     }
+    var pendingWatchPartyPeerIp by remember { mutableStateOf("") }
+    val watchPartyProjectionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        val data = res.data
+        if (res.resultCode == android.app.Activity.RESULT_OK && data != null) {
+            val mpMgr = context.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as? android.media.projection.MediaProjectionManager
+            val projection = runCatching { mpMgr?.getMediaProjection(res.resultCode, data) }.getOrNull()
+            if (projection != null) {
+                viewModel.startWatchPartyHostWithProjection(pendingWatchPartyPeerIp, projection)
+            } else {
+                viewModel.showBanner("Unable to initialize MediaProjection; use Test Tone (220 Hz) or retry")
+            }
+        } else {
+            viewModel.showBanner("System Audio Capture permission cancelled")
+        }
+    }
     var showLaunchLoader by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
@@ -1157,6 +1174,7 @@ fun EquiliserScreen(
         val ambientState by viewModel.ambientMixerState.collectAsStateWithLifecycle()
         com.equiliser.dsp.ui.components.DailyPowerModesSheet(
             gamingFpsMode = state.config.gamingFpsMode,
+            bikeMode = state.config.bikeMode,
             ambientMixer = ambientState,
             earHealth = earHealth,
             floatingMiniPillEnabled = state.config.floatingMiniPillEnabled,
@@ -1165,6 +1183,9 @@ fun EquiliserScreen(
             activePresetName = state.activePreset?.name ?: "Studio Reference",
             onUpdateGamingFps = { en, prof, boost, lim, th ->
                 viewModel.setGamingFpsMode(en, prof, boost, lim, th)
+            },
+            onUpdateBikeMode = { en, hpfHz, awareness, vocalDb ->
+                viewModel.setBikeMode(en, hpfHz, awareness, vocalDb)
             },
             onUpdateAmbientMixer = { en, master, rain, brown, vinyl, syncSleep ->
                 viewModel.setAmbientMixer(en, master, rain, brown, vinyl, syncSleep)
@@ -1236,6 +1257,16 @@ fun EquiliserScreen(
             onPushWifiBackup = { viewModel.pushWifiBackupToLanPeer() },
             onPullWifiBackup = { viewModel.requestWifiBackupFromLanPeer() },
             onStartWatchPartyHost = { ip -> viewModel.startWatchPartyHost(ip) },
+            onStartWatchPartySystemCapture = { ip ->
+                pendingWatchPartyPeerIp = ip
+                val mpMgr = context.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as? android.media.projection.MediaProjectionManager
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q && mpMgr != null) {
+                    watchPartyProjectionLauncher.launch(mpMgr.createScreenCaptureIntent())
+                } else {
+                    viewModel.showBanner("System Audio Capture requires Android 10+; starting Test Tone (220 Hz)")
+                    viewModel.startWatchPartyHost(ip)
+                }
+            },
             onJoinWatchPartyGuest = { viewModel.joinWatchPartyGuest() },
             onStopWatchParty = { viewModel.stopWatchParty() },
             onSelectCloudBackend = { backend -> viewModel.selectCloudSyncBackend(backend) },

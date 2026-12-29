@@ -129,7 +129,7 @@ public struct MacInteractiveOnboardingSheet: View {
 
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
                 onboardingFeatureTile(icon: "waveform.path.ecg", title: "64-Bit vDSP + 650ms Ramps", subtitle: "Click-free sample-accurate biquad transitions across 26 studio, genre and speaker presets.")
-                onboardingFeatureTile(icon: "headphones", title: "50 AutoEq Headphone Profiles", subtitle: "Sony XM5/XM4, AirPods Pro 2/3, Buds2 Pro, Momentum 4, boAt & Bluetooth Auto-Preset.")
+                onboardingFeatureTile(icon: "headphones", title: "825+ AutoEq Headphone Profiles", subtitle: "Sony XM5/XM4, AirPods Pro 2/3, Buds2 Pro, Momentum 4, boAt & Bluetooth Auto-Preset.")
                 onboardingFeatureTile(icon: "phone.wave.2.fill", title: "Per-App EQ & Auto Call Clarity", subtitle: "Bind presets to Spotify/Safari/VLC & auto-boost 1–4 kHz speech in Zoom & FaceTime.")
                 onboardingFeatureTile(icon: "music.mic", title: "Karaoke, Sleep Timer & .eqpro", subtitle: "300 Hz–3.5 kHz Vocal Remover, 15s fade-out Sleep Timer & cross-platform .eqpro share.")
             }

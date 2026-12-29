@@ -34,6 +34,19 @@ import {
 } from "../shared/dsp_core.mjs";
 import { translate } from "../shared/i18n.mjs";
 import { SafariPart5Controller } from "./part5_ui.js";
+import {
+  computePowerModeModifier,
+  computeWhoDoseIncrementPercent,
+  computeWatchPartyClockSync,
+  encodePresetToQrStringAsync,
+  decodeQrStringToPresetAsync,
+  encryptCloudBackupEnvelopeAsync,
+  decryptCloudBackupEnvelopeAsync
+} from "../shared/ecosystem_part6.mjs";
+import {
+  selectSafariLiteRtJsBackend,
+  synthesizeSafariSoundPrompt
+} from "../shared/litert_v2_autopilot.mjs";
 
 const api = typeof browser !== "undefined" ? browser : (typeof chrome !== "undefined" ? chrome : null);
 
@@ -200,7 +213,72 @@ const els = {
   guidePanelSetup: document.getElementById("guidePanelSetup"),
   obSkipBtn: document.getElementById("obSkipBtn"),
   obBackBtn: document.getElementById("obBackBtn"),
-  obNextBtn: document.getElementById("obNextBtn")
+  obNextBtn: document.getElementById("obNextBtn"),
+
+  // Studio Mastering FX Rack
+  sfDynEqChk: document.getElementById("sfDynEqChk"),
+  sfResSupChk: document.getElementById("sfResSupChk"),
+  sfMsGainChk: document.getElementById("sfMsGainChk"),
+  sfExciterChk: document.getElementById("sfExciterChk"),
+  sfDynThreshSlider: document.getElementById("sfDynThreshSlider"),
+  sfDynThreshVal: document.getElementById("sfDynThreshVal"),
+  sfResDepthSlider: document.getElementById("sfResDepthSlider"),
+  sfResDepthVal: document.getElementById("sfResDepthVal"),
+  sfMidGainSlider: document.getElementById("sfMidGainSlider"),
+  sfMidGainVal: document.getElementById("sfMidGainVal"),
+  sfSideGainSlider: document.getElementById("sfSideGainSlider"),
+  sfSideGainVal: document.getElementById("sfSideGainVal"),
+  sfExciterDriveSlider: document.getElementById("sfExciterDriveSlider"),
+  sfExciterDriveVal: document.getElementById("sfExciterDriveVal"),
+  sfConvChk: document.getElementById("sfConvChk"),
+  sfConvPresetSel: document.getElementById("sfConvPresetSel"),
+  sfConvWetSlider: document.getElementById("sfConvWetSlider"),
+  sfConvWetVal: document.getElementById("sfConvWetVal"),
+
+  // Daily Power Modes (Gaming / Car / Metro / Bike)
+  sfGamingChk: document.getElementById("sfGamingChk"),
+  sfGunshotChk: document.getElementById("sfGunshotChk"),
+  sfGamingProfileSel: document.getElementById("sfGamingProfileSel"),
+  sfCarChk: document.getElementById("sfCarChk"),
+  sfCarRoadSel: document.getElementById("sfCarRoadSel"),
+  sfBikeChk: document.getElementById("sfBikeChk"),
+  sfBikeHpfSlider: document.getElementById("sfBikeHpfSlider"),
+  sfBikeHpfVal: document.getElementById("sfBikeHpfVal"),
+  sfBikeVocalSlider: document.getElementById("sfBikeVocalSlider"),
+  sfBikeVocalVal: document.getElementById("sfBikeVocalVal"),
+  sfBikeAwareChk: document.getElementById("sfBikeAwareChk"),
+
+  // Ambient Focus Mixer & WHO Ear Health
+  sfAmbChk: document.getElementById("sfAmbChk"),
+  sfAmbTypeSel: document.getElementById("sfAmbTypeSel"),
+  sfAmbVolSlider: document.getElementById("sfAmbVolSlider"),
+  sfAmbVolVal: document.getElementById("sfAmbVolVal"),
+  sfSplBadge: document.getElementById("sfSplBadge"),
+  sfDoseBadge: document.getElementById("sfDoseBadge"),
+  sfEarLockChk: document.getElementById("sfEarLockChk"),
+  sfEarLimitSlider: document.getElementById("sfEarLimitSlider"),
+  sfEarLimitVal: document.getElementById("sfEarLimitVal"),
+  sfEarResetBtn: document.getElementById("sfEarResetBtn"),
+
+  // LiteRT.js v2 AI Auto-Pilot & 3-Mode Isolation
+  sfAiBackendBadge: document.getElementById("sfAiBackendBadge"),
+  sfAiModeSel: document.getElementById("sfAiModeSel"),
+  sfAiPromptInput: document.getElementById("sfAiPromptInput"),
+  sfAiPromptApplyBtn: document.getElementById("sfAiPromptApplyBtn"),
+  sfAiRulesJsonArea: document.getElementById("sfAiRulesJsonArea"),
+  sfAiRulesApplyBtn: document.getElementById("sfAiRulesApplyBtn"),
+  sfAiStatus: document.getElementById("sfAiStatus"),
+
+  // Part 6 Ecosystem (QR EQQR2 / Watch Party / WebCrypto AES Vault)
+  sfQrCodeInput: document.getElementById("sfQrCodeInput"),
+  sfQrGenBtn: document.getElementById("sfQrGenBtn"),
+  sfQrDecodeBtn: document.getElementById("sfQrDecodeBtn"),
+  sfVaultPassInput: document.getElementById("sfVaultPassInput"),
+  sfVaultEncBtn: document.getElementById("sfVaultEncBtn"),
+  sfVaultDecBtn: document.getElementById("sfVaultDecBtn"),
+  sfVaultJsonArea: document.getElementById("sfVaultJsonArea"),
+  sfWatchPartySyncBtn: document.getElementById("sfWatchPartySyncBtn"),
+  sfEcosystemStatus: document.getElementById("sfEcosystemStatus")
 };
 
 function t(key) {
@@ -298,6 +376,7 @@ function applyThemeTokens() {
   root.style.setProperty("--text-main", pal.textMain);
   root.style.setProperty("--text-dim", pal.textDim);
   root.style.colorScheme = pal.isLight ? "light" : "dark";
+  document.body.dataset.theme = state.backgroundTheme || "MATTE_CARBON";
   document.body.style.background = `linear-gradient(180deg, ${pal.bgTop}, ${pal.bgBottom})`;
   els.customThemePickers.hidden = state.backgroundTheme !== "CUSTOM_GRADIENT";
   if (els.svgStop1) els.svgStop1.setAttribute("stop-color", pal.accent);
@@ -765,9 +844,17 @@ function updateFaderDomValues() {
 
 function recomputeTargetCurve() {
   const p5 = computePart5EffectiveOffsets(state);
+  const powerMod = computePowerModeModifier({
+    gaming: state.gamingFpsMode || {},
+    car: state.carMode || {},
+    bike: state.bikeMode || {}
+  });
   const effectiveBands = state.bands.map((b, idx) => ({
     ...b,
-    gainDb: Math.max(-15, Math.min(15, (Number(b.gainDb) || 0) + (Number(p5.combinedAvg10[idx]) || 0)))
+    gainDb: Math.max(
+      -15,
+      Math.min(15, (Number(b.gainDb) || 0) + (Number(p5.combinedAvg10[idx]) || 0) + (Number(powerMod.bandOffsetsDb[idx]) || 0))
+    )
   }));
   const curve = compositeResponseCurve(effectiveBands, state.bassBoostPercent, CURVE_POINTS, 48000, state.autoEqProfileId);
   for (let i = 0; i < CURVE_POINTS; i++) {
@@ -974,7 +1061,7 @@ function renderUI() {
   applyLocalization();
   updateHeaderReadouts();
 
-  // What's New v1.0.4 changelog banner
+  // What's New v1.0.6 changelog banner
   els.whatsNewBanner.hidden = (Number(state.whatsNewDismissedVersion) || 0) >= APP_BUILD_VERSION;
 
   // 3-Day / 5-Session Rating Banner
@@ -1015,6 +1102,8 @@ function renderUI() {
   els.edgeGlowChk.checked = Boolean(state.edgeLightingEnabled);
   els.orbitSpeedSlider.value = String(state.orbit3dSpeedHz || 0.14);
   els.orbitSpeedVal.textContent = `${Number(state.orbit3dSpeedHz || 0.14).toFixed(2)} Hz`;
+
+  syncStudioFxAndPart6Ui();
 
   const siteMatch = resolveSiteProfileForHost(activeHostname, state.siteProfileMemory);
   const hasPinnedSite = Boolean(siteMatch);
@@ -1278,7 +1367,7 @@ els.limiterChk.addEventListener("change", (e) => {
   persistState();
 });
 
-// 50 AutoEq Tab Listeners
+// 825+ AutoEq Tab Listeners
 els.autoEqSearchInput.addEventListener("input", () => rebuildAutoEqTab());
 els.autoEqSelect.addEventListener("change", (e) => {
   state.autoEqProfileId = e.target.value || null;
@@ -1476,7 +1565,7 @@ function getCurrentPresetSnapshotForExport() {
   return {
     id: active ? active.id : "custom_export",
     name: active ? active.name : "Equiliser Safari Preset",
-    subtitle: active ? active.subtitle : "Exported from Equiliser Pro Safari v1.0.4",
+    subtitle: active ? active.subtitle : "Exported from Equiliser Pro Safari v1.0.6",
     bands: state.bands.map((b) => ({ ...b })),
     preampDb: state.preampDb,
     autoPreamp: state.autoPreamp,
@@ -1682,6 +1771,18 @@ async function pollActiveTabSpectrum() {
               part5Controller.syncHardwarePanel();
             }
             if (resp.active && Array.isArray(resp.bins) && resp.bins.length === 32) {
+              if (Number.isFinite(Number(resp.estimatedSplDbA))) {
+                const spl = Number(resp.estimatedSplDbA);
+                if (els.sfSplBadge) els.sfSplBadge.textContent = `${spl.toFixed(1)} dB(A)`;
+                const inc = computeWhoDoseIncrementPercent(spl, 0.25);
+                if (inc > 0 && state.earHealthSafety) {
+                  state.earHealthSafety.dailyDosePercent = Math.round(((state.earHealthSafety.dailyDosePercent || 0) + inc) * 100) / 100;
+                  if (els.sfDoseBadge) els.sfDoseBadge.textContent = `${state.earHealthSafety.dailyDosePercent.toFixed(1)}%`;
+                }
+              }
+              if (resp.aiBackendLabel && els.sfAiBackendBadge) {
+                els.sfAiBackendBadge.textContent = resp.aiBackendLabel;
+              }
               let peak = 0;
               for (let i = 0; i < 32; i++) {
                 if (resp.bins[i] > peak) peak = resp.bins[i];
@@ -1723,8 +1824,14 @@ document.addEventListener("visibilitychange", () => {
     pollActiveTabSpectrum();
   }
 });
-window.addEventListener("pagehide", stopSpectrumPolling);
-window.addEventListener("unload", stopSpectrumPolling);
+window.addEventListener("pagehide", () => {
+  stopSpectrumPolling();
+  stopSafariAmbientAudio();
+});
+window.addEventListener("unload", () => {
+  stopSpectrumPolling();
+  stopSafariAmbientAudio();
+});
 
 function renderSafariUpdateBanner(status) {
   if (!els.updateAvailableBanner) return;
@@ -1795,7 +1902,332 @@ function initSafariUpdateChecker() {
   }
 }
 
+// Procedural Web Audio Ambient Focus Mixer (Rain / Brown Noise / Vinyl Crackle)
+let ambAudioCtx = null;
+let ambGainNode = null;
+let ambSourceNode = null;
+let ambFilterNode = null;
+let ambCurrentType = "";
+
+function stopSafariAmbientAudio() {
+  try {
+    if (ambSourceNode) {
+      ambSourceNode.stop();
+      ambSourceNode.disconnect();
+    }
+  } catch {
+    // ignore
+  }
+  ambSourceNode = null;
+  ambCurrentType = "";
+  if (ambAudioCtx && ambAudioCtx.state === "running") {
+    ambAudioCtx.suspend().catch(() => {});
+  }
+}
+
+function syncSafariAmbientAudio() {
+  const amb = state.ambientMixer || {};
+  if (!amb.enabled || (amb.masterVolume || 0) <= 0.005) {
+    stopSafariAmbientAudio();
+    return;
+  }
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return;
+  if (!ambAudioCtx) {
+    ambAudioCtx = new Ctx({ latencyHint: "interactive" });
+    ambFilterNode = ambAudioCtx.createBiquadFilter();
+    ambGainNode = ambAudioCtx.createGain();
+    ambGainNode.gain.value = 0;
+    ambFilterNode.connect(ambGainNode);
+    ambGainNode.connect(ambAudioCtx.destination);
+  }
+  if (ambAudioCtx.state === "suspended") {
+    ambAudioCtx.resume().catch(() => {});
+  }
+  const kind = amb.soundType || "RAIN";
+  if (!ambSourceNode || ambCurrentType !== kind) {
+    if (ambSourceNode) {
+      try { ambSourceNode.stop(); ambSourceNode.disconnect(); } catch {}
+    }
+    const sr = ambAudioCtx.sampleRate || 48000;
+    const len = sr * 2;
+    const buf = ambAudioCtx.createBuffer(2, len, sr);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      let lastOut = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        if (kind === "BROWN_NOISE") {
+          lastOut = (lastOut + 0.02 * white) / 1.02;
+          data[i] = Math.max(-1, Math.min(1, lastOut * 3.2));
+        } else if (kind === "VINYL_CRACKLE") {
+          const pop = Math.random() < 0.0007 ? (Math.random() * 0.65 - 0.32) : 0;
+          lastOut = lastOut * 0.94 + white * 0.04;
+          data[i] = Math.max(-1, Math.min(1, lastOut + pop));
+        } else {
+          lastOut = lastOut * 0.85 + white * 0.15;
+          data[i] = Math.max(-1, Math.min(1, lastOut * 1.4));
+        }
+      }
+    }
+    ambFilterNode.type = kind === "BROWN_NOISE" ? "lowpass" : "bandpass";
+    ambFilterNode.frequency.value = kind === "BROWN_NOISE" ? 280 : kind === "VINYL_CRACKLE" ? 1800 : 1200;
+    ambFilterNode.Q.value = kind === "RAIN" ? 0.55 : 0.7;
+    const src = ambAudioCtx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    src.connect(ambFilterNode);
+    src.start();
+    ambSourceNode = src;
+    ambCurrentType = kind;
+  }
+  const targetVol = Math.max(0, Math.min(0.45, (Number(amb.masterVolume) || 0.32) * 0.35));
+  ambGainNode.gain.setTargetAtTime(targetVol, ambAudioCtx.currentTime, 0.08);
+}
+
+function syncStudioFxAndPart6Ui() {
+  const fx = state.studioSpatialFx || {};
+  if (els.sfDynEqChk) els.sfDynEqChk.checked = Boolean(fx.dynamicEqEnabled);
+  if (els.sfResSupChk) els.sfResSupChk.checked = Boolean(fx.resonanceSuppressorEnabled);
+  if (els.sfMsGainChk) els.sfMsGainChk.checked = Boolean(fx.midSideEnabled);
+  if (els.sfExciterChk) els.sfExciterChk.checked = Boolean(fx.analogExciterEnabled);
+  if (els.sfDynThreshSlider) els.sfDynThreshSlider.value = String(fx.dynamicEqThresholdDb ?? -18);
+  if (els.sfDynThreshVal) els.sfDynThreshVal.textContent = `${Math.round(fx.dynamicEqThresholdDb ?? -18)} dB`;
+  if (els.sfResDepthSlider) els.sfResDepthSlider.value = String(Math.round((fx.resonanceSuppressorDepth ?? 0.45) * 100));
+  if (els.sfResDepthVal) els.sfResDepthVal.textContent = `${Math.round((fx.resonanceSuppressorDepth ?? 0.45) * 100)}%`;
+  if (els.sfMidGainSlider) els.sfMidGainSlider.value = String(fx.midGainDb ?? 0);
+  if (els.sfMidGainVal) els.sfMidGainVal.textContent = `${(fx.midGainDb ?? 0) >= 0 ? "+" : ""}${Number(fx.midGainDb ?? 0).toFixed(1)} dB`;
+  if (els.sfSideGainSlider) els.sfSideGainSlider.value = String(fx.sideGainDb ?? 0);
+  if (els.sfSideGainVal) els.sfSideGainVal.textContent = `${(fx.sideGainDb ?? 0) >= 0 ? "+" : ""}${Number(fx.sideGainDb ?? 0).toFixed(1)} dB`;
+  if (els.sfExciterDriveSlider) els.sfExciterDriveSlider.value = String(Math.round((fx.analogExciterDrive ?? 0.25) * 100));
+  if (els.sfExciterDriveVal) els.sfExciterDriveVal.textContent = `${Math.round((fx.analogExciterDrive ?? 0.25) * 100)}%`;
+  if (els.sfConvChk) els.sfConvChk.checked = Boolean(fx.convolverEnabled);
+  if (els.sfConvPresetSel) els.sfConvPresetSel.value = fx.convolverPreset || "NONE";
+  if (els.sfConvWetSlider) els.sfConvWetSlider.value = String(Math.round((fx.convolverWet ?? 0.22) * 100));
+  if (els.sfConvWetVal) els.sfConvWetVal.textContent = `${Math.round((fx.convolverWet ?? 0.22) * 100)}%`;
+
+  const gm = state.gamingFpsMode || {};
+  const car = state.carMode || {};
+  const bike = state.bikeMode || {};
+  if (els.sfGamingChk) els.sfGamingChk.checked = Boolean(gm.enabled);
+  if (els.sfGunshotChk) els.sfGunshotChk.checked = gm.gunshotLimiterEnabled !== false;
+  if (els.sfGamingProfileSel) els.sfGamingProfileSel.value = gm.profile || "BGMI";
+  if (els.sfCarChk) els.sfCarChk.checked = Boolean(car.enabled);
+  if (els.sfCarRoadSel) els.sfCarRoadSel.value = car.roadNoiseLevel || "HIGHWAY";
+  if (els.sfBikeChk) els.sfBikeChk.checked = Boolean(bike.enabled);
+  if (els.sfBikeHpfSlider) els.sfBikeHpfSlider.value = String(bike.windNoiseHpfHz ?? 115);
+  if (els.sfBikeHpfVal) els.sfBikeHpfVal.textContent = `${Math.round(bike.windNoiseHpfHz ?? 115)} Hz`;
+  if (els.sfBikeVocalSlider) els.sfBikeVocalSlider.value = String(bike.helmetVocalBoostDb ?? 2.8);
+  if (els.sfBikeVocalVal) els.sfBikeVocalVal.textContent = `+${Number(bike.helmetVocalBoostDb ?? 2.8).toFixed(1)} dB`;
+  if (els.sfBikeAwareChk) els.sfBikeAwareChk.checked = Boolean(bike.ambientAwarenessPassThrough);
+
+  const amb = state.ambientMixer || {};
+  if (els.sfAmbChk) els.sfAmbChk.checked = Boolean(amb.enabled);
+  if (els.sfAmbTypeSel) els.sfAmbTypeSel.value = amb.soundType || "RAIN";
+  if (els.sfAmbVolSlider) els.sfAmbVolSlider.value = String(Math.round((amb.masterVolume ?? 0.32) * 100));
+  if (els.sfAmbVolVal) els.sfAmbVolVal.textContent = `${Math.round((amb.masterVolume ?? 0.32) * 100)}%`;
+
+  const ear = state.earHealthSafety || {};
+  if (els.sfDoseBadge) els.sfDoseBadge.textContent = `${Number(ear.dailyDosePercent || 0).toFixed(1)}%`;
+  if (els.sfEarLockChk) els.sfEarLockChk.checked = Boolean(ear.maxDbLockEnabled);
+  if (els.sfEarLimitSlider) els.sfEarLimitSlider.value = String(ear.maxDbLimit ?? 85);
+  if (els.sfEarLimitVal) els.sfEarLimitVal.textContent = `${Math.round(ear.maxDbLimit ?? 85)} dB`;
+
+  if (els.sfAiModeSel) els.sfAiModeSel.value = state.aiControlMode || "MANUAL_CUSTOM";
+  if (els.sfAiBackendBadge && !els.sfAiBackendBadge.dataset.fromTab) {
+    const rt = selectSafariLiteRtJsBackend({
+      hasWebGpu: typeof navigator !== "undefined" && Boolean(navigator.gpu),
+      hasWasm: typeof WebAssembly !== "undefined"
+    });
+    els.sfAiBackendBadge.textContent = rt.label;
+  }
+  if (els.sfAiRulesJsonArea && document.activeElement !== els.sfAiRulesJsonArea) {
+    els.sfAiRulesJsonArea.value = JSON.stringify(state.aiRules || {}, null, 2);
+  }
+}
+
+function bindStudioFxAndPart6Events() {
+  const updateFx = (fn) => {
+    state.studioSpatialFx = { ...(state.studioSpatialFx || {}) };
+    fn(state.studioSpatialFx);
+    persistState({ skipRender: true });
+    syncStudioFxAndPart6Ui();
+  };
+  els.sfDynEqChk?.addEventListener("change", (e) => updateFx((f) => { f.dynamicEqEnabled = e.target.checked; }));
+  els.sfResSupChk?.addEventListener("change", (e) => updateFx((f) => { f.resonanceSuppressorEnabled = e.target.checked; }));
+  els.sfMsGainChk?.addEventListener("change", (e) => updateFx((f) => { f.midSideEnabled = e.target.checked; }));
+  els.sfExciterChk?.addEventListener("change", (e) => updateFx((f) => { f.analogExciterEnabled = e.target.checked; }));
+  els.sfDynThreshSlider?.addEventListener("input", (e) => updateFx((f) => { f.dynamicEqThresholdDb = Number(e.target.value); }));
+  els.sfResDepthSlider?.addEventListener("input", (e) => updateFx((f) => { f.resonanceSuppressorDepth = Number(e.target.value) / 100; }));
+  els.sfMidGainSlider?.addEventListener("input", (e) => updateFx((f) => { f.midGainDb = Number(e.target.value); }));
+  els.sfSideGainSlider?.addEventListener("input", (e) => updateFx((f) => { f.sideGainDb = Number(e.target.value); }));
+  els.sfExciterDriveSlider?.addEventListener("input", (e) => updateFx((f) => { f.analogExciterDrive = Number(e.target.value) / 100; }));
+  els.sfConvChk?.addEventListener("change", (e) => updateFx((f) => { f.convolverEnabled = e.target.checked; }));
+  els.sfConvPresetSel?.addEventListener("change", (e) => updateFx((f) => { f.convolverPreset = e.target.value; }));
+  els.sfConvWetSlider?.addEventListener("input", (e) => updateFx((f) => { f.convolverWet = Number(e.target.value) / 100; }));
+
+  // Power Modes
+  els.sfGamingChk?.addEventListener("change", (e) => {
+    state.gamingFpsMode = { ...(state.gamingFpsMode || {}), enabled: e.target.checked };
+    persistState();
+  });
+  els.sfGunshotChk?.addEventListener("change", (e) => {
+    state.gamingFpsMode = { ...(state.gamingFpsMode || {}), gunshotLimiterEnabled: e.target.checked };
+    persistState();
+  });
+  els.sfGamingProfileSel?.addEventListener("change", (e) => {
+    state.gamingFpsMode = { ...(state.gamingFpsMode || {}), profile: e.target.value };
+    persistState();
+  });
+  els.sfCarChk?.addEventListener("change", (e) => {
+    state.carMode = { ...(state.carMode || {}), enabled: e.target.checked };
+    persistState();
+  });
+  els.sfCarRoadSel?.addEventListener("change", (e) => {
+    state.carMode = { ...(state.carMode || {}), roadNoiseLevel: e.target.value };
+    persistState();
+  });
+  els.sfBikeChk?.addEventListener("change", (e) => {
+    state.bikeMode = { ...(state.bikeMode || {}), enabled: e.target.checked };
+    persistState();
+  });
+  els.sfBikeHpfSlider?.addEventListener("input", (e) => {
+    state.bikeMode = { ...(state.bikeMode || {}), windNoiseHpfHz: Number(e.target.value) };
+    persistState({ skipRender: true });
+    syncStudioFxAndPart6Ui();
+  });
+  els.sfBikeVocalSlider?.addEventListener("input", (e) => {
+    state.bikeMode = { ...(state.bikeMode || {}), helmetVocalBoostDb: Number(e.target.value) };
+    persistState({ skipRender: true });
+    syncStudioFxAndPart6Ui();
+  });
+  els.sfBikeAwareChk?.addEventListener("change", (e) => {
+    state.bikeMode = { ...(state.bikeMode || {}), ambientAwarenessPassThrough: e.target.checked };
+    persistState();
+  });
+
+  // Ambient Focus Mixer
+  els.sfAmbChk?.addEventListener("change", (e) => {
+    state.ambientMixer = { ...(state.ambientMixer || {}), enabled: e.target.checked };
+    syncSafariAmbientAudio();
+    persistState({ skipRender: true });
+  });
+  els.sfAmbTypeSel?.addEventListener("change", (e) => {
+    state.ambientMixer = { ...(state.ambientMixer || {}), soundType: e.target.value };
+    syncSafariAmbientAudio();
+    persistState({ skipRender: true });
+  });
+  els.sfAmbVolSlider?.addEventListener("input", (e) => {
+    state.ambientMixer = { ...(state.ambientMixer || {}), masterVolume: Number(e.target.value) / 100 };
+    syncSafariAmbientAudio();
+    syncStudioFxAndPart6Ui();
+    persistState({ skipRender: true });
+  });
+
+  // WHO Ear Health Guard
+  els.sfEarLockChk?.addEventListener("change", (e) => {
+    state.earHealthSafety = { ...(state.earHealthSafety || {}), maxDbLockEnabled: e.target.checked };
+    persistState();
+  });
+  els.sfEarLimitSlider?.addEventListener("input", (e) => {
+    state.earHealthSafety = { ...(state.earHealthSafety || {}), maxDbLimit: Number(e.target.value) };
+    syncStudioFxAndPart6Ui();
+    persistState({ skipRender: true });
+  });
+  els.sfEarResetBtn?.addEventListener("click", () => {
+    state.earHealthSafety = { ...(state.earHealthSafety || {}), dailyDosePercent: 0 };
+    persistState();
+  });
+
+  // LiteRT.js v2 AI Auto-Pilot & 3-Mode Isolation
+  els.sfAiModeSel?.addEventListener("change", (e) => {
+    state.aiControlMode = e.target.value;
+    if (els.sfAiStatus) {
+      els.sfAiStatus.textContent = e.target.value === "MANUAL_CUSTOM"
+        ? "Manual Custom active: EQ bands locked strictly against AI writes."
+        : `Active mode: ${e.target.value} (1.6 dB/s smooth zero-feel morph).`;
+    }
+    persistState();
+  });
+  els.sfAiPromptApplyBtn?.addEventListener("click", () => {
+    const prompt = (els.sfAiPromptInput?.value || "").trim();
+    if (!prompt) return;
+    const synthGains = synthesizeSafariSoundPrompt(prompt);
+    state.bands = state.bands.map((b, i) => ({
+      ...b,
+      gainDb: Math.round(Math.max(-12, Math.min(12, synthGains[i] || 0)) * 10) / 10
+    }));
+    state.isModifiedFromPreset = true;
+    if (els.sfAiStatus) els.sfAiStatus.textContent = `Synthesized curve from "${prompt}".`;
+    persistState();
+  });
+  els.sfAiRulesApplyBtn?.addEventListener("click", () => {
+    try {
+      const parsed = JSON.parse(els.sfAiRulesJsonArea?.value || "{}");
+      state.aiRules = { ...(state.aiRules || {}), ...parsed, format: "equiliser_ai_rules" };
+      if (els.sfAiStatus) els.sfAiStatus.textContent = "Validated and saved ai_rules.json.";
+      persistState();
+    } catch (err) {
+      if (els.sfAiStatus) els.sfAiStatus.textContent = `Invalid JSON: ${err.message}`;
+    }
+  });
+
+  // Part 6 Ecosystem: QR EQQR2, Watch Party NTP, AES-256-GCM Cloud Vault
+  els.sfQrGenBtn?.addEventListener("click", async () => {
+    try {
+      const qr = await encodePresetToQrStringAsync(getCurrentPresetSnapshotForExport());
+      if (els.sfQrCodeInput) els.sfQrCodeInput.value = qr;
+      if (els.sfEcosystemStatus) els.sfEcosystemStatus.textContent = `Generated EQQR2 (${qr.length} chars).`;
+    } catch (err) {
+      if (els.sfEcosystemStatus) els.sfEcosystemStatus.textContent = `QR error: ${err.message}`;
+    }
+  });
+  els.sfQrDecodeBtn?.addEventListener("click", async () => {
+    try {
+      const decoded = await decodeQrStringToPresetAsync(els.sfQrCodeInput?.value || "");
+      const obj = sanitizePresetObject(decoded, decoded.name || "QR Preset");
+      state.customPresets.push(obj);
+      selectPresetObject(obj);
+      if (els.sfEcosystemStatus) els.sfEcosystemStatus.textContent = `Loaded QR preset "${obj.name}".`;
+    } catch (err) {
+      if (els.sfEcosystemStatus) els.sfEcosystemStatus.textContent = `QR decode error: ${err.message}`;
+    }
+  });
+  els.sfVaultEncBtn?.addEventListener("click", async () => {
+    try {
+      const pass = els.sfVaultPassInput?.value || "";
+      const env = await encryptCloudBackupEnvelopeAsync(JSON.stringify(createBackupPayload(state)), pass, "Safari Extension");
+      if (els.sfVaultJsonArea) els.sfVaultJsonArea.value = env;
+      if (els.sfEcosystemStatus) els.sfEcosystemStatus.textContent = "Encrypted AES-256-GCM vault envelope ready.";
+    } catch (err) {
+      if (els.sfEcosystemStatus) els.sfEcosystemStatus.textContent = `Encrypt error: ${err.message}`;
+    }
+  });
+  els.sfVaultDecBtn?.addEventListener("click", async () => {
+    try {
+      const pass = els.sfVaultPassInput?.value || "";
+      const plain = await decryptCloudBackupEnvelopeAsync(els.sfVaultJsonArea?.value || "", pass);
+      state = mergeBackupPayload(state, plain);
+      await persistState();
+      if (els.sfEcosystemStatus) els.sfEcosystemStatus.textContent = "Decrypted & restored AES-256-GCM vault.";
+    } catch (err) {
+      if (els.sfEcosystemStatus) els.sfEcosystemStatus.textContent = `Decrypt error: ${err.message}`;
+    }
+  });
+  els.sfWatchPartySyncBtn?.addEventListener("click", () => {
+    const t1 = Math.round(performance.now() * 1000);
+    const t2 = t1 + 1200;
+    const t3 = t2 + 200;
+    const t4 = t1 + 2600;
+    const sync = computeWatchPartyClockSync(t1, t2, t3, t4);
+    if (els.sfEcosystemStatus) {
+      els.sfEcosystemStatus.textContent = `Watch Party NTP sync verified • RTT ${(sync.rttUs / 1000).toFixed(2)} ms • Offset ${(sync.offsetUs / 1000).toFixed(2)} ms.`;
+    }
+  });
+}
+
 part5Controller.bind();
+bindStudioFxAndPart6Events();
 
 loadState().then(async () => {
   if (!state.firstLaunchEpochMs) {

@@ -175,7 +175,7 @@ export const EN_STRINGS = {
   ob_finish: "Start Equiliser Pro — Version 3",
   ob_s1_badge: "STEP 1 OF 3 • NATIVE WASAPI 64-BIT C++ ENGINE",
   ob_s1_title: "Studio-Grade Audio Across Every Windows App",
-  ob_s1_desc: "Driverless Windows 10/11 WASAPI 64-Bit DSP with 450ms smooth EQ ramping, 50 AutoEq headphone profiles, Per-App EQ, Auto Call Clarity, Karaoke & instant English/Hindi UI.",
+  ob_s1_desc: "Driverless Windows 10/11 WASAPI 64-Bit DSP with 450ms smooth EQ ramping, 825+ AutoEQ headphone profiles, Per-App EQ, Auto Call Clarity, Karaoke & instant English/Hindi UI.",
   ob_s2_badge: "STEP 2 OF 3 • LIVE ANIMATED EQ & SOUND TEST",
   ob_s2_title: "Audition Presets & Smooth Spline Curve Live",
   ob_s2_desc: "Tap any preset below to watch the hardware-accelerated EQ spline morph smoothly and play a 2.5s studio harmonic preview.",
@@ -185,17 +185,17 @@ export const EN_STRINGS = {
 
   wn_badge: "VERSION 3 • MAJOR WINDOWS UPGRADE",
   wn_title: "What's New in Equiliser Pro — Version 3",
-  wn_subtitle: "System Tray persistence, 450ms smooth WASAPI ramping, 3.0-second Smart Auto stability, 50 AutoEq headphone profiles, Per-App EQ, Auto Call Clarity, Karaoke & full Hindi/English UI.",
+  wn_subtitle: "System Tray persistence, 450ms smooth WASAPI ramping, 3.0-second Smart Auto stability, 825+ AutoEQ headphone profiles, Per-App EQ, Auto Call Clarity, Karaoke & full Hindi/English UI.",
   wn_1_title: "System Tray Persistence & 15-Min Silence Auto-Suspend",
   wn_1_desc: "Minimizes to Windows System Tray on close with quick ON/OFF & preset menu, Start with Windows, and 0% CPU auto-suspend after 15 min of silence.",
   wn_2_title: "Smart Auto Mode with 3.0-Second Stability Debounce",
   wn_2_desc: "Dual-cascade 64-bit C++ biquad crossfading eliminates clicks across active WASAPI sessions, songs, and Bluetooth/Wired/Speaker outputs.",
-  wn_3_title: "50 AutoEq Headphone Profiles + Bluetooth Auto-Preset",
+  wn_3_title: "825+ AutoEQ Headphone Profiles + Bluetooth Auto-Preset",
   wn_3_desc: "Sony XM5/XM4, AirPods Pro 2, Galaxy Buds2 Pro, HD 560S, Momentum 4, ATH-M50x, HyperX Cloud II, boAt & OnePlus with instant search, category tabs & auto-connect.",
   wn_4_title: "Per-App EQ Bindings & Auto Call Clarity",
   wn_4_desc: "Bind presets to Spotify.exe, chrome.exe, msedge.exe, vlc.exe, VALORANT.exe & auto-activate Call Clarity on Zoom, Teams, Discord & Meet calls.",
   wn_5_title: "Dashboard Quick Sliders, Sleep Timer, Karaoke, Safe Booster & .eqpro",
-  wn_5_desc: "Home Bass/Preamp quick sliders, 23 presets + Custom CRUD, 15s fade-out Sleep Timer, Karaoke Vocal Remover, Safe Volume Booster, Community Hub & .eqpro share.",
+  wn_5_desc: "Home Bass/Preamp quick sliders, 27 presets + Custom CRUD, 15s fade-out Sleep Timer, Karaoke Vocal Remover, Safe Volume Booster, Community Hub & .eqpro share.",
   wn_6_title: "60fps Spline Animations & Instant Hindi / English Switcher",
   wn_6_desc: "Hardware-accelerated EQ curve & spectrum animations, 3-step onboarding, and instant हिंदी / English toggle.",
   wn_cta: "Explore Equiliser Pro — Version 3",
@@ -204,7 +204,16 @@ export const EN_STRINGS = {
   rate_body: "You've tuned your Windows audio across 5+ listening sessions! Your rating or feedback helps us craft even better driverless WASAPI audio tools.",
   rate_now: "Rate 5★ / Feedback",
   rate_later: "Remind Later",
-  rate_never: "No Thanks"
+  rate_never: "No Thanks",
+
+  theme_studio_obsidian: "Studio Obsidian (Flagship)",
+  studio_fx_rack_title: "Studio Mastering FX Rack & CoreDSP v2",
+  ai_autopilot_title: "LiteRT v2 AI AutoPilot & 3-Mode Isolation",
+  power_modes_title: "Daily Power Modes (Gaming FPS, Car / Metro & Bike)",
+  bike_mode_label: "Bike / Wind-Noise Mode (80–160 Hz HPF + Helmet Vocal)",
+  ambient_mixer_title: "Ambient Focus & Sleep Mixer (Rain / Brown / Vinyl)",
+  ear_health_title: "WHO / NIOSH 85 dB(A) Ear Health Guard",
+  ecosystem_sync_title: "Part 6 Ecosystem: QR EQQR2, LAN Remote, Watch Party & Cloud Vault"
 };
 
 export const HI_STRINGS = {
@@ -379,7 +388,7 @@ export const HI_STRINGS = {
   ob_finish: "Equiliser Pro — Version 3 शुरू करें",
   ob_s1_badge: "चरण 1 / 3 • नेटिव WASAPI 64-बिट C++ इंजन",
   ob_s1_title: "हर Windows ऐप के ऑडियो को स्टूडियो क्वालिटी दें",
-  ob_s1_desc: "बिना किसी वर्चुअल ड्राइवर के Windows 10/11 WASAPI 64-बिट DSP, 450ms स्मूद EQ रैंपिंग, 50 AutoEq हेडफ़ोन प्रोफ़ाइल, प्रति-ऐप EQ, ऑटो कॉल क्लैरिटी, कराओके और तुरंत हिंदी/English UI।",
+  ob_s1_desc: "बिना किसी वर्चुअल ड्राइवर के Windows 10/11 WASAPI 64-बिट DSP, 450ms स्मूद EQ रैंपिंग, 825+ AutoEQ हेडफ़ोन प्रोफ़ाइल, प्रति-ऐप EQ, ऑटो कॉल क्लैरिटी, कराओके और तुरंत हिंदी/English UI।",
   ob_s2_badge: "चरण 2 / 3 • लाइव एनीमेटेड EQ और साउंड टेस्ट",
   ob_s2_title: "प्रीसेट और स्मूद स्प्लाइन EQ कर्व लाइव सुनें",
   ob_s2_desc: "नीचे किसी भी प्रीसेट पर क्लिक करें, स्मूद EQ कर्व एनीमेशन देखें और 2.5 सेकंड का स्टूडियो सैंपल सुनें।",
@@ -389,17 +398,17 @@ export const HI_STRINGS = {
 
   wn_badge: "VERSION 3 • प्रमुख WINDOWS अपडेट",
   wn_title: "Equiliser Pro — Version 3 में नया क्या है",
-  wn_subtitle: "सिस्टम ट्रे बैकग्राउंड मोड, 450ms स्मूद रैंपिंग, 3.0 सेकंड स्मार्ट ऑटो स्थिरता, 50 AutoEq हेडफ़ोन प्रोफ़ाइल, प्रति-ऐप EQ, ऑटो कॉल क्लैरिटी, कराओके और पूर्ण हिंदी/English UI।",
+  wn_subtitle: "सिस्टम ट्रे बैकग्राउंड मोड, 450ms स्मूद रैंपिंग, 3.0 सेकंड स्मार्ट ऑटो स्थिरता, 825+ AutoEQ हेडफ़ोन प्रोफ़ाइल, प्रति-ऐप EQ, ऑटो कॉल क्लैरिटी, कराओके और पूर्ण हिंदी/English UI।",
   wn_1_title: "सिस्टम ट्रे बैकग्राउंड मोड और 15-मिनट आइडल ऑटो-सस्पेंड",
   wn_1_desc: "बंद करने पर सिस्टम ट्रे में चलता रहता है, ट्रे मेनू से ON/OFF व प्रीसेट बदलें, Windows के साथ स्टार्ट करें और 15 मिनट सन्नाटे पर CPU बचाएं।",
   wn_2_title: "3.0 सेकंड स्थिरता के साथ स्मार्ट ऑटो मोड",
   wn_2_desc: "सक्रिय WASAPI सेशन और आउटपुट डिवाइस (ब्लूटूथ, वायर्ड हेडसेट, स्पीकर) पहचानकर स्थिर बदलाव के बाद स्मूद EQ स्विच करता है।",
-  wn_3_title: "50 AutoEq हेडफ़ोन प्रोफ़ाइल + ब्लूटूथ ऑटो-प्रीसेट",
+  wn_3_title: "825+ AutoEQ हेडफ़ोन प्रोफ़ाइल + ब्लूटूथ ऑटो-प्रीसेट",
   wn_3_desc: "Sony XM5/XM4, AirPods Pro 2, Galaxy Buds2 Pro, HD 560S, Momentum 4, ATH-M50x, HyperX Cloud II, boAt और OnePlus के लिए खोज, श्रेणी टैब और ऑटो-कनेक्ट।",
   wn_4_title: "प्रति-ऐप (.exe) EQ प्रोफ़ाइल और ऑटो कॉल क्लैरिटी",
   wn_4_desc: "Spotify.exe, chrome.exe, msedge.exe, vlc.exe, VALORANT.exe के लिए प्रीसेट बांधें और Zoom, Teams, Discord व Meet कॉल पर स्वतः कॉल क्लैरिटी पाएं।",
   wn_5_title: "त्वरित डैशबोर्ड स्लाइडर, स्लीप टाइमर, कराओके, सेफ़ बूस्टर और .eqpro",
-  wn_5_desc: "होम बेस/प्रीएम्प स्लाइडर, 23 प्रीसेट + कस्टम निर्माण/संपादन, 15s फ़ेड-आउट स्लीप टाइमर, कराओके वोकल रिमूवर, सेफ़ वॉल्यूम बूस्टर और कम्युनिटी हब।",
+  wn_5_desc: "होम बेस/प्रीएम्प स्लाइडर, 27 प्रीसेट + कस्टम निर्माण/संपादन, 15s फ़ेड-आउट स्लीप टाइमर, कराओके वोकल रिमूवर, सेफ़ वॉल्यूम बूस्टर और कम्युनिटी हब।",
   wn_6_title: "60fps स्प्लाइन एनीमेशन और तुरंत हिंदी / English स्विचर",
   wn_6_desc: "हार्डवेयर-एक्सेलरेटेड EQ कर्व व स्पेक्ट्रम एनीमेशन, 3-चरण ऑनबोर्डिंग और तुरंत हिंदी / English भाषा टॉगल।",
   wn_cta: "Equiliser Pro — Version 3 शुरू करें",
@@ -408,7 +417,16 @@ export const HI_STRINGS = {
   rate_body: "आप 5+ सेशन से Equiliser Pro के साथ अपना Windows ऑडियो ट्यून कर रहे हैं! आपकी रेटिंग और सुझाव हमें और बेहतर ऑडियो टूल बनाने में मदद करते हैं।",
   rate_now: "5★ रेट करें / सुझाव दें",
   rate_later: "बाद में याद दिलाएं",
-  rate_never: "नहीं, धन्यवाद"
+  rate_never: "नहीं, धन्यवाद",
+
+  theme_studio_obsidian: "स्टूडियो ऑब्सिडियन (फ्लैगशिप)",
+  studio_fx_rack_title: "स्टूडियो मास्टरिंग FX रैक और CoreDSP v2",
+  ai_autopilot_title: "LiteRT v2 AI ऑटोपायलट और 3-मोड आइसोलेशन",
+  power_modes_title: "दैनिक पावर मोड (गेमिंग FPS, कार / मेट्रो और बाइक)",
+  bike_mode_label: "बाइक / विंड-नॉइज़ मोड (80–160 Hz HPF + हेलमेट वोकल)",
+  ambient_mixer_title: "एम्बिएंट फ़ोकस और स्लीप मिक्सर (बारिश / ब्राउन / विनाइल)",
+  ear_health_title: "WHO / NIOSH 85 dB(A) श्रवण सुरक्षा गार्ड",
+  ecosystem_sync_title: "पार्ट 6 इकोसिस्टम: QR EQQR2, LAN रिमोट, वॉच पार्टी और क्लाउड वॉल्ट"
 };
 
 export function translate(key, lang = "en") {

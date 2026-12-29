@@ -188,6 +188,21 @@ struct DspState {
   double hrtfWet = 0.55;
   bool wasapiExclusiveMode = false;
   uint32_t hardwareSampleRateLockHz = 0;
+
+  // Studio FX & Pro PEQ controls forwarded to core-dsp & APO shared memory
+  int32_t phaseMode = EQ_PHASE_MINIMUM;
+  bool dynamicEqEnabled = false;
+  double dynamicEqThresholdDb = -18.0;
+  bool suppressor24BandEnabled = false;
+  double resonanceDepth = 0.0;
+  bool midSideEqEnabled = false;
+  double midGainDb = 0.0;
+  double sideGainDb = 0.0;
+  double stereoWidth = 1.0;
+  bool firConvolverEnabled = false;
+  double firConvolverWet = 0.5;
+  int32_t exciterMode = EQ_EXCITER_CLEAN_DIGITAL;
+  double exciterDrive = 0.0;
 };
 
 struct EqCascadeBank {
@@ -757,6 +772,66 @@ std::atomic<bool> g_running{false};
 std::thread g_captureThread;
 std::string g_targetDeviceId;
 
+/* Feature-flagged shared C++20 libequiliser_core v2 bridge (default OFF, preserving WASAPI v1 fallback) */
+std::atomic<bool> g_useCoreDspV2{false};
+std::mutex g_coreDspMutex;
+EqCoreHandle* g_coreDspHandle = nullptr;
+double g_coreDspSampleRate = 48000.0;
+
+void syncDspStateToCoreParams(const DspState& cfg, EqCoreParams& out);
+
+#ifdef _WIN32
+constexpr uint32_t kApoShmMagic = 0x45515037u; // "EQP7"
+constexpr uint32_t kApoShmVersion = 1u;
+constexpr const wchar_t* kApoShmName = L"Local\\EquiliserProApoShmV1";
+
+struct WasapiApoSharedMemory {
+  uint32_t magic;
+  uint32_t version;
+  std::atomic<uint32_t> seqCounter;
+  uint32_t sampleRateHz;
+  EqCoreParams params;
+  EqCoreTelemetry telemetry;
+};
+
+std::mutex g_apoShmMutex;
+HANDLE g_apoShmHandle = nullptr;
+WasapiApoSharedMemory* g_apoShmView = nullptr;
+
+bool writeApoSharedMemorySnapshot(const EqCoreParams& params, uint32_t sampleRateHz) {
+  std::lock_guard<std::mutex> lock(g_apoShmMutex);
+  if (!g_apoShmView) {
+    g_apoShmHandle = CreateFileMappingW(
+      INVALID_HANDLE_VALUE,
+      nullptr,
+      PAGE_READWRITE,
+      0,
+      static_cast<DWORD>(sizeof(WasapiApoSharedMemory)),
+      kApoShmName);
+    if (!g_apoShmHandle) return false;
+    g_apoShmView = reinterpret_cast<WasapiApoSharedMemory*>(
+      MapViewOfFile(g_apoShmHandle, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(WasapiApoSharedMemory)));
+    if (!g_apoShmView) {
+      CloseHandle(g_apoShmHandle);
+      g_apoShmHandle = nullptr;
+      return false;
+    }
+    if (g_apoShmView->magic != kApoShmMagic || g_apoShmView->version != kApoShmVersion) {
+      g_apoShmView->magic = kApoShmMagic;
+      g_apoShmView->version = kApoShmVersion;
+      g_apoShmView->seqCounter.store(0u, std::memory_order_relaxed);
+    }
+  }
+  uint32_t seq = g_apoShmView->seqCounter.load(std::memory_order_relaxed);
+  if ((seq & 1u) != 0u) ++seq;
+  g_apoShmView->seqCounter.store(seq + 1u, std::memory_order_release);
+  g_apoShmView->sampleRateHz = sampleRateHz > 0u ? sampleRateHz : 48000u;
+  g_apoShmView->params = params;
+  g_apoShmView->seqCounter.store(seq + 2u, std::memory_order_release);
+  return true;
+}
+#endif
+
 std::string toLowerAscii(std::string s) {
   for (char& c : s) {
     c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -1058,6 +1133,10 @@ void captureLoop(std::string deviceId) {
 
     std::vector<float> windowBuf;
     windowBuf.reserve(1024);
+    // Pre-allocated real-time scratch buffer for core-dsp v2 processing (zero allocations in audio loop)
+    constexpr size_t kCoreScratchFrames = 4096;
+    std::vector<float> coreInterleaved(kCoreScratchFrames * 2, 0.0f);
+    EqCoreHandle* loopCoreHandle = eq_core_create(static_cast<double>(sampleRate), static_cast<uint32_t>(kCoreScratchFrames));
     auto lastActiveTime = std::chrono::steady_clock::now();
     RealTimeDspProcessor dsp;
 
@@ -1093,7 +1172,14 @@ void captureLoop(std::string deviceId) {
         std::lock_guard<std::mutex> lock(g_configMutex);
         cfgCopy = g_dspConfig;
       }
-      dsp.configure(cfgCopy, static_cast<double>(sampleRate));
+      const bool useCoreV2 = g_useCoreDspV2.load(std::memory_order_relaxed) && (loopCoreHandle != nullptr);
+      if (useCoreV2) {
+        EqCoreParams coreParams{};
+        syncDspStateToCoreParams(cfgCopy, coreParams);
+        eq_core_set_params(loopCoreHandle, &coreParams);
+      } else {
+        dsp.configure(cfgCopy, static_cast<double>(sampleRate));
+      }
 
       while (packetLength > 0 && g_running.load()) {
         BYTE* pData = nullptr;
@@ -1122,23 +1208,52 @@ void captureLoop(std::string deviceId) {
         double sumSq = 0.0;
         if (!(flags & AUDCLNT_BUFFERFLAGS_SILENT) && pData && numFrames > 0) {
           float blockPeak = 0.0f;
+          bool processedWithCoreV2 = false;
+          if (useCoreV2 && numFrames <= kCoreScratchFrames) {
+            for (UINT32 f = 0; f < numFrames; ++f) {
+              float lSample = 0.0f;
+              float rSample = 0.0f;
+              if (isFloat) {
+                const float* samples = reinterpret_cast<const float*>(pData);
+                lSample = samples[f * channels];
+                rSample = channels > 1 ? samples[f * channels + 1] : lSample;
+              } else {
+                const int16_t* samples = reinterpret_cast<const int16_t*>(pData);
+                lSample = static_cast<float>(samples[f * channels] / 32768.0);
+                rSample = channels > 1 ? static_cast<float>(samples[f * channels + 1] / 32768.0) : lSample;
+              }
+              const float instPeak = std::max(std::abs(lSample), std::abs(rSample));
+              if (instPeak > blockPeak) blockPeak = instPeak;
+              coreInterleaved[f * 2] = lSample;
+              coreInterleaved[f * 2 + 1] = rSample;
+            }
+            if (eq_core_process_interleaved_f32(loopCoreHandle, coreInterleaved.data(), numFrames) == EQ_CORE_OK) {
+              processedWithCoreV2 = true;
+            }
+          }
+
           for (UINT32 f = 0; f < numFrames; ++f) {
             double left = 0.0, right = 0.0;
-            if (isFloat) {
-              const float* samples = reinterpret_cast<const float*>(pData);
-              left = samples[f * channels];
-              right = channels > 1 ? samples[f * channels + 1] : left;
+            if (processedWithCoreV2) {
+              left = static_cast<double>(coreInterleaved[f * 2]);
+              right = static_cast<double>(coreInterleaved[f * 2 + 1]);
             } else {
-              const int16_t* samples = reinterpret_cast<const int16_t*>(pData);
-              left = samples[f * channels] / 32768.0;
-              right = channels > 1 ? (samples[f * channels + 1] / 32768.0) : left;
-            }
-            const float instPeak = static_cast<float>(std::max(std::abs(left), std::abs(right)));
-            if (instPeak > blockPeak) blockPeak = instPeak;
+              if (isFloat) {
+                const float* samples = reinterpret_cast<const float*>(pData);
+                left = samples[f * channels];
+                right = channels > 1 ? samples[f * channels + 1] : left;
+              } else {
+                const int16_t* samples = reinterpret_cast<const int16_t*>(pData);
+                left = samples[f * channels] / 32768.0;
+                right = channels > 1 ? (samples[f * channels + 1] / 32768.0) : left;
+              }
+              const float instPeak = static_cast<float>(std::max(std::abs(left), std::abs(right)));
+              if (instPeak > blockPeak) blockPeak = instPeak;
 
-            if (!dsp.isIdleAutoSuspended() || instPeak > 1e-5f) {
-              if (instPeak > 1e-5f) dsp.noteInputPeak(instPeak, 1);
-              dsp.processFrame(left, right);
+              if (!dsp.isIdleAutoSuspended() || instPeak > 1e-5f) {
+                if (instPeak > 1e-5f) dsp.noteInputPeak(instPeak, 1);
+                dsp.processFrame(left, right);
+              }
             }
 
             if (outRenderPtr) {
@@ -1229,6 +1344,10 @@ void captureLoop(std::string deviceId) {
 
     if (renderAudioClient) renderAudioClient->Stop();
     audioClient->Stop();
+    if (loopCoreHandle) {
+      eq_core_destroy(loopCoreHandle);
+      loopCoreHandle = nullptr;
+    }
   } while (false);
 
   if (pwfx) CoTaskMemFree(pwfx);
@@ -1481,6 +1600,20 @@ Napi::Value UpdateDspConfig(const Napi::CallbackInfo& info) {
     next.hardwareSampleRateLockHz = (reqRate == 48000u || reqRate == 96000u || reqRate == 192000u) ? reqRate : 0u;
   }
 
+  if (obj.Has("phaseMode")) next.phaseMode = obj.Get("phaseMode").ToNumber().Int32Value() == 1 ? EQ_PHASE_LINEAR_FFT : EQ_PHASE_MINIMUM;
+  if (obj.Has("dynamicEqEnabled")) next.dynamicEqEnabled = obj.Get("dynamicEqEnabled").ToBoolean().Value();
+  if (obj.Has("dynamicEqThresholdDb")) next.dynamicEqThresholdDb = std::clamp(obj.Get("dynamicEqThresholdDb").ToNumber().DoubleValue(), -48.0, -3.0);
+  if (obj.Has("suppressor24BandEnabled")) next.suppressor24BandEnabled = obj.Get("suppressor24BandEnabled").ToBoolean().Value();
+  if (obj.Has("resonanceDepth")) next.resonanceDepth = std::clamp(obj.Get("resonanceDepth").ToNumber().DoubleValue(), 0.0, 1.0);
+  if (obj.Has("midSideEqEnabled")) next.midSideEqEnabled = obj.Get("midSideEqEnabled").ToBoolean().Value();
+  if (obj.Has("midGainDb")) next.midGainDb = std::clamp(obj.Get("midGainDb").ToNumber().DoubleValue(), -12.0, 12.0);
+  if (obj.Has("sideGainDb")) next.sideGainDb = std::clamp(obj.Get("sideGainDb").ToNumber().DoubleValue(), -12.0, 12.0);
+  if (obj.Has("stereoWidth")) next.stereoWidth = std::clamp(obj.Get("stereoWidth").ToNumber().DoubleValue(), 0.0, 2.0);
+  if (obj.Has("firConvolverEnabled")) next.firConvolverEnabled = obj.Get("firConvolverEnabled").ToBoolean().Value();
+  if (obj.Has("firConvolverWet")) next.firConvolverWet = std::clamp(obj.Get("firConvolverWet").ToNumber().DoubleValue(), 0.0, 1.0);
+  if (obj.Has("exciterMode")) next.exciterMode = std::clamp(obj.Get("exciterMode").ToNumber().Int32Value(), 0, 3);
+  if (obj.Has("exciterDrive")) next.exciterDrive = std::clamp(obj.Get("exciterDrive").ToNumber().DoubleValue(), 0.0, 1.0);
+
   {
     std::lock_guard<std::mutex> lock(g_configMutex);
     g_dspConfig = next;
@@ -1495,6 +1628,15 @@ Napi::Value UpdateDspConfig(const Napi::CallbackInfo& info) {
   bool apoSynced = false;
 #ifdef _WIN32
   apoSynced = syncEqualizerApoConfig(next);
+  EqCoreParams shmParams{};
+  syncDspStateToCoreParams(next, shmParams);
+  uint32_t currentRate = 48000u;
+  {
+    std::lock_guard<std::mutex> lock(g_spectrumMutex);
+    currentRate = g_snapshot.sampleRate > 0u ? g_snapshot.sampleRate : 48000u;
+  }
+  const bool shmSynced = writeApoSharedMemorySnapshot(shmParams, currentRate);
+  apoSynced = apoSynced || shmSynced;
 #endif
   {
     std::lock_guard<std::mutex> lock(g_spectrumMutex);
@@ -1745,12 +1887,6 @@ Napi::Value SetAppSessionVolume(const Napi::CallbackInfo& info) {
   return Napi::Boolean::New(env, updated);
 }
 
-/* Feature-flagged shared C++20 libequiliser_core v2 bridge (default OFF, preserving WASAPI v1 fallback) */
-std::atomic<bool> g_useCoreDspV2{false};
-std::mutex g_coreDspMutex;
-EqCoreHandle* g_coreDspHandle = nullptr;
-double g_coreDspSampleRate = 48000.0;
-
 EqCoreHandle* ensureCoreDspHandleLocked(double sampleRate) {
   const double safeRate = std::clamp(sampleRate, 8000.0, 384000.0);
   if (!g_coreDspHandle) {
@@ -1768,6 +1904,7 @@ void syncDspStateToCoreParams(const DspState& cfg, EqCoreParams& out) {
   out.bypassed = cfg.enabled ? 0 : 1;
   out.preamp_db = cfg.preampDb;
   out.auto_preamp_enabled = cfg.autoPreamp ? 1 : 0;
+  out.phase_mode = (cfg.phaseMode == EQ_PHASE_LINEAR_FFT) ? EQ_PHASE_LINEAR_FFT : EQ_PHASE_MINIMUM;
   for (int i = 0; i < kNumBands; ++i) {
     const double baseBand = cfg.bandEnabled[i] ? (cfg.bandGains[i] + cfg.autoEqGains[i]) : cfg.autoEqGains[i];
     const double earAvg = 0.5 * (cfg.leftEarGains[i] + cfg.rightEarGains[i]);
@@ -1776,6 +1913,33 @@ void syncDspStateToCoreParams(const DspState& cfg, EqCoreParams& out) {
       -18.0,
       18.0);
   }
+  out.dynamic_eq_enabled = cfg.dynamicEqEnabled ? 1 : 0;
+  if (cfg.dynamicEqEnabled) {
+    out.dynamic_eq_band_count = 3;
+    const double dynFreqs[3] = {250.0, 2800.0, 6800.0};
+    for (int d = 0; d < 3; ++d) {
+      out.dynamic_eq_bands[d].enabled = 1;
+      out.dynamic_eq_bands[d].frequency_hz = dynFreqs[d];
+      out.dynamic_eq_bands[d].q = 2.0;
+      out.dynamic_eq_bands[d].threshold_db = cfg.dynamicEqThresholdDb;
+      out.dynamic_eq_bands[d].ratio = 2.6;
+      out.dynamic_eq_bands[d].max_cut_db = 6.0;
+      out.dynamic_eq_bands[d].attack_ms = 10.0;
+      out.dynamic_eq_bands[d].release_ms = 110.0;
+    }
+  }
+  out.resonance_suppressor_enabled = cfg.suppressor24BandEnabled ? 1 : 0;
+  out.resonance_depth = cfg.suppressor24BandEnabled ? std::clamp(cfg.resonanceDepth > 0.01 ? cfg.resonanceDepth : 0.45, 0.0, 1.0) : 0.0;
+  out.ms_eq_enabled = cfg.midSideEqEnabled ? 1 : 0;
+  out.stereo_width = std::clamp(cfg.stereoWidth, 0.0, 2.0);
+  if (cfg.midSideEqEnabled) {
+    out.ms_mid_band_count = 1;
+    out.ms_mid_bands[0] = {1, EQ_FILTER_PEAK, 1200.0, cfg.midGainDb, 0.9};
+    out.ms_side_band_count = 1;
+    out.ms_side_bands[0] = {1, EQ_FILTER_HIGH_SHELF, 4200.0, cfg.sideGainDb, 0.75};
+  }
+  out.convolver_enabled = cfg.firConvolverEnabled ? 1 : 0;
+  out.convolver_wet = std::clamp(cfg.firConvolverWet, 0.0, 1.0);
   out.virtual_bass_enabled = (cfg.subBassPunchPercent > 1.0) ? 1 : 0;
   out.virtual_bass_amount = std::clamp(cfg.subBassPunchPercent, 0.0, 100.0) / 100.0;
   out.excursion_protection_enabled = (cfg.lowCutHz >= 20.0) ? 1 : 0;
@@ -1784,6 +1948,9 @@ void syncDspStateToCoreParams(const DspState& cfg, EqCoreParams& out) {
   out.true_peak_limiter_enabled = cfg.limiterEnabled ? 1 : 0;
   out.auto_loudness_enabled = cfg.nightModeEnabled ? 1 : 0;
   out.listening_volume_pct = cfg.nightModeEnabled ? 25.0 : 80.0;
+  out.exciter_mode = std::clamp(cfg.exciterMode, 0, 3);
+  out.exciter_drive = std::clamp(cfg.exciterDrive > 0.01 ? cfg.exciterDrive : (cfg.fidelityEnhancerPercent / 100.0), 0.0, 1.0);
+  out.exciter_mix = (out.exciter_drive > 0.01) ? 0.55 : 0.0;
   out.bs2b_enabled = (cfg.bs2bEnabled || cfg.binaural3dEnabled) ? 1 : 0;
   out.bs2b_cutoff_hz = std::clamp(cfg.bs2bCutoffHz, 300.0, 2000.0);
   out.bs2b_feed_db = std::clamp(cfg.bs2bFeedDb, 1.0, 12.0);

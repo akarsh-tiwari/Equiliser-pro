@@ -653,6 +653,58 @@
               <span data-i18n="limiter_label">-0.5 dBFS Volume Guard True-Peak Limiter</span>
               <input type="checkbox" id="limiterToggle" />
             </label>
+
+            <hr style="border:none; border-top:1px solid var(--border-color); margin:10px 0;" />
+            <div class="card-header" style="margin-bottom:6px;">
+              <span class="card-title" data-i18n="studio_fx_rack_title">Studio Mastering FX Rack &amp; CoreDSP v2</span>
+              <span class="badge accent-2" id="studioFxStatusBadge">CoreDSP v2</span>
+            </div>
+            <div class="p5-grid-2">
+              <label class="switch-row"><span>CoreDSP v2 C++20 Engine</span><input type="checkbox" id="fxUseCoreDspToggle" /></label>
+              <label class="switch-row"><span>Dynamic EQ</span><input type="checkbox" id="fxDynEqToggle" /></label>
+            </div>
+            <div class="slider-row">
+              <label><span>Dynamic EQ Threshold</span><span id="fxDynEqThreshVal">-18.0 dB</span></label>
+              <input type="range" id="fxDynEqThreshSlider" min="-36" max="-3" step="0.5" value="-18" />
+            </div>
+            <label class="switch-row"><span>24-Band Resonance Suppressor</span><input type="checkbox" id="fxSuppToggle" /></label>
+            <div class="slider-row">
+              <label><span>Suppressor Depth</span><span id="fxSuppDepthVal">35%</span></label>
+              <input type="range" id="fxSuppDepthSlider" min="0" max="100" step="1" value="35" />
+            </div>
+            <label class="switch-row"><span>Mid / Side Independent EQ</span><input type="checkbox" id="fxMsToggle" /></label>
+            <div class="p5-grid-2">
+              <div class="slider-row">
+                <label><span>Mid Gain</span><span id="fxMidGainVal">0.0 dB</span></label>
+                <input type="range" id="fxMidGainSlider" min="-12" max="12" step="0.5" value="0" />
+              </div>
+              <div class="slider-row">
+                <label><span>Side Gain</span><span id="fxSideGainVal">0.0 dB</span></label>
+                <input type="range" id="fxSideGainSlider" min="-12" max="12" step="0.5" value="0" />
+              </div>
+            </div>
+            <label class="switch-row"><span>Analog Tube / Tape Exciter</span><input type="checkbox" id="fxExciterToggle" /></label>
+            <div class="slider-row">
+              <label><span>Harmonic Drive</span><span id="fxExciterDriveVal">28%</span></label>
+              <input type="range" id="fxExciterDriveSlider" min="0" max="100" step="1" value="28" />
+            </div>
+            <label class="switch-row"><span>FIR Acoustic Convolver</span><input type="checkbox" id="fxFirToggle" /></label>
+            <div class="row-wrap" style="margin-bottom:6px;">
+              <select id="fxFirIrSelect" style="flex:1;">
+                <option value="Studio Mastering Room">Studio Mastering Room</option>
+                <option value="Abbey Live Chamber">Abbey Live Chamber</option>
+                <option value="Warm Vinyl Console">Warm Vinyl Console</option>
+                <option value="IEM Open Soundstage">IEM Open Soundstage</option>
+              </select>
+              <select id="fxPhaseModeSelect">
+                <option value="MINIMUM_PHASE">Minimum Phase</option>
+                <option value="LINEAR_PHASE_FFT">Linear Phase FFT</option>
+              </select>
+            </div>
+            <div class="slider-row">
+              <label><span>Convolver Wet Mix</span><span id="fxFirWetVal">30%</span></label>
+              <input type="range" id="fxFirWetSlider" min="0" max="100" step="1" value="30" />
+            </div>
           </section>
 
           <!-- Community Presets Hub & .eqpro Share Code -->
@@ -672,6 +724,161 @@
 
             <input type="text" class="text-input" id="communitySearchInput" data-i18n-placeholder="community_search_placeholder" placeholder="Filter community presets by name, author or tag…" style="width:100%;" />
             <div class="community-grid" id="communityGrid"></div>
+          </section>
+        </div>
+
+        <!-- Part 6 & AI v2: AI AutoPilot 3-Mode, Power Modes (Gaming/Car/Metro/Bike), Ambient Mixer, Ear Health & Ecosystem Sync -->
+        <div class="two-col ws-section" data-ws-group="TOOLS_HUB">
+          <section class="card">
+            <div class="card-header">
+              <span class="card-title" data-i18n="ai_autopilot_title">LiteRT v2 AI AutoPilot &amp; 3-Mode Isolation</span>
+              <span class="badge accent-2" id="aiBackendBadge">LiteRT v2.0</span>
+            </div>
+            <div class="row-wrap" style="margin-bottom:8px;">
+              <button class="chip-btn ai-mode-btn" data-ai-mode="MANUAL_CUSTOM">Manual Custom</button>
+              <button class="chip-btn ai-mode-btn" data-ai-mode="AUTONOMOUS_AI_AUTOPILOT">AI Auto-Pilot</button>
+              <button class="chip-btn ai-mode-btn" data-ai-mode="HYBRID_GUIDED_AI">Hybrid Guided AI</button>
+            </div>
+            <div class="row-wrap" style="margin-bottom:8px;">
+              <input type="text" class="text-input" id="aiSoundPromptInput" placeholder="Describe sound: warm analog, tight tabla bass, clear Bollywood vocals, zero harsh treble…" style="flex:1;" />
+              <button class="btn sm primary" id="aiApplyPromptBtn">Apply Prompt</button>
+            </div>
+            <div class="muted" id="aiPromptTagsText" style="margin-bottom:8px;">Mode: Manual Custom (AI strictly isolated from manual curves).</div>
+
+            <div class="row-wrap" style="justify-content:space-between; margin-bottom:4px;">
+              <span class="muted" style="font-weight:700;">Editable Profile JSON Files</span>
+              <div class="row-wrap">
+                <select id="profileJsonFileSelect">
+                  <option value="ai_rules">ai_rules.json</option>
+                  <option value="eqpro">Active .eqpro</option>
+                </select>
+                <button class="btn sm" id="profileJsonReloadBtn">Reload</button>
+                <button class="btn sm primary" id="profileJsonSaveBtn">Validate &amp; Apply</button>
+              </div>
+            </div>
+            <textarea id="profileJsonEditor" class="p5-json-editor" rows="5" spellcheck="false"></textarea>
+            <div class="muted" id="profileJsonMsg" style="margin-top:4px; margin-bottom:10px;"></div>
+
+            <hr style="border:none; border-top:1px solid var(--border-color); margin:10px 0;" />
+
+            <div class="card-header" style="margin-bottom:6px;">
+              <span class="card-title" data-i18n="power_modes_title">Daily Power Modes (Gaming FPS, Car / Metro &amp; Bike)</span>
+              <span class="badge" id="powerModesStatusBadge">Standby</span>
+            </div>
+            <label class="switch-row">
+              <span>Gaming FPS Mode (Footstep Boost + Gunshot Limiter)</span>
+              <input type="checkbox" id="p6GamingToggle" />
+            </label>
+            <div class="p5-grid-2" style="margin-bottom:6px;">
+              <select id="p6GamingProfileSelect">
+                <option value="BGMI">BGMI / PUBG</option>
+                <option value="CODM">Call of Duty</option>
+                <option value="TACTICAL_FPS">VALORANT / CS2 Tactical</option>
+              </select>
+              <label class="switch-row"><span>Gunshot Limiter</span><input type="checkbox" id="p6GunshotLimToggle" /></label>
+            </div>
+            <div class="slider-row">
+              <label><span>Footstep Boost</span><span id="p6FootstepVal">+4.2 dB</span></label>
+              <input type="range" id="p6FootstepSlider" min="0" max="6.5" step="0.1" value="4.2" />
+            </div>
+
+            <label class="switch-row">
+              <span>Car / Metro Commute Mode</span>
+              <input type="checkbox" id="p6CarToggle" />
+            </label>
+            <div class="p5-grid-2" style="margin-bottom:6px;">
+              <select id="p6CarLevelSelect">
+                <option value="CITY">City Cabin (42 Hz HPF)</option>
+                <option value="HIGHWAY">Highway Cabin (52 Hz HPF)</option>
+                <option value="METRO_TRANSIT">Metro / Train Transit (78 Hz HPF)</option>
+                <option value="OPEN_CABIN">Open Cabin (60 Hz HPF)</option>
+              </select>
+              <label class="switch-row"><span>Cabin Bass Punch</span><input type="checkbox" id="p6CarPunchToggle" /></label>
+            </div>
+
+            <label class="switch-row">
+              <span data-i18n="bike_mode_label">Bike / Wind-Noise Mode (80–160 Hz HPF + Helmet Vocal)</span>
+              <input type="checkbox" id="p6BikeToggle" />
+            </label>
+            <div class="p5-grid-2">
+              <div class="slider-row">
+                <label><span>Wind HPF</span><span id="p6BikeHpfVal">110 Hz</span></label>
+                <input type="range" id="p6BikeHpfSlider" min="80" max="160" step="5" value="110" />
+              </div>
+              <div class="slider-row">
+                <label><span>Helmet Vocal</span><span id="p6BikeVocalVal">+3.5 dB</span></label>
+                <input type="range" id="p6BikeVocalSlider" min="0" max="6" step="0.5" value="3.5" />
+              </div>
+            </div>
+            <label class="switch-row"><span>Ambient Traffic Awareness Pass-Through</span><input type="checkbox" id="p6BikeAmbientToggle" /></label>
+          </section>
+
+          <section class="card">
+            <div class="card-header">
+              <span class="card-title" data-i18n="ambient_mixer_title">Ambient Focus &amp; Sleep Mixer (Rain / Brown / Vinyl)</span>
+              <span class="badge" id="p6AmbientStatusBadge">Off</span>
+            </div>
+            <label class="switch-row">
+              <span>Enable Live Procedural Ambient Soundbed</span>
+              <input type="checkbox" id="p6AmbientToggle" />
+            </label>
+            <div class="p5-grid-2">
+              <div class="slider-row">
+                <label><span>Master Mix</span><span id="p6AmbMasterVal">35%</span></label>
+                <input type="range" id="p6AmbMasterSlider" min="0" max="100" step="1" value="35" />
+              </div>
+              <div class="slider-row">
+                <label><span>Rain Texture</span><span id="p6AmbRainVal">55%</span></label>
+                <input type="range" id="p6AmbRainSlider" min="0" max="100" step="1" value="55" />
+              </div>
+              <div class="slider-row">
+                <label><span>Brown Noise</span><span id="p6AmbBrownVal">35%</span></label>
+                <input type="range" id="p6AmbBrownSlider" min="0" max="100" step="1" value="35" />
+              </div>
+              <div class="slider-row">
+                <label><span>Vinyl Crackle</span><span id="p6AmbVinylVal">15%</span></label>
+                <input type="range" id="p6AmbVinylSlider" min="0" max="100" step="1" value="15" />
+              </div>
+            </div>
+
+            <hr style="border:none; border-top:1px solid var(--border-color); margin:10px 0;" />
+
+            <div class="card-header" style="margin-bottom:6px;">
+              <span class="card-title" data-i18n="ear_health_title">WHO / NIOSH 85 dB(A) Ear Health Guard</span>
+              <div class="row-wrap">
+                <span class="badge accent-2" id="p6EarSplBadge">35.0 dB(A)</span>
+                <span class="badge" id="p6EarDoseBadge">Dose 0.0%</span>
+                <button class="btn sm" id="p6EarResetBtn">Reset Dose</button>
+              </div>
+            </div>
+            <label class="switch-row">
+              <span>Enforce Max-dB Hearing Safety Lock</span>
+              <input type="checkbox" id="p6EarLockToggle" />
+            </label>
+            <div class="slider-row">
+              <label><span>Max Allowed Boost Ceiling</span><span id="p6EarMaxBoostVal">+4.5 dB</span></label>
+              <input type="range" id="p6EarMaxBoostSlider" min="0" max="12" step="0.5" value="4.5" />
+            </div>
+
+            <hr style="border:none; border-top:1px solid var(--border-color); margin:10px 0;" />
+
+            <div class="card-header" style="margin-bottom:6px;">
+              <span class="card-title" data-i18n="ecosystem_sync_title">Part 6 Ecosystem: QR EQQR2, LAN Remote, Watch Party &amp; Cloud Vault</span>
+            </div>
+            <div class="row-wrap" style="margin-bottom:6px;">
+              <button class="btn sm primary" id="p6QrExportBtn">Generate QR EQQR2</button>
+              <button class="btn sm" id="p6QrImportBtn">Import QR String</button>
+              <button class="btn sm" id="p6LanToggleBtn">Start LAN Studio Server</button>
+              <button class="btn sm" id="p6WatchSyncBtn">NTP Clock Sync</button>
+            </div>
+            <div class="muted" id="p6LanStatusText" style="margin-bottom:6px;">LAN Studio Server: Stopped</div>
+            <input type="text" class="text-input" id="p6QrInput" placeholder="EQQR2:... preset payload" style="width:100%; margin-bottom:6px;" />
+            <div class="row-wrap" style="margin-bottom:6px;">
+              <input type="password" class="text-input" id="p6CloudPassInput" placeholder="Zero-Knowledge Vault Passphrase (AES-256-GCM)" style="flex:1;" />
+              <button class="btn sm primary" id="p6CloudEncryptBtn">Encrypt Vault</button>
+              <button class="btn sm" id="p6CloudDecryptBtn">Decrypt &amp; Restore</button>
+            </div>
+            <textarea id="p6CloudEnvelopeEditor" class="p5-json-editor" rows="3" placeholder="EQSYNC2 encrypted JSON envelope…" spellcheck="false"></textarea>
           </section>
         </div>
 
@@ -794,10 +1001,10 @@
       <div id="obScreen0" class="ob-screen">
         <div class="badge" style="display:inline-block; margin-bottom:6px;" data-i18n="ob_s1_badge">STEP 1 OF 3 • NATIVE WASAPI 64-BIT C++ ENGINE</div>
         <h2 style="font-size:18px; font-weight:800; margin-bottom:6px;" data-i18n="ob_s1_title">Studio-Grade Audio Across Every Windows App</h2>
-        <p class="muted" style="line-height:1.5; margin-bottom:8px;" data-i18n="ob_s1_desc">Driverless Windows 10/11 WASAPI 64-Bit DSP with 450ms smooth EQ ramping, 50 AutoEq headphone profiles, Per-App EQ, Auto Call Clarity, Karaoke &amp; instant English/Hindi UI.</p>
+        <p class="muted" style="line-height:1.5; margin-bottom:8px;" data-i18n="ob_s1_desc">Driverless Windows 10/11 WASAPI 64-Bit DSP with 450ms smooth EQ ramping, 825+ AutoEQ headphone profiles, Per-App EQ, Auto Call Clarity, Karaoke &amp; instant English/Hindi UI.</p>
         <div class="ob-feature-grid">
           <div class="guide-step"><span class="guide-step-num">1</span><div><strong>450ms Zero-Click Crossfade</strong><p class="muted">Dual-cascade 64-bit biquad transitions across 27 built-in &amp; custom presets.</p></div></div>
-          <div class="guide-step"><span class="guide-step-num">2</span><div><strong>50 AutoEq + BT Auto-Preset</strong><p class="muted">Sony XM5, AirPods Pro 2, Buds2 Pro, HD 560S, HyperX Cloud II, boAt &amp; OnePlus.</p></div></div>
+          <div class="guide-step"><span class="guide-step-num">2</span><div><strong>825+ AutoEQ + BT Auto-Preset</strong><p class="muted">Sony XM5, AirPods Pro 2, Buds2 Pro, HD 560S, HyperX Cloud II, boAt &amp; OnePlus.</p></div></div>
           <div class="guide-step"><span class="guide-step-num">3</span><div><strong>Per-App EQ &amp; Call Clarity</strong><p class="muted">Bind presets to Spotify/Chrome/VALORANT &amp; auto-boost speech on Zoom/Teams/Discord.</p></div></div>
           <div class="guide-step"><span class="guide-step-num">4</span><div><strong>Karaoke, Sleep &amp; .eqpro</strong><p class="muted">Mid-channel Vocal Remover, 15s fade Sleep Timer, Safe Booster &amp; Community Hub.</p></div></div>
         </div>
@@ -847,7 +1054,7 @@
         <div>
           <span class="badge accent-2" style="display:inline-block; margin-bottom:5px;" data-i18n="wn_badge">VERSION 3 • MAJOR WINDOWS UPGRADE</span>
           <h2 style="font-size:18px; font-weight:800; margin-bottom:3px;" data-i18n="wn_title">What's New in Equiliser Pro — Version 3</h2>
-          <p class="muted" data-i18n="wn_subtitle">System Tray persistence, 450ms smooth WASAPI ramping, 3.0-second Smart Auto stability, 50 AutoEq headphone profiles, Per-App EQ, Auto Call Clarity, Karaoke &amp; full Hindi/English UI.</p>
+          <p class="muted" data-i18n="wn_subtitle">System Tray persistence, 450ms smooth WASAPI ramping, 3.0-second Smart Auto stability, 825+ AutoEQ headphone profiles, Per-App EQ, Auto Call Clarity, Karaoke &amp; full Hindi/English UI.</p>
         </div>
         <button class="win-btn" id="whatsNewCloseBtn">✕</button>
       </div>
@@ -855,7 +1062,7 @@
       <div class="guide-tab-panel">
         <div class="guide-step"><span class="guide-step-num">1</span><div><strong data-i18n="wn_1_title">System Tray Persistence &amp; 15-Min Silence Auto-Suspend</strong><p class="muted" data-i18n="wn_1_desc"></p></div></div>
         <div class="guide-step"><span class="guide-step-num">2</span><div><strong data-i18n="wn_2_title">Smart Auto Mode with 3.0-Second Stability Debounce</strong><p class="muted" data-i18n="wn_2_desc"></p></div></div>
-        <div class="guide-step"><span class="guide-step-num">3</span><div><strong data-i18n="wn_3_title">50 AutoEq Headphone Profiles + Bluetooth Auto-Preset</strong><p class="muted" data-i18n="wn_3_desc"></p></div></div>
+        <div class="guide-step"><span class="guide-step-num">3</span><div><strong data-i18n="wn_3_title">825+ AutoEQ Headphone Profiles + Bluetooth Auto-Preset</strong><p class="muted" data-i18n="wn_3_desc"></p></div></div>
         <div class="guide-step"><span class="guide-step-num">4</span><div><strong data-i18n="wn_4_title">Per-App EQ Bindings &amp; Auto Call Clarity</strong><p class="muted" data-i18n="wn_4_desc"></p></div></div>
         <div class="guide-step"><span class="guide-step-num">5</span><div><strong data-i18n="wn_5_title">Dashboard Quick Sliders, Sleep Timer, Karaoke, Safe Booster &amp; .eqpro</strong><p class="muted" data-i18n="wn_5_desc"></p></div></div>
         <div class="guide-step"><span class="guide-step-num">6</span><div><strong data-i18n="wn_6_title">60fps Spline Animations &amp; Instant Hindi / English Switcher</strong><p class="muted" data-i18n="wn_6_desc"></p></div></div>

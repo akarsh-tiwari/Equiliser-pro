@@ -46,6 +46,16 @@ public enum MacCarRoadNoiseLevel: String, CaseIterable, Codable, Sendable {
     case city = "CITY"
     case highway = "HIGHWAY"
     case openCabin = "OPEN_CABIN"
+    case metroTransit = "METRO_TRANSIT"
+
+    public var displayName: String {
+        switch self {
+        case .city: return "City Traffic"
+        case .highway: return "Highway Cruise"
+        case .openCabin: return "Open Cabin"
+        case .metroTransit: return "Metro / Train"
+        }
+    }
 }
 
 public struct MacCarModeState: Equatable, Codable, Sendable {
@@ -67,6 +77,25 @@ public struct MacCarModeState: Equatable, Codable, Sendable {
     }
 }
 
+public struct MacBikeModeState: Equatable, Codable, Sendable {
+    public var enabled: Bool
+    public var windNoiseHpfHz: Double
+    public var ambientAwarenessPassThrough: Bool
+    public var helmetVocalBoostDb: Double
+
+    public init(
+        enabled: Bool = false,
+        windNoiseHpfHz: Double = 110.0,
+        ambientAwarenessPassThrough: Bool = true,
+        helmetVocalBoostDb: Double = 2.8
+    ) {
+        self.enabled = enabled
+        self.windNoiseHpfHz = min(max(windNoiseHpfHz, 75.0), 160.0)
+        self.ambientAwarenessPassThrough = ambientAwarenessPassThrough
+        self.helmetVocalBoostDb = min(max(helmetVocalBoostDb, 0.0), 5.0)
+    }
+}
+
 public struct MacPowerModeModifier: Equatable, Sendable {
     public let bandOffsetsDb: [Double]
     public let highPassOverrideHz: Double?
@@ -76,6 +105,26 @@ public struct MacPowerModeModifier: Equatable, Sendable {
     public let limiterAttackMs: Double
     public let limiterReleaseMs: Double
     public let statusTag: String?
+
+    public init(
+        bandOffsetsDb: [Double] = Array(repeating: 0.0, count: 10),
+        highPassOverrideHz: Double? = nil,
+        preampTrimDb: Double = 0.0,
+        gunshotLimiterActive: Bool = false,
+        limiterThresholdDbfs: Double = -3.0,
+        limiterAttackMs: Double = 5.0,
+        limiterReleaseMs: Double = 120.0,
+        statusTag: String? = nil
+    ) {
+        self.bandOffsetsDb = bandOffsetsDb.count == 10 ? bandOffsetsDb : Array(repeating: 0.0, count: 10)
+        self.highPassOverrideHz = highPassOverrideHz
+        self.preampTrimDb = preampTrimDb
+        self.gunshotLimiterActive = gunshotLimiterActive
+        self.limiterThresholdDbfs = limiterThresholdDbfs
+        self.limiterAttackMs = limiterAttackMs
+        self.limiterReleaseMs = limiterReleaseMs
+        self.statusTag = statusTag
+    }
 }
 
 public enum MacDailyPowerModesEngine {
@@ -103,7 +152,8 @@ public enum MacDailyPowerModesEngine {
 
     public static func computeModifier(
         gaming: MacGamingFpsState,
-        car: MacCarModeState
+        car: MacCarModeState,
+        bike: MacBikeModeState = MacBikeModeState()
     ) -> MacPowerModeModifier {
         var offsets = Array(repeating: 0.0, count: 10)
         var hpfOverride: Double? = nil
@@ -145,6 +195,7 @@ public enum MacDailyPowerModesEngine {
             case .city: roadScale = 0.72
             case .highway: roadScale = 1.0
             case .openCabin: roadScale = 1.28
+            case .metroTransit: roadScale = 1.18
             }
             let punch = car.cabinPunchEnabled ? 1.0 : 0.35
             let curve: [Double] = [
@@ -167,10 +218,35 @@ public enum MacDailyPowerModesEngine {
             case .city: carHpf = 42.0
             case .highway: carHpf = 52.0
             case .openCabin: carHpf = 60.0
+            case .metroTransit: carHpf = 78.0
             }
             hpfOverride = max(hpfOverride ?? 0.0, carHpf)
             preampTrim -= 0.8
             tags.append("CAR:\(car.roadNoiseLevel.rawValue)")
+        }
+
+        if bike.enabled {
+            let vocalScale = min(max(bike.helmetVocalBoostDb, 0.0), 5.0) / 2.8
+            let awarenessLift = bike.ambientAwarenessPassThrough ? 1.0 : 0.35
+            let bikeCurve: [Double] = [
+                -4.8,
+                -3.6,
+                -1.8,
+                -0.6,
+                0.6 * vocalScale,
+                2.2 * vocalScale,
+                3.2 * vocalScale,
+                2.4 * awarenessLift,
+                1.4 * awarenessLift,
+                0.6 * awarenessLift
+            ]
+            for i in 0..<10 {
+                offsets[i] += bikeCurve[i]
+            }
+            let windHpf = min(max(bike.windNoiseHpfHz, 75.0), 160.0)
+            hpfOverride = max(hpfOverride ?? 0.0, windHpf)
+            preampTrim -= 0.9
+            tags.append("BIKE:\(Int(windHpf))Hz")
         }
 
         for i in 0..<10 {
@@ -607,6 +683,11 @@ public enum MacQrEqProCodec {
 public struct MacWatchPartyClockSync: Equatable, Sendable {
     public let offsetUs: Int64
     public let rttUs: Int64
+
+    public init(offsetUs: Int64, rttUs: Int64) {
+        self.offsetUs = offsetUs
+        self.rttUs = rttUs
+    }
 }
 
 public enum MacWatchPartyProtocol {
@@ -632,6 +713,28 @@ public struct MacEncryptedCloudEnvelope: Codable, Equatable, Sendable {
     public var updatedAtEpochMs: Int64
     public var platform: String
     public var deviceName: String
+
+    public init(
+        schema: String = MacEncryptedCloudCrypto.schema,
+        kdf: String = "PBKDF2-HMAC-SHA256",
+        iterations: Int = MacEncryptedCloudCrypto.pbkdf2Iterations,
+        saltB64: String,
+        ivB64: String,
+        cipherB64: String,
+        updatedAtEpochMs: Int64,
+        platform: String = "macos",
+        deviceName: String = "Mac"
+    ) {
+        self.schema = schema
+        self.kdf = kdf
+        self.iterations = iterations
+        self.saltB64 = saltB64
+        self.ivB64 = ivB64
+        self.cipherB64 = cipherB64
+        self.updatedAtEpochMs = updatedAtEpochMs
+        self.platform = platform
+        self.deviceName = deviceName
+    }
 }
 
 public enum MacEncryptedCloudCrypto {

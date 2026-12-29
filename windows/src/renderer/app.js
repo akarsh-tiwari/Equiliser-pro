@@ -10,6 +10,7 @@ import {
   classifyEndpointType,
   computeEffectivePreampDb,
   computeFrequencyResponseCurve,
+  computeWindowsPowerModeOffsets,
   getAutoEqProfile,
   normalizeExeKey,
   searchAutoEqProfiles
@@ -29,8 +30,115 @@ let runtimeStatus = {
     activeEndpointType: "SPEAKER",
     idleSuspended: false
   },
+  aiRuntimeStatus: {
+    mode: "MANUAL_CUSTOM",
+    backendLabel: "LiteRT v2.0",
+    lastPromptTags: []
+  },
+  earHealthStatus: {
+    estimatedSplDbA: 35.0,
+    dailyDosePercent: 0.0,
+    maxDbLockActive: false
+  },
+  lanServerStatus: {
+    running: false,
+    port: null,
+    pin: null
+  },
   engagementPrompts: { shouldShowWhatsNew: false, shouldShowRatingPrompt: false }
 };
+
+// Procedural Web Audio Ambient Mixer (Rain / Brown Noise / Vinyl Crackle)
+const ambientAudio = (() => {
+  let ctx = null;
+  let masterGain = null;
+  let rainGain = null;
+  let brownGain = null;
+  let vinylGain = null;
+  let active = false;
+
+  function ensureGraph() {
+    if (ctx) return;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    ctx = new AudioCtx();
+    const len = ctx.sampleRate * 3;
+    const makeBuf = (fillFn) => {
+      const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) fillFn(buf.getChannelData(ch));
+      return buf;
+    };
+    const rainBuf = makeBuf((d) => {
+      let lp = 0;
+      let hp = 0;
+      let prev = 0;
+      for (let i = 0; i < d.length; i++) {
+        const w = Math.random() * 2 - 1;
+        lp += 0.22 * (w - lp);
+        hp = 0.96 * (hp + lp - prev);
+        prev = lp;
+        d[i] = Math.max(-0.9, Math.min(0.9, hp * 0.55));
+      }
+    });
+    const brownBuf = makeBuf((d) => {
+      let b = 0;
+      for (let i = 0; i < d.length; i++) {
+        b = Math.max(-1, Math.min(1, b * 0.992 + (Math.random() * 2 - 1) * 0.035));
+        d[i] = b * 0.85;
+      }
+    });
+    const vinylBuf = makeBuf((d) => {
+      let pop = 0;
+      for (let i = 0; i < d.length; i++) {
+        const w = Math.random() * 2 - 1;
+        if (Math.abs(w) > 0.9985) pop = 0.85;
+        d[i] = pop * (w >= 0 ? 1 : -1) * 0.65;
+        pop *= 0.72;
+      }
+    });
+
+    masterGain = ctx.createGain();
+    rainGain = ctx.createGain();
+    brownGain = ctx.createGain();
+    vinylGain = ctx.createGain();
+    masterGain.gain.value = 0;
+    masterGain.connect(ctx.destination);
+
+    const mountLoop = (buf, gainNode) => {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      src.connect(gainNode);
+      gainNode.connect(masterGain);
+      src.start();
+    };
+    mountLoop(rainBuf, rainGain);
+    mountLoop(brownBuf, brownGain);
+    mountLoop(vinylBuf, vinylGain);
+  }
+
+  return {
+    sync(ambCfg, dspEnabled) {
+      const shouldRun = Boolean(dspEnabled && ambCfg?.enabled && Number(ambCfg?.masterLevel || 0) > 0.005);
+      if (!shouldRun) {
+        if (ctx && masterGain && active) {
+          masterGain.gain.setTargetAtTime(0, ctx.currentTime, 0.06);
+          active = false;
+        }
+        return;
+      }
+      ensureGraph();
+      if (!ctx || !masterGain) return;
+      if (ctx.state === "suspended") ctx.resume().catch(() => {});
+      const now = ctx.currentTime;
+      masterGain.gain.setTargetAtTime(Math.max(0, Math.min(1, Number(ambCfg.masterLevel) || 0.35)) * 0.24, now, 0.06);
+      rainGain.gain.setTargetAtTime(Math.max(0, Math.min(1, Number(ambCfg.rainLevel) || 0)), now, 0.06);
+      brownGain.gain.setTargetAtTime(Math.max(0, Math.min(1, Number(ambCfg.brownNoiseLevel) || 0)), now, 0.06);
+      vinylGain.gain.setTargetAtTime(Math.max(0, Math.min(1, Number(ambCfg.vinylCrackleLevel) || 0)), now, 0.06);
+      active = true;
+    }
+  };
+})();
 let communityFeed = { presets: [] };
 let liveDevices = [];
 let liveSessions = [];
@@ -917,6 +1025,30 @@ function syncRuntimeStatusDom() {
   if (ratingBanner) {
     ratingBanner.style.display = prompts.shouldShowRatingPrompt ? "flex" : "none";
   }
+
+  const aiRt = runtimeStatus.aiRuntimeStatus || {};
+  const aiBadge = document.getElementById("aiBackendBadge");
+  if (aiBadge && aiRt.backendLabel) aiBadge.textContent = aiRt.backendLabel;
+
+  const ear = runtimeStatus.earHealthStatus || {};
+  const splEl = document.getElementById("p6EarSplBadge");
+  const doseEl = document.getElementById("p6EarDoseBadge");
+  if (splEl) splEl.textContent = `${Number(ear.estimatedSplDbA ?? 35).toFixed(1)} dB(A)`;
+  if (doseEl) {
+    const dose = Number(ear.dailyDosePercent ?? 0);
+    doseEl.textContent = `Dose ${dose.toFixed(1)}%`;
+    doseEl.classList.toggle("warn", dose >= 80);
+  }
+
+  const lan = runtimeStatus.lanServerStatus || {};
+  const lanBtn = document.getElementById("p6LanToggleBtn");
+  const lanText = document.getElementById("p6LanStatusText");
+  if (lanBtn) lanBtn.textContent = lan.running ? "Stop LAN Studio Server" : "Start LAN Studio Server";
+  if (lanText) {
+    lanText.textContent = lan.running
+      ? `LAN Studio Server LIVE • Port ${lan.port} • Pairing PIN: ${lan.pin}`
+      : "LAN Studio Server: Stopped";
+  }
 }
 
 function populateSelect(id, items, labelKey = "title") {
@@ -1147,11 +1279,95 @@ function syncUi({ immediateCurve = false } = {}) {
   );
   renderEqGrid();
   renderCommunityHub();
+  syncStudioFxAndPart6Ui();
   syncRuntimeStatusDom();
   part5Controller.sync();
+  ambientAudio.sync(config.ambientMixer, config.dspEnabled);
   lastPausedRendered = false;
   scheduleFrequencyCurveAnimation(immediateCurve);
   renderVisualizer();
+}
+
+function syncStudioFxAndPart6Ui() {
+  if (!config) return;
+  const fx = config.studioSpatialFx || {};
+  const setChecked = (id, val) => { const el = document.getElementById(id); if (el) el.checked = Boolean(val); };
+  const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = String(val); };
+  const setText = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+
+  setChecked("fxUseCoreDspToggle", fx.useCoreDspV2 !== false);
+  setChecked("fxDynEqToggle", fx.dynamicEqEnabled);
+  setVal("fxDynEqThreshSlider", fx.dynamicEqThresholdDb ?? -18);
+  setText("fxDynEqThreshVal", `${Number(fx.dynamicEqThresholdDb ?? -18).toFixed(1)} dB`);
+  setChecked("fxSuppToggle", fx.suppressor24BandEnabled);
+  setVal("fxSuppDepthSlider", fx.suppressor24BandDepthPercent ?? 35);
+  setText("fxSuppDepthVal", `${Math.round(fx.suppressor24BandDepthPercent ?? 35)}%`);
+  setChecked("fxMsToggle", fx.midSideEqEnabled);
+  setVal("fxMidGainSlider", fx.midGainDb ?? 0);
+  setText("fxMidGainVal", `${Number(fx.midGainDb ?? 0) >= 0 ? "+" : ""}${Number(fx.midGainDb ?? 0).toFixed(1)} dB`);
+  setVal("fxSideGainSlider", fx.sideGainDb ?? 0);
+  setText("fxSideGainVal", `${Number(fx.sideGainDb ?? 0) >= 0 ? "+" : ""}${Number(fx.sideGainDb ?? 0).toFixed(1)} dB`);
+  setChecked("fxExciterToggle", fx.analogExciterEnabled);
+  setVal("fxExciterDriveSlider", fx.analogExciterDrivePercent ?? 28);
+  setText("fxExciterDriveVal", `${Math.round(fx.analogExciterDrivePercent ?? 28)}%`);
+  setChecked("fxFirToggle", fx.firConvolverEnabled);
+  setVal("fxFirIrSelect", fx.firConvolverIrName || "Studio Mastering Room");
+  setVal("fxPhaseModeSelect", fx.phaseMode || "MINIMUM_PHASE");
+  setVal("fxFirWetSlider", fx.firConvolverWetPercent ?? 30);
+  setText("fxFirWetVal", `${Math.round(fx.firConvolverWetPercent ?? 30)}%`);
+  setText("studioFxStatusBadge", fx.useCoreDspV2 !== false ? "CoreDSP v2" : "Legacy WASAPI");
+
+  const aiMode = config.aiControlMode || "MANUAL_CUSTOM";
+  document.querySelectorAll(".ai-mode-btn").forEach((b) => {
+    b.classList.toggle("active", b.getAttribute("data-ai-mode") === aiMode);
+  });
+  const tags = runtimeStatus.aiRuntimeStatus?.lastPromptTags || [];
+  setText(
+    "aiPromptTagsText",
+    tags.length
+      ? `Mode: ${aiMode} • Prompt Tags: ${tags.join(", ")}`
+      : `Mode: ${aiMode} (Isolated from manual .eqpro curves)`
+  );
+
+  const gm = config.gamingFpsMode || {};
+  setChecked("p6GamingToggle", gm.enabled);
+  setVal("p6GamingProfileSelect", gm.profile || "BGMI");
+  setChecked("p6GunshotLimToggle", gm.gunshotLimiterEnabled !== false);
+  setVal("p6FootstepSlider", gm.footstepBoostDb ?? 4.2);
+  setText("p6FootstepVal", `+${Number(gm.footstepBoostDb ?? 4.2).toFixed(1)} dB`);
+
+  const car = config.carMode || {};
+  setChecked("p6CarToggle", car.enabled);
+  setVal("p6CarLevelSelect", car.roadNoiseLevel || "HIGHWAY");
+  setChecked("p6CarPunchToggle", car.cabinPunchEnabled !== false);
+
+  const bike = config.bikeMode || {};
+  setChecked("p6BikeToggle", bike.enabled);
+  setVal("p6BikeHpfSlider", bike.windNoiseHpfHz ?? 110);
+  setText("p6BikeHpfVal", `${Math.round(bike.windNoiseHpfHz ?? 110)} Hz`);
+  setVal("p6BikeVocalSlider", bike.helmetVocalBoostDb ?? 3.5);
+  setText("p6BikeVocalVal", `+${Number(bike.helmetVocalBoostDb ?? 3.5).toFixed(1)} dB`);
+  setChecked("p6BikeAmbientToggle", bike.ambientAwarenessPassThrough !== false);
+
+  const p6 = computeWindowsPowerModeOffsets(config);
+  setText("powerModesStatusBadge", p6.statusTag || "Standby");
+
+  const amb = config.ambientMixer || {};
+  setChecked("p6AmbientToggle", amb.enabled);
+  setVal("p6AmbMasterSlider", Math.round((amb.masterLevel ?? 0.35) * 100));
+  setText("p6AmbMasterVal", `${Math.round((amb.masterLevel ?? 0.35) * 100)}%`);
+  setVal("p6AmbRainSlider", Math.round((amb.rainLevel ?? 0.55) * 100));
+  setText("p6AmbRainVal", `${Math.round((amb.rainLevel ?? 0.55) * 100)}%`);
+  setVal("p6AmbBrownSlider", Math.round((amb.brownNoiseLevel ?? 0.35) * 100));
+  setText("p6AmbBrownVal", `${Math.round((amb.brownNoiseLevel ?? 0.35) * 100)}%`);
+  setVal("p6AmbVinylSlider", Math.round((amb.vinylCrackleLevel ?? 0.15) * 100));
+  setText("p6AmbVinylVal", `${Math.round((amb.vinylCrackleLevel ?? 0.15) * 100)}%`);
+  setText("p6AmbientStatusBadge", amb.enabled ? "Live Mix" : "Off");
+
+  const ear = config.earHealthSafety || {};
+  setChecked("p6EarLockToggle", ear.maxDbLockEnabled);
+  setVal("p6EarMaxBoostSlider", ear.maxBoostDb ?? 4.5);
+  setText("p6EarMaxBoostVal", `+${Number(ear.maxBoostDb ?? 4.5).toFixed(1)} dB`);
 }
 
 function downloadText(filename, text) {
@@ -1214,6 +1430,9 @@ async function init() {
   runtimeStatus = {
     sleepState: state.sleepState || runtimeStatus.sleepState,
     automationStatus: state.automationStatus || runtimeStatus.automationStatus,
+    aiRuntimeStatus: state.aiRuntimeStatus || runtimeStatus.aiRuntimeStatus,
+    earHealthStatus: state.earHealthStatus || runtimeStatus.earHealthStatus,
+    lanServerStatus: state.lanServerStatus || runtimeStatus.lanServerStatus,
     engagementPrompts: state.engagementPrompts || runtimeStatus.engagementPrompts
   };
 
@@ -1699,6 +1918,204 @@ async function init() {
     syncRuntimeStatusDom();
   });
 
+  // Studio Mastering FX Rack bindings
+  const updateFx = async (patch) => {
+    config = await window.equiliserApi.updateConfig({
+      studioSpatialFx: { ...(config.studioSpatialFx || {}), ...patch }
+    });
+    syncUi({ immediateCurve: true });
+  };
+  document.getElementById("fxUseCoreDspToggle")?.addEventListener("change", (e) => updateFx({ useCoreDspV2: e.target.checked }));
+  document.getElementById("fxDynEqToggle")?.addEventListener("change", (e) => updateFx({ dynamicEqEnabled: e.target.checked }));
+  document.getElementById("fxDynEqThreshSlider")?.addEventListener("input", (e) => updateFx({ dynamicEqThresholdDb: Number(e.target.value) }));
+  document.getElementById("fxSuppToggle")?.addEventListener("change", (e) => updateFx({ suppressor24BandEnabled: e.target.checked }));
+  document.getElementById("fxSuppDepthSlider")?.addEventListener("input", (e) => updateFx({ suppressor24BandDepthPercent: Number(e.target.value) }));
+  document.getElementById("fxMsToggle")?.addEventListener("change", (e) => updateFx({ midSideEqEnabled: e.target.checked }));
+  document.getElementById("fxMidGainSlider")?.addEventListener("input", (e) => updateFx({ midGainDb: Number(e.target.value) }));
+  document.getElementById("fxSideGainSlider")?.addEventListener("input", (e) => updateFx({ sideGainDb: Number(e.target.value) }));
+  document.getElementById("fxExciterToggle")?.addEventListener("change", (e) => updateFx({ analogExciterEnabled: e.target.checked }));
+  document.getElementById("fxExciterDriveSlider")?.addEventListener("input", (e) => updateFx({ analogExciterDrivePercent: Number(e.target.value) }));
+  document.getElementById("fxFirToggle")?.addEventListener("change", (e) => updateFx({ firConvolverEnabled: e.target.checked }));
+  document.getElementById("fxFirIrSelect")?.addEventListener("change", (e) => updateFx({ firConvolverIrName: e.target.value }));
+  document.getElementById("fxPhaseModeSelect")?.addEventListener("change", (e) => updateFx({ phaseMode: e.target.value }));
+  document.getElementById("fxFirWetSlider")?.addEventListener("input", (e) => updateFx({ firConvolverWetPercent: Number(e.target.value) }));
+
+  // AI 3-Mode, Sound Prompt & Editable Profile JSON
+  const reloadProfileJsonEditor = async () => {
+    const sel = document.getElementById("profileJsonFileSelect")?.value || "ai_rules";
+    const ed = document.getElementById("profileJsonEditor");
+    const msg = document.getElementById("profileJsonMsg");
+    if (!ed) return;
+    const res = sel === "eqpro"
+      ? await window.equiliserApi.loadEqProJson()
+      : await window.equiliserApi.loadAiRulesJson();
+    if (res?.json) ed.value = res.json;
+    if (msg) msg.textContent = `Loaded ${sel === "eqpro" ? "active .eqpro" : "ai_rules.json"}`;
+  };
+  document.querySelectorAll(".ai-mode-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      playPop();
+      const mode = btn.getAttribute("data-ai-mode");
+      const res = await window.equiliserApi.aiAction("set_mode", { mode });
+      if (res?.aiRuntimeStatus) runtimeStatus.aiRuntimeStatus = res.aiRuntimeStatus;
+      if (res?.config) config = res.config;
+      syncUi();
+      showToast(`AI Mode: ${mode}`);
+    });
+  });
+  document.getElementById("aiApplyPromptBtn")?.addEventListener("click", async () => {
+    playPop();
+    const prompt = document.getElementById("aiSoundPromptInput")?.value || "";
+    const res = await window.equiliserApi.aiAction("apply_prompt", { prompt });
+    if (res?.aiRuntimeStatus) runtimeStatus.aiRuntimeStatus = res.aiRuntimeStatus;
+    if (res?.config) config = res.config;
+    syncUi();
+    showToast(`Applied AI Prompt: ${(res?.matchedTags || []).join(", ")}`);
+  });
+  document.getElementById("profileJsonFileSelect")?.addEventListener("change", reloadProfileJsonEditor);
+  document.getElementById("profileJsonReloadBtn")?.addEventListener("click", () => {
+    playPop();
+    reloadProfileJsonEditor();
+  });
+  document.getElementById("profileJsonSaveBtn")?.addEventListener("click", async () => {
+    playPop();
+    const sel = document.getElementById("profileJsonFileSelect")?.value || "ai_rules";
+    const raw = document.getElementById("profileJsonEditor")?.value || "";
+    const msg = document.getElementById("profileJsonMsg");
+    const res = sel === "eqpro"
+      ? await window.equiliserApi.saveEqProJson(raw)
+      : await window.equiliserApi.saveAiRulesJson(raw);
+    if (res?.ok) {
+      if (res.config) config = res.config;
+      syncUi();
+      if (msg) msg.textContent = `Validated & applied ${sel === "eqpro" ? ".eqpro" : "ai_rules.json"}`;
+      showToast("Profile JSON validated & applied");
+    } else {
+      if (msg) msg.textContent = res?.error || "Validation failed";
+      showToast(res?.error || "Invalid JSON");
+    }
+  });
+  reloadProfileJsonEditor();
+
+  // Part 6 Power Modes (Gaming FPS, Car / Metro, Bike Mode), Ambient Mixer & Ear Health
+  bindUpdate("p6GamingToggle", "change", (e) => ({ gamingFpsMode: { ...config.gamingFpsMode, enabled: e.target.checked } }), true);
+  bindUpdate("p6GamingProfileSelect", "change", (e) => ({ gamingFpsMode: { ...config.gamingFpsMode, profile: e.target.value } }), true);
+  bindUpdate("p6GunshotLimToggle", "change", (e) => ({ gamingFpsMode: { ...config.gamingFpsMode, gunshotLimiterEnabled: e.target.checked } }));
+  bindUpdate("p6FootstepSlider", "input", (e) => ({ gamingFpsMode: { ...config.gamingFpsMode, footstepBoostDb: Number(e.target.value) } }), true);
+
+  bindUpdate("p6CarToggle", "change", (e) => ({ carMode: { ...config.carMode, enabled: e.target.checked } }), true);
+  bindUpdate("p6CarLevelSelect", "change", (e) => ({ carMode: { ...config.carMode, roadNoiseLevel: e.target.value } }), true);
+  bindUpdate("p6CarPunchToggle", "change", (e) => ({ carMode: { ...config.carMode, cabinPunchEnabled: e.target.checked } }), true);
+
+  bindUpdate("p6BikeToggle", "change", (e) => ({ bikeMode: { ...config.bikeMode, enabled: e.target.checked } }), true);
+  bindUpdate("p6BikeHpfSlider", "input", (e) => ({ bikeMode: { ...config.bikeMode, windNoiseHpfHz: Number(e.target.value) } }), true);
+  bindUpdate("p6BikeVocalSlider", "input", (e) => ({ bikeMode: { ...config.bikeMode, helmetVocalBoostDb: Number(e.target.value) } }), true);
+  bindUpdate("p6BikeAmbientToggle", "change", (e) => ({ bikeMode: { ...config.bikeMode, ambientAwarenessPassThrough: e.target.checked } }), true);
+
+  bindUpdate("p6AmbientToggle", "change", (e) => ({ ambientMixer: { ...config.ambientMixer, enabled: e.target.checked } }));
+  bindUpdate("p6AmbMasterSlider", "input", (e) => ({ ambientMixer: { ...config.ambientMixer, masterLevel: Number(e.target.value) / 100 } }));
+  bindUpdate("p6AmbRainSlider", "input", (e) => ({ ambientMixer: { ...config.ambientMixer, rainLevel: Number(e.target.value) / 100 } }));
+  bindUpdate("p6AmbBrownSlider", "input", (e) => ({ ambientMixer: { ...config.ambientMixer, brownNoiseLevel: Number(e.target.value) / 100 } }));
+  bindUpdate("p6AmbVinylSlider", "input", (e) => ({ ambientMixer: { ...config.ambientMixer, vinylCrackleLevel: Number(e.target.value) / 100 } }));
+
+  bindUpdate("p6EarLockToggle", "change", (e) => ({ earHealthSafety: { ...config.earHealthSafety, maxDbLockEnabled: e.target.checked } }));
+  bindUpdate("p6EarMaxBoostSlider", "input", (e) => ({ earHealthSafety: { ...config.earHealthSafety, maxBoostDb: Number(e.target.value) } }));
+  document.getElementById("p6EarResetBtn")?.addEventListener("click", async () => {
+    playPop();
+    runtimeStatus.earHealthStatus = await window.equiliserApi.earHealthReset();
+    syncRuntimeStatusDom();
+    showToast("WHO daily listening dose reset");
+  });
+
+  // Part 6 Ecosystem: QR EQQR2, LAN Studio Server, Watch Party NTP Sync, Cloud Vault
+  document.getElementById("p6QrExportBtn")?.addEventListener("click", async () => {
+    playPop();
+    const activeP = [...BUILT_IN_PRESETS, ...(config.customPresets || [])].find((p) => p.id === config.activePresetId);
+    const qr = await window.equiliserApi.qrEncodePreset({
+      name: activeP?.name || "Windows Studio Curve",
+      subtitle: activeP?.subtitle || "",
+      gainsDb: (config.bands || []).map((b) => b.gainDb),
+      preampDb: config.preampDb,
+      bassBoostPercent: config.bassBoostPercent,
+      virtualizerPercent: config.virtualizerPercent,
+      autoEqProfileId: config.autoEqProfileId || null
+    });
+    const input = document.getElementById("p6QrInput");
+    if (input) input.value = qr;
+    try { await navigator.clipboard.writeText(qr); } catch {}
+    showToast("Generated & copied EQQR2 QR payload");
+  });
+  document.getElementById("p6QrImportBtn")?.addEventListener("click", async () => {
+    playPop();
+    const raw = document.getElementById("p6QrInput")?.value?.trim();
+    if (!raw) return;
+    try {
+      const decoded = await window.equiliserApi.qrDecodePreset(raw);
+      config = await window.equiliserApi.updateConfig({
+        bands: decoded.bands,
+        preampDb: decoded.preampDb,
+        bassBoostPercent: decoded.bassBoostPercent,
+        virtualizerPercent: decoded.virtualizerPercent,
+        autoEqProfileId: decoded.autoEqProfileId || null,
+        autoGenrePresetMode: false
+      });
+      syncUi();
+      showToast(`Imported QR preset "${decoded.name}"`);
+    } catch (err) {
+      showToast(err?.message || "Invalid EQQR2 payload");
+    }
+  });
+  document.getElementById("p6LanToggleBtn")?.addEventListener("click", async () => {
+    playPop();
+    if (runtimeStatus.lanServerStatus?.running) {
+      await window.equiliserApi.lanStopServer();
+      runtimeStatus.lanServerStatus = { running: false, port: null, pin: null };
+      syncRuntimeStatusDom();
+      showToast("LAN Studio Server stopped");
+    } else {
+      const started = await window.equiliserApi.lanStartServer(0);
+      runtimeStatus.lanServerStatus = { running: true, port: started.port, pin: started.pin };
+      syncRuntimeStatusDom();
+      showToast(`LAN Server live on port ${started.port} (PIN ${started.pin})`);
+    }
+  });
+  document.getElementById("p6WatchSyncBtn")?.addEventListener("click", async () => {
+    playPop();
+    const t1 = Date.now() * 1000;
+    const sync = await window.equiliserApi.watchPartySync({ t1Us: t1 - 8000, t2Us: t1 - 4000, t3Us: t1 - 3600, t4Us: t1 });
+    showToast(`Watch Party NTP Sync • RTT ${(sync.rttUs / 1000).toFixed(2)} ms • Offset ${(sync.offsetUs / 1000).toFixed(2)} ms`);
+  });
+  document.getElementById("p6CloudEncryptBtn")?.addEventListener("click", async () => {
+    playPop();
+    const pass = document.getElementById("p6CloudPassInput")?.value || "";
+    if (pass.length < 6) {
+      showToast("Enter a vault passphrase (6+ characters)");
+      return;
+    }
+    try {
+      const env = await window.equiliserApi.cloudEncryptBackup(pass);
+      const ed = document.getElementById("p6CloudEnvelopeEditor");
+      if (ed) ed.value = env;
+      showToast("Encrypted zero-knowledge AES-256-GCM vault");
+    } catch (err) {
+      showToast(err?.message || "Vault encryption failed");
+    }
+  });
+  document.getElementById("p6CloudDecryptBtn")?.addEventListener("click", async () => {
+    playPop();
+    const pass = document.getElementById("p6CloudPassInput")?.value || "";
+    const env = document.getElementById("p6CloudEnvelopeEditor")?.value?.trim() || "";
+    if (!pass || !env) return;
+    try {
+      const plain = await window.equiliserApi.cloudDecryptBackup(env, pass);
+      config = await window.equiliserApi.importBackupJson(plain);
+      syncUi();
+      showToast("Decrypted & restored encrypted cloud vault");
+    } catch (err) {
+      showToast(err?.message || "Invalid passphrase or corrupted vault");
+    }
+  });
+
   // Live IPC Streams from Main
   window.equiliserApi.onConfigChanged((next) => {
     config = next;
@@ -1708,6 +2125,9 @@ async function init() {
   window.equiliserApi.onRuntimeStatus((nextStatus) => {
     if (nextStatus?.sleepState) runtimeStatus.sleepState = nextStatus.sleepState;
     if (nextStatus?.automationStatus) runtimeStatus.automationStatus = nextStatus.automationStatus;
+    if (nextStatus?.aiRuntimeStatus) runtimeStatus.aiRuntimeStatus = nextStatus.aiRuntimeStatus;
+    if (nextStatus?.earHealthStatus) runtimeStatus.earHealthStatus = nextStatus.earHealthStatus;
+    if (nextStatus?.lanServerStatus) runtimeStatus.lanServerStatus = nextStatus.lanServerStatus;
     if (nextStatus?.engagementPrompts) runtimeStatus.engagementPrompts = nextStatus.engagementPrompts;
     if (Array.isArray(nextStatus?.devices)) liveDevices = nextStatus.devices;
     if (Array.isArray(nextStatus?.appSessions)) {

@@ -148,9 +148,9 @@ export const EN_STRINGS = {
   ob_step_1_badge: "STEP 1 OF 3 • PERSISTENT SAFARI WEBAUDIO DSP",
   ob_step_1_title: "64-Bit Parametric EQ Across Every Safari Tab",
   ob_step_1_desc: "Attaches 10-band RBJ Biquad EQ + -0.5 dBFS Volume Guard to media with 450ms smooth ramping and automatic idle bypass on pause.",
-  ob_step_2_badge: "STEP 2 OF 3 • 50 AUTOEQ + PER-WEBSITE PROFILES",
+  ob_step_2_badge: "STEP 2 OF 3 • 825+ AUTOEQ + PER-WEBSITE PROFILES",
   ob_step_2_title: "Calibrate Headphones & Auto-Switch Per Domain",
-  ob_step_2_desc: "Pick from 50 Harman AutoEq headphone curves and assign automatic domain presets (youtube.com → Podcast, open.spotify.com → Bass Boost, meet.google.com → Auto Call Clarity).",
+  ob_step_2_desc: "Pick from 825+ Harman AutoEq headphone curves and assign automatic domain presets (youtube.com → Podcast, open.spotify.com → Bass Boost, meet.google.com → Auto Call Clarity).",
   ob_step_3_badge: "STEP 3 OF 3 • KARAOKE, SLEEP TIMER & 100% PRIVACY",
   ob_step_3_title: "Mid-Side Vocal Remover, Safe Booster & Zero Telemetry",
   ob_step_3_desc: "Enjoy real-time Karaoke vocal cancellation, 15s fade-out Sleep Timer, .eqpro sharing, and instant हिंदी / English UI — 100% local in browser RAM with zero microphone or network access.",
@@ -165,8 +165,8 @@ export const EN_STRINGS = {
   wn_item_1_d: "RMS-weighted unity-gain headroom eliminates earphone volume drops with -0.5 dBFS soft-limiter protection, 450ms ramping, and automatic Call Clarity on Meet, Zoom & Teams.",
   wn_item_2_t: "2. Full-DSP Speaker Presets + Unified Speaker Profile",
   wn_item_2_d: "Unified Speaker plus upgraded Home Theater, Party Speaker & Small Speaker presets now apply EQ, Bass Boost, Makeup Gain, Spatial Width, Studio MBC & Rumble Protection.",
-  wn_item_3_t: "3. 50 AutoEq Headphone Profiles + Per-Website EQ",
-  wn_item_3_d: "50 calibrated headphone profiles with instant search & category chips, plus automatic Per-Domain EQ rules.",
+  wn_item_3_t: "3. 825+ AutoEq Headphone Profiles + Per-Website EQ",
+  wn_item_3_d: "825+ calibrated headphone profiles with instant search & category chips, plus automatic Per-Domain EQ rules.",
   wn_item_4_t: "4. Sleep Timer, Mid-Side Karaoke, Safe Booster & .eqpro",
   wn_item_4_d: "15/30/60/custom Sleep Timer with 15s fade-out, Mid-Side Karaoke Vocal Remover, 200% Safe Volume Booster, Community Presets, and .eqpro + Full JSON Backup/Restore.",
   wn_item_5_t: "5. 60fps Animated Spline UI & Complete हिंदी / English Toggle",
@@ -178,7 +178,16 @@ export const EN_STRINGS = {
   rate_yes: "Rate 5★",
   rate_later: "Later",
   rate_dismiss: "No Thanks",
-  rate_thanks: "Thank you for supporting Equiliser Pro — v1.0.6! ★"
+  rate_thanks: "Thank you for supporting Equiliser Pro — v1.0.6! ★",
+
+  theme_studio_obsidian: "Studio Obsidian (Warm Orange / Teal)",
+  studio_fx_rack_title: "STUDIO MASTERING FX RACK (REVERSIBLE)",
+  ai_autopilot_title: "LITERT.JS V2 AI AUTO-PILOT & 3-MODE ISOLATION",
+  power_modes_title: "DAILY POWER MODES (GAMING / CAR / METRO / BIKE)",
+  bike_mode_label: "Bike Mode (Wind-Noise HPF + Helmet Vocals)",
+  ambient_mixer_title: "AMBIENT FOCUS MIXER (RAIN / BROWN / VINYL)",
+  ear_health_title: "WHO EAR HEALTH GUARD & MAX-DB LOCK",
+  ecosystem_sync_title: "PART 6 ECOSYSTEM (QR EQQR2 / WATCH PARTY / AES VAULT)"
 };
 
 export const HI_STRINGS = {
@@ -326,9 +335,9 @@ export const HI_STRINGS = {
   ob_step_1_badge: "चरण 1 / 3 • परसिस्टेंट SAFARI WEBAUDIO DSP",
   ob_step_1_title: "हर Safari टैब के लिए 64-बिट पैरामेट्रिक EQ",
   ob_step_1_desc: "मीडिया पर 450ms स्मूद रैम्पिंग, 3-सेकंड Smart Auto स्थिरता और पॉज़ होने पर ऑटो आइडल बायपास के साथ 10-बैंड EQ व -0.5 dBFS Volume Guard।",
-  ob_step_2_badge: "चरण 2 / 3 • 50 AUTOEQ + प्रति-वेबसाइट प्रोफ़ाइल",
+  ob_step_2_badge: "चरण 2 / 3 • 825+ AUTOEQ + प्रति-वेबसाइट प्रोफ़ाइल",
   ob_step_2_title: "हेडफ़ोन कैलिब्रेशन और डोमेन ऑटो-प्रीसेट",
-  ob_step_2_desc: "50 Harman AutoEq हेडफ़ोन प्रोफ़ाइल चुनें और प्रति-वेबसाइट प्रीसेट सेट करें (youtube.com → पॉडकास्ट, open.spotify.com → बेस बूस्ट, meet.google.com → कॉल क्लैरिटी)।",
+  ob_step_2_desc: "825+ Harman AutoEq हेडफ़ोन प्रोफ़ाइल चुनें और प्रति-वेबसाइट प्रीसेट सेट करें (youtube.com → पॉडकास्ट, open.spotify.com → बेस बूस्ट, meet.google.com → कॉल क्लैरिटी)।",
   ob_step_3_badge: "चरण 3 / 3 • कराओके, स्लीप टाइमर व 100% प्राइवेसी",
   ob_step_3_title: "मिड-साइड वोकल रिमूवर, सेफ़ बूस्टर व शून्य डेटा कलेक्शन",
   ob_step_3_desc: "कराओके वोकल रिमूवर, 15s फ़ेड-आउट स्लीप टाइमर, .eqpro शेयरिंग और हिंदी / English टॉगल — बिना माइक या नेटवर्क के 100% लोकल ब्राउज़र RAM में।",
@@ -343,8 +352,8 @@ export const HI_STRINGS = {
   wn_item_1_d: "RMS-वेटेड यूनिटी-गेन हेडरूम बिना वॉल्यूम गिरावट के -0.5 dBFS सेफ़ लिमिटर और Meet, Zoom व Teams पर ऑटो कॉल क्लैरिटी देता है।",
   wn_item_2_t: "2. फुल-DSP स्पीकर प्रीसेट + यूनिफाइड स्पीकर प्रोफ़ाइल",
   wn_item_2_d: "नया Speaker प्रीसेट और अपग्रेडेड Home Theater, Party व Small Speaker प्रीसेट अब बेस बूस्ट, मेकअप गेन, स्पेशियल और स्टूडियो MBC लागू करते हैं।",
-  wn_item_3_t: "3. 50 AutoEq हेडफ़ोन प्रोफ़ाइल + प्रति-वेबसाइट EQ",
-  wn_item_3_d: "त्वरित खोज व श्रेणी फ़िल्टर के साथ 50 हेडफ़ोन प्रोफ़ाइल और प्रति-डोमेन ऑटो EQ नियम।",
+  wn_item_3_t: "3. 825+ AutoEq हेडफ़ोन प्रोफ़ाइल + प्रति-वेबसाइट EQ",
+  wn_item_3_d: "त्वरित खोज व श्रेणी फ़िल्टर के साथ 825+ हेडफ़ोन प्रोफ़ाइल और प्रति-डोमेन ऑटो EQ नियम।",
   wn_item_4_t: "4. स्लीप टाइमर, कराओके वोकल रिमूवर, सेफ़ बूस्टर व .eqpro",
   wn_item_4_d: "15/30/60/कस्टम मिनट स्लीप टाइमर, मिड-साइड कराओके वोकल कट, 200% सेफ़ बूस्टर, कम्युनिटी प्रीसेट और .eqpro + JSON बैकअप/रीस्टोर।",
   wn_item_5_t: "5. 60fps एनीमेटेड EQ कर्व और पूर्ण हिंदी / English टॉगल",
@@ -356,7 +365,16 @@ export const HI_STRINGS = {
   rate_yes: "5★ रेट करें",
   rate_later: "बाद में",
   rate_dismiss: "नहीं, धन्यवाद",
-  rate_thanks: "Equiliser Pro — v1.0.6 को पसंद करने के लिए धन्यवाद! ★"
+  rate_thanks: "Equiliser Pro — v1.0.6 को पसंद करने के लिए धन्यवाद! ★",
+
+  theme_studio_obsidian: "स्टूडियो ऑब्सीडियन (वॉर्म ऑरेंज / टील)",
+  studio_fx_rack_title: "स्टूडियो मास्टरिंग FX रैक (रिवर्सिबल)",
+  ai_autopilot_title: "LITERT.JS V2 AI ऑटो-पायलट और 3-मोड आइसोलेशन",
+  power_modes_title: "डेली पावर मोड्स (गेमिंग / कार / मेट्रो / बाइक)",
+  bike_mode_label: "बाइक मोड (विंड-नॉइज़ HPF + हेलमेट वोकल्स)",
+  ambient_mixer_title: "एम्बिएंट फ़ोकस मिक्सर (बारिश / ब्राउन / विनाइल)",
+  ear_health_title: "WHO श्रवण सुरक्षा गार्ड और मैक्स-dB लॉक",
+  ecosystem_sync_title: "पार्ट 6 इकोसिस्टम (QR EQQR2 / वॉच पार्टी / AES वॉल्ट)"
 };
 
 export function translate(key, lang = "en") {

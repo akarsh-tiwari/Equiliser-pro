@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import com.equiliser.dsp.R
 import com.equiliser.dsp.model.DspConstants
 import com.equiliser.dsp.model.EqBandConfig
+import com.equiliser.dsp.model.EqFilterType
 import com.equiliser.dsp.model.EqStageMode
 import com.equiliser.dsp.ui.theme.LocalEquiliserTokens
 import java.util.Locale
@@ -68,10 +69,12 @@ fun EqualizerBandsSection(
     onBandQChange: (Int, Float) -> Unit,
     onStageModeChange: (EqStageMode) -> Unit,
     onResetFlat: () -> Unit,
+    onBandFilterTypeChange: ((Int, EqFilterType) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalEquiliserTokens.current
-    val selectedBand = bands.getOrElse(selectedBandIndex) {
+    val safeSelectedIdx = selectedBandIndex.coerceIn(0, (bands.size - 1).coerceAtLeast(0))
+    val selectedBand = bands.getOrElse(safeSelectedIdx) {
         EqBandConfig(0, 31f, 0f, DspConstants.DEFAULT_Q_FACTOR)
     }
 
@@ -96,7 +99,7 @@ fun EqualizerBandsSection(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = stringResource(R.string.header_10_band_eq),
+                        text = if (bands.size > 10) "16-BAND PRO PARAMETRIC EQ" else stringResource(R.string.header_10_band_eq),
                         style = MaterialTheme.typography.labelMedium,
                         color = tokens.textPrimary,
                         fontWeight = FontWeight.Bold
@@ -149,13 +152,18 @@ fun EqualizerBandsSection(
                 border = BorderStroke(1.dp, tokens.borderSubtle)
             ) {
                 Column(modifier = Modifier.padding(12.dp)) {
+                    val freqStr = if (selectedBand.frequencyHz >= 1000f) {
+                        String.format(Locale.US, "%.1f kHz", selectedBand.frequencyHz / 1000f)
+                    } else {
+                        "${selectedBand.frequencyHz.roundToInt()} Hz"
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "BAND ${selectedBandIndex + 1} • ${DspConstants.ISO_FULL_LABELS.getOrElse(selectedBandIndex) { "" }}",
+                            text = "BAND ${safeSelectedIdx + 1} • $freqStr",
                             style = MaterialTheme.typography.labelMedium,
                             color = tokens.accentPrimary,
                             fontWeight = FontWeight.Bold
@@ -242,6 +250,46 @@ fun EqualizerBandsSection(
                     }
 
                     Spacer(modifier = Modifier.height(4.dp))
+
+                    if (onBandFilterTypeChange != null) {
+                        Text(
+                            text = "BAND FILTER TOPOLOGY",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.textMuted
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            EqFilterType.entries.forEach { ft ->
+                                val selected = ft == selectedBand.filterType
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { onBandFilterTypeChange(safeSelectedIdx, ft) },
+                                    label = {
+                                        Text(
+                                            text = ft.shortLabel,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = tokens.accentSecondary.copy(alpha = 0.16f),
+                                        selectedLabelColor = tokens.accentSecondary,
+                                        containerColor = tokens.cardSurface,
+                                        labelColor = tokens.textSecondary
+                                    ),
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = selected,
+                                        borderColor = tokens.borderSubtle,
+                                        selectedBorderColor = tokens.accentSecondary.copy(alpha = 0.7f)
+                                    )
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                    }
 
                     // Pre-EQ / Post-EQ Stage Routing Selector
                     Text(

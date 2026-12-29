@@ -15,7 +15,7 @@ This document preserves the verified CI/CD configuration, SDK compatibility rule
 
 ## 2. Single-Source-of-Truth Versioning
 
-- Root `VERSION` file (currently `1.0.5`) controls all 4 platforms and `core-dsp/CMakeLists.txt`.
+- Root `VERSION` file (currently `1.0.6`) controls all 4 platforms, `core-dsp/CMakeLists.txt`, and `core-dsp/include/equiliser_core.h`.
 - Run `python3 scripts/sync_version.py --check` before every commit/push.
 - Never hardcode stale version strings (`1.0.2`, etc.) in manifests, plists, or test fixtures.
 

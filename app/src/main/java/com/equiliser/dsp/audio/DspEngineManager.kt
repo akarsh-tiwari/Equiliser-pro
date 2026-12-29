@@ -154,8 +154,40 @@ class DspEngineManager(context: Context) {
         }
     }
 
+    val coreDspBridge = CoreDspNativeBridge()
+
     fun setHardwareAudioLockState(state: com.equiliser.dsp.audio.calibration.HardwareAudioLockState) {
         hardwareAudioLockState = state
+    }
+
+    fun setAmbientNoiseOffsetsDb(offsets10: FloatArray) {
+        val next = FloatArray(10) { i -> offsets10.getOrElse(i) { 0f }.coerceIn(-6f, 6f) }
+        var maxDiff = 0f
+        for (i in 0 until 10) {
+            maxDiff = max(maxDiff, abs(next[i] - ambientNoiseOffsetsDb[i]))
+        }
+        if (maxDiff < 0.08f) return
+        ambientNoiseOffsetsDb = next
+        if (!sessionSuspended && latestConfig.dspEnabled && !_isIdleAutoSuspendedFlow.value) {
+            dspScope.launch {
+                applyParametersToAllBundles(latestConfig)
+            }
+        }
+    }
+
+    fun setStemCinemaOffsetsDb(offsets10: FloatArray) {
+        val next = FloatArray(10) { i -> offsets10.getOrElse(i) { 0f }.coerceIn(-9f, 9f) }
+        var maxDiff = 0f
+        for (i in 0 until 10) {
+            maxDiff = max(maxDiff, abs(next[i] - stemCinemaOffsetsDb[i]))
+        }
+        if (maxDiff < 0.08f) return
+        stemCinemaOffsetsDb = next
+        if (!sessionSuspended && latestConfig.dspEnabled && !_isIdleAutoSuspendedFlow.value) {
+            dspScope.launch {
+                applyParametersToAllBundles(latestConfig)
+            }
+        }
     }
 
     fun setHoldBypassActive(active: Boolean) {
@@ -329,6 +361,12 @@ class DspEngineManager(context: Context) {
 
     @Volatile
     private var adaptiveBandOffsetsDb: FloatArray = FloatArray(10)
+
+    @Volatile
+    private var ambientNoiseOffsetsDb: FloatArray = FloatArray(10)
+
+    @Volatile
+    private var stemCinemaOffsetsDb: FloatArray = FloatArray(10)
 
     @Volatile
     private var adaptivePreampOffsetDb: Float = 0.0f
@@ -950,6 +988,7 @@ class DspEngineManager(context: Context) {
         val snapshot = activeBundles.values.toList()
         activeBundles.clear()
         snapshot.forEach { it.releaseSafe() }
+        coreDspBridge.close()
         _activeSessions.value = emptyList()
         _engineStatusMessage.value = "Stopped (Closed from Recents)"
         _engineRuntimeState.value = EngineRuntimeState.BYPASSED
@@ -986,6 +1025,7 @@ class DspEngineManager(context: Context) {
         val snapshot = activeBundles.values.toList()
         activeBundles.clear()
         snapshot.forEach { it.releaseSafe() }
+        coreDspBridge.reset()
         _activeSessions.value = emptyList()
         _engineStatusMessage.value = "DSP Engine Bypassed"
         _engineRuntimeState.value = EngineRuntimeState.BYPASSED
@@ -1113,7 +1153,7 @@ class DspEngineManager(context: Context) {
             val targetInputGain = BiquadMath.effectivePreampDb(
                 manualPreampDb = runtimeCfg.preampDb,
                 autoPreamp = runtimeCfg.autoPreamp,
-                bands = runtimeCfg.bands,
+                bands = runtimeCfg.effectiveEqBands(),
                 bassBoostPercent = runtimeCfg.bassBoostPercent,
                 autoEqProfileId = runtimeCfg.autoEqProfileId,
                 subBassPunchPercent = runtimeCfg.subBassPunchPercent,
@@ -1216,7 +1256,7 @@ class DspEngineManager(context: Context) {
                 val effPreamp = BiquadMath.effectivePreampDb(
                     manualPreampDb = runtimeCfg.preampDb,
                     autoPreamp = runtimeCfg.autoPreamp,
-                    bands = runtimeCfg.bands,
+                    bands = runtimeCfg.effectiveEqBands(),
                     bassBoostPercent = runtimeCfg.bassBoostPercent,
                     autoEqProfileId = runtimeCfg.autoEqProfileId,
                     subBassPunchPercent = runtimeCfg.subBassPunchPercent,
@@ -1229,7 +1269,7 @@ class DspEngineManager(context: Context) {
                 val (_, basePostGains) = BiquadMath.synthesizeStageGains(
                     preCenters = preCenters,
                     postCenters = postCenters,
-                    bands = runtimeCfg.bands,
+                    bands = runtimeCfg.effectiveEqBands(),
                     bassBoostPercent = runtimeCfg.bassBoostPercent,
                     stageMode = runtimeCfg.stageMode,
                     autoEqProfileId = runtimeCfg.autoEqProfileId,
@@ -1466,6 +1506,11 @@ class DspEngineManager(context: Context) {
         gainRampJob?.cancel()
         gainRampJob = null
 
+        coreDspBridge.featureFlagEnabled = config.coreDspV2Enabled
+        if (config.coreDspV2Enabled && config.dspEnabled) {
+            runCatching { coreDspBridge.applyPersistedConfig(config) }
+        }
+
         val targets = ArrayList<ComputedBundleTarget>(activeBundles.size)
         for (bundle in activeBundles.values) {
             runCatching { computeBundleTarget(bundle, config) }.getOrNull()?.let { targets.add(it) }
@@ -1603,19 +1648,38 @@ class DspEngineManager(context: Context) {
             com.equiliser.dsp.audio.power.DailyPowerModesEngine.computeModifier(
                 gaming = baseRuntimeConfig.gamingFpsMode,
                 car = baseRuntimeConfig.carMode,
-                earHealthMaxBoostLockEnabled = baseRuntimeConfig.earHealthMaxDbLockEnabled
+                earHealthMaxBoostLockEnabled = baseRuntimeConfig.earHealthMaxDbLockEnabled,
+                bike = baseRuntimeConfig.bikeMode
             )
         } else {
             com.equiliser.dsp.audio.power.PowerModeDspModifier()
         }
-        val config = if (!isCallVoice && com.equiliser.dsp.audio.power.DailyPowerModesEngine.isBandModifierNonZero(powerModifier)) {
+        val combinedAuxOffsets = FloatArray(10) { idx ->
+            (if (!isCallVoice) powerModifier.bandOffsetsDb.getOrElse(idx) { 0f } else 0f) +
+                (if (!isCallVoice && baseRuntimeConfig.adaptiveNoiseCompensationOptIn) ambientNoiseOffsetsDb[idx] else 0f) +
+                (if (!isCallVoice && baseRuntimeConfig.cinemaNightDialogueBoostEnabled) stemCinemaOffsetsDb[idx] else 0f)
+        }
+        val hasAuxBandOffset = combinedAuxOffsets.any { abs(it) > 0.01f } || powerModifier.overrideHighPassHz > 0f
+        val config = if (!isCallVoice && hasAuxBandOffset) {
             val modulatedBands = baseRuntimeConfig.bands.mapIndexed { idx, band ->
-                val delta = powerModifier.bandOffsetsDb.getOrElse(idx) { 0f }
+                val delta = combinedAuxOffsets.getOrElse(idx) { 0f }
                 band.copy(gainDb = (band.gainDb + delta).coerceIn(DspConstants.MIN_BAND_GAIN_DB, DspConstants.MAX_BAND_GAIN_DB))
+            }
+            val modulatedProBands = if (baseRuntimeConfig.proPeqEnabled && baseRuntimeConfig.proPeqBands.isNotEmpty()) {
+                baseRuntimeConfig.proPeqBands.map { band ->
+                    val nearestIsoIdx = DspConstants.ISO_FREQUENCIES.indices.minByOrNull { i ->
+                        abs(kotlin.math.ln((band.frequencyHz / DspConstants.ISO_FREQUENCIES[i]).toDouble()))
+                    } ?: 0
+                    val delta = combinedAuxOffsets[nearestIsoIdx]
+                    band.copy(gainDb = (band.gainDb + delta).coerceIn(DspConstants.MIN_BAND_GAIN_DB, DspConstants.MAX_BAND_GAIN_DB))
+                }
+            } else {
+                baseRuntimeConfig.proPeqBands
             }
             val effectiveHp = max(baseRuntimeConfig.speakerHighPassHz, powerModifier.overrideHighPassHz)
             baseRuntimeConfig.copy(
                 bands = modulatedBands,
+                proPeqBands = modulatedProBands,
                 speakerHighPassHz = effectiveHp
             )
         } else {
@@ -1677,7 +1741,7 @@ class DspEngineManager(context: Context) {
                 }
                 val sampledDb = BiquadMath.evaluateCompositeResponse(
                     sampleFrequencies = centerFreqs,
-                    bands = config.bands,
+                    bands = config.effectiveEqBands(),
                     bassBoostPercent = config.bassBoostPercent,
                     autoEqProfileId = config.autoEqProfileId,
                     subBassPunchPercent = config.subBassPunchPercent,
@@ -1871,6 +1935,7 @@ class DspEngineManager(context: Context) {
             runCatching { audioManager.isMusicActive }.getOrDefault(false)
         val activePowerLabel = when {
             latestConfig.gamingFpsMode.enabled -> "FPS ${latestConfig.gamingFpsMode.profile.displayName} • Gunshot Limiter"
+            latestConfig.bikeMode.enabled -> "Bike Wind-Noise HPF (${latestConfig.bikeMode.windNoiseHpfHz.toInt()} Hz)"
             latestConfig.carMode.enabled -> "Car Mode • ${latestConfig.carMode.roadNoiseLevel.displayName}"
             else -> null
         }

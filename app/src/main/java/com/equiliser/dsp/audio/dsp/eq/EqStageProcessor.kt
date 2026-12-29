@@ -66,10 +66,11 @@ object EqStageProcessor {
         boostInputDb: Float,
         sleepFadeAttenuationDb: Float
     ): EqStageSynthesisResult {
+        val activeBands = config.effectiveEqBands()
         val (rawPreGains, postGains) = BiquadMath.synthesizeStageGains(
             preCenters = preCenters,
             postCenters = postCenters,
-            bands = config.bands,
+            bands = activeBands,
             bassBoostPercent = config.bassBoostPercent,
             stageMode = config.stageMode,
             autoEqProfileId = config.autoEqProfileId,
@@ -97,7 +98,7 @@ object EqStageProcessor {
         val effectivePreamp = BiquadMath.effectivePreampDb(
             manualPreampDb = config.preampDb,
             autoPreamp = config.autoPreamp,
-            bands = config.bands,
+            bands = activeBands,
             bassBoostPercent = config.bassBoostPercent,
             autoEqProfileId = config.autoEqProfileId,
             subBassPunchPercent = config.subBassPunchPercent,
@@ -206,7 +207,7 @@ class StudioEqConsoleController(
 
     @Synchronized
     fun toggleBandLock(bandIndex: Int): Boolean {
-        val idx = bandIndex.coerceIn(0, 9)
+        val idx = bandIndex.coerceIn(0, 15)
         val current = _state.value.lockedBandIndices
         val updated = if (idx in current) current - idx else current + idx
         _state.value = _state.value.copy(lockedBandIndices = updated)

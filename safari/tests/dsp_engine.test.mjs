@@ -285,8 +285,8 @@ test("Complete Hindi & English localization parity across all UI strings", () =>
   assert.ok(translate("genre_bollywood", "hi").includes("बॉलीवुड"));
 });
 
-test("RBJ Biquad response, AutoEQ parser, Pre-EQ 5-band feature extractor & 6 themes", () => {
-  assert.equal(BACKGROUND_THEMES.length, 7);
+test("RBJ Biquad response, AutoEQ parser, Pre-EQ 5-band feature extractor & 8 themes", () => {
+  assert.equal(BACKGROUND_THEMES.length, 8);
   const amoled = resolveThemePalette({ backgroundTheme: "AMOLED_PITCH_BLACK" });
   assert.equal(amoled.bgTop, "#000000");
 

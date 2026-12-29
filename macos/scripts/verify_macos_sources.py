@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic static, architectural & cross-platform parity verifier for Equiliser Pro macOS v1.0.4."""
+"""Deterministic static, architectural & cross-platform parity verifier for Equiliser Pro macOS."""
 from __future__ import annotations
 
 import json

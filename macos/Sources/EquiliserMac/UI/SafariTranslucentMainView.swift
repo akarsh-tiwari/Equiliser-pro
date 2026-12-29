@@ -1968,6 +1968,7 @@ public struct SafariTranslucentMainView: View {
     private func themePreviewDot(for theme: AppBackgroundTheme, customPrimary: Int64, customAccent: Int64) -> some View {
         let colors: (Color, Color) = {
             switch theme {
+            case .STUDIO_OBSIDIAN: return (Color(red: 0.035, green: 0.043, blue: 0.059), Color(red: 1.0, green: 0.478, blue: 0.184))
             case .AMOLED_PITCH_BLACK: return (Color(red: 0.086, green: 0.086, blue: 0.094), Color(red: 1.0, green: 0.333, blue: 0.133))
             case .FROSTED_TRANSLUCENT_GLASS: return (Color(red: 0.14, green: 0.25, blue: 0.38), .mint)
             case .MIDNIGHT_CYBERPUNK_NEON: return (Color(red: 0.14, green: 0.04, blue: 0.25), .pink)
@@ -2327,7 +2328,7 @@ private struct MacSetupGuidelinesSheet: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 9) {
                         guideStep(num: "1", title: "Smart Auto Mode + 4.0s Stability + 650ms EQ Ramp", detail: "Adapts EQ curves across active apps, song genres and output routes only after 4.0 seconds of stable classification (>= 0.72 confidence).")
-                        guideStep(num: "2", title: "50 AutoEq Headphone Profiles + Bluetooth Auto-Preset", detail: "Instant search & category filters for 50 headphones/TWS with automatic preset switch on Bluetooth connect and revert on disconnect.")
+                        guideStep(num: "2", title: "825+ AutoEq Headphone Profiles + Bluetooth Auto-Preset", detail: "Instant search & category filters for 825+ headphones/TWS with automatic preset switch on Bluetooth connect and revert on disconnect.")
                         guideStep(num: "3", title: "Per-App EQ & Auto Call Clarity", detail: "Bind presets to Spotify, Apple Music, Safari, Chrome, VLC & auto-boost 1–4 kHz speech during Zoom, FaceTime, Meet & Teams calls.")
                         guideStep(num: "4", title: "Karaoke Vocal Remover, Safe Volume Booster, Sleep Timer & .eqpro", detail: "300 Hz–3.5 kHz center vocal remover, 200% Safe Limiter booster, 15s fade-out Sleep Timer, Community Hub & .eqpro share.")
                     }

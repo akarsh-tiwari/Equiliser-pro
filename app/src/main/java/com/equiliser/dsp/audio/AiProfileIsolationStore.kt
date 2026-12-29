@@ -122,14 +122,21 @@ data class AiRulesProfile(
         "Preserve clear lead vocals",
         "Keep sub-bass tight without mud",
         "Zero harsh sibilant treble above 4 kHz"
-    )
+    ),
+    @SerializedName("aiControlMode") val aiControlMode: String = AiControlMode.MANUAL_CUSTOM.name,
+    @SerializedName("maxDeltaDb") val maxDeltaDb: Float = 6.5f,
+    @SerializedName("callNeuralDenoiseEnabled") val callNeuralDenoiseEnabled: Boolean = false,
+    @SerializedName("cinemaNightDialogueBoostEnabled") val cinemaNightDialogueBoostEnabled: Boolean = false,
+    @SerializedName("adaptiveNoiseCompensationOptIn") val adaptiveNoiseCompensationOptIn: Boolean = false,
+    @SerializedName("trackSmartMemoryEnabled") val trackSmartMemoryEnabled: Boolean = true
 ) {
     fun sanitized(): AiRulesProfile = copy(
         vocalPriority = vocalPriority.coerceIn(0f, 1f),
         maxBassBoostDb = maxBassBoostDb.coerceIn(-6f, 9f),
         maxTrebleCeilingDb = maxTrebleCeilingDb.coerceIn(-6f, 6f),
         instrumentClarityBoost = instrumentClarityBoost.coerceIn(0f, 1f),
-        loudnessCapLufs = loudnessCapLufs.coerceIn(-24f, -6f)
+        loudnessCapLufs = loudnessCapLufs.coerceIn(-24f, -6f),
+        maxDeltaDb = maxDeltaDb.coerceIn(1.0f, 12.0f)
     )
 }
 

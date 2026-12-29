@@ -67,11 +67,34 @@ class EquiliserDspService : Service() {
         const val ACTION_STOP_SERVICE = "com.equiliser.dsp.action.STOP_SERVICE"
         const val ACTION_SESSION_OPENED = "com.equiliser.dsp.action.SESSION_OPENED"
         const val ACTION_SESSION_CLOSED = "com.equiliser.dsp.action.SESSION_CLOSED"
+        const val ACTION_SET_MEDIA_PROJECTION = "com.equiliser.dsp.action.SET_MEDIA_PROJECTION"
 
         const val EXTRA_SESSION_ID = "extra_session_id"
         const val EXTRA_PACKAGE_NAME = "extra_package_name"
         const val EXTRA_FROM_BACKGROUND_START = "extra_from_background_start"
         const val EXTRA_STARTED_AS_FOREGROUND = "extra_started_as_foreground"
+        const val EXTRA_MEDIA_PROJECTION_ACTIVE = "extra_media_projection_active"
+
+        @Volatile
+        private var mediaProjectionModeActive: Boolean = false
+
+        fun setMediaProjectionMode(context: Context, active: Boolean) {
+            mediaProjectionModeActive = active
+            val appCtx = context.applicationContext
+            val intent = Intent(appCtx, EquiliserDspService::class.java).apply {
+                action = ACTION_SET_MEDIA_PROJECTION
+                putExtra(EXTRA_MEDIA_PROJECTION_ACTIVE, active)
+                putExtra(EXTRA_STARTED_AS_FOREGROUND, active)
+            }
+            runCatching {
+                if (active) {
+                    startTracker.onForegroundStartQueued()
+                    ContextCompat.startForegroundService(appCtx, intent)
+                } else {
+                    appCtx.startService(intent)
+                }
+            }
+        }
 
         internal val startTracker = ForegroundStartTracker()
 
@@ -554,6 +577,18 @@ class EquiliserDspService : Service() {
                     app.visualizerEngine.refreshCaptureSession()
                 }
             }
+            ACTION_SET_MEDIA_PROJECTION -> {
+                mediaProjectionModeActive = intent.getBooleanExtra(EXTRA_MEDIA_PROJECTION_ACTIVE, false)
+                ensureNotificationChannels()
+                promoteForeground(
+                    notification = buildServiceNotification(
+                        cfg = cfg,
+                        idleSuspended = false,
+                        isCallActive = isCallActive
+                    ),
+                    notifId = if (isCallActive) CALL_NOTIFICATION_ID else NOTIFICATION_ID
+                )
+            }
             ACTION_STOP_SERVICE -> {
                 if (mustPromoteForContract) {
                     configSyncJob?.cancel()
@@ -570,7 +605,7 @@ class EquiliserDspService : Service() {
             }
         }
 
-        return if ((cfg.permanentBackgroundMode || isCallActive) && cfg.dspEnabled) START_STICKY else START_NOT_STICKY
+        return if ((cfg.permanentBackgroundMode || isCallActive || mediaProjectionModeActive) && cfg.dspEnabled) START_STICKY else START_NOT_STICKY
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -860,11 +895,16 @@ class EquiliserDspService : Service() {
     private fun promoteForeground(notification: Notification, notifId: Int = NOTIFICATION_ID) {
         val primaryResult = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val fgType = if (mediaProjectionModeActive) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                } else {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                }
                 ServiceCompat.startForeground(
                     this,
                     notifId,
                     notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                    fgType
                 )
             } else {
                 startForeground(notifId, notification)

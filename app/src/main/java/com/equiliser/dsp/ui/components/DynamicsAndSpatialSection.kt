@@ -1282,7 +1282,7 @@ fun DynamicsAndSpatialSection(
             }
         }
 
-        // Language Switcher (English / हिंदी), Wear OS Bridge & About (v1.0.5) Card
+        // Language Switcher (English / हिंदी), Wear OS Bridge & About Card
         Surface(
             modifier = Modifier.fillMaxWidth(),
             color = tokens.cardSurface,

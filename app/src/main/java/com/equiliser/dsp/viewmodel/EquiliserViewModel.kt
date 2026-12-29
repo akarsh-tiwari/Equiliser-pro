@@ -71,6 +71,8 @@ import com.equiliser.dsp.model.DspConstants
 import com.equiliser.dsp.model.EdgeColorTheme
 import com.equiliser.dsp.model.EdgeTriggerMode
 import com.equiliser.dsp.model.EngineRuntimeState
+import com.equiliser.dsp.model.EqFilterType
+import com.equiliser.dsp.model.EqPhaseMode
 import com.equiliser.dsp.model.EqPreset
 import com.equiliser.dsp.model.EqStageMode
 import com.equiliser.dsp.model.InstalledAppItem
@@ -208,8 +210,13 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
     private val studioConsoleController = StudioEqConsoleController()
     val studioConsoleState: StateFlow<StudioEqConsoleState> = studioConsoleController.state
 
-    private val _studioSpatialFx = MutableStateFlow(StudioSpatialFxState())
-    val studioSpatialFx: StateFlow<StudioSpatialFxState> = _studioSpatialFx.asStateFlow()
+    val studioSpatialFx: StateFlow<StudioSpatialFxState> = repo.configFlow
+        .map { it.studioSpatialFx }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = repo.configFlow.value.studioSpatialFx
+        )
 
     private val _targetCurveMorphValue = MutableStateFlow(0.33f)
     val targetCurveMorphValue: StateFlow<Float> = _targetCurveMorphValue.asStateFlow()
@@ -335,8 +342,9 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
             else -> "Manual Preset"
         }
         val activeAutoEq = AutoEqDatabase.profileForId(cfg.autoEqProfileId)
+        val effectiveBands = cfg.effectiveEqBands()
         val maxBoost = BiquadMath.maxPositivePeakDb(
-            bands = cfg.bands,
+            bands = effectiveBands,
             bassBoostPercent = cfg.bassBoostPercent,
             autoEqProfileId = cfg.autoEqProfileId,
             subBassPunchPercent = cfg.subBassPunchPercent,
@@ -347,7 +355,7 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
         val effPreamp = BiquadMath.effectivePreampDb(
             manualPreampDb = cfg.preampDb,
             autoPreamp = cfg.autoPreamp,
-            bands = cfg.bands,
+            bands = effectiveBands,
             bassBoostPercent = cfg.bassBoostPercent,
             autoEqProfileId = cfg.autoEqProfileId,
             subBassPunchPercent = cfg.subBassPunchPercent,
@@ -998,19 +1006,85 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun updateStudioSpatialFx(transform: (StudioSpatialFxState) -> StudioSpatialFxState) {
-        val next = transform(_studioSpatialFx.value)
-        _studioSpatialFx.value = next
+        viewModelScope.launch {
+            app.ensureSessionActive()
+            repo.updateConfig { cfg ->
+                val next = transform(cfg.studioSpatialFx)
+                cfg.copy(studioSpatialFx = next)
+            }
+        }
+    }
+
+    fun setProPeqEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            app.ensureSessionActive()
+            repo.updateConfig { cfg ->
+                val bands16 = if (cfg.proPeqBands.size == 16) cfg.proPeqBands else PersistedDspConfig.defaultProPeqBands16()
+                cfg.copy(proPeqEnabled = enabled, proPeqBands = bands16)
+            }
+            val maxIdx = if (enabled) 15 else 9
+            if (_selectedBandIndex.value > maxIdx) {
+                _selectedBandIndex.value = maxIdx
+            }
+            _bannerMessage.value = if (enabled) "16-Band Pro Parametric EQ Active" else "10-Band ISO Studio EQ Active"
+        }
+    }
+
+    fun setPhaseMode(mode: EqPhaseMode) {
+        viewModelScope.launch {
+            app.ensureSessionActive()
+            repo.updateConfig { cfg -> cfg.copy(phaseMode = mode) }
+            _bannerMessage.value = if (mode == EqPhaseMode.LINEAR_PHASE_FFT) {
+                "Linear Phase (FFT) enabled in native core-dsp (AudioFX system sessions remain Minimum Phase)"
+            } else {
+                "Minimum Phase (Zero-Latency IIR) active"
+            }
+        }
+    }
+
+    fun setBandFilterType(index: Int, filterType: EqFilterType) {
+        if (studioConsoleController.isBandLocked(index)) return
         viewModelScope.launch {
             repo.updateConfig { cfg ->
+                if (cfg.proPeqEnabled && index in cfg.proPeqBands.indices) {
+                    val updated = cfg.proPeqBands.toMutableList()
+                    updated[index] = updated[index].copy(filterType = filterType).clamped()
+                    cfg.copy(proPeqBands = updated, isModifiedFromPreset = true)
+                } else if (index in cfg.bands.indices) {
+                    val updated = cfg.bands.toMutableList()
+                    updated[index] = updated[index].copy(filterType = filterType).clamped()
+                    cfg.copy(bands = updated, isModifiedFromPreset = true)
+                } else {
+                    cfg
+                }
+            }
+        }
+    }
+
+    fun setBikeMode(
+        enabled: Boolean,
+        windNoiseHpfHz: Float = repo.configFlow.value.bikeMode.windNoiseHpfHz,
+        ambientAwarenessPassThrough: Boolean = repo.configFlow.value.bikeMode.ambientAwarenessPassThrough,
+        helmetVocalBoostDb: Float = repo.configFlow.value.bikeMode.helmetVocalBoostDb
+    ) {
+        viewModelScope.launch {
+            app.ensureSessionActive()
+            val safeBike = com.equiliser.dsp.audio.power.BikeModeState(
+                enabled = enabled,
+                windNoiseHpfHz = windNoiseHpfHz.coerceIn(60f, 200f),
+                ambientAwarenessPassThrough = ambientAwarenessPassThrough,
+                helmetVocalBoostDb = helmetVocalBoostDb.coerceIn(0f, 6f)
+            )
+            repo.updateConfig { cfg ->
                 cfg.copy(
-                    binaural3dEnabled = next.hrtfEnabled || cfg.binaural3dEnabled,
-                    fidelityEnhancerPercent = if (next.analogExciterEnabled) {
-                        maxOf(cfg.fidelityEnhancerPercent, next.analogExciterDrivePercent)
-                    } else {
-                        cfg.fidelityEnhancerPercent
-                    },
-                    mbcEnabled = next.dynamicEqEnabled || cfg.mbcEnabled
+                    bikeMode = safeBike,
+                    carMode = if (enabled) cfg.carMode.copy(enabled = false) else cfg.carMode
                 )
+            }
+            _bannerMessage.value = if (enabled) {
+                "Bike Commute Mode ON (${safeBike.windNoiseHpfHz.toInt()} Hz Wind HPF)"
+            } else {
+                "Bike Commute Mode OFF"
             }
         }
     }
@@ -1343,16 +1417,16 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
             "hearing_profile.json" -> app.aiProfileIsolationStore.exportHearingProfileJson(
                 _activeHearingProfile.value
             )
-            "ai_rules.json" -> """{
-  "schema": "equiliser_ai_rules_v2",
-  "aiControlMode": "${cfg.aiControlMode.name}",
-  "maxDeltaDb": 4.5,
-  "perBandLockedIndices": ${studioConsoleState.value.lockedBandIndices.sorted()},
-  "callNeuralDenoiseEnabled": ${cfg.callNeuralDenoiseEnabled},
-  "cinemaNightDialogueBoostEnabled": ${cfg.cinemaNightDialogueBoostEnabled},
-  "adaptiveNoiseCompensationOptIn": ${cfg.adaptiveNoiseCompensationOptIn},
-  "trackSmartMemoryEnabled": ${cfg.trackSmartMemoryEnabled}
-}"""
+            "ai_rules.json" -> {
+                val syncedRules = app.aiProfileIsolationStore.getAiRules().copy(
+                    aiControlMode = cfg.aiControlMode.name,
+                    callNeuralDenoiseEnabled = cfg.callNeuralDenoiseEnabled,
+                    cinemaNightDialogueBoostEnabled = cfg.cinemaNightDialogueBoostEnabled,
+                    adaptiveNoiseCompensationOptIn = cfg.adaptiveNoiseCompensationOptIn,
+                    trackSmartMemoryEnabled = cfg.trackSmartMemoryEnabled
+                )
+                app.aiProfileIsolationStore.exportAiRulesJson(syncedRules)
+            }
             else -> {
                 val active = uiState.value.activePreset ?: EqPreset(
                     id = "custom_active",
@@ -1392,36 +1466,145 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun importEditableAiRulesJson(rawJson: String): Result<com.equiliser.dsp.audio.AiRulesProfile> {
+        return runCatching {
+            val trimmed = rawJson.trim()
+            require(trimmed.startsWith("{") && trimmed.endsWith("}")) {
+                "ai_rules.json must be a valid JSON object"
+            }
+            val parsed = app.aiProfileIsolationStore.importAiRulesJson(trimmed)
+            val mode = AiControlMode.entries.firstOrNull { it.name.equals(parsed.aiControlMode, ignoreCase = true) }
+                ?: repo.configFlow.value.aiControlMode
+            viewModelScope.launch {
+                repo.updateConfig { cfg ->
+                    cfg.copy(
+                        aiControlMode = mode,
+                        aiAdaptivePresetMode = mode != AiControlMode.MANUAL_CUSTOM,
+                        callNeuralDenoiseEnabled = parsed.callNeuralDenoiseEnabled,
+                        cinemaNightDialogueBoostEnabled = parsed.cinemaNightDialogueBoostEnabled,
+                        adaptiveNoiseCompensationOptIn = parsed.adaptiveNoiseCompensationOptIn,
+                        trackSmartMemoryEnabled = parsed.trackSmartMemoryEnabled
+                    )
+                }
+            }
+            _bannerMessage.value = "Saved & applied edited ai_rules.json"
+            parsed
+        }
+    }
+
+    fun importEditableEqProJson(rawJson: String): Result<EqPreset> {
+        return runCatching {
+            val trimmed = rawJson.trim()
+            require(trimmed.startsWith("{") && trimmed.endsWith("}")) {
+                ".eqpro file must be a valid JSON object"
+            }
+            val preset = PresetShareHelper.parseIncomingPayload(trimmed)
+                .mapCatching { payload ->
+                    (payload as? com.equiliser.dsp.preset.IncomingImportPayload.SinglePreset)?.preset
+                        ?: throw IllegalArgumentException("Payload is not a single .eqpro preset")
+                }
+                .getOrElse { app.aiProfileIsolationStore.importEqProJson(trimmed).toEqPreset() }
+            app.aiProfileIsolationStore.saveManualPreset(
+                com.equiliser.dsp.audio.EqProPresetFile.fromEqPreset(preset)
+            )
+            viewModelScope.launch {
+                recordUndoCheckpoint()
+                repo.updateConfig { cfg ->
+                    cfg.copy(
+                        bands = preset.bands.map { it.clamped() },
+                        preampDb = preset.preampDb,
+                        bassBoostPercent = preset.bassBoostPercent,
+                        virtualizerPercent = preset.virtualizerPercent,
+                        subBassPunchPercent = preset.subBassPunchPercent,
+                        fidelityEnhancerPercent = preset.fidelityEnhancerPercent,
+                        isModifiedFromPreset = true
+                    )
+                }
+            }
+            _bannerMessage.value = "Validated & applied '${preset.name}' (.eqpro)"
+            preset
+        }
+    }
+
     fun applyBandDrag(index: Int, newFreqHz: Float?, newGainDb: Float) {
         if (studioConsoleController.isBandLocked(index)) return
-        _selectedBandIndex.value = index.coerceIn(0, 9)
+        val isPro = repo.configFlow.value.proPeqEnabled
+        val maxIdx = if (isPro) 15 else 9
+        _selectedBandIndex.value = index.coerceIn(0, maxIdx)
         viewModelScope.launch {
-            repo.updateBand(index = index, gainDb = newGainDb, frequencyHz = newFreqHz)
-            app.recordUserManualEqTweak(updatedBands = repo.configFlow.value.bands)
+            if (isPro) {
+                repo.updateConfig { cfg ->
+                    val list = cfg.proPeqBands.toMutableList()
+                    if (index in list.indices) {
+                        val b = list[index]
+                        list[index] = b.copy(
+                            frequencyHz = newFreqHz ?: b.frequencyHz,
+                            gainDb = newGainDb
+                        ).clamped()
+                    }
+                    cfg.copy(proPeqBands = list, isModifiedFromPreset = true)
+                }
+            } else {
+                repo.updateBand(index = index, gainDb = newGainDb, frequencyHz = newFreqHz)
+                app.recordUserManualEqTweak(updatedBands = repo.configFlow.value.bands)
+            }
         }
     }
 
     fun setBandGain(index: Int, gainDb: Float) {
         if (studioConsoleController.isBandLocked(index)) return
-        _selectedBandIndex.value = index.coerceIn(0, 9)
+        val isPro = repo.configFlow.value.proPeqEnabled
+        val maxIdx = if (isPro) 15 else 9
+        _selectedBandIndex.value = index.coerceIn(0, maxIdx)
         viewModelScope.launch {
             recordUndoCheckpoint()
-            repo.updateBand(index = index, gainDb = gainDb)
-            app.recordUserManualEqTweak(updatedBands = repo.configFlow.value.bands)
+            if (isPro) {
+                repo.updateConfig { cfg ->
+                    val list = cfg.proPeqBands.toMutableList()
+                    if (index in list.indices) {
+                        list[index] = list[index].copy(gainDb = gainDb).clamped()
+                    }
+                    cfg.copy(proPeqBands = list, isModifiedFromPreset = true)
+                }
+            } else {
+                repo.updateBand(index = index, gainDb = gainDb)
+                app.recordUserManualEqTweak(updatedBands = repo.configFlow.value.bands)
+            }
         }
     }
 
     fun setBandQFactor(index: Int, qFactor: Float) {
         if (studioConsoleController.isBandLocked(index)) return
+        val isPro = repo.configFlow.value.proPeqEnabled
         viewModelScope.launch {
-            repo.updateBand(index = index, qFactor = qFactor)
+            if (isPro) {
+                repo.updateConfig { cfg ->
+                    val list = cfg.proPeqBands.toMutableList()
+                    if (index in list.indices) {
+                        list[index] = list[index].copy(qFactor = qFactor).clamped()
+                    }
+                    cfg.copy(proPeqBands = list, isModifiedFromPreset = true)
+                }
+            } else {
+                repo.updateBand(index = index, qFactor = qFactor)
+            }
         }
     }
 
     fun resetAllBandsFlat() {
         viewModelScope.launch {
-            repo.resetBandsFlat()
-            _bannerMessage.value = "All 10 bands reset to 0.0 dB flat"
+            if (repo.configFlow.value.proPeqEnabled) {
+                repo.updateConfig { cfg ->
+                    cfg.copy(
+                        proPeqBands = PersistedDspConfig.defaultProPeqBands16(),
+                        isModifiedFromPreset = true
+                    )
+                }
+                _bannerMessage.value = "All 16 Pro PEQ bands reset to 0.0 dB flat"
+            } else {
+                repo.resetBandsFlat()
+                _bannerMessage.value = "All 10 bands reset to 0.0 dB flat"
+            }
         }
     }
 
@@ -2435,7 +2618,16 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
     // --- Dual-Device Silent Watch Party ---
 
     fun startWatchPartyHost(peerIp: String, port: Int = com.equiliser.dsp.ecosystem.WatchPartyProtocol.DEFAULT_UDP_PORT) {
-        app.watchPartyController.startHost(peerIp.trim(), port)
+        app.watchPartyController.startHostTestTone(peerIp.trim(), port)
+    }
+
+    fun startWatchPartyHostWithProjection(
+        peerIp: String,
+        mediaProjection: android.media.projection.MediaProjection,
+        port: Int = com.equiliser.dsp.ecosystem.WatchPartyProtocol.DEFAULT_UDP_PORT
+    ) {
+        com.equiliser.dsp.service.EquiliserDspService.setMediaProjectionMode(app, active = true)
+        app.watchPartyController.startHostWithMediaProjection(peerIp.trim(), mediaProjection, port)
     }
 
     fun joinWatchPartyGuest(port: Int = com.equiliser.dsp.ecosystem.WatchPartyProtocol.DEFAULT_UDP_PORT) {
@@ -2445,6 +2637,7 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun stopWatchParty() {
         app.watchPartyController.stop()
+        com.equiliser.dsp.service.EquiliserDspService.setMediaProjectionMode(app, active = false)
     }
 
     // --- Encrypted Cross-Platform Cloud Sync & Live Community Hub Backend ---

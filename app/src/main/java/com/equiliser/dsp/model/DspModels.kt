@@ -17,6 +17,16 @@ object DspConstants {
         "1 kHz", "2 kHz", "4 kHz", "8 kHz", "16 kHz"
     )
 
+    val PRO_PEQ_FREQUENCIES = floatArrayOf(
+        25f, 38f, 58f, 88f, 135f, 205f, 315f, 480f,
+        740f, 1130f, 1730f, 2650f, 4050f, 6200f, 9500f, 14500f
+    )
+
+    val PRO_PEQ_SHORT_LABELS = listOf(
+        "25", "38", "58", "88", "135", "205", "315", "480",
+        "740", "1.1k", "1.7k", "2.6k", "4k", "6.2k", "9.5k", "14.5k"
+    )
+
     const val MIN_BAND_GAIN_DB = -12.0f
     const val MAX_BAND_GAIN_DB = 12.0f
     const val MIN_Q_FACTOR = 0.5f
@@ -303,12 +313,49 @@ enum class EngineRuntimeState(val badgeLabel: String) {
     BYPASSED("STANDBY")
 }
 
+enum class EqFilterType(val nativeCode: Int, val shortLabel: String) {
+    @SerializedName("PEAK")
+    PEAK(0, "Peak"),
+
+    @SerializedName("LOW_SHELF")
+    LOW_SHELF(1, "Low Shelf"),
+
+    @SerializedName("HIGH_SHELF")
+    HIGH_SHELF(2, "High Shelf"),
+
+    @SerializedName("NOTCH")
+    NOTCH(3, "Notch"),
+
+    @SerializedName("HIGH_PASS")
+    HIGH_PASS(4, "HPF"),
+
+    @SerializedName("LOW_PASS")
+    LOW_PASS(5, "LPF")
+}
+
+enum class EqPhaseMode(val nativeCode: Int, val title: String, val subtitle: String) {
+    @SerializedName("MINIMUM_PHASE")
+    MINIMUM_PHASE(
+        nativeCode = 0,
+        title = "Minimum Phase",
+        subtitle = "Zero-latency IIR biquad sculpting across AudioFX & core-dsp"
+    ),
+
+    @SerializedName("LINEAR_PHASE_FFT")
+    LINEAR_PHASE_FFT(
+        nativeCode = 1,
+        title = "Linear Phase (FFT)",
+        subtitle = "Zero phase-shift overlap-add FIR when native core-dsp is active (falls back to Minimum Phase on Android AudioFX)"
+    )
+}
+
 data class EqBandConfig(
     @SerializedName("index") val index: Int,
     @SerializedName("frequencyHz") val frequencyHz: Float,
     @SerializedName("gainDb") val gainDb: Float = 0.0f,
     @SerializedName("qFactor") val qFactor: Float = DspConstants.DEFAULT_Q_FACTOR,
-    @SerializedName("enabled") val enabled: Boolean = true
+    @SerializedName("enabled") val enabled: Boolean = true,
+    @SerializedName("filterType") val filterType: EqFilterType = EqFilterType.PEAK
 ) {
     fun clamped(): EqBandConfig {
         val safeFreq = if (frequencyHz.isFinite()) frequencyHz.coerceIn(20f, 20000f) else 1000f
@@ -646,12 +693,21 @@ data class PersistedDspConfig(
     @SerializedName("carMode") val carMode: com.equiliser.dsp.audio.power.CarModeState = com.equiliser.dsp.audio.power.CarModeState(),
     @SerializedName("ambientMixer") val ambientMixer: com.equiliser.dsp.audio.power.AmbientMixerState = com.equiliser.dsp.audio.power.AmbientMixerState(),
     @SerializedName("earHealthMaxDbLockEnabled") val earHealthMaxDbLockEnabled: Boolean = false,
-    @SerializedName("earHealthMaxBoostDb") val earHealthMaxBoostDb: Float = 3.0f
+    @SerializedName("earHealthMaxBoostDb") val earHealthMaxBoostDb: Float = 3.0f,
+    @SerializedName("proPeqEnabled") val proPeqEnabled: Boolean = false,
+    @SerializedName("proPeqBands") val proPeqBands: List<EqBandConfig> = defaultProPeqBands16(),
+    @SerializedName("phaseMode") val phaseMode: EqPhaseMode = EqPhaseMode.MINIMUM_PHASE,
+    @SerializedName("studioSpatialFx") val studioSpatialFx: com.equiliser.dsp.audio.dsp.spatial.StudioSpatialFxState = com.equiliser.dsp.audio.dsp.spatial.StudioSpatialFxState(),
+    @SerializedName("bikeMode") val bikeMode: com.equiliser.dsp.audio.power.BikeModeState = com.equiliser.dsp.audio.power.BikeModeState(),
+    @SerializedName("coreDspV2Enabled") val coreDspV2Enabled: Boolean = false
 ) {
     val isAutoOrAiActive: Boolean
         get() = autoGenrePresetMode || aiAdaptivePresetMode ||
             aiControlMode == AiControlMode.AUTONOMOUS_AI_AUTOPILOT ||
             aiControlMode == AiControlMode.HYBRID_GUIDED_AI
+
+    fun effectiveEqBands(): List<EqBandConfig> =
+        if (proPeqEnabled && proPeqBands.size == 16) proPeqBands else bands
 
     companion object {
         fun defaultFlatBands(): List<EqBandConfig> =
@@ -661,7 +717,25 @@ data class PersistedDspConfig(
                     frequencyHz = freq,
                     gainDb = 0.0f,
                     qFactor = DspConstants.DEFAULT_Q_FACTOR,
-                    enabled = true
+                    enabled = true,
+                    filterType = EqFilterType.PEAK
+                )
+            }
+
+        fun defaultProPeqBands16(): List<EqBandConfig> =
+            DspConstants.PRO_PEQ_FREQUENCIES.mapIndexed { idx, freq ->
+                val defaultType = when (idx) {
+                    0 -> EqFilterType.LOW_SHELF
+                    15 -> EqFilterType.HIGH_SHELF
+                    else -> EqFilterType.PEAK
+                }
+                EqBandConfig(
+                    index = idx,
+                    frequencyHz = freq,
+                    gainDb = 0.0f,
+                    qFactor = DspConstants.DEFAULT_Q_FACTOR,
+                    enabled = true,
+                    filterType = defaultType
                 )
             }
     }

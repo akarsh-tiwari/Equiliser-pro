@@ -3,16 +3,16 @@ name: Build Windows Installer
 on:
   push:
     branches:
-      - v1.0.5
       - main
+      - "release/**"
     paths:
       - "windows/**"
       - "VERSION"
       - ".github/workflows/build-windows.yml"
   pull_request:
     branches:
-      - v1.0.5
       - main
+      - "release/**"
     paths:
       - "windows/**"
       - "VERSION"

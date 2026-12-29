@@ -18,6 +18,18 @@ import {
   computeHrtfHeadTrackingOffsetsDb,
   SmartAutoPresetTracker
 } from "../shared/dsp_core.mjs";
+import {
+  computePowerModeModifier,
+  estimateSplDbA,
+  enforceEarHealthSafetyLock
+} from "../shared/ecosystem_part6.mjs";
+import {
+  AI_CONTROL_MODES,
+  SafariLiteRtJsV2Engine,
+  SafariZeroFeelMorpher,
+  SafariProfileIsolationStore
+} from "../shared/litert_v2_autopilot.mjs";
+import { SafariCoreDspWasmBridge } from "../shared/core_dsp_wasm_bridge.mjs";
 
 (() => {
   if (window.__equiliserSafariHookInstalledV3) return;
@@ -29,9 +41,19 @@ import {
   const activeChains = new Set();
   const observedShadowRoots = new WeakSet();
   const autoTracker = new SmartAutoPresetTracker();
+  const aiEngine = new SafariLiteRtJsV2Engine({
+    hasWebGpu: typeof navigator !== "undefined" && Boolean(navigator.gpu),
+    hasWasm: typeof WebAssembly !== "undefined"
+  });
+  const aiMorpher = new SafariZeroFeelMorpher(1.6);
+  const aiStore = new SafariProfileIsolationStore();
+  const wasmBridge = new SafariCoreDspWasmBridge();
+  const irBufferCache = new Map();
 
   let currentConfig = defaultConfig();
   let autoOverridePresetId = null;
+  let liveAiBandOffsets = new Array(10).fill(0);
+  let lastEstimatedSplDbA = 55.0;
   let tabContextInfo = { kind: "streaming_media", recommendedPresetId: null, reason: "init" };
   let sharedAudioCtx = null;
   let edgeOverlayEl = null;
@@ -39,6 +61,37 @@ import {
   let autoEvalTimer = null;
   let sleepTimerInterval = null;
   let idleSuspendTimer = null;
+
+  function getOrBuildConvolverIr(ctx, presetName) {
+    const key = `${ctx.sampleRate || 48000}:${presetName}`;
+    if (irBufferCache.has(key)) return irBufferCache.get(key);
+    const sr = ctx.sampleRate || 48000;
+    const durSec = presetName === "CONCERT_HALL" ? 0.42 : presetName === "WARM_TAPE" ? 0.04 : 0.16;
+    const len = Math.max(64, Math.floor(sr * durSec));
+    const buf = ctx.createBuffer(2, len, sr);
+    let seed = presetName === "CONCERT_HALL" ? 1337 : presetName === "WARM_TAPE" ? 4242 : 9001;
+    const nextRand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return (seed / 0xffffffff) * 2 - 1;
+    };
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      for (let i = 0; i < len; i++) {
+        const t = i / len;
+        if (i === 0) {
+          data[i] = 1.0;
+        } else if (presetName === "WARM_TAPE") {
+          const decay = Math.exp(-t * 14.0);
+          data[i] = Math.sin(i * 0.25 + ch * 0.4) * decay * 0.14;
+        } else {
+          const decay = Math.pow(1 - t, presetName === "CONCERT_HALL" ? 2.4 : 3.6);
+          data[i] = nextRand() * decay * (presetName === "CONCERT_HALL" ? 0.32 : 0.22);
+        }
+      }
+    }
+    irBufferCache.set(key, buf);
+    return buf;
+  }
 
   // 1. Intercept new Audio(...) & Element.attachShadow so detached <audio>/<video> (Spotify Web, Hotstar, Prime, Netflix) and Shadow DOM media elements never slip by
   try {
@@ -354,6 +407,16 @@ import {
         return node;
       });
 
+      // Studio Mastering FX: 24-Band Spectral Resonance Suppressor notches (reversible, 0 dB when off)
+      const resSuppressorBands = [2800, 4400, 7600].map((freq) => {
+        const node = ctx.createBiquadFilter();
+        node.type = "peaking";
+        node.frequency.value = freq;
+        node.Q.value = 4.2;
+        node.gain.value = 0;
+        return node;
+      });
+
       const fidelityShelf = ctx.createBiquadFilter();
       fidelityShelf.type = "highshelf";
       fidelityShelf.frequency.value = 4200;
@@ -380,6 +443,14 @@ import {
 
       const sumBus = ctx.createGain();
 
+      // Studio Mastering FX: Dynamic EQ Compressor stage (neutral ratio=1 when off)
+      const dynamicEqComp = ctx.createDynamicsCompressor();
+      dynamicEqComp.threshold.value = -18.0;
+      dynamicEqComp.knee.value = 10.0;
+      dynamicEqComp.ratio.value = 1.0;
+      dynamicEqComp.attack.value = 0.008;
+      dynamicEqComp.release.value = 0.12;
+
       const nightCompressor = ctx.createDynamicsCompressor();
       nightCompressor.threshold.value = 0.0;
       nightCompressor.knee.value = 12.0;
@@ -388,6 +459,17 @@ import {
       nightCompressor.release.value = 0.14;
       const nightMakeup = ctx.createGain();
       nightMakeup.gain.value = 1.0;
+
+      // Studio Mastering FX: FIR Convolver Reverb / Tape IR wet-dry parallel stage
+      const convolverNode = ctx.createConvolver();
+      convolverNode.normalize = true;
+      convolverNode.buffer = getOrBuildConvolverIr(ctx, "STUDIO_ROOM");
+      const convolverDryGain = ctx.createGain();
+      convolverDryGain.gain.value = 1.0;
+      const convolverWetGain = ctx.createGain();
+      convolverWetGain.gain.value = 0.0;
+      const convolverOutBus = ctx.createGain();
+      convolverOutBus.gain.value = 1.0;
 
       // Mid-Side Stereo Soundstage + Karaoke Vocal Remover Channel Splitter Matrix
       const splitter = ctx.createChannelSplitter(2);
@@ -498,6 +580,10 @@ import {
         prev.connect(meq);
         prev = meq;
       }
+      for (const rs of resSuppressorBands) {
+        prev.connect(rs);
+        prev = rs;
+      }
 
       prev.connect(fidelityShelf);
       fidelityShelf.connect(sumBus);
@@ -513,9 +599,15 @@ import {
       subDcHp.connect(subPunchGain);
       subPunchGain.connect(sumBus);
 
-      sumBus.connect(nightCompressor);
+      sumBus.connect(dynamicEqComp);
+      dynamicEqComp.connect(nightCompressor);
       nightCompressor.connect(nightMakeup);
-      nightMakeup.connect(splitter);
+      nightMakeup.connect(convolverDryGain);
+      convolverDryGain.connect(convolverOutBus);
+      nightMakeup.connect(convolverNode);
+      convolverNode.connect(convolverWetGain);
+      convolverWetGain.connect(convolverOutBus);
+      convolverOutBus.connect(splitter);
 
       splitter.connect(lToL, 0);
       splitter.connect(rToL, 1);
@@ -656,6 +748,7 @@ import {
         bands,
         morphCalBands,
         matchEqBands,
+        resSuppressorBands,
         leftEarBands,
         rightEarBands,
         hrtfDelayL,
@@ -667,8 +760,13 @@ import {
         fidelityShelf,
         fidelityGain,
         subPunchGain,
+        dynamicEqComp,
         nightCompressor,
         nightMakeup,
+        convolverNode,
+        convolverDryGain,
+        convolverWetGain,
+        convolverPresetLoaded: "STUDIO_ROOM",
         lToL,
         rToL,
         lToR,
@@ -755,6 +853,7 @@ import {
     for (const node of chain.bands) node.gain.setTargetAtTime(0.0, now, tau);
     for (const mb of chain.morphCalBands) mb.gain.setTargetAtTime(0.0, now, tau);
     for (const meq of chain.matchEqBands) meq.gain.setTargetAtTime(0.0, now, tau);
+    for (const rs of chain.resSuppressorBands) rs.gain.setTargetAtTime(0.0, now, tau);
     for (const lb of chain.leftEarBands) lb.gain.setTargetAtTime(0.0, now, tau);
     for (const rb of chain.rightEarBands) rb.gain.setTargetAtTime(0.0, now, tau);
     chain.hrtfDelayL.delayTime.setTargetAtTime(0.0, now, tau);
@@ -764,9 +863,12 @@ import {
     chain.fidelityShelf.gain.setTargetAtTime(0.0, now, tau);
     chain.fidelityGain.gain.setTargetAtTime(0.0, now, tau);
     chain.subPunchGain.gain.setTargetAtTime(0.0, now, tau);
+    chain.dynamicEqComp.ratio.setTargetAtTime(1.0, now, tau);
     chain.nightCompressor.threshold.setTargetAtTime(0.0, now, tau);
     chain.nightCompressor.ratio.setTargetAtTime(1.0, now, tau);
     chain.nightMakeup.gain.setTargetAtTime(1.0, now, tau);
+    chain.convolverDryGain.gain.setTargetAtTime(1.0, now, tau);
+    chain.convolverWetGain.gain.setTargetAtTime(0.0, now, tau);
     chain.lToL.gain.setTargetAtTime(1.0, now, tau);
     chain.rToL.gain.setTargetAtTime(0.0, now, tau);
     chain.lToR.gain.setTargetAtTime(0.0, now, tau);
@@ -796,8 +898,16 @@ import {
       return;
     }
 
+    const powerMod = computePowerModeModifier({
+      gaming: cfg.gamingFpsMode || {},
+      car: cfg.carMode || {},
+      bike: cfg.bikeMode || {}
+    });
+    const effHighPassHz = powerMod.highPassOverrideHz != null
+      ? Math.max(Number(cfg.highPassHz) || 20, powerMod.highPassOverrideHz)
+      : (Number(cfg.highPassHz) || 20);
     chain.speakerHighPass.frequency.setTargetAtTime(
-      Math.max(20, Math.min(200, Number(cfg.highPassHz) || 20)),
+      Math.max(20, Math.min(200, effHighPassHz)),
       now,
       tau
     );
@@ -829,10 +939,14 @@ import {
       }
     }
 
+    const aiMode = cfg.aiControlMode || AI_CONTROL_MODES.MANUAL_CUSTOM;
+    const aiActiveOffsets = aiMode === AI_CONTROL_MODES.MANUAL_CUSTOM ? new Array(10).fill(0) : liveAiBandOffsets;
+
     let p5PeakDb = 0;
     for (let i = 0; i < 10; i++) {
-      const sumL = (p5.morphCal10[i] || 0) + (p5.match10[i] || 0) + (p5.left10[i] || 0) + hrtfLeft10[i];
-      const sumR = (p5.morphCal10[i] || 0) + (p5.match10[i] || 0) + (p5.right10[i] || 0) + hrtfRight10[i];
+      const extra = (p5.morphCal10[i] || 0) + (powerMod.bandOffsetsDb[i] || 0) + (aiActiveOffsets[i] || 0);
+      const sumL = extra + (p5.match10[i] || 0) + (p5.left10[i] || 0) + hrtfLeft10[i];
+      const sumR = extra + (p5.match10[i] || 0) + (p5.right10[i] || 0) + hrtfRight10[i];
       p5PeakDb = Math.max(p5PeakDb, sumL, sumR);
     }
     const p5HeadroomTrim = cfg.autoPreamp && p5PeakDb > 3.0 ? -Math.min(4.5, (p5PeakDb - 3.0) * 0.45) : 0;
@@ -857,14 +971,23 @@ import {
       node.gain.setTargetAtTime(bCfg.enabled !== false ? (Number(bCfg.gainDb) || 0) : 0, now, tau);
     }
 
-    // Apply Part 5 Target Morph + Mic Cal and separate Reference Match EQ biquads
+    // Apply Part 5 Target Morph + Mic Cal + Power Modes + AI AutoPilot offsets and Reference Match EQ biquads
     for (let i = 0; i < 10; i++) {
-      chain.morphCalBands[i].gain.setTargetAtTime(Math.max(-12, Math.min(12, p5.morphCal10[i] || 0)), now, tau);
+      const combinedOffset = (p5.morphCal10[i] || 0) + (powerMod.bandOffsetsDb[i] || 0) + (aiActiveOffsets[i] || 0);
+      chain.morphCalBands[i].gain.setTargetAtTime(Math.max(-12, Math.min(12, combinedOffset)), now, tau);
       chain.matchEqBands[i].gain.setTargetAtTime(Math.max(-12, Math.min(12, p5.match10[i] || 0)), now, tau);
       const lGain = Math.max(-12, Math.min(12, (p5.left10[i] || 0) + hrtfLeft10[i]));
       const rGain = Math.max(-12, Math.min(12, (p5.right10[i] || 0) + hrtfRight10[i]));
       chain.leftEarBands[i].gain.setTargetAtTime(lGain, now, tau);
       chain.rightEarBands[i].gain.setTargetAtTime(rGain, now, tau);
+    }
+
+    // Apply Studio Mastering FX: 24-Band Resonance Suppressor (reversible)
+    const fx = cfg.studioSpatialFx || {};
+    const resDepth = fx.resonanceSuppressorEnabled ? Math.max(0, Math.min(1, Number(fx.resonanceSuppressorDepth) || 0.45)) : 0;
+    const resCuts = [-3.2 * resDepth, -4.0 * resDepth, -3.5 * resDepth];
+    for (let i = 0; i < chain.resSuppressorBands.length; i++) {
+      chain.resSuppressorBands[i].gain.setTargetAtTime(resCuts[i], now, tau);
     }
 
     // Apply HRTF Woodworth ITD time-of-arrival delay differential
@@ -888,11 +1011,22 @@ import {
     }
 
     const fidNorm = Math.max(0, Math.min(100, Number(cfg.fidelityEnhancerPercent) || 0)) / 100;
-    chain.fidelityShelf.gain.setTargetAtTime(fidNorm * 4.5, now, tau);
-    chain.fidelityGain.gain.setTargetAtTime(fidNorm * 0.24, now, tau);
+    const excDrive = fx.analogExciterEnabled ? Math.max(0, Math.min(1, Number(fx.analogExciterDrive) || 0.25)) : 0;
+    const combinedExciter = Math.min(1.0, fidNorm + excDrive * 0.75);
+    chain.fidelityShelf.gain.setTargetAtTime(combinedExciter * 4.5, now, tau);
+    chain.fidelityGain.gain.setTargetAtTime(combinedExciter * 0.24, now, tau);
 
     const subNorm = Math.max(0, Math.min(100, Number(cfg.subBassPunchPercent) || 0)) / 100;
     chain.subPunchGain.gain.setTargetAtTime(subNorm * 0.38, now, tau);
+
+    // Studio Mastering FX: Dynamic EQ Compressor stage
+    if (fx.dynamicEqEnabled) {
+      chain.dynamicEqComp.threshold.setTargetAtTime(Math.max(-36, Math.min(-4, Number(fx.dynamicEqThresholdDb) || -18)), now, tau);
+      chain.dynamicEqComp.ratio.setTargetAtTime(Math.max(1.2, Math.min(8.0, Number(fx.dynamicEqRatio) || 2.5)), now, tau);
+    } else {
+      chain.dynamicEqComp.threshold.setTargetAtTime(0.0, now, tau);
+      chain.dynamicEqComp.ratio.setTargetAtTime(1.0, now, tau);
+    }
 
     if (cfg.nightModeEnabled) {
       chain.nightCompressor.threshold.setTargetAtTime(-24.0, now, tau);
@@ -911,7 +1045,22 @@ import {
       chain.nightMakeup.gain.setTargetAtTime(1.0, now, tau);
     }
 
-    // Mid-Side Soundstage + Karaoke Vocal Cancellation Matrix
+    // Studio Mastering FX: FIR Convolver Reverb / Tape IR wet-dry mix (strictly reversible)
+    const convActive = Boolean(fx.convolverEnabled) && fx.convolverPreset && fx.convolverPreset !== "NONE";
+    if (convActive) {
+      if (chain.convolverPresetLoaded !== fx.convolverPreset) {
+        chain.convolverNode.buffer = getOrBuildConvolverIr(chain.ctx, fx.convolverPreset);
+        chain.convolverPresetLoaded = fx.convolverPreset;
+      }
+      const wet = Math.max(0, Math.min(0.85, Number(fx.convolverWet) || 0.22));
+      chain.convolverDryGain.gain.setTargetAtTime(Math.cos(wet * Math.PI * 0.5), now, tau);
+      chain.convolverWetGain.gain.setTargetAtTime(Math.sin(wet * Math.PI * 0.5), now, tau);
+    } else {
+      chain.convolverDryGain.gain.setTargetAtTime(1.0, now, tau);
+      chain.convolverWetGain.gain.setTargetAtTime(0.0, now, tau);
+    }
+
+    // Mid-Side Soundstage + Karaoke Vocal Cancellation Matrix + Independent Studio M/S Gain
     const ms = computeMidSideKaraokeMatrix({
       virtualizerPercent: cfg.virtualizerPercent,
       binaural3dEnabled: cfg.binaural3dEnabled,
@@ -919,10 +1068,26 @@ import {
       karaokeEnabled: cfg.karaokeEnabled,
       karaokeVocalCutPercent: cfg.karaokeVocalCutPercent ?? 78
     });
-    chain.lToL.gain.setTargetAtTime(ms.lToL, now, tau);
-    chain.rToL.gain.setTargetAtTime(ms.rToL, now, tau);
-    chain.lToR.gain.setTargetAtTime(ms.lToR, now, tau);
-    chain.rToR.gain.setTargetAtTime(ms.rToR, now, tau);
+    let effLToL = ms.lToL;
+    let effRToL = ms.rToL;
+    let effLToR = ms.lToR;
+    let effRToR = ms.rToR;
+    if (fx.midSideEnabled && !cfg.karaokeEnabled) {
+      const midLin = Math.pow(10, Math.max(-6, Math.min(6, Number(fx.midGainDb) || 0)) / 20);
+      const sideLin = Math.pow(10, Math.max(-6, Math.min(6, Number(fx.sideGainDb) || 0)) / 20);
+      const baseMid = effLToL + effRToL;
+      const baseSide = effLToL - effRToL;
+      const mOut = baseMid * midLin;
+      const sOut = baseSide * sideLin;
+      effLToL = 0.5 * (mOut + sOut);
+      effRToL = 0.5 * (mOut - sOut);
+      effLToR = effRToL;
+      effRToR = effLToL;
+    }
+    chain.lToL.gain.setTargetAtTime(effLToL, now, tau);
+    chain.rToL.gain.setTargetAtTime(effRToL, now, tau);
+    chain.lToR.gain.setTargetAtTime(effLToR, now, tau);
+    chain.rToR.gain.setTargetAtTime(effRToR, now, tau);
     chain.karaokeBassRestore.gain.setTargetAtTime(ms.karaokeBassRestoreGain, now, tau);
 
     const surroundMix = cfg.binaural3dEnabled
@@ -951,16 +1116,34 @@ import {
       }
     }
 
-    // Safe Volume Booster is always followed by the permanent -0.5 dBFS Volume Guard.
-    const boostPct = cfg.volumeBoostWarningAccepted
+    // Safe Volume Booster clamped by WHO Ear Health Max-dB Safety Lock + permanent -0.5 dBFS Volume Guard.
+    const rawBoostPct = cfg.volumeBoostWarningAccepted
       ? Math.max(100, Math.min(200, Number(cfg.volumeBoostPercent) || 100))
       : 100;
+    const earGuard = enforceEarHealthSafetyLock(rawBoostPct, cfg.earHealthSafety || {});
+    const boostPct = earGuard.effectiveBoostPercent;
     const boostGainLin = boostPct / 100;
     chain.boosterGain.gain.setTargetAtTime(boostGainLin, now, tau);
 
-    const limiterOn = boostPct > 100 || cfg.limiterEnabled !== false;
-    chain.limiter.threshold.setTargetAtTime(limiterOn ? -0.15 : 0.0, now, tau);
+    const limiterOn = boostPct > 100 || cfg.limiterEnabled !== false || powerMod.gunshotLimiterActive;
+    const limiterThresh = powerMod.gunshotLimiterActive ? powerMod.limiterThresholdDbfs : (limiterOn ? -0.15 : 0.0);
+    const limiterAttackSec = powerMod.gunshotLimiterActive ? Math.max(0.0004, powerMod.limiterAttackMs / 1000) : 0.001;
+    chain.limiter.threshold.setTargetAtTime(limiterThresh, now, tau);
+    chain.limiter.attack.setTargetAtTime(limiterAttackSec, now, tau);
     chain.limiter.ratio.setTargetAtTime(limiterOn ? 20.0 : 1.0, now, tau);
+
+    // Keep CoreDSP WASM bridge state synchronized for C++20/WASM parity
+    try {
+      wasmBridge.setBasicParams({
+        iso10GainsDb: (cfg.bands || []).map((b) => Number(b.gainDb) || 0),
+        exciterDrive: combinedExciter,
+        bs2bEnabled: Boolean(sp.bs2bEnabled),
+        hrtfEnabled: Boolean(sp.hrtfEnabled),
+        limiterEnabled: limiterOn
+      });
+    } catch {
+      // Non-fatal fallback
+    }
   }
 
   function applyConfigAll(rawCfg) {
@@ -1071,7 +1254,9 @@ import {
     const playing = isAnyMediaPlaying();
     const host = window.location?.hostname ? window.location.hostname.toLowerCase() : "";
     const hasExplicitDomainRule = Boolean(resolveSiteProfileForHost(host, currentConfig.siteProfileMemory));
-    const wantsAuto = currentConfig.dspEnabled && !hasExplicitDomainRule && (currentConfig.autoGenrePresetMode || currentConfig.autoCallClarityEnabled);
+    const aiMode = currentConfig.aiControlMode || AI_CONTROL_MODES.MANUAL_CUSTOM;
+    const wantsAi = aiMode !== AI_CONTROL_MODES.MANUAL_CUSTOM;
+    const wantsAuto = currentConfig.dspEnabled && (wantsAi || (!hasExplicitDomainRule && (currentConfig.autoGenrePresetMode || currentConfig.autoCallClarityEnabled)));
 
     if (document.hidden || !wantsAuto || !playing) {
       if (autoEvalTimer !== null) {
@@ -1079,6 +1264,7 @@ import {
         autoEvalTimer = null;
       }
       if (!playing) autoTracker.reset();
+      if (!wantsAi) liveAiBandOffsets = new Array(10).fill(0);
       return;
     }
     if (autoEvalTimer !== null) return;
@@ -1101,6 +1287,34 @@ import {
           for (const ch of activeChains) applyConfigToChain(ch, pageCfg);
         }
         return;
+      }
+
+      // Live LiteRT.js v2 AI AutoPilot 3-Mode evaluation (isolated from MANUAL_CUSTOM)
+      const modeNow = currentConfig.aiControlMode || AI_CONTROL_MODES.MANUAL_CUSTOM;
+      if (modeNow !== AI_CONTROL_MODES.MANUAL_CUSTOM) {
+        const bins32 = extractBinsFromAnalyser(active.analyser, active.fftBuf);
+        active.preAnalyser.getFloatTimeDomainData(active.preTimeBuf);
+        let sq = 0;
+        let peak = 0;
+        for (let i = 0; i < active.preTimeBuf.length; i++) {
+          const v = active.preTimeBuf[i];
+          sq += v * v;
+          if (Math.abs(v) > peak) peak = Math.abs(v);
+        }
+        const rms = Math.sqrt(sq / Math.max(1, active.preTimeBuf.length));
+        const crestDb = peak > 1e-5 && rms > 1e-5 ? 20 * Math.log10(peak / rms) : 10.0;
+        lastEstimatedSplDbA = estimateSplDbA(rms, currentConfig.volumeBoostPercent || 100);
+        aiStore.setMode(modeNow);
+        if (currentConfig.aiRules) {
+          aiStore.aiRules = { ...aiStore.aiRules, ...currentConfig.aiRules };
+        }
+        const inf = aiEngine.inferMultiHead(bins32, rms, crestDb);
+        const resolved = aiStore.resolveEffectiveBands(inf.dspDeltas.peqBandDeltasDb);
+        liveAiBandOffsets = aiMorpher.morph(resolved, Date.now());
+        const pageCfg = resolveEffectiveConfigForPage(currentConfig);
+        for (const ch of activeChains) applyConfigToChain(ch, pageCfg);
+      } else {
+        liveAiBandOffsets = new Array(10).fill(0);
       }
 
       if (!currentConfig.autoGenrePresetMode) return;
@@ -1190,6 +1404,8 @@ import {
             ? `rgba(255, 82, 32, ${alpha})`
             : currentConfig.edgeColorTheme === "RGB_SPECTRUM"
             ? `rgba(176, 78, 255, ${alpha})`
+            : currentConfig.backgroundTheme === "STUDIO_OBSIDIAN"
+            ? `rgba(255, 122, 47, ${alpha})`
             : currentConfig.backgroundTheme === "MIDNIGHT_CYBERPUNK_NEON"
             ? `rgba(255, 46, 147, ${alpha})`
             : currentConfig.backgroundTheme === "WARM_STUDIO_AMBER"
@@ -1326,10 +1542,18 @@ import {
           playing.preFloatFreqBuf,
           playing.ctx?.sampleRate || 48000
         );
+        playing.preAnalyser.getFloatTimeDomainData(playing.preTimeBuf);
+        let rmsSum = 0;
+        for (let i = 0; i < playing.preTimeBuf.length; i++) rmsSum += playing.preTimeBuf[i] * playing.preTimeBuf[i];
+        const liveRms = Math.sqrt(rmsSum / Math.max(1, playing.preTimeBuf.length));
+        lastEstimatedSplDbA = estimateSplDbA(liveRms, currentConfig.volumeBoostPercent || 100);
         sendResponse({
           active: true,
           bins,
           iso10Db,
+          estimatedSplDbA: lastEstimatedSplDbA,
+          aiBackendLabel: aiEngine.runtime.label,
+          aiControlMode: currentConfig.aiControlMode || AI_CONTROL_MODES.MANUAL_CUSTOM,
           sampleRate: playing.ctx?.sampleRate || sharedAudioCtx?.sampleRate || null,
           hostname: host,
           tabContext: ctxInfo,

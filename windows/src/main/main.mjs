@@ -51,18 +51,32 @@ import {
 } from "./auto-updater.mjs";
 import {
   LanStudioServer,
+  computePowerModeModifier,
+  computeWatchPartyClockSync,
+  computeWhoDoseIncrementPercent,
   decryptCloudBackupEnvelope,
   decodeQrStringToPreset,
   encodePresetToQrString,
-  encryptCloudBackupEnvelope
+  encryptCloudBackupEnvelope,
+  enforceEarHealthSafetyLock,
+  estimateSplDbA
 } from "../shared/ecosystem-part6.mjs";
+import {
+  AI_CONTROL_MODES,
+  TrackAlbumSmartMemory,
+  WindowsLiteRtV2Engine,
+  WindowsProfileIsolationStore,
+  ZeroFeelAutoPilotMorpher,
+  computeMultiInstrumentAntiMasking,
+  synthesizeAiSoundPrompt
+} from "../shared/litert-v2-autopilot.mjs";
 
 const moduleDir = typeof __dirname !== "undefined"
   ? __dirname
   : path.dirname(fileURLToPath(import.meta.url));
 const ASSETS_DIR = path.resolve(moduleDir, "../../assets");
 const RENDERER_DIR = path.resolve(moduleDir, "../renderer");
-const COMMUNITY_REMOTE_URL = "https://raw.githubusercontent.com/equiliser-audio/community-presets/main/presets.json";
+const COMMUNITY_REMOTE_URL = "https://raw.githubusercontent.com/akarsh-tiwari/Equiliser-pro/main/windows/assets/community_presets.json";
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -89,10 +103,33 @@ const autoPresetTracker = new SmartAutoPresetTracker();
 const sessionCoordinator = new SmartSessionCoordinator();
 const sleepTimer = new SleepTimerController();
 const windowsAutoUpdater = new WindowsAutoUpdater({ currentVersion: app.getVersion() });
+const liteRtV2Engine = new WindowsLiteRtV2Engine();
+const autoPilotMorpher = new ZeroFeelAutoPilotMorpher(1.6);
+const aiIsolationStore = new WindowsProfileIsolationStore();
+const trackSmartMemory = new TrackAlbumSmartMemory(100);
 let lanStudioServer = null;
 
 let config = createDefaultWindowsConfig();
 let currentSleepState = sleepTimer.getSnapshot();
+let aiRuntimeStatus = {
+  mode: AI_CONTROL_MODES.MANUAL_CUSTOM,
+  backendLabel: liteRtV2Engine.accelerator.label,
+  lastMorphedBandsDb: new Array(10).fill(0),
+  lastPromptTags: [],
+  lastProperties: null,
+  lastInferenceMs: 0
+};
+let earHealthStatus = {
+  estimatedSplDbA: 35.0,
+  dailyDosePercent: 0.0,
+  maxDbLockActive: false,
+  lastTickMs: 0
+};
+let lanServerStatus = {
+  running: false,
+  port: null,
+  pin: null
+};
 let automationStatus = {
   callClarityActive: false,
   activePerAppExe: null,
@@ -142,6 +179,10 @@ function configFilePath() {
 
 function hearingProfileFilePath() {
   return path.join(app.getPath("userData"), "hearing_profile.json");
+}
+
+function aiRulesFilePath() {
+  return path.join(app.getPath("userData"), "ai_rules.json");
 }
 
 function communityFilePath() {
@@ -225,6 +266,15 @@ function loadConfigFromDisk() {
     }
   } catch {
   }
+  try {
+    const arPath = aiRulesFilePath();
+    if (fs.existsSync(arPath)) {
+      aiIsolationStore.importAiRulesJson(fs.readFileSync(arPath, "utf8"));
+    }
+  } catch {
+  }
+  aiIsolationStore.setMode(config.aiControlMode || AI_CONTROL_MODES.MANUAL_CUSTOM);
+  aiRuntimeStatus.mode = aiIsolationStore.mode;
   config = sanitizeWindowsConfig({
     ...config,
     engagement: recordEngagementLaunch(config.engagement, Date.now())
@@ -266,6 +316,7 @@ function saveConfigToDisk() {
     if (config.hearingProfile) {
       fs.writeFileSync(hearingProfileFilePath(), exportHearingProfileJson(config.hearingProfile), "utf8");
     }
+    fs.writeFileSync(aiRulesFilePath(), aiIsolationStore.exportAiRulesJson(), "utf8");
   } catch {
   }
 }
@@ -315,11 +366,49 @@ function applyPresetToConfig(presetId, { keepAutoMode = false, extraOverrides = 
 function pushConfigToNative() {
   const autoProfile = getAutoEqProfile(config.autoEqProfileId);
   const p5 = computePart5EffectiveOffsets(config);
+  const p6 = computePowerModeModifier({
+    gaming: config.gamingFpsMode,
+    car: config.carMode,
+    bike: config.bikeMode
+  });
+  const fx = config.studioSpatialFx || {};
+  const earLock = config.earHealthSafety || {};
   const spatial = config.spatialHrtf || {};
   const hw = config.hardwareLock || {};
   const srMap = { SR_48K: 48000, SR_96K: 96000, SR_192K: 192000 };
+
+  const aiActive = config.aiControlMode && config.aiControlMode !== AI_CONTROL_MODES.MANUAL_CUSTOM;
+  const effectiveBands = (config.bands || []).map((b, i) => {
+    const aiDelta = aiActive ? (Number(aiRuntimeStatus.lastMorphedBandsDb[i]) || 0) : 0;
+    const rawGain = (Number(b.gainDb) || 0) + (p6.bandOffsetsDb[i] || 0) + aiDelta;
+    const lockedGain = enforceEarHealthSafetyLock(rawGain, Boolean(earLock.maxDbLockEnabled), Number(earLock.maxBoostDb) || 4.5);
+    return {
+      ...b,
+      gainDb: Math.max(-12, Math.min(12, lockedGain))
+    };
+  });
+
+  const effectiveLowCutHz = Math.max(
+    Number(config.lowCutHz) || 0,
+    Number(p6.highPassOverrideHz) || 0
+  );
+  const maxAllowedBoostPct = earLock.maxDbLockEnabled
+    ? Math.min(200, Math.round(100 * Math.pow(10, (Number(earLock.maxBoostDb) || 4.5) / 20)))
+    : 200;
+  const effectiveVolumeBoostPct = Math.min(
+    Math.max(100, Number(config.volumeBoostPercent) || 100),
+    maxAllowedBoostPct
+  );
+
+  earHealthStatus.maxDbLockActive = Boolean(earLock.maxDbLockEnabled);
+
   wasapi.updateDspConfig({
     ...config,
+    bands: effectiveBands,
+    lowCutHz: effectiveLowCutHz,
+    preampDb: Math.max(-18, Math.min(15, (Number(config.preampDb) || 0) + p6.preampTrimDb)),
+    volumeBoostPercent: effectiveVolumeBoostPct,
+    limiterEnabled: Boolean(config.limiterEnabled || p6.gunshotLimiterActive || effectiveVolumeBoostPct > 100),
     sleepFadeMultiplier: currentSleepState.active ? currentSleepState.fadeMultiplier : 1.0,
     autoEqGains: autoProfile ? autoProfile.bandGainsDb : new Array(10).fill(0),
     autoEqQs: autoProfile && Array.isArray(autoProfile.bandQs) ? autoProfile.bandQs : new Array(10).fill(1.41),
@@ -337,7 +426,21 @@ function pushConfigToNative() {
     hrtfElevationDeg: Number(spatial.elevationDeg) || 0,
     hrtfWet: spatial.hrtfWet !== undefined ? Number(spatial.hrtfWet) : 0.55,
     wasapiExclusiveMode: Boolean(hw.wasapiExclusiveMode),
-    hardwareSampleRateLockHz: srMap[String(hw.sampleRateLock || "AUTO").toUpperCase()] || 0
+    hardwareSampleRateLockHz: srMap[String(hw.sampleRateLock || "AUTO").toUpperCase()] || 0,
+    dynamicEqEnabled: Boolean(fx.dynamicEqEnabled),
+    dynamicEqThresholdDb: Number(fx.dynamicEqThresholdDb ?? -18.0),
+    suppressor24BandEnabled: Boolean(fx.suppressor24BandEnabled),
+    suppressor24BandDepthPercent: Number(fx.suppressor24BandDepthPercent ?? 35),
+    midSideEqEnabled: Boolean(fx.midSideEqEnabled),
+    midGainDb: Number(fx.midGainDb ?? 0),
+    sideGainDb: Number(fx.sideGainDb ?? 0),
+    analogExciterEnabled: Boolean(fx.analogExciterEnabled),
+    analogExciterDrivePercent: Number(fx.analogExciterDrivePercent ?? 28),
+    firConvolverEnabled: Boolean(fx.firConvolverEnabled),
+    firConvolverIrName: String(fx.firConvolverIrName || "Studio Mastering Room"),
+    firConvolverWetPercent: Number(fx.firConvolverWetPercent ?? 30),
+    phaseMode: fx.phaseMode === "LINEAR_PHASE_FFT" ? "LINEAR_PHASE_FFT" : "MINIMUM_PHASE",
+    useCoreDspV2: fx.useCoreDspV2 !== false
   });
 }
 
@@ -346,6 +449,9 @@ function broadcastRuntimeStatus(extra = {}) {
   mainWindow.webContents.send("equiliser:runtime-status", {
     sleepState: currentSleepState,
     automationStatus,
+    aiRuntimeStatus,
+    earHealthStatus,
+    lanServerStatus,
     engagementPrompts: evaluateEngagementPrompts(config.engagement, config.hasCompletedOnboarding, Date.now()),
     ...extra
   });
@@ -836,6 +942,52 @@ function startSpectrumLoop() {
       }
     }
 
+    if (
+      config.dspEnabled &&
+      active &&
+      config.aiControlMode &&
+      config.aiControlMode !== AI_CONTROL_MODES.MANUAL_CUSTOM &&
+      now - aiRuntimeStatus.lastInferenceMs >= 350
+    ) {
+      aiRuntimeStatus.lastInferenceMs = now;
+      aiIsolationStore.setMode(config.aiControlMode);
+      const pred = liteRtV2Engine.predictFromSpectrum(
+        Array.isArray(frame?.bins) ? frame.bins : [],
+        Number(frame?.rms ?? 0.35),
+        Number(frame?.crest ?? 10.0)
+      );
+      const antiMask = computeMultiInstrumentAntiMasking(pred.properties);
+      const rawCandidate = pred.dspDeltas.peqBandDeltasDb.map((v, i) => v + (antiMask[i] || 0));
+      const resolved = aiIsolationStore.resolveEffectiveBands(rawCandidate);
+      aiRuntimeStatus.lastMorphedBandsDb = autoPilotMorpher.morph(resolved, now);
+      aiRuntimeStatus.lastProperties = pred.properties;
+      aiRuntimeStatus.mode = aiIsolationStore.mode;
+      pushConfigToNative();
+    }
+
+    if (now - earHealthStatus.lastTickMs >= 1000) {
+      const dtSec = earHealthStatus.lastTickMs > 0 ? Math.min(5, (now - earHealthStatus.lastTickMs) / 1000) : 1.0;
+      earHealthStatus.lastTickMs = now;
+      const rmsFrac = active ? Math.max(0.05, Math.min(1.0, Number(frame?.rms ?? 0.35))) : 0.0;
+      const volBoostDb = 20 * Math.log10(Math.max(100, Number(config.volumeBoostPercent) || 100) / 100);
+      const isHeadphones = automationStatus.activeEndpointType !== "SPEAKER";
+      earHealthStatus.estimatedSplDbA = active
+        ? Math.round(estimateSplDbA({
+            volumeFraction: rmsFrac,
+            volumeBoostDb: volBoostDb,
+            preampDb: Number(config.preampDb) || 0,
+            isHeadphones
+          }) * 10) / 10
+        : 35.0;
+      if (active) {
+        earHealthStatus.dailyDosePercent = Math.min(
+          999.9,
+          Math.round((earHealthStatus.dailyDosePercent + computeWhoDoseIncrementPercent(earHealthStatus.estimatedSplDbA, dtSec)) * 100) / 100
+        );
+      }
+      broadcastRuntimeStatus();
+    }
+
     const enrichedFrame = {
       ...frame,
       idleSuspended: automationStatus.idleSuspended
@@ -902,6 +1054,9 @@ function registerIpcHandlers() {
     communityFeed: getDecoratedCommunityFeed(),
     sleepState: currentSleepState,
     automationStatus,
+    aiRuntimeStatus,
+    earHealthStatus,
+    lanServerStatus,
     engagementPrompts: evaluateEngagementPrompts(config.engagement, config.hasCompletedOnboarding, Date.now()),
     nativeWasapi: wasapi.isNativeAvailable(),
     platform: process.platform
@@ -985,6 +1140,114 @@ function registerIpcHandlers() {
     config = sanitizeWindowsConfig({ ...config, hearingProfile: parsed });
     broadcastConfig();
     return { ok: true, profile: config.hearingProfile, json: exportHearingProfileJson(config.hearingProfile), config };
+  });
+
+  ipcMain.handle("equiliser:load-ai-rules", () => ({
+    ok: true,
+    rules: aiIsolationStore.aiRules,
+    json: aiIsolationStore.exportAiRulesJson()
+  }));
+
+  ipcMain.handle("equiliser:save-ai-rules", (_e, rawJson) => {
+    try {
+      const parsed = aiIsolationStore.importAiRulesJson(rawJson);
+      saveConfigToDisk();
+      return { ok: true, rules: parsed, json: aiIsolationStore.exportAiRulesJson() };
+    } catch (err) {
+      return { ok: false, error: err?.message || "Invalid ai_rules.json schema." };
+    }
+  });
+
+  ipcMain.handle("equiliser:load-eqpro-json", () => {
+    const active = allPresets().find((p) => p.id === config.activePresetId);
+    const snapshot = {
+      id: active?.id || "custom_live",
+      name: active?.name || "Live Studio Curve",
+      subtitle: active?.subtitle || `Equiliser Pro ${APP_VERSION_LABEL}`,
+      bands: config.bands,
+      preampDb: config.preampDb,
+      autoPreamp: config.autoPreamp,
+      lowCutHz: config.lowCutHz,
+      bassBoostPercent: config.bassBoostPercent,
+      virtualizerPercent: config.virtualizerPercent,
+      volumeBoostPercent: config.volumeBoostPercent,
+      mbcEnabled: config.mbcEnabled,
+      limiterEnabled: config.limiterEnabled
+    };
+    return { ok: true, json: encodePresetToEqProJson(snapshot) };
+  });
+
+  ipcMain.handle("equiliser:save-eqpro-json", (_e, rawJson) => {
+    try {
+      const parsed = parseIncomingPresetOrBackup(rawJson, "Edited .eqpro");
+      if (parsed.kind === "backup") {
+        const merged = mergeBackupPayload(config, parsed.backup);
+        config = sanitizeWindowsConfig({ ...config, ...merged });
+      } else {
+        const p = parsed.preset;
+        config = sanitizeWindowsConfig({
+          ...config,
+          bands: p.bands,
+          preampDb: p.preampDb,
+          bassBoostPercent: p.bassBoostPercent,
+          virtualizerPercent: p.virtualizerPercent,
+          autoGenrePresetMode: false
+        });
+      }
+      broadcastConfig();
+      return { ok: true, config };
+    } catch (err) {
+      return { ok: false, error: err?.message || "Invalid .eqpro JSON." };
+    }
+  });
+
+  ipcMain.handle("equiliser:ai-action", (_e, { action, payload } = {}) => {
+    if (action === "set_mode") {
+      const nextMode = Object.values(AI_CONTROL_MODES).includes(payload?.mode)
+        ? payload.mode
+        : AI_CONTROL_MODES.MANUAL_CUSTOM;
+      aiIsolationStore.setMode(nextMode);
+      if (nextMode === AI_CONTROL_MODES.MANUAL_CUSTOM) {
+        autoPilotMorpher.reset();
+        aiRuntimeStatus.lastMorphedBandsDb = new Array(10).fill(0);
+      }
+      aiRuntimeStatus.mode = nextMode;
+      config = sanitizeWindowsConfig({ ...config, aiControlMode: nextMode });
+      broadcastConfig();
+      return { ok: true, aiRuntimeStatus, config };
+    }
+    if (action === "apply_prompt") {
+      const promptRes = synthesizeAiSoundPrompt(payload?.prompt || "");
+      const nextBands = (config.bands || []).map((b, i) => ({
+        ...b,
+        gainDb: Math.round((promptRes.bandsDb[i] || 0) * 10) / 10
+      }));
+      aiRuntimeStatus.lastPromptTags = promptRes.matchedTags;
+      config = sanitizeWindowsConfig({ ...config, bands: nextBands, autoGenrePresetMode: false });
+      broadcastConfig();
+      return { ok: true, matchedTags: promptRes.matchedTags, bandsDb: promptRes.bandsDb, aiRuntimeStatus, config };
+    }
+    if (action === "remember_track" && payload?.title) {
+      trackSmartMemory.remember(payload, (config.bands || []).map((b) => b.gainDb));
+      return { ok: true };
+    }
+    return { ok: true, aiRuntimeStatus };
+  });
+
+  ipcMain.handle("equiliser:ear-health-reset", () => {
+    earHealthStatus.dailyDosePercent = 0.0;
+    broadcastRuntimeStatus();
+    return earHealthStatus;
+  });
+
+  ipcMain.handle("equiliser:watch-party-sync", (_e, { t1Us, t2Us, t3Us, t4Us } = {}) => {
+    const nowUs = Date.now() * 1000;
+    return computeWatchPartyClockSync(
+      Number(t1Us ?? nowUs - 12000),
+      Number(t2Us ?? nowUs - 6000),
+      Number(t3Us ?? nowUs - 5500),
+      Number(t4Us ?? nowUs)
+    );
   });
 
   ipcMain.handle("equiliser:select-preset", (_e, presetId) => {
@@ -1243,7 +1506,7 @@ function registerIpcHandlers() {
     } else if (action === "rate_now") {
       eng.ratingDismissed = true;
       try {
-        shell.openExternal("https://github.com/equiliser-audio/equiliser-pro/issues/new?title=Equiliser+Pro+Windows+Version+3+Feedback");
+        shell.openExternal("https://github.com/akarsh-tiwari/Equiliser-pro/issues/new?title=Equiliser+Pro+Windows+Feedback");
       } catch {
       }
     }
@@ -1315,7 +1578,10 @@ function registerIpcHandlers() {
         }
       });
     }
-    return lanStudioServer.start(Number(port) || undefined);
+    const started = await lanStudioServer.start(Number(port) || undefined);
+    lanServerStatus = { running: true, port: started.port, pin: started.pin };
+    broadcastRuntimeStatus();
+    return started;
   });
 
   ipcMain.handle("equiliser:lan-stop-server", async () => {
@@ -1323,6 +1589,8 @@ function registerIpcHandlers() {
       await lanStudioServer.stop();
       lanStudioServer = null;
     }
+    lanServerStatus = { running: false, port: null, pin: null };
+    broadcastRuntimeStatus();
     return { stopped: true };
   });
 

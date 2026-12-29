@@ -90,6 +90,82 @@ export function computePart5EffectiveOffsets(cfg) {
   };
 }
 
+export function computeWindowsPowerModeOffsets(cfg) {
+  const bandOffsetsDb = new Array(10).fill(0);
+  let highPassOverrideHz = 0;
+  let preampTrimDb = 0;
+  let gunshotLimiterActive = false;
+  let limiterThresholdDbfs = -3.0;
+  const tags = [];
+
+  const gaming = cfg?.gamingFpsMode || {};
+  if (gaming.enabled) {
+    const boost = clampNum(gaming.footstepBoostDb, 0, 6.5, 4.2);
+    const scale = boost / 4.2;
+    const profile = String(gaming.profile || "BGMI").toUpperCase();
+    const base = profile === "CODM"
+      ? [-2.8, -1.6, -0.8, -0.4, 0.4, 1.8, 4.0, 4.6, 2.2, 0.8]
+      : profile === "TACTICAL_FPS"
+        ? [-3.8, -2.4, -1.4, -0.6, 0.5, 1.5, 3.6, 4.2, 1.4, 0.0]
+        : [-3.2, -2.0, -1.2, -0.5, 0.6, 1.4, 3.8, 4.4, 1.8, 0.4];
+    for (let i = 0; i < 10; i++) bandOffsetsDb[i] += base[i] * scale;
+    highPassOverrideHz = Math.max(highPassOverrideHz, 65.0);
+    preampTrimDb -= 1.2;
+    if (gaming.gunshotLimiterEnabled !== false) {
+      gunshotLimiterActive = true;
+      limiterThresholdDbfs = clampNum(gaming.gunshotThresholdDbfs, -12, -1, -5.5);
+    }
+    tags.push(`FPS:${profile}`);
+  }
+
+  const car = cfg?.carMode || {};
+  if (car.enabled) {
+    const level = String(car.roadNoiseLevel || "HIGHWAY").toUpperCase();
+    const roadScale = level === "CITY" ? 0.72 : level === "METRO_TRANSIT" ? 1.18 : level === "OPEN_CABIN" ? 1.28 : 1.0;
+    const punch = car.cabinPunchEnabled !== false ? 1.0 : 0.35;
+    const curve = [
+      -2.6 * roadScale, 2.8 * punch * roadScale, 2.0 * punch * roadScale,
+      -1.8 * roadScale, 0.5 * roadScale, 2.2 * roadScale,
+      3.4 * roadScale, 3.0 * roadScale, 1.8 * roadScale, 0.8 * roadScale
+    ];
+    for (let i = 0; i < 10; i++) bandOffsetsDb[i] += curve[i];
+    const carHpf = level === "CITY" ? 42.0 : level === "METRO_TRANSIT" ? 78.0 : level === "OPEN_CABIN" ? 60.0 : 52.0;
+    highPassOverrideHz = Math.max(highPassOverrideHz, carHpf);
+    preampTrimDb -= 0.8;
+    tags.push(`CAR:${level}`);
+  }
+
+  const bike = cfg?.bikeMode || {};
+  if (bike.enabled) {
+    const windHpf = clampNum(bike.windNoiseHpfHz, 80, 160, 110);
+    const vocalBoost = clampNum(bike.helmetVocalBoostDb, 0, 6, 3.5);
+    const passThrough = bike.ambientAwarenessPassThrough !== false;
+    const vScale = vocalBoost / 3.5;
+    const bikeCurve = [
+      -4.5, -3.2, -1.2, 0.4, 1.6 * vScale, 3.0 * vScale, 3.5 * vScale,
+      2.4 * vScale, passThrough ? 1.5 : 0.4, passThrough ? 1.0 : -0.4
+    ];
+    for (let i = 0; i < 10; i++) bandOffsetsDb[i] += bikeCurve[i];
+    highPassOverrideHz = Math.max(highPassOverrideHz, windHpf);
+    preampTrimDb -= 0.9;
+    tags.push(`BIKE:${Math.round(windHpf)}Hz`);
+  }
+
+  for (let i = 0; i < 10; i++) {
+    bandOffsetsDb[i] = Math.round(clampNum(bandOffsetsDb[i], -6.5, 6.5, 0) * 100) / 100;
+  }
+
+  return {
+    active: tags.length > 0,
+    bandOffsetsDb,
+    highPassOverrideHz,
+    preampTrimDb: Math.max(preampTrimDb, -4.0),
+    gunshotLimiterActive,
+    limiterThresholdDbfs,
+    statusTag: tags.length ? tags.join(" • ") : null
+  };
+}
+
 export function computeEffectivePreampDb(cfg) {
   const basePreamp = effectivePreampDb(
     cfg?.preampDb ?? 0,
@@ -99,22 +175,24 @@ export function computeEffectivePreampDb(cfg) {
     cfg?.autoEqProfileId ?? null
   );
   const p5 = computePart5EffectiveOffsets(cfg);
-  const hasAnyPart5 = Boolean(
+  const p6 = computeWindowsPowerModeOffsets(cfg);
+  const hasAnyExtra = Boolean(
     cfg?.targetCurveMorph?.enabled ||
     cfg?.referenceMatchEq?.enabled ||
     cfg?.micCalibration?.enabled ||
-    cfg?.hearingProfile?.enabled
+    cfg?.hearingProfile?.enabled ||
+    p6.active
   );
-  if (!hasAnyPart5 || !(cfg?.autoPreamp ?? true)) {
+  if (!hasAnyExtra || !(cfg?.autoPreamp ?? true)) {
     return basePreamp;
   }
   let extraPeak = 0;
   for (let i = 0; i < 10; i++) {
     const earMax = Math.max(p5.leftEarDb[i], p5.rightEarDb[i]);
-    const total = p5.sharedDb[i] + earMax;
+    const total = p5.sharedDb[i] + earMax + p6.bandOffsetsDb[i];
     if (total > extraPeak) extraPeak = total;
   }
-  const trim = Math.min(0, p5.morphPreampTrimDb, -extraPeak * 0.45);
+  const trim = Math.min(0, p5.morphPreampTrimDb + p6.preampTrimDb, -extraPeak * 0.45);
   return Math.round(clampNum(basePreamp + trim, -18, 15, basePreamp) * 10) / 10;
 }
 
@@ -126,13 +204,15 @@ export function computeFrequencyResponseCurve(cfg, sampleRate = 48000, pointCoun
     sampleRate,
     cfg?.autoEqProfileId ?? null
   );
-  const hasAnyPart5 = Boolean(
+  const p6 = computeWindowsPowerModeOffsets(cfg);
+  const hasAnyExtra = Boolean(
     cfg?.targetCurveMorph?.enabled ||
     cfg?.referenceMatchEq?.enabled ||
     cfg?.micCalibration?.enabled ||
-    cfg?.hearingProfile?.enabled
+    cfg?.hearingProfile?.enabled ||
+    p6.active
   );
-  if (!hasAnyPart5) {
+  if (!hasAnyExtra) {
     return baseCurve.map((p) => ({
       freqHz: p.freqHz,
       gainDb: p.gainDb
@@ -144,7 +224,7 @@ export function computeFrequencyResponseCurve(cfg, sampleRate = 48000, pointCoun
     const f = Math.max(20, Math.min(20000, p.freqHz));
     const logF = Math.log2(f);
     for (let i = 0; i < 10; i++) {
-      const bandOffset = p5.sharedDb[i] + p5.avgEarDb[i];
+      const bandOffset = p5.sharedDb[i] + p5.avgEarDb[i] + p6.bandOffsetsDb[i];
       if (Math.abs(bandOffset) < 0.01) continue;
       const dist = logF - Math.log2(CALIBRATION_ISO_FREQUENCIES_HZ[i]);
       extraDb += bandOffset * Math.exp(-dist * dist * 2.4);
@@ -195,6 +275,14 @@ export {
 };
 
 export const APP_BACKGROUND_THEMES = [
+  {
+    id: "STUDIO_OBSIDIAN",
+    title: "Studio Obsidian (Flagship)",
+    shortLabel: "Obsidian",
+    subtitle: "Acoustic matte obsidian (#090B0F) with Studio Orange & Teal",
+    accentPrimary: "#FF7A2F",
+    accentSecondary: "#14B8A6"
+  },
   {
     id: "AMOLED_PITCH_BLACK",
     title: "Pure AMOLED Pitch Black",
@@ -892,6 +980,52 @@ export function createDefaultWindowsConfig() {
       sampleRateLock: "AUTO",
       manualCodecOverride: "AUTO",
       manualDacOverride: "AUTO"
+    },
+    studioSpatialFx: {
+      dynamicEqEnabled: false,
+      dynamicEqThresholdDb: -18.0,
+      suppressor24BandEnabled: false,
+      suppressor24BandDepthPercent: 35,
+      midSideEqEnabled: false,
+      midGainDb: 0.0,
+      sideGainDb: 0.0,
+      analogExciterEnabled: false,
+      analogExciterDrivePercent: 28,
+      firConvolverEnabled: false,
+      firConvolverIrName: "Studio Mastering Room",
+      firConvolverWetPercent: 30,
+      phaseMode: "MINIMUM_PHASE",
+      useCoreDspV2: true
+    },
+    aiControlMode: "MANUAL_CUSTOM",
+    gamingFpsMode: {
+      enabled: false,
+      profile: "BGMI",
+      footstepBoostDb: 4.2,
+      gunshotLimiterEnabled: true,
+      gunshotThresholdDbfs: -5.5
+    },
+    carMode: {
+      enabled: false,
+      roadNoiseLevel: "HIGHWAY",
+      cabinPunchEnabled: true
+    },
+    bikeMode: {
+      enabled: false,
+      windNoiseHpfHz: 110,
+      ambientAwarenessPassThrough: true,
+      helmetVocalBoostDb: 3.5
+    },
+    ambientMixer: {
+      enabled: false,
+      masterLevel: 0.35,
+      rainLevel: 0.55,
+      brownNoiseLevel: 0.35,
+      vinylCrackleLevel: 0.15
+    },
+    earHealthSafety: {
+      maxDbLockEnabled: false,
+      maxBoostDb: 4.5
     }
   };
 }
@@ -1052,6 +1186,64 @@ export function sanitizeWindowsConfig(raw) {
         : "AUTO",
       manualCodecOverride: typeof src.hardwareLock?.manualCodecOverride === "string" ? src.hardwareLock.manualCodecOverride : "AUTO",
       manualDacOverride: typeof src.hardwareLock?.manualDacOverride === "string" ? src.hardwareLock.manualDacOverride : "AUTO"
+    },
+    studioSpatialFx: {
+      dynamicEqEnabled: Boolean(src.studioSpatialFx?.dynamicEqEnabled),
+      dynamicEqThresholdDb: clampNum(src.studioSpatialFx?.dynamicEqThresholdDb, -36, -3, -18),
+      suppressor24BandEnabled: Boolean(src.studioSpatialFx?.suppressor24BandEnabled),
+      suppressor24BandDepthPercent: clampNum(src.studioSpatialFx?.suppressor24BandDepthPercent, 0, 100, 35),
+      midSideEqEnabled: Boolean(src.studioSpatialFx?.midSideEqEnabled),
+      midGainDb: clampNum(src.studioSpatialFx?.midGainDb, -12, 12, 0),
+      sideGainDb: clampNum(src.studioSpatialFx?.sideGainDb, -12, 12, 0),
+      analogExciterEnabled: Boolean(src.studioSpatialFx?.analogExciterEnabled),
+      analogExciterDrivePercent: clampNum(src.studioSpatialFx?.analogExciterDrivePercent, 0, 100, 28),
+      firConvolverEnabled: Boolean(src.studioSpatialFx?.firConvolverEnabled),
+      firConvolverIrName: typeof src.studioSpatialFx?.firConvolverIrName === "string" && src.studioSpatialFx.firConvolverIrName.trim()
+        ? src.studioSpatialFx.firConvolverIrName.trim()
+        : "Studio Mastering Room",
+      firConvolverWetPercent: clampNum(src.studioSpatialFx?.firConvolverWetPercent, 0, 100, 30),
+      phaseMode: src.studioSpatialFx?.phaseMode === "LINEAR_PHASE_FFT" ? "LINEAR_PHASE_FFT" : "MINIMUM_PHASE",
+      useCoreDspV2: src.studioSpatialFx?.useCoreDspV2 !== undefined ? Boolean(src.studioSpatialFx.useCoreDspV2) : true
+    },
+    aiControlMode: ["MANUAL_CUSTOM", "AUTONOMOUS_AI_AUTOPILOT", "HYBRID_GUIDED_AI"].includes(src.aiControlMode)
+      ? src.aiControlMode
+      : "MANUAL_CUSTOM",
+    gamingFpsMode: {
+      enabled: Boolean(src.gamingFpsMode?.enabled),
+      profile: ["BGMI", "CODM", "TACTICAL_FPS"].includes(String(src.gamingFpsMode?.profile || "").toUpperCase())
+        ? String(src.gamingFpsMode.profile).toUpperCase()
+        : "BGMI",
+      footstepBoostDb: clampNum(src.gamingFpsMode?.footstepBoostDb, 0, 6.5, 4.2),
+      gunshotLimiterEnabled: src.gamingFpsMode?.gunshotLimiterEnabled !== undefined
+        ? Boolean(src.gamingFpsMode.gunshotLimiterEnabled)
+        : true,
+      gunshotThresholdDbfs: clampNum(src.gamingFpsMode?.gunshotThresholdDbfs, -12, -1, -5.5)
+    },
+    carMode: {
+      enabled: Boolean(src.carMode?.enabled),
+      roadNoiseLevel: ["CITY", "HIGHWAY", "METRO_TRANSIT", "OPEN_CABIN"].includes(String(src.carMode?.roadNoiseLevel || "").toUpperCase())
+        ? String(src.carMode.roadNoiseLevel).toUpperCase()
+        : "HIGHWAY",
+      cabinPunchEnabled: src.carMode?.cabinPunchEnabled !== undefined ? Boolean(src.carMode.cabinPunchEnabled) : true
+    },
+    bikeMode: {
+      enabled: Boolean(src.bikeMode?.enabled),
+      windNoiseHpfHz: clampNum(src.bikeMode?.windNoiseHpfHz, 80, 160, 110),
+      ambientAwarenessPassThrough: src.bikeMode?.ambientAwarenessPassThrough !== undefined
+        ? Boolean(src.bikeMode.ambientAwarenessPassThrough)
+        : true,
+      helmetVocalBoostDb: clampNum(src.bikeMode?.helmetVocalBoostDb, 0, 6, 3.5)
+    },
+    ambientMixer: {
+      enabled: Boolean(src.ambientMixer?.enabled),
+      masterLevel: clampNum(src.ambientMixer?.masterLevel, 0, 1, 0.35),
+      rainLevel: clampNum(src.ambientMixer?.rainLevel, 0, 1, 0.55),
+      brownNoiseLevel: clampNum(src.ambientMixer?.brownNoiseLevel, 0, 1, 0.35),
+      vinylCrackleLevel: clampNum(src.ambientMixer?.vinylCrackleLevel, 0, 1, 0.15)
+    },
+    earHealthSafety: {
+      maxDbLockEnabled: Boolean(src.earHealthSafety?.maxDbLockEnabled),
+      maxBoostDb: clampNum(src.earHealthSafety?.maxBoostDb, 0, 12, 4.5)
     }
   };
 }

@@ -1,20 +1,24 @@
-# Equiliser Pro — V2 Engineering Roadmap (v1.0.5+)
+# Equiliser Pro — V2 Engineering Roadmap (v1.0.6+)
 
 This document locks the sequenced delivery plan across all 4 platforms (**Android**, **macOS**, **Windows**, **Safari**) so every phase ships cleanly with green CI/CD.
 
 ---
 
+## Released — `v1.0.6` Cross-Platform Wiring, `core-dsp` Parity & Asset Hardening
+- Regenerated macOS `AppIcon.appiconset` and `AppIcon.icns` from `docs/assets/logo.png`, synced `safari/extension/` prebuilt bundle, and unified all repo/release links under `akarsh-tiwari/Equiliser-pro`.
+- Completed end-to-end wiring for 16-band Pro PEQ + Phase Mode, Studio FX (Dynamic EQ, 24-band Suppressor, Mid/Side EQ, FIR Convolver, BS2B Crossfeed), LiteRT v2.0 Auto-Pilot, Part 6 Ecosystem (Gaming/Car/Metro/Bike, Ear Health, Ambient Mixer, LAN Studio, QR `.eqpro`, Watch Party NTP sync, AES-256-GCM Cloud Sync), and Studio Obsidian theme parity across Android, macOS, Windows, and Safari.
+
 ## Released — `v1.0.5` Branding, Themes & Edge Glow Refresh
 - New official circular headphone/equalizer studio emblem deployed across Android (adaptive + mipmaps + Android 12+ SplashScreen), macOS (`AppIcon.appiconset`, `AppIcon.icns`, monochrome Menu Bar template), Windows (`icon.ico` multi-size + `icon.png`), and Safari (`16`–`512 px` manifest icons).
 - Added **Studio Obsidian** mastering-console theme (`#0B0D11` / `#141820` / `#1E2430`, `#FF7A2F` amber-orange, `#14B8A6` teal) and two battery-friendly Edge Glow presets: **Studio Pulse** (beat-reactive dual rim) and **Obsidian Halo** (minimal slate-to-cyan breathe).
-- Rewrote `README.md` and added `CHANGELOG.md` matching the `v1.0.5` in-app "What's New" highlights with zero stale download references.
+- Rewrote `README.md` and added `CHANGELOG.md` matching the in-app "What's New" highlights with zero stale download references.
 
 ---
 
-## Part 0 — CI/CD Stabilization, Version SSOT & Roadmap Lock (Current)
+## Part 0 — CI/CD Stabilization, Version SSOT & Roadmap Lock (Completed)
 - Separate branch/PR CI (`.github/workflows/ci.yml`) from tagged releases (`.github/workflows/release.yml`), upgrade all GitHub Actions (`@v4`/`@v5`/`@v2`) and modern runners (`ubuntu-latest`, `macos-15`, `windows-latest`), and generate `SHA256SUMS.txt` on tagged releases.
 - Fix platform CI blockers across Android (`AndroidManifest.xml` debuggable flag, conditional signing), macOS (Swift 6 strict concurrency compliance, dynamic build scripts), Windows (MSVC C++20 `wasapi_dsp.cc` + `node-gyp`/Electron rebuild), and Safari (`build_safari.mjs` + dynamic version verification).
-- Establish root `VERSION` (`1.0.5`) + `scripts/sync_version.py` as single version source of truth and ignore binary build outputs under `releases/`.
+- Establish root `VERSION` (`1.0.6`) + `scripts/sync_version.py` as single version source of truth and ignore binary build outputs under `releases/`.
 
 ---
 

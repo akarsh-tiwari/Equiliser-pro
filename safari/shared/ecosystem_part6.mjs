@@ -12,7 +12,7 @@ const WS_MAGIC_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 // 1. Gaming FPS Footstep Boost & Car / Road-Noise Mode
 // -----------------------------------------------------------------------------
 
-export function computePowerModeModifier({ gaming = {}, car = {} } = {}) {
+export function computePowerModeModifier({ gaming = {}, car = {}, bike = {} } = {}) {
   const bandOffsetsDb = new Array(10).fill(0);
   let highPassOverrideHz = null;
   let gunshotLimiterActive = false;
@@ -37,21 +37,47 @@ export function computePowerModeModifier({ gaming = {}, car = {} } = {}) {
 
   if (car.enabled) {
     const level = String(car.roadNoiseLevel || "HIGHWAY").toUpperCase();
-    const roadScale = level === "CITY" ? 0.72 : level === "OPEN_CABIN" ? 1.28 : 1.0;
+    const roadScale = level === "CITY" ? 0.72
+      : level === "METRO_TRANSIT" ? 1.18
+      : level === "OPEN_CABIN" ? 1.28
+      : 1.0;
     const curve = [-2.6, 2.8, 2.0, -1.8, 0.5, 2.2, 3.4, 3.0, 1.8, 0.8];
     for (let i = 0; i < 10; i++) bandOffsetsDb[i] += curve[i] * roadScale;
-    const carHpf = level === "CITY" ? 42.0 : level === "OPEN_CABIN" ? 60.0 : 52.0;
+    const carHpf = level === "CITY" ? 42.0
+      : level === "METRO_TRANSIT" ? 78.0
+      : level === "OPEN_CABIN" ? 60.0
+      : 52.0;
     highPassOverrideHz = highPassOverrideHz == null ? carHpf : Math.max(highPassOverrideHz, carHpf);
   }
 
+  if (bike.enabled) {
+    const windHpf = Math.min(Math.max(Number(bike.windNoiseHpfHz ?? 115), 80), 160);
+    const vocalBoost = Math.min(Math.max(Number(bike.helmetVocalBoostDb ?? 2.8), 0), 5.0);
+    const awareness = Boolean(bike.ambientAwarenessPassThrough);
+    const bikeCurve = [
+      -3.8,
+      -2.4,
+      -1.0,
+      -0.4,
+      0.5,
+      vocalBoost * 0.65,
+      vocalBoost,
+      vocalBoost * 0.75 + (awareness ? 1.2 : 0),
+      awareness ? 1.5 : 0.4,
+      awareness ? 0.8 : -0.3
+    ];
+    for (let i = 0; i < 10; i++) bandOffsetsDb[i] += bikeCurve[i];
+    highPassOverrideHz = highPassOverrideHz == null ? windHpf : Math.max(highPassOverrideHz, windHpf);
+  }
+
   for (let i = 0; i < 10; i++) {
-    bandOffsetsDb[i] = Math.min(Math.max(bandOffsetsDb[i], -6.5), 6.5);
+    bandOffsetsDb[i] = Math.round(Math.min(Math.max(bandOffsetsDb[i], -6.5), 6.5) * 100) / 100;
   }
   return { bandOffsetsDb, highPassOverrideHz, gunshotLimiterActive, limiterThresholdDbfs, limiterAttackMs };
 }
 
 // -----------------------------------------------------------------------------
-// 2. Ear Health WHO / NIOSH Exposure Math
+// 2. Ear Health WHO / NIOSH Exposure Math & Safety Lock
 // -----------------------------------------------------------------------------
 
 export function computeWhoDoseIncrementPercent(splDbA, deltaSeconds) {
@@ -59,6 +85,22 @@ export function computeWhoDoseIncrementPercent(splDbA, deltaSeconds) {
   const allowedSeconds = 28800.0 * Math.pow(2.0, (85.0 - splDbA) / 3.0);
   if (allowedSeconds <= 1.0) return 100.0;
   return (deltaSeconds / allowedSeconds) * 100.0;
+}
+
+export function estimateSplDbA(rmsNorm, volumeBoostPercent = 100) {
+  const safeRms = Math.max(1e-5, Math.min(1.0, Number(rmsNorm) || 0));
+  const boostDb = 20 * Math.log10(Math.max(100, Math.min(200, Number(volumeBoostPercent) || 100)) / 100);
+  const spl = 94.0 + 20 * Math.log10(safeRms) + boostDb;
+  return Math.round(Math.max(35.0, Math.min(110.0, spl)) * 10) / 10;
+}
+
+export function enforceEarHealthSafetyLock(volumeBoostPercent, earHealth = {}) {
+  const boost = Math.max(100, Math.min(200, Math.round(Number(volumeBoostPercent) || 100)));
+  if (!earHealth?.maxDbLockEnabled) return { effectiveBoostPercent: boost, clampedByLock: false };
+  const limitDb = Math.max(70, Math.min(95, Number(earHealth.maxDbLimit ?? 85)));
+  const maxAllowedBoost = limitDb <= 80 ? 100 : limitDb <= 85 ? 115 : Math.min(140, Math.round(100 + (limitDb - 80) * 4));
+  const effectiveBoostPercent = Math.min(boost, maxAllowedBoost);
+  return { effectiveBoostPercent, clampedByLock: effectiveBoostPercent < boost };
 }
 
 // -----------------------------------------------------------------------------

@@ -1,8 +1,13 @@
 package com.equiliser.dsp.ecosystem
 
+import android.annotation.SuppressLint
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
+import android.media.AudioRecord
 import android.media.AudioTrack
+import android.media.projection.MediaProjection
+import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -27,13 +32,16 @@ import kotlin.math.sin
 /**
  * Binary packet codec & NTP-style low-jitter synchronization primitives for
  * Dual-Device "Silent Watch Party" Audio Share over local Wi-Fi.
- * Host streams clean dry stereo PCM; each connected device applies its own
+ * Host streams clean dry stereo PCM (real Android 10+ MediaProjection playback capture
+ * or explicit opt-in 220 Hz calibration test tone); each connected device applies its own
  * AutoEq + Audiogram + 10-band EQ profile independently on its local output session.
  */
 object WatchPartyProtocol {
 
     const val MAGIC: Int = 0x45515750 // "EQWP"
     const val HEADER_BYTES: Int = 28
+    const val CLOCK_PING_BYTES: Int = 24
+    const val CLOCK_PONG_BYTES: Int = 40
     const val DEFAULT_UDP_PORT: Int = 41928
     const val PACKET_TYPE_AUDIO: Byte = 1
     const val PACKET_TYPE_CLOCK_PING: Byte = 2
@@ -64,6 +72,25 @@ object WatchPartyProtocol {
             res = 31 * res + pcm16.contentHashCode()
             return res
         }
+    }
+
+    data class ClockPingPacket(
+        val sequence: Int,
+        val t1Us: Long
+    )
+
+    data class ClockPongPacket(
+        val sequence: Int,
+        val t1Us: Long,
+        val t2Us: Long,
+        val t3Us: Long
+    )
+
+    fun inspectPacketType(raw: ByteArray, length: Int = raw.size): Byte? {
+        if (length < 5) return null
+        val magic = ByteBuffer.wrap(raw, 0, 4).order(ByteOrder.BIG_ENDIAN).int
+        if (magic != MAGIC) return null
+        return raw[4]
     }
 
     fun encodeAudioPacket(packet: AudioPacket): ByteArray {
@@ -122,6 +149,68 @@ object WatchPartyProtocol {
         )
     }
 
+    fun encodeClockPing(ping: ClockPingPacket): ByteArray {
+        val buf = ByteBuffer.allocate(CLOCK_PING_BYTES).order(ByteOrder.BIG_ENDIAN)
+        buf.putInt(MAGIC)
+        buf.put(PACKET_TYPE_CLOCK_PING)
+        buf.put(0)
+        buf.putShort(0)
+        buf.putInt(ping.sequence)
+        buf.putLong(ping.t1Us)
+        val array = buf.array()
+        val crc = CRC32().apply { update(array, 0, CLOCK_PING_BYTES - 4) }.value.toInt()
+        buf.putInt(crc)
+        return array
+    }
+
+    fun decodeClockPing(raw: ByteArray, length: Int = raw.size): Result<ClockPingPacket> = runCatching {
+        require(length >= CLOCK_PING_BYTES) { "CLOCK_PING packet too short ($length bytes)" }
+        val buf = ByteBuffer.wrap(raw, 0, length).order(ByteOrder.BIG_ENDIAN)
+        require(buf.int == MAGIC) { "Invalid Watch Party magic header" }
+        require(buf.get() == PACKET_TYPE_CLOCK_PING) { "Expected CLOCK_PING packet type" }
+        buf.get()
+        buf.short
+        val seq = buf.int
+        val t1Us = buf.long
+        val expectedCrc = buf.int
+        val computedCrc = CRC32().apply { update(raw, 0, CLOCK_PING_BYTES - 4) }.value.toInt()
+        require(computedCrc == expectedCrc) { "CLOCK_PING CRC-32 mismatch" }
+        ClockPingPacket(sequence = seq, t1Us = t1Us)
+    }
+
+    fun encodeClockPong(pong: ClockPongPacket): ByteArray {
+        val buf = ByteBuffer.allocate(CLOCK_PONG_BYTES).order(ByteOrder.BIG_ENDIAN)
+        buf.putInt(MAGIC)
+        buf.put(PACKET_TYPE_CLOCK_PONG)
+        buf.put(0)
+        buf.putShort(0)
+        buf.putInt(pong.sequence)
+        buf.putLong(pong.t1Us)
+        buf.putLong(pong.t2Us)
+        buf.putLong(pong.t3Us)
+        val array = buf.array()
+        val crc = CRC32().apply { update(array, 0, CLOCK_PONG_BYTES - 4) }.value.toInt()
+        buf.putInt(crc)
+        return array
+    }
+
+    fun decodeClockPong(raw: ByteArray, length: Int = raw.size): Result<ClockPongPacket> = runCatching {
+        require(length >= CLOCK_PONG_BYTES) { "CLOCK_PONG packet too short ($length bytes)" }
+        val buf = ByteBuffer.wrap(raw, 0, length).order(ByteOrder.BIG_ENDIAN)
+        require(buf.int == MAGIC) { "Invalid Watch Party magic header" }
+        require(buf.get() == PACKET_TYPE_CLOCK_PONG) { "Expected CLOCK_PONG packet type" }
+        buf.get()
+        buf.short
+        val seq = buf.int
+        val t1Us = buf.long
+        val t2Us = buf.long
+        val t3Us = buf.long
+        val expectedCrc = buf.int
+        val computedCrc = CRC32().apply { update(raw, 0, CLOCK_PONG_BYTES - 4) }.value.toInt()
+        require(computedCrc == expectedCrc) { "CLOCK_PONG CRC-32 mismatch" }
+        ClockPongPacket(sequence = seq, t1Us = t1Us, t2Us = t2Us, t3Us = t3Us)
+    }
+
     /**
      * NTP-style 4-timestamp clock offset and round-trip delay calculation.
      * t1 = guest send time, t2 = host receive time, t3 = host reply time, t4 = guest receive time (microseconds).
@@ -149,6 +238,23 @@ class WatchPartyJitterBuffer(
         private set
     var concealedUnderrunCount: Int = 0
         private set
+    var smoothedClockOffsetUs: Long = 0L
+        private set
+    var smoothedRttUs: Long = 0L
+        private set
+    private var clockSyncSamples: Int = 0
+
+    @Synchronized
+    fun updateClockSync(offsetUs: Long, rttUs: Long) {
+        if (clockSyncSamples == 0) {
+            smoothedClockOffsetUs = offsetUs
+            smoothedRttUs = rttUs
+        } else {
+            smoothedClockOffsetUs = ((smoothedClockOffsetUs * 3L) + offsetUs) / 4L
+            smoothedRttUs = ((smoothedRttUs * 3L) + rttUs) / 4L
+        }
+        clockSyncSamples++
+    }
 
     @Synchronized
     fun push(packet: WatchPartyProtocol.AudioPacket) {
@@ -198,13 +304,22 @@ class WatchPartyJitterBuffer(
         primed = false
         droppedLateCount = 0
         concealedUnderrunCount = 0
+        smoothedClockOffsetUs = 0L
+        smoothedRttUs = 0L
+        clockSyncSamples = 0
     }
 }
 
 enum class WatchPartyRole { IDLE, HOST, GUEST }
 
+enum class WatchPartySourceMode(val displayLabel: String) {
+    MEDIA_PROJECTION_CAPTURE("System Audio Capture"),
+    TEST_TONE_220HZ("Test Tone (220 Hz)")
+}
+
 data class SilentWatchPartyState(
     val role: WatchPartyRole = WatchPartyRole.IDLE,
+    val sourceMode: WatchPartySourceMode = WatchPartySourceMode.TEST_TONE_220HZ,
     val hostAddress: String = "127.0.0.1",
     val port: Int = WatchPartyProtocol.DEFAULT_UDP_PORT,
     val targetJitterMs: Int = 35,
@@ -217,8 +332,9 @@ data class SilentWatchPartyState(
 
 /**
  * Dual-Device "Silent Watch Party" controller over local Wi-Fi UDP.
- * Streams synchronized dry PCM frames so each connected phone applies its own
- * AutoEq + Audiogram + 10-band EQ independently.
+ * Streams synchronized dry PCM frames (via Android 10+ MediaProjection AudioPlaybackCapture
+ * or explicit opt-in 220 Hz test tone) with active NTP CLOCK_PING/CLOCK_PONG sync so each
+ * connected phone applies its own AutoEq + Audiogram + 10-band EQ independently.
  */
 class SilentWatchPartyController(
     private val onLocalAudioSessionCreated: (Int) -> Unit = {}
@@ -227,6 +343,7 @@ class SilentWatchPartyController(
         private const val TAG = "SilentWatchParty"
         private const val SAMPLE_RATE = 48_000
         private const val FRAMES_PER_PACKET = 480 // 10ms low-latency packet
+        private const val CLOCK_PING_INTERVAL_MS = 2_000L
     }
 
     private val scope = CoroutineScope(
@@ -239,9 +356,118 @@ class SilentWatchPartyController(
 
     private val active = AtomicBoolean(false)
     private var socket: DatagramSocket? = null
+    private var activeProjection: MediaProjection? = null
     private val jitterBuffer = WatchPartyJitterBuffer(targetDepthPackets = 3)
 
+    /**
+     * Backwards-compatible host entry point defaulting to the explicit 220 Hz calibration test tone.
+     */
     fun startHost(targetPeerIp: String, port: Int = WatchPartyProtocol.DEFAULT_UDP_PORT) {
+        startHostTestTone(targetPeerIp, port)
+    }
+
+    /**
+     * Hosts a Watch Party using Android 10+ MediaProjection AudioPlaybackCapture so real system
+     * media audio (Spotify, YouTube, Movies) is streamed as dry stereo PCM16 to the guest device.
+     */
+    @SuppressLint("MissingPermission")
+    fun startHostWithMediaProjection(
+        targetPeerIp: String,
+        mediaProjection: MediaProjection,
+        port: Int = WatchPartyProtocol.DEFAULT_UDP_PORT
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            _state.value = _state.value.copy(
+                statusText = "System Audio Capture requires Android 10+; use Test Tone (220 Hz) instead"
+            )
+            return
+        }
+        if (!LanStudioProtocol.isLocalLanAddress(targetPeerIp)) {
+            _state.value = _state.value.copy(statusText = "Blocked non-LAN peer IP '$targetPeerIp'")
+            return
+        }
+        stop()
+        active.set(true)
+        activeProjection = mediaProjection
+        val localIp = LanStudioProtocol.resolveLocalIpv4Address()
+        _state.value = SilentWatchPartyState(
+            role = WatchPartyRole.HOST,
+            sourceMode = WatchPartySourceMode.MEDIA_PROJECTION_CAPTURE,
+            hostAddress = localIp,
+            port = port,
+            statusText = "Hosting System Audio Capture → $targetPeerIp:$port"
+        )
+        scope.launch {
+            var recorder: AudioRecord? = null
+            try {
+                val ds = DatagramSocket().apply { soTimeout = 250 }
+                socket = ds
+                launchHostClockResponder(ds)
+
+                val captureConfig = AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
+                    .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                    .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                    .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                    .build()
+                val audioFormat = AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(SAMPLE_RATE)
+                    .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
+                    .build()
+                val minBytes = AudioRecord.getMinBufferSize(
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_STEREO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                ).coerceAtLeast(FRAMES_PER_PACKET * 8)
+
+                recorder = AudioRecord.Builder()
+                    .setAudioFormat(audioFormat)
+                    .setBufferSizeInBytes(minBytes * 2)
+                    .setAudioPlaybackCaptureConfig(captureConfig)
+                    .build()
+                recorder.startRecording()
+
+                val peerAddr = InetAddress.getByName(targetPeerIp)
+                val pcm = ShortArray(FRAMES_PER_PACKET * 2)
+                var seq = 0
+                val startNano = System.nanoTime()
+
+                while (active.get()) {
+                    val read = recorder.read(pcm, 0, pcm.size, AudioRecord.READ_BLOCKING)
+                    if (read <= 0) continue
+                    val slice = if (read == pcm.size) pcm else pcm.copyOf(read)
+                    val ptsUs = (System.nanoTime() - startNano) / 1000L
+                    val bytes = WatchPartyProtocol.encodeAudioPacket(
+                        WatchPartyProtocol.AudioPacket(
+                            sequence = seq++,
+                            sampleRate = SAMPLE_RATE,
+                            channels = 2,
+                            ptsUs = ptsUs,
+                            pcm16 = slice
+                        )
+                    )
+                    ds.send(DatagramPacket(bytes, bytes.size, peerAddr, port))
+                    if (seq % 25 == 0) {
+                        _state.value = _state.value.copy(packetsTransmittedOrReceived = seq.toLong())
+                    }
+                }
+            } catch (err: Throwable) {
+                Log.w(TAG, "System Audio Capture host stopped: ${err.message}")
+                if (active.get()) {
+                    _state.value = _state.value.copy(statusText = "Capture stopped: ${err.message ?: "error"}")
+                }
+            } finally {
+                runCatching { recorder?.stop() }
+                runCatching { recorder?.release() }
+            }
+        }
+    }
+
+    /**
+     * Explicit opt-in 220 Hz calibration Test Tone host stream for verifying Wi-Fi latency and
+     * local guest DSP independent of MediaProjection capture.
+     */
+    fun startHostTestTone(targetPeerIp: String, port: Int = WatchPartyProtocol.DEFAULT_UDP_PORT) {
         if (!LanStudioProtocol.isLocalLanAddress(targetPeerIp)) {
             _state.value = _state.value.copy(statusText = "Blocked non-LAN peer IP '$targetPeerIp'")
             return
@@ -251,14 +477,17 @@ class SilentWatchPartyController(
         val localIp = LanStudioProtocol.resolveLocalIpv4Address()
         _state.value = SilentWatchPartyState(
             role = WatchPartyRole.HOST,
+            sourceMode = WatchPartySourceMode.TEST_TONE_220HZ,
             hostAddress = localIp,
             port = port,
-            statusText = "Hosting Watch Party → $targetPeerIp:$port (dry PCM stream)"
+            statusText = "Hosting Test Tone (220 Hz) → $targetPeerIp:$port"
         )
         scope.launch {
             runCatching {
-                val ds = DatagramSocket()
+                val ds = DatagramSocket().apply { soTimeout = 250 }
                 socket = ds
+                launchHostClockResponder(ds)
+
                 val peerAddr = InetAddress.getByName(targetPeerIp)
                 val pcm = ShortArray(FRAMES_PER_PACKET * 2)
                 var seq = 0
@@ -266,7 +495,6 @@ class SilentWatchPartyController(
                 val startNano = System.nanoTime()
 
                 while (active.get()) {
-                    // Synthesize clean synchronized stereo reference carrier when no external PCM tap is bound
                     for (i in 0 until FRAMES_PER_PACKET) {
                         val s = (sin(phase) * 0.08 * 32767.0).toInt().toShort()
                         pcm[i * 2] = s
@@ -291,7 +519,38 @@ class SilentWatchPartyController(
                     Thread.sleep(10L)
                 }
             }.onFailure { err ->
-                Log.w(TAG, "Host stopped: ${err.message}")
+                Log.w(TAG, "Test tone host stopped: ${err.message}")
+            }
+        }
+    }
+
+    private fun launchHostClockResponder(ds: DatagramSocket) {
+        scope.launch {
+            val ctrlBuf = ByteArray(128)
+            while (active.get() && !ds.isClosed) {
+                val dp = DatagramPacket(ctrlBuf, ctrlBuf.size)
+                val got = runCatching {
+                    ds.receive(dp)
+                    true
+                }.getOrDefault(false)
+                if (!got) continue
+                if (WatchPartyProtocol.inspectPacketType(dp.data, dp.length) == WatchPartyProtocol.PACKET_TYPE_CLOCK_PING) {
+                    val t2Us = System.nanoTime() / 1000L
+                    WatchPartyProtocol.decodeClockPing(dp.data, dp.length).onSuccess { ping ->
+                        val t3Us = System.nanoTime() / 1000L
+                        val pongBytes = WatchPartyProtocol.encodeClockPong(
+                            WatchPartyProtocol.ClockPongPacket(
+                                sequence = ping.sequence,
+                                t1Us = ping.t1Us,
+                                t2Us = t2Us,
+                                t3Us = t3Us
+                            )
+                        )
+                        runCatching {
+                            ds.send(DatagramPacket(pongBytes, pongBytes.size, dp.address, dp.port))
+                        }
+                    }
+                }
             }
         }
     }
@@ -311,7 +570,7 @@ class SilentWatchPartyController(
         scope.launch {
             var track: AudioTrack? = null
             try {
-                val ds = DatagramSocket(port).apply { soTimeout = 200 }
+                val ds = DatagramSocket(port).apply { soTimeout = 100 }
                 socket = ds
                 val minBuf = AudioTrack.getMinBufferSize(
                     SAMPLE_RATE,
@@ -342,6 +601,11 @@ class SilentWatchPartyController(
 
                 val recvBuf = ByteArray(4096)
                 var received = 0L
+                var lastPingMs = 0L
+                var pingSeq = 0
+                var hostReplyAddr: InetAddress? = null
+                var hostReplyPort = -1
+
                 while (active.get()) {
                     val dp = DatagramPacket(recvBuf, recvBuf.size)
                     val gotPacket = runCatching {
@@ -349,17 +613,57 @@ class SilentWatchPartyController(
                         true
                     }.getOrDefault(false)
                     if (gotPacket) {
-                        WatchPartyProtocol.decodeAudioPacket(dp.data, dp.length).onSuccess { pkt ->
-                            jitterBuffer.push(pkt)
-                            received++
-                            if (received % 25L == 0L) {
-                                _state.value = _state.value.copy(
-                                    packetsTransmittedOrReceived = received,
-                                    statusText = "Synced ($received pkts • Local AutoEq/Audiogram applied)"
-                                )
+                        when (WatchPartyProtocol.inspectPacketType(dp.data, dp.length)) {
+                            WatchPartyProtocol.PACKET_TYPE_AUDIO -> {
+                                hostReplyAddr = dp.address
+                                hostReplyPort = dp.port
+                                WatchPartyProtocol.decodeAudioPacket(dp.data, dp.length).onSuccess { pkt ->
+                                    jitterBuffer.push(pkt)
+                                    received++
+                                    if (received % 25L == 0L) {
+                                        _state.value = _state.value.copy(
+                                            packetsTransmittedOrReceived = received,
+                                            estimatedRttMs = jitterBuffer.smoothedRttUs / 1000f,
+                                            clockOffsetMs = jitterBuffer.smoothedClockOffsetUs / 1000f,
+                                            statusText = "Synced ($received pkts • Local AutoEq/Audiogram applied)"
+                                        )
+                                    }
+                                }
+                            }
+                            WatchPartyProtocol.PACKET_TYPE_CLOCK_PONG -> {
+                                val t4Us = System.nanoTime() / 1000L
+                                WatchPartyProtocol.decodeClockPong(dp.data, dp.length).onSuccess { pong ->
+                                    val sync = WatchPartyProtocol.computeClockSync(
+                                        t1Us = pong.t1Us,
+                                        t2Us = pong.t2Us,
+                                        t3Us = pong.t3Us,
+                                        t4Us = t4Us
+                                    )
+                                    jitterBuffer.updateClockSync(sync.clockOffsetUs, sync.rttUs)
+                                    _state.value = _state.value.copy(
+                                        estimatedRttMs = jitterBuffer.smoothedRttUs / 1000f,
+                                        clockOffsetMs = jitterBuffer.smoothedClockOffsetUs / 1000f
+                                    )
+                                }
                             }
                         }
                     }
+
+                    // Active NTP CLOCK_PING every 2 seconds once host address is discovered
+                    val nowMs = System.currentTimeMillis()
+                    if (hostReplyAddr != null && hostReplyPort > 0 && nowMs - lastPingMs >= CLOCK_PING_INTERVAL_MS) {
+                        lastPingMs = nowMs
+                        val pingBytes = WatchPartyProtocol.encodeClockPing(
+                            WatchPartyProtocol.ClockPingPacket(
+                                sequence = pingSeq++,
+                                t1Us = System.nanoTime() / 1000L
+                            )
+                        )
+                        runCatching {
+                            ds.send(DatagramPacket(pingBytes, pingBytes.size, hostReplyAddr, hostReplyPort))
+                        }
+                    }
+
                     val frame = jitterBuffer.popNextFrame(FRAMES_PER_PACKET * 2)
                     if (frame != null) {
                         track.write(frame, 0, frame.size, AudioTrack.WRITE_NON_BLOCKING)
@@ -378,6 +682,8 @@ class SilentWatchPartyController(
         active.set(false)
         runCatching { socket?.close() }
         socket = null
+        runCatching { activeProjection?.stop() }
+        activeProjection = null
         jitterBuffer.reset()
         _state.value = SilentWatchPartyState(
             role = WatchPartyRole.IDLE,

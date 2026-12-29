@@ -143,7 +143,7 @@ public enum MacL10n {
         "ob_finish": "Start Using Equiliser Pro",
         "ob_step1_badge": "STEP 1 OF 3 • STUDIO 64-BIT vDSP ENGINE",
         "ob_step1_title": "Transform Mac Audio Across Every App",
-        "ob_step1_desc": "Driverless macOS 14.2+ CoreAudio Process Tap with 10-band draggable spline EQ, 650ms click-free RMS-matched ramps, 4.0s Smart Auto stability, 50 AutoEq headphone profiles, and True-Peak Volume Guard.",
+        "ob_step1_desc": "Driverless macOS 14.2+ CoreAudio Process Tap with 10-band draggable spline EQ, 650ms click-free RMS-matched ramps, 4.0s Smart Auto stability, 825+ AutoEq headphone profiles, and True-Peak Volume Guard.",
         "ob_step2_badge": "STEP 2 OF 3 • INTERACTIVE LIVE SOUND TEST",
         "ob_step2_title": "Audition Presets & Animated Spline EQ Live",
         "ob_step2_desc": "Click any preset below to watch the 60/120Hz EQ curve morph and play a 2.5-second studio harmonic chord directly through the 64-bit vDSP engine.",
@@ -164,8 +164,8 @@ public enum MacL10n {
         "wn_3_desc": "Hardened App Nap lifecycle drops CPU to 0.0% during silence, wakes instantaneously on playback, and pairs with the 15s cosine fade-out Sleep Timer.",
         "wn_4_title": "Unity-Gain Earphone Loudness & Auto Call Clarity",
         "wn_4_desc": "Recalibrated auto-preamp eliminates volume drops when DSP is enabled, with automatic 1–4 kHz speech clarity boost during Zoom, FaceTime, Meet & Teams calls.",
-        "wn_5_title": "Full-DSP Speaker Presets & 50 AutoEq Profiles",
-        "wn_5_desc": "Unified Speaker, Home Theater, Party & Small Clarity modes with Bass Boost, Spatial Width, MBC & Rumble Filter, plus 50 Harman AutoEq profiles & BT Auto-Preset.",
+        "wn_5_title": "Full-DSP Speaker Presets & 825+ AutoEq Profiles",
+        "wn_5_desc": "Unified Speaker, Home Theater, Party & Small Clarity modes with Bass Boost, Spatial Width, MBC & Rumble Filter, plus 825+ Harman AutoEq profiles & BT Auto-Preset.",
         "wn_6_title": "60/120Hz Spline EQ, Karaoke & Instant EN / हिंदी",
         "wn_6_desc": "Draggable 10-band spline EQ, Vocal Remover, Community Hub, .eqpro share/backup, and instant bilingual English / Hindi localization.",
         "wn_cta": "Explore Equiliser Pro — v1.0.6",
@@ -174,7 +174,13 @@ public enum MacL10n {
         "rate_body": "You've used Equiliser Pro across multiple listening sessions! Your rating or feedback helps us keep building driverless audiophile tools for macOS.",
         "rate_now": "Rate 5★ / Send Feedback",
         "rate_later": "Remind Me Later",
-        "rate_never": "No Thanks"
+        "rate_never": "No Thanks",
+        "theme_studio_obsidian": "Studio Obsidian",
+        "power_modes_header": "DAILY POWER MODES (GAMING FPS • CAR / METRO • BIKE)",
+        "bike_mode_title": "Bike / Wind-Cut Mode",
+        "ambient_mixer_header": "AMBIENT FOCUS & SLEEP MIXER",
+        "ear_health_header": "EAR HEALTH & WHO 85 dB(A) SAFETY GUARD",
+        "ecosystem_sync_header": "QR PRESETS • LAN REMOTE • WATCH PARTY • AES-256 CLOUD SYNC"
     ]
 
     private static let hiTable: [String: String] = [
@@ -297,7 +303,7 @@ public enum MacL10n {
         "ob_finish": "Equiliser Pro शुरू करें",
         "ob_step1_badge": "चरण 1 / 3 • स्टूडियो 64-बिट vDSP इंजन",
         "ob_step1_title": "हर Mac ऐप के साउंड को नया रूप दें",
-        "ob_step1_desc": "बिना वर्चुअल ड्राइवर के macOS 14.2+ CoreAudio Process Tap, 10-बैंड ड्रैगेबल स्प्लाइन EQ, 650ms स्मूद रैंप, 4.0s Smart Auto स्थिरता, 50 AutoEq प्रोफ़ाइल और ट्रू-पीक वॉल्यूम गार्ड।",
+        "ob_step1_desc": "बिना वर्चुअल ड्राइवर के macOS 14.2+ CoreAudio Process Tap, 10-बैंड ड्रैगेबल स्प्लाइन EQ, 650ms स्मूद रैंप, 4.0s Smart Auto स्थिरता, 825+ AutoEq प्रोफ़ाइल और ट्रू-पीक वॉल्यूम गार्ड।",
         "ob_step2_badge": "चरण 2 / 3 • इंटरैक्टिव लाइव साउंड टेस्ट",
         "ob_step2_title": "लाइव प्रीसेट और स्प्लाइन EQ कर्व अभी सुनें",
         "ob_step2_desc": "नीचे किसी भी प्रीसेट पर क्लिक करें, 60/120Hz एनीमेटेड EQ कर्व देखें और 2.5 सेकंड का स्टूडियो कॉर्ड सैंपल सुनें।",
@@ -318,8 +324,8 @@ public enum MacL10n {
         "wn_3_desc": "साइलेंस के दौरान CPU 0.0% तक गिरता है, प्लेबैक पर तुरंत जागता है, और 15s कोसाइन फेड-आउट स्लीप टाइमर के साथ काम करता है।",
         "wn_4_title": "यूनिटी-गेन लाउडनेस और ऑटो कॉल क्लैरिटी",
         "wn_4_desc": "DSP चालू करने पर वॉल्यूम ड्रॉप खत्म, साथ ही Zoom, FaceTime, Meet व Teams कॉल पर 1–4 kHz वॉयस क्लैरिटी बूस्ट।",
-        "wn_5_title": "फुल-DSP स्पीकर प्रीसेट्स और 50 AutoEq प्रोफाइल्स",
-        "wn_5_desc": "यूनिफाइड स्पीकर, होम थिएटर, पार्टी व स्मॉल क्लैरिटी मोड्स, साथ ही 50 AutoEq प्रोफाइल्स और ब्लूटूथ ऑटो-प्रीसेट।",
+        "wn_5_title": "फुल-DSP स्पीकर प्रीसेट्स और 825+ AutoEq प्रोफाइल्स",
+        "wn_5_desc": "यूनिफाइड स्पीकर, होम थिएटर, पार्टी व स्मॉल क्लैरिटी मोड्स, साथ ही 825+ AutoEq प्रोफाइल्स और ब्लूटूथ ऑटो-प्रीसेट।",
         "wn_6_title": "60/120Hz स्प्लाइन EQ, कराओके और हिंदी / English",
         "wn_6_desc": "ड्रैगेबल 10-बैंड स्प्लाइन EQ, वोकल रिमूवर, कम्युनिटी हब, .eqpro शेयर/बैकअप और इंस्टेंट हिंदी / अंग्रेज़ी स्विचर।",
         "wn_cta": "Equiliser Pro — v1.0.6 देखें",
@@ -328,7 +334,13 @@ public enum MacL10n {
         "rate_body": "आप कई सेशन से Equiliser Pro पर अपना साउंड ट्यून कर रहे हैं! आपकी रेटिंग और फ़ीडबैक हमें macOS के लिए और बेहतरीन ऑडियो टूल बनाने में मदद करते हैं।",
         "rate_now": "5★ रेट करें / सुझाव भेजें",
         "rate_later": "बाद में याद दिलाएं",
-        "rate_never": "नहीं, धन्यवाद"
+        "rate_never": "नहीं, धन्यवाद",
+        "theme_studio_obsidian": "स्टूडियो ऑब्सीडियन",
+        "power_modes_header": "दैनिक पावर मोड्स (गेमिंग FPS • कार / मेट्रो • बाइक)",
+        "bike_mode_title": "बाइक / विंड-कट मोड",
+        "ambient_mixer_header": "एम्बिएंट फ़ोकस और स्लीप मिक्सर",
+        "ear_health_header": "कान सुरक्षा और WHO 85 dB(A) गार्ड",
+        "ecosystem_sync_header": "QR प्रीसेट • LAN रिमोट • वॉच पार्टी • AES-256 क्लाउड सिंक"
     ]
 
     public static func tr(_ key: String, language: AppLanguage) -> String {

@@ -11,6 +11,15 @@
   --danger-red: #EF4444;
 }
 
+body[data-theme="STUDIO_OBSIDIAN"] {
+  --bg-root: #090B0F;
+  --bg-card: #12161F;
+  --bg-elevated: #191F2C;
+  --border-color: #232B3A;
+  --accent-1: #FF7A2F;
+  --accent-2: #14B8A6;
+}
+
 body[data-theme="AMOLED_PITCH_BLACK"] {
   --bg-root: #0F0F11;
   --bg-card: #17171A;

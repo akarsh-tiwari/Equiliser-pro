@@ -17,6 +17,30 @@ public final class CoreDspBridge {
         public let resonanceAvgReductionDb: Double
         public let silenceGateActive: Bool
         public let latencySamples: Int32
+
+        public init(
+            inputRmsDbfs: Double,
+            outputRmsDbfs: Double,
+            outputTruePeakDbfs: Double,
+            momentaryLufs: Double,
+            shortTermLufs: Double,
+            integratedLufs: Double,
+            limiterGainReductionDb: Double,
+            resonanceAvgReductionDb: Double,
+            silenceGateActive: Bool,
+            latencySamples: Int32
+        ) {
+            self.inputRmsDbfs = inputRmsDbfs
+            self.outputRmsDbfs = outputRmsDbfs
+            self.outputTruePeakDbfs = outputTruePeakDbfs
+            self.momentaryLufs = momentaryLufs
+            self.shortTermLufs = shortTermLufs
+            self.integratedLufs = integratedLufs
+            self.limiterGainReductionDb = limiterGainReductionDb
+            self.resonanceAvgReductionDb = resonanceAvgReductionDb
+            self.silenceGateActive = silenceGateActive
+            self.latencySamples = latencySamples
+        }
     }
 
     public var useCoreDspV2: Bool
@@ -125,6 +149,61 @@ public final class CoreDspBridge {
             )
         }
         return status == 0
+    }
+
+    @discardableResult
+    public func applyStudioFx(
+        dynamicEqEnabled: Bool,
+        dynamicEqThresholdDb: Double = -18.0,
+        midSideEnabled: Bool,
+        midGainDb: Double = 0.0,
+        sideGainDb: Double = 0.0,
+        stereoWidth: Double = 1.0,
+        monoBassCutoffHz: Double = 0.0,
+        convolverEnabled: Bool,
+        convolverWet: Double = 0.45,
+        convolverGainDb: Double = 0.0
+    ) -> Bool {
+        guard let h = handle else { return false }
+        return eq_core_bridge_apply_studio_fx(
+            h,
+            dynamicEqEnabled,
+            dynamicEqThresholdDb,
+            midSideEnabled,
+            midGainDb,
+            sideGainDb,
+            stereoWidth,
+            monoBassCutoffHz,
+            convolverEnabled,
+            convolverWet,
+            convolverGainDb
+        ) == 0
+    }
+
+    @discardableResult
+    public func loadImpulseResponsePcm(left: [Float], right: [Float]) -> Bool {
+        guard let h = handle else { return false }
+        let count = min(left.count, right.count)
+        guard count > 0 else { return false }
+        return left.withUnsafeBufferPointer { lBuf in
+            right.withUnsafeBufferPointer { rBuf in
+                guard let lPtr = lBuf.baseAddress, let rPtr = rBuf.baseAddress else { return false }
+                return eq_core_bridge_load_ir_pcm(h, lPtr, rPtr, UInt32(count)) == 0
+            }
+        }
+    }
+
+    @discardableResult
+    public func loadHrtfImpulseResponse(left: [Float], right: [Float]) -> Bool {
+        guard let h = handle else { return false }
+        let count = min(left.count, right.count)
+        guard count > 0 else { return false }
+        return left.withUnsafeBufferPointer { lBuf in
+            right.withUnsafeBufferPointer { rBuf in
+                guard let lPtr = lBuf.baseAddress, let rPtr = rBuf.baseAddress else { return false }
+                return eq_core_bridge_load_hrtf_ir(h, lPtr, rPtr, UInt32(count)) == 0
+            }
+        }
     }
 
     /// Real-time safe planar stereo float32 processing. Returns `false` if disabled or not loaded,
