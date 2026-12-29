@@ -29,6 +29,7 @@ object CrashReporter {
     const val EXTRA_CRASH_FILE_PATH = "extra_crash_file_path"
 
     private const val MAX_INTENT_REPORT_CHARS = 24_000
+    private const val MAX_PERSISTED_REPORT_CHARS = 64_000
     private const val MAX_WARNINGS_BYTES = 64 * 1024L
 
     @Volatile
@@ -48,35 +49,36 @@ object CrashReporter {
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
 
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            val savedPath = persistCrashReport(appCtx, thread, throwable)
-            if (handlingCrash.compareAndSet(false, true)) {
-                val reportText = buildCrashReport(appCtx, thread, throwable)
-                val truncated = if (reportText.length > MAX_INTENT_REPORT_CHARS) {
-                    reportText.take(MAX_INTENT_REPORT_CHARS) + "\n...[truncated]..."
-                } else {
-                    reportText
+            if (!handlingCrash.compareAndSet(false, true)) {
+                previousHandler?.uncaughtException(thread, throwable)
+                return@setDefaultUncaughtExceptionHandler
+            }
+            val reportText = runCatching { buildCrashReport(appCtx, thread, throwable) }
+                .getOrElse { "=== Equiliser Pro Crash Report ===\nFailed to format crash report: ${it.javaClass.simpleName}" }
+            val savedPath = persistCrashReportText(appCtx, reportText)
+            val truncated = if (reportText.length > MAX_INTENT_REPORT_CHARS) {
+                reportText.take(MAX_INTENT_REPORT_CHARS) + "\n...[truncated]..."
+            } else {
+                reportText
+            }
+            val launched = runCatching {
+                val intent = Intent(appCtx, CrashReportActivity::class.java).apply {
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TASK or
+                            Intent.FLAG_ACTIVITY_NO_ANIMATION
+                    )
+                    putExtra(EXTRA_CRASH_REPORT, truncated)
+                    putExtra(EXTRA_CRASH_FILE_PATH, savedPath)
                 }
-                val launched = runCatching {
-                    val intent = Intent(appCtx, CrashReportActivity::class.java).apply {
-                        addFlags(
-                            Intent.FLAG_ACTIVITY_NEW_TASK or
-                                Intent.FLAG_ACTIVITY_CLEAR_TASK or
-                                Intent.FLAG_ACTIVITY_NO_ANIMATION
-                        )
-                        putExtra(EXTRA_CRASH_REPORT, truncated)
-                        putExtra(EXTRA_CRASH_FILE_PATH, savedPath)
-                    }
-                    appCtx.startActivity(intent)
-                    true
-                }.getOrDefault(false)
+                appCtx.startActivity(intent)
+                true
+            }.getOrDefault(false)
 
-                if (launched) {
-                    runCatching { Thread.sleep(120L) }
-                    Process.killProcess(Process.myPid())
-                    exitProcess(10)
-                } else {
-                    previousHandler?.uncaughtException(thread, throwable)
-                }
+            if (launched) {
+                runCatching { Thread.sleep(120L) }
+                Process.killProcess(Process.myPid())
+                exitProcess(10)
             } else {
                 previousHandler?.uncaughtException(thread, throwable)
             }
@@ -106,8 +108,16 @@ object CrashReporter {
         }
     }
 
-    private fun persistCrashReport(context: Context, thread: Thread, throwable: Throwable): String {
-        val reportText = buildCrashReport(context, thread, throwable)
+    internal fun capReportText(reportText: String, maxChars: Int = MAX_PERSISTED_REPORT_CHARS): String {
+        return if (reportText.length > maxChars) {
+            reportText.take(maxChars) + "\n...[truncated]..."
+        } else {
+            reportText
+        }
+    }
+
+    private fun persistCrashReportText(context: Context, rawReportText: String): String {
+        val reportText = capReportText(rawReportText, MAX_PERSISTED_REPORT_CHARS)
         val internalFile = File(context.filesDir, CRASH_FILE_NAME)
         runCatching {
             internalFile.parentFile?.mkdirs()

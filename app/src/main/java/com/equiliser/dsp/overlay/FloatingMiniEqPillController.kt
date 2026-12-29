@@ -6,12 +6,14 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -48,7 +50,20 @@ class FloatingMiniEqPillController(
 
     companion object {
         private const val TAG = "FloatingMiniEqPill"
+
+        internal fun clampOverlayOffset(value: Int, minOffset: Int, maxOffset: Int): Int {
+            return if (maxOffset < minOffset) minOffset else value.coerceIn(minOffset, maxOffset)
+        }
     }
+
+    private data class RenderSignature(
+        val dspEnabled: Boolean,
+        val gamingActive: Boolean,
+        val aiActive: Boolean,
+        val presetName: String,
+        val bassInt: Int,
+        val boostTenths: Int
+    )
 
     private val appContext = context.applicationContext
     private val windowManager = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -57,6 +72,10 @@ class FloatingMiniEqPillController(
     private var isExpanded = false
     private var latestConfig: PersistedDspConfig = PersistedDspConfig()
     private var gamingModeActive = false
+    private var lastRenderSignature: RenderSignature? = null
+    private var lastPillBorderColor: Int = 0
+    private var lastScreenWidth: Int = 0
+    private var lastScreenHeight: Int = 0
 
     private var collapsedPillView: TextView? = null
     private var expandedPanelView: LinearLayout? = null
@@ -90,8 +109,74 @@ class FloatingMiniEqPillController(
         }
         if (rootContainer == null) {
             attachInternal()
+        } else {
+            clampPositionToCurrentBounds()
         }
         renderState()
+    }
+
+    private data class UsableBounds(
+        val width: Int,
+        val height: Int,
+        val insetTop: Int,
+        val insetBottom: Int,
+        val insetStart: Int,
+        val insetEnd: Int
+    )
+
+    private fun currentUsableBounds(): UsableBounds {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val metrics = windowManager.currentWindowMetrics
+            val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+            )
+            UsableBounds(
+                width = metrics.bounds.width(),
+                height = metrics.bounds.height(),
+                insetTop = insets.top,
+                insetBottom = insets.bottom,
+                insetStart = insets.left,
+                insetEnd = insets.right
+            )
+        } else {
+            val dm = appContext.resources.displayMetrics
+            UsableBounds(
+                width = dm.widthPixels,
+                height = dm.heightPixels,
+                insetTop = dp(24f),
+                insetBottom = dp(24f),
+                insetStart = 0,
+                insetEnd = 0
+            )
+        }
+    }
+
+    private fun clampLayoutParams(lp: WindowManager.LayoutParams, viewW: Int, viewH: Int) {
+        val bounds = currentUsableBounds()
+        val edgePad = dp(6f)
+        val minX = bounds.insetEnd + edgePad
+        val maxX = (bounds.width - bounds.insetStart - viewW - edgePad).coerceAtLeast(minX)
+        val minY = bounds.insetTop + edgePad
+        val maxY = (bounds.height - bounds.insetBottom - viewH - edgePad).coerceAtLeast(minY)
+        lp.x = clampOverlayOffset(lp.x, minX, maxX)
+        lp.y = clampOverlayOffset(lp.y, minY, maxY)
+        lastScreenWidth = bounds.width
+        lastScreenHeight = bounds.height
+    }
+
+    private fun clampPositionToCurrentBounds() {
+        val container = rootContainer ?: return
+        val lp = layoutParams ?: return
+        val bounds = currentUsableBounds()
+        if (bounds.width == lastScreenWidth && bounds.height == lastScreenHeight) return
+        val oldX = lp.x
+        val oldY = lp.y
+        val viewW = container.width.takeIf { it > 0 } ?: dp(56f)
+        val viewH = container.height.takeIf { it > 0 } ?: dp(56f)
+        clampLayoutParams(lp, viewW, viewH)
+        if (lp.x != oldX || lp.y != oldY) {
+            runCatching { windowManager.updateViewLayout(container, lp) }
+        }
     }
 
     private fun dp(value: Float): Int {
@@ -168,8 +253,11 @@ class FloatingMiniEqPillController(
                             moved = true
                         }
                         if (moved) {
-                            lp.x = (startX + dx).coerceAtLeast(0)
-                            lp.y = (startY + dy).coerceIn(dp(48f), dp(1600f))
+                            lp.x = startX + dx
+                            lp.y = startY + dy
+                            val viewW = container.width.takeIf { it > 0 } ?: dp(56f)
+                            val viewH = container.height.takeIf { it > 0 } ?: dp(56f)
+                            clampLayoutParams(lp, viewW, viewH)
                             runCatching { windowManager.updateViewLayout(container, lp) }
                         }
                         true
@@ -178,10 +266,19 @@ class FloatingMiniEqPillController(
                         if (!moved) {
                             isExpanded = !isExpanded
                             panel.visibility = if (isExpanded) View.VISIBLE else View.GONE
+                            lastRenderSignature = null
                             renderState()
+                            val viewW = container.width.takeIf { it > 0 } ?: dp(56f)
+                            val viewH = container.height.takeIf { it > 0 } ?: dp(56f)
+                            clampLayoutParams(lp, viewW, viewH)
+                            runCatching { windowManager.updateViewLayout(container, lp) }
                         } else {
-                            // Snap smoothly back to edge
-                            lp.x = dp(6f)
+                            // Snap smoothly back to edge inside safe screen insets
+                            val bounds = currentUsableBounds()
+                            lp.x = bounds.insetEnd + dp(6f)
+                            val viewW = container.width.takeIf { it > 0 } ?: dp(56f)
+                            val viewH = container.height.takeIf { it > 0 } ?: dp(56f)
+                            clampLayoutParams(lp, viewW, viewH)
                             runCatching { windowManager.updateViewLayout(container, lp) }
                         }
                         true
@@ -361,23 +458,37 @@ class FloatingMiniEqPillController(
             ?: cfg.customPresets.firstOrNull { it.id == cfg.activePresetId }?.name
             ?: "Custom"
 
+        val sig = RenderSignature(
+            dspEnabled = cfg.dspEnabled,
+            gamingActive = gamingModeActive,
+            aiActive = cfg.isAutoOrAiActive,
+            presetName = presetName,
+            bassInt = cfg.bassBoostPercent.roundToInt(),
+            boostTenths = (cfg.volumeBoostDb * 10f).roundToInt()
+        )
+        if (sig == lastRenderSignature) return
+        lastRenderSignature = sig
+
+        val border = when {
+            !cfg.dspEnabled -> Color.parseColor("#64748B")
+            gamingModeActive -> Color.parseColor("#FF5252")
+            cfg.isAutoOrAiActive -> Color.parseColor("#00E676")
+            else -> Color.parseColor("#00E5FF")
+        }
         collapsedPillView?.apply {
             text = if (cfg.dspEnabled) {
                 if (gamingModeActive) "FPS" else "EQ"
             } else {
                 "OFF"
             }
-            val border = when {
-                !cfg.dspEnabled -> Color.parseColor("#64748B")
-                gamingModeActive -> Color.parseColor("#FF5252")
-                cfg.isAutoOrAiActive -> Color.parseColor("#00E676")
-                else -> Color.parseColor("#00E5FF")
+            if (border != lastPillBorderColor) {
+                lastPillBorderColor = border
+                background = makePillDrawable(Color.parseColor("#E6141820"), border, dp(22f).toFloat())
             }
-            background = makePillDrawable(Color.parseColor("#E6141820"), border, dp(22f).toFloat())
         }
 
         presetValueLabel?.text = presetName
-        bassValueLabel?.text = "Bass ${cfg.bassBoostPercent.roundToInt()}%"
+        bassValueLabel?.text = "Bass ${sig.bassInt}%"
         boostValueLabel?.text = String.format(java.util.Locale.US, "Boost +%.1f dB", cfg.volumeBoostDb)
         powerButtonView?.text = if (cfg.dspEnabled) "DSP ON" else "OFF"
         aiButtonView?.text = if (cfg.isAutoOrAiActive) "AI: ON" else "AI: OFF"
@@ -391,6 +502,10 @@ class FloatingMiniEqPillController(
         collapsedPillView = null
         expandedPanelView = null
         isExpanded = false
+        lastRenderSignature = null
+        lastPillBorderColor = 0
+        lastScreenWidth = 0
+        lastScreenHeight = 0
         runCatching {
             windowManager.removeViewImmediate(existing)
         }

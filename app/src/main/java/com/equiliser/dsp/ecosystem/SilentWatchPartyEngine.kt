@@ -12,10 +12,12 @@ import android.util.Log
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -337,7 +339,8 @@ data class SilentWatchPartyState(
  * connected phone applies its own AutoEq + Audiogram + 10-band EQ independently.
  */
 class SilentWatchPartyController(
-    private val onLocalAudioSessionCreated: (Int) -> Unit = {}
+    private val onLocalAudioSessionCreated: (Int) -> Unit = {},
+    private val onProjectionStopped: () -> Unit = {}
 ) {
     companion object {
         private const val TAG = "SilentWatchParty"
@@ -355,8 +358,16 @@ class SilentWatchPartyController(
     val state: StateFlow<SilentWatchPartyState> = _state.asStateFlow()
 
     private val active = AtomicBoolean(false)
+    @Volatile
     private var socket: DatagramSocket? = null
+    @Volatile
     private var activeProjection: MediaProjection? = null
+    @Volatile
+    private var activeProjectionCallback: MediaProjection.Callback? = null
+    @Volatile
+    private var workerJob: Job? = null
+    @Volatile
+    private var clockResponderJob: Job? = null
     private val jitterBuffer = WatchPartyJitterBuffer(targetDepthPackets = 3)
 
     /**
@@ -371,6 +382,7 @@ class SilentWatchPartyController(
      * media audio (Spotify, YouTube, Movies) is streamed as dry stereo PCM16 to the guest device.
      */
     @SuppressLint("MissingPermission")
+    @Synchronized
     fun startHostWithMediaProjection(
         targetPeerIp: String,
         mediaProjection: MediaProjection,
@@ -380,15 +392,33 @@ class SilentWatchPartyController(
             _state.value = _state.value.copy(
                 statusText = "System Audio Capture requires Android 10+; use Test Tone (220 Hz) instead"
             )
+            runCatching { mediaProjection.stop() }
+            onProjectionStopped()
             return
         }
-        if (!LanStudioProtocol.isLocalLanAddress(targetPeerIp)) {
-            _state.value = _state.value.copy(statusText = "Blocked non-LAN peer IP '$targetPeerIp'")
+        if (port !in 1024..65535 || !LanStudioProtocol.isLocalLanAddress(targetPeerIp)) {
+            _state.value = _state.value.copy(statusText = "Blocked invalid port or non-LAN peer IP '$targetPeerIp'")
+            runCatching { mediaProjection.stop() }
+            onProjectionStopped()
             return
         }
         stop()
         active.set(true)
         activeProjection = mediaProjection
+        val callback = object : MediaProjection.Callback() {
+            override fun onStop() {
+                if (activeProjection === mediaProjection) {
+                    stop()
+                    onProjectionStopped()
+                }
+            }
+        }
+        activeProjectionCallback = callback
+        runCatching {
+            mediaProjection.registerCallback(callback, android.os.Handler(android.os.Looper.getMainLooper()))
+        }.onFailure { err ->
+            Log.w(TAG, "Unable to register MediaProjection callback: ${err.message}")
+        }
         val localIp = LanStudioProtocol.resolveLocalIpv4Address()
         _state.value = SilentWatchPartyState(
             role = WatchPartyRole.HOST,
@@ -397,10 +427,12 @@ class SilentWatchPartyController(
             port = port,
             statusText = "Hosting System Audio Capture → $targetPeerIp:$port"
         )
-        scope.launch {
+        workerJob = scope.launch {
             var recorder: AudioRecord? = null
+            var localSocket: DatagramSocket? = null
             try {
                 val ds = DatagramSocket().apply { soTimeout = 250 }
+                localSocket = ds
                 socket = ds
                 launchHostClockResponder(ds)
 
@@ -420,21 +452,26 @@ class SilentWatchPartyController(
                     AudioFormat.ENCODING_PCM_16BIT
                 ).coerceAtLeast(FRAMES_PER_PACKET * 8)
 
-                recorder = AudioRecord.Builder()
+                val rec = AudioRecord.Builder()
                     .setAudioFormat(audioFormat)
                     .setBufferSizeInBytes(minBytes * 2)
                     .setAudioPlaybackCaptureConfig(captureConfig)
                     .build()
-                recorder.startRecording()
+                recorder = rec
+                check(rec.state == AudioRecord.STATE_INITIALIZED) {
+                    "AudioRecord failed to initialize for MediaProjection capture"
+                }
+                rec.startRecording()
 
                 val peerAddr = InetAddress.getByName(targetPeerIp)
                 val pcm = ShortArray(FRAMES_PER_PACKET * 2)
                 var seq = 0
                 val startNano = System.nanoTime()
 
-                while (active.get()) {
-                    val read = recorder.read(pcm, 0, pcm.size, AudioRecord.READ_BLOCKING)
-                    if (read <= 0) continue
+                while (isActive && active.get()) {
+                    val read = rec.read(pcm, 0, pcm.size, AudioRecord.READ_BLOCKING)
+                    if (read < 0) break
+                    if (read == 0) continue
                     val slice = if (read == pcm.size) pcm else pcm.copyOf(read)
                     val ptsUs = (System.nanoTime() - startNano) / 1000L
                     val bytes = WatchPartyProtocol.encodeAudioPacket(
@@ -459,6 +496,8 @@ class SilentWatchPartyController(
             } finally {
                 runCatching { recorder?.stop() }
                 runCatching { recorder?.release() }
+                runCatching { localSocket?.close() }
+                if (socket === localSocket) socket = null
             }
         }
     }
@@ -467,9 +506,10 @@ class SilentWatchPartyController(
      * Explicit opt-in 220 Hz calibration Test Tone host stream for verifying Wi-Fi latency and
      * local guest DSP independent of MediaProjection capture.
      */
+    @Synchronized
     fun startHostTestTone(targetPeerIp: String, port: Int = WatchPartyProtocol.DEFAULT_UDP_PORT) {
-        if (!LanStudioProtocol.isLocalLanAddress(targetPeerIp)) {
-            _state.value = _state.value.copy(statusText = "Blocked non-LAN peer IP '$targetPeerIp'")
+        if (port !in 1024..65535 || !LanStudioProtocol.isLocalLanAddress(targetPeerIp)) {
+            _state.value = _state.value.copy(statusText = "Blocked invalid port or non-LAN peer IP '$targetPeerIp'")
             return
         }
         stop()
@@ -482,9 +522,11 @@ class SilentWatchPartyController(
             port = port,
             statusText = "Hosting Test Tone (220 Hz) → $targetPeerIp:$port"
         )
-        scope.launch {
-            runCatching {
+        workerJob = scope.launch {
+            var localSocket: DatagramSocket? = null
+            try {
                 val ds = DatagramSocket().apply { soTimeout = 250 }
+                localSocket = ds
                 socket = ds
                 launchHostClockResponder(ds)
 
@@ -494,7 +536,7 @@ class SilentWatchPartyController(
                 var phase = 0.0
                 val startNano = System.nanoTime()
 
-                while (active.get()) {
+                while (isActive && active.get()) {
                     for (i in 0 until FRAMES_PER_PACKET) {
                         val s = (sin(phase) * 0.08 * 32767.0).toInt().toShort()
                         pcm[i * 2] = s
@@ -518,16 +560,20 @@ class SilentWatchPartyController(
                     }
                     Thread.sleep(10L)
                 }
-            }.onFailure { err ->
+            } catch (err: Throwable) {
                 Log.w(TAG, "Test tone host stopped: ${err.message}")
+            } finally {
+                runCatching { localSocket?.close() }
+                if (socket === localSocket) socket = null
             }
         }
     }
 
     private fun launchHostClockResponder(ds: DatagramSocket) {
-        scope.launch {
+        clockResponderJob?.cancel()
+        clockResponderJob = scope.launch {
             val ctrlBuf = ByteArray(128)
-            while (active.get() && !ds.isClosed) {
+            while (isActive && active.get() && !ds.isClosed) {
                 val dp = DatagramPacket(ctrlBuf, ctrlBuf.size)
                 val got = runCatching {
                     ds.receive(dp)
@@ -555,7 +601,12 @@ class SilentWatchPartyController(
         }
     }
 
+    @Synchronized
     fun joinAsGuest(port: Int = WatchPartyProtocol.DEFAULT_UDP_PORT) {
+        if (port !in 1024..65535) {
+            _state.value = _state.value.copy(statusText = "Invalid Watch Party UDP port: $port")
+            return
+        }
         stop()
         active.set(true)
         jitterBuffer.reset()
@@ -567,10 +618,12 @@ class SilentWatchPartyController(
             independentLocalDspActive = true,
             statusText = "Listening on $localIp:$port (Local AutoEq + Audiogram active)"
         )
-        scope.launch {
+        workerJob = scope.launch {
             var track: AudioTrack? = null
+            var localSocket: DatagramSocket? = null
             try {
                 val ds = DatagramSocket(port).apply { soTimeout = 100 }
+                localSocket = ds
                 socket = ds
                 val minBuf = AudioTrack.getMinBufferSize(
                     SAMPLE_RATE,
@@ -578,7 +631,7 @@ class SilentWatchPartyController(
                     AudioFormat.ENCODING_PCM_16BIT
                 ).coerceAtLeast(FRAMES_PER_PACKET * 8)
 
-                track = AudioTrack.Builder()
+                val createdTrack = AudioTrack.Builder()
                     .setAudioAttributes(
                         AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -595,9 +648,13 @@ class SilentWatchPartyController(
                     .setBufferSizeInBytes(minBuf * 2)
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .build()
+                track = createdTrack
+                check(createdTrack.state == AudioTrack.STATE_INITIALIZED) {
+                    "Guest AudioTrack failed to initialize"
+                }
 
-                onLocalAudioSessionCreated(track.audioSessionId)
-                track.play()
+                onLocalAudioSessionCreated(createdTrack.audioSessionId)
+                createdTrack.play()
 
                 val recvBuf = ByteArray(4096)
                 var received = 0L
@@ -606,7 +663,7 @@ class SilentWatchPartyController(
                 var hostReplyAddr: InetAddress? = null
                 var hostReplyPort = -1
 
-                while (active.get()) {
+                while (isActive && active.get()) {
                     val dp = DatagramPacket(recvBuf, recvBuf.size)
                     val gotPacket = runCatching {
                         ds.receive(dp)
@@ -666,24 +723,40 @@ class SilentWatchPartyController(
 
                     val frame = jitterBuffer.popNextFrame(FRAMES_PER_PACKET * 2)
                     if (frame != null) {
-                        track.write(frame, 0, frame.size, AudioTrack.WRITE_NON_BLOCKING)
+                        val written = createdTrack.write(frame, 0, frame.size, AudioTrack.WRITE_NON_BLOCKING)
+                        if (written < 0) break
                     }
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "Guest stopped: ${t.message}")
             } finally {
+                runCatching { track?.pause() }
+                runCatching { track?.flush() }
                 runCatching { track?.stop() }
                 runCatching { track?.release() }
+                runCatching { localSocket?.close() }
+                if (socket === localSocket) socket = null
             }
         }
     }
 
+    @Synchronized
     fun stop() {
         active.set(false)
+        clockResponderJob?.cancel()
+        clockResponderJob = null
+        workerJob?.cancel()
+        workerJob = null
         runCatching { socket?.close() }
         socket = null
-        runCatching { activeProjection?.stop() }
+        val proj = activeProjection
+        val cb = activeProjectionCallback
         activeProjection = null
+        activeProjectionCallback = null
+        if (proj != null && cb != null) {
+            runCatching { proj.unregisterCallback(cb) }
+        }
+        runCatching { proj?.stop() }
         jitterBuffer.reset()
         _state.value = SilentWatchPartyState(
             role = WatchPartyRole.IDLE,

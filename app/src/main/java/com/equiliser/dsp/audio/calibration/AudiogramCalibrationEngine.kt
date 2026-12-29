@@ -63,10 +63,13 @@ class AudiogramCalibrationEngine {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var toneJob: Job? = null
     private var timerJob: Job? = null
+    @Volatile
+    private var activeTrack: AudioTrack? = null
 
     private val _state = MutableStateFlow(AudiogramTestUiState())
     val state: StateFlow<AudiogramTestUiState> = _state.asStateFlow()
 
+    @Synchronized
     fun startTest() {
         stopTone()
         timerJob?.cancel()
@@ -86,7 +89,9 @@ class AudiogramCalibrationEngine {
         playCurrentTone()
     }
 
+    @Synchronized
     fun adjustLevelDb(deltaDb: Float) {
+        if (!deltaDb.isFinite()) return
         val cur = _state.value
         if (!cur.isRunning) return
         val next = (cur.currentLevelDbHl + deltaDb).coerceIn(0f, 75f)
@@ -94,13 +99,16 @@ class AudiogramCalibrationEngine {
         playCurrentTone()
     }
 
+    @Synchronized
     fun setLevelDb(levelDbHl: Float) {
+        if (!levelDbHl.isFinite()) return
         val cur = _state.value
         if (!cur.isRunning) return
         _state.value = cur.copy(currentLevelDbHl = levelDbHl.coerceIn(0f, 75f))
         playCurrentTone()
     }
 
+    @Synchronized
     fun replayTone() {
         if (_state.value.isRunning) {
             playCurrentTone()
@@ -111,6 +119,7 @@ class AudiogramCalibrationEngine {
      * Records the current ear's hearing threshold at the active frequency and advances to the next
      * frequency/ear. Returns the finalized [HearingProfile] when all 12 steps complete.
      */
+    @Synchronized
     fun confirmThresholdAndAdvance(): HearingProfile? {
         val cur = _state.value
         if (!cur.isRunning) return null
@@ -159,6 +168,7 @@ class AudiogramCalibrationEngine {
         return null
     }
 
+    @Synchronized
     fun stopTest(keepCompleted: Boolean = false) {
         stopTone()
         timerJob?.cancel()
@@ -187,6 +197,13 @@ class AudiogramCalibrationEngine {
     private fun stopTone() {
         toneJob?.cancel()
         toneJob = null
+        val t = activeTrack
+        activeTrack = null
+        if (t != null) {
+            runCatching { t.pause() }
+            runCatching { t.flush() }
+            runCatching { t.stop() }
+        }
     }
 
     private fun playCurrentTone() {
@@ -206,18 +223,21 @@ class AudiogramCalibrationEngine {
                 sampleRate = SAMPLE_RATE
             )
             playPcmSafe(pcm, SAMPLE_RATE)
-            _state.value = _state.value.copy(isTonePlaying = false)
+            if (isActive) {
+                _state.value = _state.value.copy(isTonePlaying = false)
+            }
         }
     }
 
-    private fun playPcmSafe(stereoPcm16: ShortArray, sampleRate: Int) {
-        runCatching {
+    private suspend fun playPcmSafe(stereoPcm16: ShortArray, sampleRate: Int) {
+        var track: AudioTrack? = null
+        try {
             val minBuf = AudioTrack.getMinBufferSize(
                 sampleRate,
                 AudioFormat.CHANNEL_OUT_STEREO,
                 AudioFormat.ENCODING_PCM_16BIT
             ).coerceAtLeast(4096)
-            val track = AudioTrack.Builder()
+            val created = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -234,15 +254,21 @@ class AudiogramCalibrationEngine {
                 .setBufferSizeInBytes(max(minBuf, stereoPcm16.size * 2))
                 .setTransferMode(AudioTrack.MODE_STATIC)
                 .build()
-            try {
-                track.write(stereoPcm16, 0, stereoPcm16.size)
-                track.play()
-                val durationMs = ((stereoPcm16.size / 2) * 1000L) / sampleRate
-                Thread.sleep(durationMs + 40L)
-            } finally {
-                runCatching { track.stop() }
-                runCatching { track.release() }
-            }
+            track = created
+            if (created.state != AudioTrack.STATE_INITIALIZED) return
+            activeTrack = created
+            created.write(stereoPcm16, 0, stereoPcm16.size)
+            created.play()
+            val durationMs = ((stereoPcm16.size / 2) * 1000L) / sampleRate.coerceAtLeast(1)
+            delay(durationMs + 40L)
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            // Expected on tone replacement or stopTest()
+        } catch (_: Throwable) {
+            // Fail cleanly if audio output is unavailable
+        } finally {
+            if (activeTrack === track) activeTrack = null
+            runCatching { track?.stop() }
+            runCatching { track?.release() }
         }
     }
 
@@ -261,14 +287,17 @@ class AudiogramCalibrationEngine {
             durationMs: Int = 1000,
             sampleRate: Int = SAMPLE_RATE
         ): ShortArray {
-            val frames = ((sampleRate * durationMs) / 1000).coerceAtLeast(256)
+            val safeSr = sampleRate.coerceAtLeast(8000)
+            val safeFreq = if (freqHz.isFinite()) freqHz.coerceIn(20.0, safeSr * 0.45) else 1000.0
+            val frames = ((safeSr * durationMs.coerceAtLeast(10)) / 1000).coerceAtLeast(256)
             val out = ShortArray(frames * 2)
-            val clampedHl = levelDbHl.coerceIn(0f, 75f)
+            val safeHl = if (levelDbHl.isFinite()) levelDbHl else 10f
+            val clampedHl = safeHl.coerceIn(0f, 75f)
             // Safe digital scaling: 0 dB HL -> -62 dBFS, 75 dB HL -> -10 dBFS
             val dbfs = -62.0 + (clampedHl / 75.0) * 52.0
             val amp = 10.0.pow(dbfs / 20.0).coerceIn(0.0005, 0.35)
-            val fadeSamples = (sampleRate * 0.025).roundToInt().coerceAtLeast(32)
-            val omega = 2.0 * PI * freqHz / sampleRate.toDouble()
+            val fadeSamples = (safeSr * 0.025).roundToInt().coerceAtLeast(32)
+            val omega = 2.0 * PI * safeFreq / safeSr.toDouble()
 
             for (i in 0 until frames) {
                 val env = when {

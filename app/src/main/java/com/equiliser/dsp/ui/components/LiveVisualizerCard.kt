@@ -355,41 +355,17 @@ fun LiveVisualizerCard(
                             }
 
                             Spacer(modifier = Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                    Text(
-                                        text = "DRM / Offload Pulse Fallback",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = tokens.textPrimary,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = if (syntheticFallback) {
-                                            "ON: Auto-pulses on Spotify/YouTube DRM/offload audio; AI EQ still uses real PCM only"
-                                        } else {
-                                            "OFF: Animates strictly on real audible PCM"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = tokens.textMuted
-                                    )
-                                }
-                                Switch(
-                                    checked = syntheticFallback,
-                                    onCheckedChange = {
-                                        onUiTap(view)
-                                        onSyntheticFallbackChange(it)
-                                    },
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = if (tokens.isLight) Color.White else Color.Black,
-                                        checkedTrackColor = tokens.accentPrimary,
-                                        uncheckedThumbColor = tokens.textSecondary,
-                                        uncheckedTrackColor = tokens.elevatedSurface,
-                                        uncheckedBorderColor = tokens.borderSubtle
-                                    )
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    text = "Capture Source: Real PCM / FFT Only",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.textPrimary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Animates strictly from real audible PCM/FFT data. DRM-protected or hardware-offload streams may appear flat because Android blocks capture.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.textMuted
                                 )
                             }
                         }

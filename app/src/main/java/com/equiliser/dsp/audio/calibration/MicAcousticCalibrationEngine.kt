@@ -87,6 +87,10 @@ class MicAcousticCalibrationEngine(private val appContext: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var sweepJob: Job? = null
+    @Volatile
+    private var activeRecorder: AudioRecord? = null
+    @Volatile
+    private var activeTrack: AudioTrack? = null
 
     private val _state = MutableStateFlow(MicCalibrationUiState())
     val state: StateFlow<MicCalibrationUiState> = _state.asStateFlow()
@@ -104,6 +108,7 @@ class MicAcousticCalibrationEngine(private val appContext: Context) {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    @Synchronized
     fun startFiveSecondSweep(onResultReady: (MicCalibrationResult) -> Unit = {}) {
         if (_state.value.isRunning) return
         if (!hasRecordPermission()) {
@@ -150,6 +155,7 @@ class MicAcousticCalibrationEngine(private val appContext: Context) {
                     AudioFormat.ENCODING_PCM_16BIT,
                     recBufBytes * 2
                 )
+                activeRecorder = recorder
                 val track = AudioTrack.Builder()
                     .setAudioAttributes(
                         AudioAttributes.Builder()
@@ -167,8 +173,11 @@ class MicAcousticCalibrationEngine(private val appContext: Context) {
                     .setBufferSizeInBytes(max(playBufBytes, sweepPcm.size * 2))
                     .setTransferMode(AudioTrack.MODE_STATIC)
                     .build()
+                activeTrack = track
 
                 try {
+                    check(recorder.state == AudioRecord.STATE_INITIALIZED) { "AudioRecord failed to initialize" }
+                    check(track.state == AudioTrack.STATE_INITIALIZED) { "AudioTrack failed to initialize" }
                     track.write(sweepPcm, 0, sweepPcm.size)
                     recorder.startRecording()
                     track.play()
@@ -190,6 +199,8 @@ class MicAcousticCalibrationEngine(private val appContext: Context) {
                         _state.value = _state.value.copy(progressFraction = frac, currentSweepHz = hz)
                     }
                 } finally {
+                    if (activeTrack === track) activeTrack = null
+                    if (activeRecorder === recorder) activeRecorder = null
                     runCatching { track.stop() }
                     runCatching { track.release() }
                     runCatching { recorder.stop() }
@@ -222,9 +233,16 @@ class MicAcousticCalibrationEngine(private val appContext: Context) {
         }
     }
 
+    @Synchronized
     fun cancelSweep() {
         sweepJob?.cancel()
         sweepJob = null
+        val t = activeTrack
+        activeTrack = null
+        val r = activeRecorder
+        activeRecorder = null
+        runCatching { t?.pause(); t?.flush(); t?.stop() }
+        runCatching { r?.stop() }
         _state.value = _state.value.copy(isRunning = false, progressFraction = 0f)
     }
 
@@ -276,7 +294,18 @@ class MicAcousticCalibrationEngine(private val appContext: Context) {
             sampleRate: Int = SAMPLE_RATE,
             mode: MicCalibrationMode = MicCalibrationMode.SPEAKER_RESONANCE
         ): MicCalibrationResult {
-            val total = capturedPcm.size.coerceAtLeast(1)
+            val total = capturedPcm.size
+            if (total < 16) {
+                return MicCalibrationResult(
+                    mode = mode,
+                    measuredIsoDb = List(10) { 0f },
+                    correctiveIsoGainsDb = List(10) { 0f },
+                    detectedIssues = emptyList(),
+                    earSealQuality = EarSealQuality.NOT_TESTED,
+                    recommendedHighPassHz = 20f,
+                    summary = "Insufficient sweep audio captured."
+                )
+            }
             val lnMin = ln(20.0)
             val lnMax = ln(20000.0)
             val span = lnMax - lnMin
@@ -290,17 +319,21 @@ class MicAcousticCalibrationEngine(private val appContext: Context) {
                 val endIdx = (((ln(highHz) - lnMin) / span) * total).roundToInt().coerceIn(startIdx + 1, total)
                 var sqSum = 0.0
                 for (i in startIdx until endIdx) {
-                    val v = capturedPcm[i].toDouble()
+                    val raw = capturedPcm[i].toDouble()
+                    val v = if (raw.isFinite()) raw else 0.0
                     sqSum += v * v
                 }
                 val rms = sqrt(sqSum / max(1, endIdx - startIdx).toDouble()).coerceAtLeast(1e-6)
-                measuredDb[band] = (20.0 * log10(rms)).toFloat()
+                val db = (20.0 * log10(rms)).toFloat()
+                measuredDb[band] = if (db.isFinite()) db else -120f
             }
 
             // Normalize relative to 500 Hz, 1 kHz, 2 kHz midrange reference
-            val midRef = (measuredDb[4] + measuredDb[5] + measuredDb[6]) / 3f
+            val rawMidRef = (measuredDb[4] + measuredDb[5] + measuredDb[6]) / 3f
+            val midRef = if (rawMidRef.isFinite()) rawMidRef else 0f
             val relativeDb = FloatArray(10) { idx ->
-                ((measuredDb[idx] - midRef) * 10f).roundToInt() / 10f
+                val d = measuredDb[idx] - midRef
+                if (d.isFinite()) ((d * 10f).roundToInt() / 10f) else 0f
             }
 
             val corrective = FloatArray(10)

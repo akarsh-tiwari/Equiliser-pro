@@ -47,6 +47,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.equiliser.dsp.ecosystem.CloudSyncBackendType
 import com.equiliser.dsp.ecosystem.CloudSyncUiState
+import com.equiliser.dsp.ecosystem.EncryptedCloudCrypto
 import com.equiliser.dsp.ecosystem.LanStudioProtocol
 import com.equiliser.dsp.ecosystem.LanStudioUiState
 import com.equiliser.dsp.ecosystem.QrMatrixGenerator
@@ -527,7 +528,7 @@ fun EcosystemSyncSheet(
                     OutlinedTextField(
                         value = cloudPassphraseInput,
                         onValueChange = { cloudPassphraseInput = it },
-                        label = { Text("Zero-Knowledge E2E Encryption Passphrase (>= 6 chars)") },
+                        label = { Text("Zero-Knowledge E2E Encryption Passphrase (>= ${EncryptedCloudCrypto.MIN_PASSPHRASE_LEN} chars)") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -539,7 +540,7 @@ fun EcosystemSyncSheet(
                     ) {
                         Button(
                             onClick = { onPushCloudBackup(cloudPassphraseInput) },
-                            enabled = !cloudSyncState.isSyncing && cloudPassphraseInput.length >= 6,
+                            enabled = !cloudSyncState.isSyncing && cloudPassphraseInput.length >= EncryptedCloudCrypto.MIN_PASSPHRASE_LEN,
                             modifier = Modifier
                                 .weight(1f)
                                 .defaultMinSize(minHeight = 48.dp)
@@ -549,7 +550,7 @@ fun EcosystemSyncSheet(
                         }
                         OutlinedButton(
                             onClick = { onPullCloudBackup(cloudPassphraseInput) },
-                            enabled = !cloudSyncState.isSyncing && cloudPassphraseInput.length >= 6,
+                            enabled = !cloudSyncState.isSyncing && cloudPassphraseInput.length >= EncryptedCloudCrypto.MIN_PASSPHRASE_LEN,
                             modifier = Modifier
                                 .weight(1f)
                                 .defaultMinSize(minHeight = 48.dp)

@@ -71,13 +71,20 @@ class AudioDiagnosticEngine(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var playbackJob: Job? = null
+    @Volatile
+    private var activeTrack: AudioTrack? = null
+    @Volatile
+    private var playbackGeneration: Long = 0L
 
     private val _state = MutableStateFlow(DiagnosticUiState())
     val state: StateFlow<DiagnosticUiState> = _state.asStateFlow()
 
+    @Synchronized
     fun startFrequencySweep(durationSec: Float = 10f) {
         stop()
-        val clampedDuration = durationSec.coerceIn(4f, 20f)
+        val gen = ++playbackGeneration
+        val safeDuration = if (durationSec.isFinite()) durationSec else 10f
+        val clampedDuration = safeDuration.coerceIn(4f, 20f)
         _state.value = _state.value.copy(
             mode = DiagnosticTestMode.FREQUENCY_SWEEP,
             isPlaying = true,
@@ -86,7 +93,7 @@ class AudioDiagnosticEngine(
             statusMessage = "Sweeping 20 Hz to 20 kHz — listen for dips, buzz, or L/R image shift.",
         )
         playbackJob = scope.launch {
-            playStreamingTrack { track, chunkFrames ->
+            playStreamingTrack(gen) { track, chunkFrames ->
                 val totalFrames = (sampleRateHz * clampedDuration).roundToInt().coerceAtLeast(chunkFrames)
                 val logRatio = ln(20000.0 / 20.0)
                 val gain = dbToLinear(SAFE_CEILING_DBFS)
@@ -118,18 +125,22 @@ class AudioDiagnosticEngine(
                         progress = (rendered.toFloat() / totalFrames.toFloat()).coerceIn(0f, 1f),
                     )
                 }
-                _state.value = _state.value.copy(
-                    mode = DiagnosticTestMode.IDLE,
-                    isPlaying = false,
-                    progress = 1f,
-                    statusMessage = "20 Hz–20 kHz sweep complete.",
-                )
+                if (isActive && gen == playbackGeneration) {
+                    _state.value = _state.value.copy(
+                        mode = DiagnosticTestMode.IDLE,
+                        isPlaying = false,
+                        progress = 1f,
+                        statusMessage = "20 Hz–20 kHz sweep complete.",
+                    )
+                }
             }
         }
     }
 
+    @Synchronized
     fun startPhaseCheck(variant: PhaseCheckVariant) {
         stop()
+        val gen = ++playbackGeneration
         val description = when (variant) {
             PhaseCheckVariant.LEFT_ONLY -> "Playing 440 Hz tone in LEFT channel only."
             PhaseCheckVariant.RIGHT_ONLY -> "Playing 440 Hz tone in RIGHT channel only."
@@ -145,7 +156,7 @@ class AudioDiagnosticEngine(
             statusMessage = description,
         )
         playbackJob = scope.launch {
-            playStreamingTrack { track, chunkFrames ->
+            playStreamingTrack(gen) { track, chunkFrames ->
                 val pcm = synthesizePhaseCheckPcm(
                     variant = variant,
                     durationSec = 6f,
@@ -153,19 +164,23 @@ class AudioDiagnosticEngine(
                     levelDbfs = SAFE_CEILING_DBFS,
                 )
                 writePcmWithProgress(track, pcm, chunkFrames)
-                _state.value = _state.value.copy(
-                    mode = DiagnosticTestMode.IDLE,
-                    isPlaying = false,
-                    progress = 1f,
-                    statusMessage = "${variant.label} check complete.",
-                )
+                if (isActive && gen == playbackGeneration) {
+                    _state.value = _state.value.copy(
+                        mode = DiagnosticTestMode.IDLE,
+                        isPlaying = false,
+                        progress = 1f,
+                        statusMessage = "${variant.label} check complete.",
+                    )
+                }
             }
         }
     }
 
+    @Synchronized
     fun startBassRattleTest(frequencyHz: Float) {
         stop()
-        val freq = frequencyHz.coerceIn(20f, 120f)
+        val gen = ++playbackGeneration
+        val freq = if (frequencyHz.isFinite()) frequencyHz.coerceIn(20f, 120f) else 40f
         _state.value = _state.value.copy(
             mode = DiagnosticTestMode.BASS_RATTLE_TEST,
             isPlaying = true,
@@ -175,7 +190,7 @@ class AudioDiagnosticEngine(
             statusMessage = "Testing ${freq.roundToInt()} Hz pure sub-bass — listen for voice-coil rattle or housing buzz.",
         )
         playbackJob = scope.launch {
-            playStreamingTrack { track, chunkFrames ->
+            playStreamingTrack(gen) { track, chunkFrames ->
                 val pcm = synthesizeBassRattleTonePcm(
                     frequencyHz = freq,
                     durationSec = 6f,
@@ -183,18 +198,22 @@ class AudioDiagnosticEngine(
                     levelDbfs = SAFE_CEILING_DBFS,
                 )
                 writePcmWithProgress(track, pcm, chunkFrames)
-                _state.value = _state.value.copy(
-                    mode = DiagnosticTestMode.IDLE,
-                    isPlaying = false,
-                    progress = 1f,
-                    statusMessage = "${freq.roundToInt()} Hz bass rattle check complete.",
-                )
+                if (isActive && gen == playbackGeneration) {
+                    _state.value = _state.value.copy(
+                        mode = DiagnosticTestMode.IDLE,
+                        isPlaying = false,
+                        progress = 1f,
+                        statusMessage = "${freq.roundToInt()} Hz bass rattle check complete.",
+                    )
+                }
             }
         }
     }
 
+    @Synchronized
     fun startNoiseGenerator(color: NoiseColorVariant) {
         stop()
+        val gen = ++playbackGeneration
         _state.value = _state.value.copy(
             mode = DiagnosticTestMode.NOISE_GENERATOR,
             isPlaying = true,
@@ -204,7 +223,7 @@ class AudioDiagnosticEngine(
             statusMessage = "Playing ${color.label} reference noise at -14 dBFS.",
         )
         playbackJob = scope.launch {
-            playStreamingTrack { track, chunkFrames ->
+            playStreamingTrack(gen) { track, chunkFrames ->
                 val pcm = synthesizeNoisePcm(
                     color = color,
                     durationSec = 10f,
@@ -212,19 +231,26 @@ class AudioDiagnosticEngine(
                     levelDbfs = -14f,
                 )
                 writePcmWithProgress(track, pcm, chunkFrames)
-                _state.value = _state.value.copy(
-                    mode = DiagnosticTestMode.IDLE,
-                    isPlaying = false,
-                    progress = 1f,
-                    statusMessage = "${color.label} noise playback complete.",
-                )
+                if (isActive && gen == playbackGeneration) {
+                    _state.value = _state.value.copy(
+                        mode = DiagnosticTestMode.IDLE,
+                        isPlaying = false,
+                        progress = 1f,
+                        statusMessage = "${color.label} noise playback complete.",
+                    )
+                }
             }
         }
     }
 
+    @Synchronized
     fun stop() {
+        playbackGeneration++
         playbackJob?.cancel()
         playbackJob = null
+        val t = activeTrack
+        activeTrack = null
+        runCatching { t?.pause(); t?.flush(); t?.stop() }
         val cur = _state.value
         if (cur.isPlaying || cur.mode != DiagnosticTestMode.IDLE) {
             _state.value = cur.copy(
@@ -255,18 +281,20 @@ class AudioDiagnosticEngine(
     }
 
     private suspend fun playStreamingTrack(
+        gen: Long,
         block: suspend (track: AudioTrack, chunkFrames: Int) -> Unit,
     ) {
+        val safeSr = sampleRateHz.coerceAtLeast(8000)
         val minBufBytes = AudioTrack.getMinBufferSize(
-            sampleRateHz,
+            safeSr,
             AudioFormat.CHANNEL_OUT_STEREO,
             AudioFormat.ENCODING_PCM_16BIT,
         ).coerceAtLeast(4096)
         val bufferBytes = maxOf(minBufBytes * 2, 16384)
-        val chunkFrames = (sampleRateHz / 20).coerceAtLeast(1024)
+        val chunkFrames = (safeSr / 20).coerceAtLeast(1024)
         var track: AudioTrack? = null
         try {
-            track = AudioTrack.Builder()
+            val created = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -276,22 +304,31 @@ class AudioDiagnosticEngine(
                 .setAudioFormat(
                     AudioFormat.Builder()
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRateHz)
+                        .setSampleRate(safeSr)
                         .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                         .build(),
                 )
                 .setBufferSizeInBytes(bufferBytes)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
-            track.play()
-            block(track, chunkFrames)
+            track = created
+            check(created.state == AudioTrack.STATE_INITIALIZED) { "AudioTrack failed to initialize" }
+            if (gen != playbackGeneration) return
+            activeTrack = created
+            created.play()
+            block(created, chunkFrames)
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            // Expected on stop()
         } catch (t: Throwable) {
-            _state.value = _state.value.copy(
-                mode = DiagnosticTestMode.IDLE,
-                isPlaying = false,
-                statusMessage = "Audio playback unavailable: ${t.message ?: "device error"}",
-            )
+            if (gen == playbackGeneration) {
+                _state.value = _state.value.copy(
+                    mode = DiagnosticTestMode.IDLE,
+                    isPlaying = false,
+                    statusMessage = "Audio playback unavailable: ${t.message ?: "device error"}",
+                )
+            }
         } finally {
+            if (activeTrack === track) activeTrack = null
             try {
                 track?.pause()
                 track?.flush()

@@ -25,10 +25,12 @@ import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.Mac
@@ -301,6 +303,45 @@ class LanStudioRemoteController(
 ) {
     companion object {
         private const val TAG = "LanStudioRemote"
+        const val MAX_AUTH_FAILURES_PER_WINDOW = 5
+        const val AUTH_RATE_LIMIT_WINDOW_MS = 60_000L
+        private const val CLIENT_SO_TIMEOUT_MS = 15_000
+        private const val KEEPALIVE_MAX_MISSED_PONGS = 2
+    }
+
+    internal data class AuthFailureWindow(
+        var count: Int = 0,
+        var windowStartMs: Long = 0L
+    )
+
+    private val authFailuresByIp = ConcurrentHashMap<String, AuthFailureWindow>()
+
+    private fun isIpRateLimited(ip: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val entry = authFailuresByIp[ip] ?: return false
+        synchronized(entry) {
+            if (nowMs - entry.windowStartMs > AUTH_RATE_LIMIT_WINDOW_MS) {
+                entry.count = 0
+                entry.windowStartMs = nowMs
+                return false
+            }
+            return entry.count >= MAX_AUTH_FAILURES_PER_WINDOW
+        }
+    }
+
+    private fun recordAuthFailure(ip: String, nowMs: Long = System.currentTimeMillis()) {
+        val entry = authFailuresByIp.computeIfAbsent(ip) { AuthFailureWindow(0, nowMs) }
+        synchronized(entry) {
+            if (nowMs - entry.windowStartMs > AUTH_RATE_LIMIT_WINDOW_MS) {
+                entry.count = 1
+                entry.windowStartMs = nowMs
+            } else {
+                entry.count += 1
+            }
+        }
+    }
+
+    private fun clearAuthFailures(ip: String) {
+        authFailuresByIp.remove(ip)
     }
 
     private val appContext = context.applicationContext
@@ -322,12 +363,15 @@ class LanStudioRemoteController(
 
     private val serverActive = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
+    private val activeClientSockets = CopyOnWriteArrayList<Socket>()
     private val activeClientOutputs = CopyOnWriteArrayList<OutputStream>()
     private var registrationListener: NsdManager.RegistrationListener? = null
     private var discoveryListener: NsdManager.DiscoveryListener? = null
 
     // Outbound remote-control socket to a macOS/Windows Equiliser Pro host
+    @Volatile
     private var remoteSocket: Socket? = null
+    @Volatile
     private var remoteOut: OutputStream? = null
 
     fun startServer(port: Int = LanStudioProtocol.DEFAULT_PORT) {
@@ -368,6 +412,8 @@ class LanStudioRemoteController(
         unregisterMdnsService()
         runCatching { serverSocket?.close() }
         serverSocket = null
+        activeClientSockets.forEach { sock -> runCatching { sock.close() } }
+        activeClientSockets.clear()
         activeClientOutputs.clear()
         _state.value = _state.value.copy(
             serverRunning = false,
@@ -442,10 +488,12 @@ class LanStudioRemoteController(
         }
         disconnectRemotePeer()
         scope.launch {
-            runCatching {
-                val socket = Socket(host, port).apply { soTimeout = 15_000 }
-                val out = socket.getOutputStream()
-                val input = socket.getInputStream()
+            var socket: Socket? = null
+            try {
+                val created = Socket(host, port).apply { soTimeout = CLIENT_SO_TIMEOUT_MS }
+                socket = created
+                val out = created.getOutputStream()
+                val input = created.getInputStream()
                 val wsKey = Base64.getEncoder().encodeToString(ByteArray(16).also { SecureRandom().nextBytes(it) })
                 val handshake = buildString {
                     append("GET /equiliser-lan HTTP/1.1\r\n")
@@ -464,7 +512,7 @@ class LanStudioRemoteController(
                     "WebSocket upgrade handshake rejected by $host:$port"
                 }
 
-                remoteSocket = socket
+                remoteSocket = created
                 remoteOut = out
 
                 // Expect HELLO nonce from server then answer with HMAC AUTH
@@ -493,29 +541,65 @@ class LanStudioRemoteController(
                     lastStatusMessage = "Connected to LAN Studio $host:$port"
                 )
 
-                // Receive loop for remote state / backup payloads
-                while (!socket.isClosed) {
-                    val frame = LanStudioProtocol.readWebSocketFrame(input)
+                var missedPongs = 0
+                // Receive loop for remote state / backup payloads + ping/pong keepalive timeout
+                while (!created.isClosed) {
+                    val frame = try {
+                        LanStudioProtocol.readWebSocketFrame(input)
+                    } catch (_: SocketTimeoutException) {
+                        missedPongs += 1
+                        if (missedPongs > KEEPALIVE_MAX_MISSED_PONGS) {
+                            throw SocketTimeoutException("Keepalive ping/pong timed out")
+                        }
+                        synchronized(out) {
+                            out.write(LanStudioProtocol.encodeWebSocketFrame(ByteArray(0), opcode = 0x9, maskClient = true))
+                            out.flush()
+                        }
+                        continue
+                    }
+                    missedPongs = 0
                     if (frame.opcode == 0x8) break
+                    if (frame.opcode == 0xA) continue
                     if (frame.opcode == 0x9) {
-                        out.write(LanStudioProtocol.encodeWebSocketFrame(frame.payload, opcode = 0xA, maskClient = true))
-                        out.flush()
+                        synchronized(out) {
+                            out.write(LanStudioProtocol.encodeWebSocketFrame(frame.payload, opcode = 0xA, maskClient = true))
+                            out.flush()
+                        }
                         continue
                     }
                     if (frame.opcode == 0x1) {
                         val msg = LanStudioProtocol.decodeMessage(frame.text()).getOrNull() ?: continue
-                        if (msg.type == LanStudioProtocol.MessageType.BACKUP_PAYLOAD && !msg.backupJson.isNullOrBlank()) {
-                            delegate.onRemoteRestoreBackup(msg.backupJson)
-                            _state.value = _state.value.copy(lastStatusMessage = "Restored Wi-Fi backup from $host")
+                        when (msg.type) {
+                            LanStudioProtocol.MessageType.BACKUP_PAYLOAD -> {
+                                if (!msg.backupJson.isNullOrBlank()) {
+                                    delegate.onRemoteRestoreBackup(msg.backupJson)
+                                    _state.value = _state.value.copy(lastStatusMessage = "Restored Wi-Fi backup from $host")
+                                }
+                            }
+                            LanStudioProtocol.MessageType.PING -> {
+                                sendFrame(out, LanStudioProtocol.LanMessage(type = LanStudioProtocol.MessageType.PONG), mask = true)
+                            }
+                            else -> Unit
                         }
                     }
                 }
-            }.onFailure { err ->
+                _state.value = _state.value.copy(
+                    remoteConnected = false,
+                    connectedRemoteHost = null,
+                    lastStatusMessage = "LAN Remote disconnected"
+                )
+            } catch (err: Throwable) {
                 _state.value = _state.value.copy(
                     remoteConnected = false,
                     connectedRemoteHost = null,
                     lastStatusMessage = "LAN Remote disconnected: ${err.message}"
                 )
+            } finally {
+                if (remoteSocket === socket) {
+                    remoteSocket = null
+                    remoteOut = null
+                }
+                runCatching { socket?.close() }
             }
         }
     }
@@ -575,9 +659,14 @@ class LanStudioRemoteController(
     }
 
     private suspend fun handleClientSocket(socket: Socket, pin: String) {
-        val input = socket.getInputStream()
-        val out = socket.getOutputStream()
+        val remoteIp = socket.inetAddress?.hostAddress ?: "unknown"
+        activeClientSockets.add(socket)
+        var out: OutputStream? = null
         try {
+            socket.soTimeout = CLIENT_SO_TIMEOUT_MS
+            val input = socket.getInputStream()
+            val clientOut = socket.getOutputStream()
+            out = clientOut
             val req = readHttpHeaders(input)
             val wsKey = Regex("""Sec-WebSocket-Key:\s*([^\r\n]+)""", RegexOption.IGNORE_CASE)
                 .find(req)?.groupValues?.getOrNull(1)?.trim()
@@ -587,12 +676,24 @@ class LanStudioRemoteController(
                 "Upgrade: websocket\r\n" +
                 "Connection: Upgrade\r\n" +
                 "Sec-WebSocket-Accept: $accept\r\n\r\n"
-            out.write(resp.toByteArray(StandardCharsets.US_ASCII))
-            out.flush()
+            clientOut.write(resp.toByteArray(StandardCharsets.US_ASCII))
+            clientOut.flush()
+
+            if (isIpRateLimited(remoteIp)) {
+                sendFrame(
+                    clientOut,
+                    LanStudioProtocol.LanMessage(
+                        type = LanStudioProtocol.MessageType.AUTH_ERROR,
+                        error = "Too many invalid PIN attempts. Try again in 60s."
+                    ),
+                    mask = false
+                )
+                return
+            }
 
             val nonce = LanStudioProtocol.generateNonce()
             sendFrame(
-                out,
+                clientOut,
                 LanStudioProtocol.LanMessage(
                     type = LanStudioProtocol.MessageType.HELLO,
                     deviceName = android.os.Build.MODEL,
@@ -608,19 +709,27 @@ class LanStudioRemoteController(
                 authMsg.type != LanStudioProtocol.MessageType.AUTH ||
                 !LanStudioProtocol.verifyAuthProof(pin, nonce, authMsg.authProof)
             ) {
+                recordAuthFailure(remoteIp)
                 sendFrame(
-                    out,
+                    clientOut,
                     LanStudioProtocol.LanMessage(type = LanStudioProtocol.MessageType.AUTH_ERROR, error = "Invalid pairing PIN"),
                     mask = false
                 )
+                runCatching {
+                    synchronized(clientOut) {
+                        clientOut.write(LanStudioProtocol.encodeWebSocketFrame(ByteArray(0), opcode = 0x8, maskClient = false))
+                        clientOut.flush()
+                    }
+                }
                 return
             }
+            clearAuthFailures(remoteIp)
 
-            activeClientOutputs.add(out)
+            activeClientOutputs.add(clientOut)
             _state.value = _state.value.copy(connectedClientsCount = activeClientOutputs.size)
             val snap = delegate.currentSnapshot()
             sendFrame(
-                out,
+                clientOut,
                 LanStudioProtocol.LanMessage(
                     type = LanStudioProtocol.MessageType.AUTH_OK,
                     presetId = snap.activePresetId,
@@ -633,24 +742,40 @@ class LanStudioRemoteController(
                 mask = false
             )
 
+            var missedPongs = 0
             while (serverActive.get() && !socket.isClosed) {
-                val frame = LanStudioProtocol.readWebSocketFrame(input)
+                val frame = try {
+                    LanStudioProtocol.readWebSocketFrame(input)
+                } catch (_: SocketTimeoutException) {
+                    missedPongs += 1
+                    if (missedPongs > KEEPALIVE_MAX_MISSED_PONGS) {
+                        break
+                    }
+                    synchronized(clientOut) {
+                        clientOut.write(LanStudioProtocol.encodeWebSocketFrame(ByteArray(0), opcode = 0x9, maskClient = false))
+                        clientOut.flush()
+                    }
+                    continue
+                }
+                missedPongs = 0
                 if (frame.opcode == 0x8) break
+                if (frame.opcode == 0xA) continue
                 if (frame.opcode == 0x9) {
-                    synchronized(out) {
-                        out.write(LanStudioProtocol.encodeWebSocketFrame(frame.payload, opcode = 0xA, maskClient = false))
-                        out.flush()
+                    synchronized(clientOut) {
+                        clientOut.write(LanStudioProtocol.encodeWebSocketFrame(frame.payload, opcode = 0xA, maskClient = false))
+                        clientOut.flush()
                     }
                     continue
                 }
                 if (frame.opcode != 0x1) continue
                 val msg = LanStudioProtocol.decodeMessage(frame.text()).getOrNull() ?: continue
-                dispatchClientMessage(msg, out)
+                dispatchClientMessage(msg, clientOut)
             }
         } catch (t: Throwable) {
             Log.d(TAG, "LAN client closed: ${t.message}")
         } finally {
-            activeClientOutputs.remove(out)
+            out?.let { activeClientOutputs.remove(it) }
+            activeClientSockets.remove(socket)
             _state.value = _state.value.copy(connectedClientsCount = activeClientOutputs.size)
             runCatching { socket.close() }
         }

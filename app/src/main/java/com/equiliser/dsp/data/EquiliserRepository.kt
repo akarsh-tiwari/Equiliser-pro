@@ -375,8 +375,7 @@ class EquiliserRepository internal constructor(
         val cleanAutoEq = AutoEqDatabase.profileForId(cfg.autoEqProfileId)?.id
 
         val isUpgradeToV6 = cfg.schemaVersion < 6
-        val isUpgradeToV9 = cfg.schemaVersion < 9
-        val cleanSyntheticFallback = if (isUpgradeToV9) false else false
+        val cleanSyntheticFallback = false
         val cleanCallClarity = if (isUpgradeToV6) true else cfg.callClarityEnabled
         val cleanBtAuto = if (isUpgradeToV6) true else cfg.bluetoothAutoPresetEnabled
         val cleanSmartIdleEnabled = if (isUpgradeToV6) true else cfg.smartIdleAutoOffEnabled

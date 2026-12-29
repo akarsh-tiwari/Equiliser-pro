@@ -1381,8 +1381,12 @@ class DspEngineManager(context: Context) {
             return
         }
 
-        if (!activeBundles.containsKey(GLOBAL_SESSION_ID)) {
-            attachOrUpdateSessionInternal(GLOBAL_SESSION_ID, "System Global Mix")
+        if (cfg.attachGlobalMix) {
+            if (!activeBundles.containsKey(GLOBAL_SESSION_ID)) {
+                attachOrUpdateSessionInternal(GLOBAL_SESSION_ID, "System Global Mix")
+            }
+        } else {
+            activeBundles.remove(GLOBAL_SESSION_ID)?.releaseSafe()
         }
 
         for ((sessionId, pkg) in knownAppSessions.entries) {

@@ -256,11 +256,14 @@ fun EquiliserScreen(
     ) { res ->
         val data = res.data
         if (res.resultCode == android.app.Activity.RESULT_OK && data != null) {
+            // Promote foreground service to MEDIA_PROJECTION before calling getMediaProjection (required on Android 14+)
+            com.equiliser.dsp.service.EquiliserDspService.setMediaProjectionMode(context, active = true)
             val mpMgr = context.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as? android.media.projection.MediaProjectionManager
             val projection = runCatching { mpMgr?.getMediaProjection(res.resultCode, data) }.getOrNull()
             if (projection != null) {
                 viewModel.startWatchPartyHostWithProjection(pendingWatchPartyPeerIp, projection)
             } else {
+                com.equiliser.dsp.service.EquiliserDspService.setMediaProjectionMode(context, active = false)
                 viewModel.showBanner("Unable to initialize MediaProjection; use Test Tone (220 Hz) or retry")
             }
         } else {

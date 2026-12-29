@@ -53,10 +53,12 @@ class AmbientSoundMixerEngine {
             dspState: SynthState
         ) {
             val frames = outPcm16.size / 2
-            val master = (state.masterLevel.coerceIn(0f, 1f) * fadeGainLinear.coerceIn(0f, 1f) * 0.42f)
-            val rainGain = state.rainLevel.coerceIn(0f, 1f)
-            val brownGain = state.brownNoiseLevel.coerceIn(0f, 1f)
-            val vinylGain = state.vinylCrackleLevel.coerceIn(0f, 1f)
+            val safeFade = if (fadeGainLinear.isFinite()) fadeGainLinear.coerceIn(0f, 1f) else 0f
+            val safeMaster = if (state.masterLevel.isFinite()) state.masterLevel.coerceIn(0f, 1f) else 0f
+            val master = (safeMaster * safeFade * 0.42f)
+            val rainGain = if (state.rainLevel.isFinite()) state.rainLevel.coerceIn(0f, 1f) else 0f
+            val brownGain = if (state.brownNoiseLevel.isFinite()) state.brownNoiseLevel.coerceIn(0f, 1f) else 0f
+            val vinylGain = if (state.vinylCrackleLevel.isFinite()) state.vinylCrackleLevel.coerceIn(0f, 1f) else 0f
 
             for (i in 0 until frames) {
                 val rL = dspState.nextWhite()
@@ -172,7 +174,12 @@ class AmbientSoundMixerEngine {
     @Volatile
     private var sleepFadeAttenuationDb: Float = 0f
 
+    @Volatile
     private var workerThread: Thread? = null
+    @Volatile
+    private var activeTrack: AudioTrack? = null
+    @Volatile
+    private var workerGeneration: Long = 0L
 
     fun updateState(transform: (AmbientMixerState) -> AmbientMixerState) {
         val next = transform(configRef.get()).clamped()
@@ -211,7 +218,8 @@ class AmbientSoundMixerEngine {
     private fun startIfNeeded() {
         if (running.get()) return
         running.set(true)
-        val thread = Thread({ runAudioLoop() }, "EquiliserAmbientMixer").apply {
+        val gen = ++workerGeneration
+        val thread = Thread({ runAudioLoop(gen) }, "EquiliserAmbientMixer").apply {
             isDaemon = true
             priority = Thread.NORM_PRIORITY + 1
         }
@@ -221,12 +229,16 @@ class AmbientSoundMixerEngine {
 
     @Synchronized
     fun stop() {
+        workerGeneration++
         running.set(false)
+        val t = activeTrack
+        activeTrack = null
+        runCatching { t?.pause(); t?.flush(); t?.stop() }
         workerThread?.interrupt()
         workerThread = null
     }
 
-    private fun runAudioLoop() {
+    private fun runAudioLoop(gen: Long) {
         var track: AudioTrack? = null
         try {
             val minBuf = AudioTrack.getMinBufferSize(
@@ -235,7 +247,7 @@ class AmbientSoundMixerEngine {
                 AudioFormat.ENCODING_PCM_16BIT
             ).coerceAtLeast(FRAMES_PER_CHUNK * 4)
 
-            track = AudioTrack.Builder()
+            val created = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -252,24 +264,30 @@ class AmbientSoundMixerEngine {
                 .setBufferSizeInBytes(minBuf * 2)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
-
-            track.play()
+            track = created
+            if (created.state != AudioTrack.STATE_INITIALIZED) return
+            if (gen != workerGeneration || !running.get()) return
+            activeTrack = created
+            created.play()
             val pcmBuffer = ShortArray(FRAMES_PER_CHUNK * 2)
             val synthState = SynthState()
 
-            while (running.get() && !Thread.currentThread().isInterrupted) {
+            while (gen == workerGeneration && running.get() && !Thread.currentThread().isInterrupted) {
                 val cfg = configRef.get()
                 if (!cfg.enabled) break
                 val fadeDb = if (cfg.syncWithSleepTimer) sleepFadeAttenuationDb else 0f
                 val fadeLin = if (fadeDb <= -55f) 0f else 10.0.pow(fadeDb / 20.0).toFloat()
                 synthesizeStereoChunk(pcmBuffer, cfg, fadeLin, synthState)
-                val written = track.write(pcmBuffer, 0, pcmBuffer.size, AudioTrack.WRITE_BLOCKING)
+                val written = created.write(pcmBuffer, 0, pcmBuffer.size, AudioTrack.WRITE_BLOCKING)
                 if (written < 0) break
             }
         } catch (t: Throwable) {
             Log.w(TAG, "Ambient mixer stopped: ${t.message}")
         } finally {
-            running.set(false)
+            if (activeTrack === track) activeTrack = null
+            if (gen == workerGeneration) {
+                running.set(false)
+            }
             runCatching { track?.stop() }
             runCatching { track?.release() }
         }

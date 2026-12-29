@@ -135,6 +135,7 @@ class HardwareAudioLockController(context: Context) {
         }
     }
 
+    @Synchronized
     fun refresh(outputHint: ConnectedAudioOutput?): HardwareAudioLockState {
         val outputDevices = runCatching {
             audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
@@ -254,14 +255,25 @@ class HardwareAudioLockController(context: Context) {
         return next
     }
 
+    @Synchronized
     fun setSampleRateLock(mode: SampleRateLockMode, outputHint: ConnectedAudioOutput?): HardwareAudioLockState {
         _state.value = _state.value.copy(requestedSampleRateLock = mode)
         return refresh(outputHint)
     }
 
+    @Synchronized
     fun setUsbBitPerfectBypass(enabled: Boolean, outputHint: ConnectedAudioOutput?): HardwareAudioLockState {
         _state.value = _state.value.copy(usbBitPerfectBypassRequested = enabled)
         return refresh(outputHint)
+    }
+
+    @Synchronized
+    fun release() {
+        val proxy = a2dpProxy ?: return
+        a2dpProxy = null
+        runCatching {
+            bluetoothManager?.adapter?.closeProfileProxy(BluetoothProfile.A2DP, proxy)
+        }
     }
 
     @SuppressLint("MissingPermission")

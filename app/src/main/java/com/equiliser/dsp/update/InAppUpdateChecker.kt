@@ -135,6 +135,8 @@ object InAppUpdateChecker {
 
     const val APP_OPEN_THROTTLE_MS = 6L * 60L * 60L * 1000L
     const val PERIODIC_CHECK_INTERVAL_HOURS = 12L
+    const val MAX_RESPONSE_BYTES = 1_048_576
+    private const val MAX_REDIRECTS = 3
 
     private val TRUSTED_HTTPS_HOSTS = setOf(
         "github.com",
@@ -146,41 +148,73 @@ object InAppUpdateChecker {
 
     private val SHA256_REGEX = Regex("^[a-fA-F0-9]{64}$")
 
+    internal fun readBoundedUtf8(stream: InputStream?, maxBytes: Int = MAX_RESPONSE_BYTES): String {
+        if (stream == null) return ""
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        stream.use { input ->
+            while (true) {
+                val read = input.read(buf)
+                if (read < 0) break
+                total += read
+                if (total > maxBytes) {
+                    throw IllegalStateException("Update response exceeds maximum allowed size ($maxBytes bytes)")
+                }
+                out.write(buf, 0, read)
+            }
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
+
     private val defaultHttpClient = object : UpdateHttpClient {
         override fun get(url: String, headers: Map<String, String>): UpdateHttpResponse {
-            val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 8_000
-                readTimeout = 8_000
-                instanceFollowRedirects = true
-                headers.forEach { (k, v) -> setRequestProperty(k, v) }
-            }
-            try {
-                val code = connection.responseCode
-                val finalUrl = connection.url?.toString()
-                val etag = connection.getHeaderField("ETag")
-                if (code == HttpURLConnection.HTTP_NOT_MODIFIED) {
+            var currentUrl = url
+            for (hop in 0..MAX_REDIRECTS) {
+                require(isTrustedHttpsUrl(currentUrl)) { "Untrusted update host" }
+                val connection = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8_000
+                    readTimeout = 8_000
+                    instanceFollowRedirects = false
+                    headers.forEach { (k, v) -> setRequestProperty(k, v) }
+                }
+                try {
+                    val code = connection.responseCode
+                    val finalUrl = connection.url?.toString() ?: currentUrl
+                    val etag = connection.getHeaderField("ETag")
+                    if (code in setOf(301, 302, 303, 307, 308)) {
+                        val location = connection.getHeaderField("Location")?.trim()
+                        require(!location.isNullOrBlank()) { "Redirect missing Location header" }
+                        val resolved = URL(URL(currentUrl), location).toString()
+                        require(isTrustedHttpsUrl(resolved)) { "Redirected to untrusted host" }
+                        currentUrl = resolved
+                        continue
+                    }
+                    if (code == HttpURLConnection.HTTP_NOT_MODIFIED) {
+                        return UpdateHttpResponse(
+                            statusCode = code,
+                            body = "",
+                            etag = etag,
+                            finalUrl = finalUrl
+                        )
+                    }
+                    if (code !in 200..299) {
+                        throw IllegalStateException("GitHub Releases returned HTTP $code")
+                    }
+                    require(isTrustedHttpsUrl(finalUrl)) { "Redirected to untrusted host" }
+                    val body = readBoundedUtf8(connection.inputStream, MAX_RESPONSE_BYTES)
                     return UpdateHttpResponse(
                         statusCode = code,
-                        body = "",
+                        body = body,
                         etag = etag,
                         finalUrl = finalUrl
                     )
+                } finally {
+                    connection.disconnect()
                 }
-                if (code !in 200..299) {
-                    throw IllegalStateException("GitHub Releases returned HTTP $code")
-                }
-                require(isTrustedHttpsUrl(finalUrl)) { "Redirected to untrusted host" }
-                val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                return UpdateHttpResponse(
-                    statusCode = code,
-                    body = body,
-                    etag = etag,
-                    finalUrl = finalUrl
-                )
-            } finally {
-                connection.disconnect()
             }
+            throw IllegalStateException("Too many redirects while checking for updates")
         }
     }
 

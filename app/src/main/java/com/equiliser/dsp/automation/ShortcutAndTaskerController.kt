@@ -151,24 +151,41 @@ object TaskerCommandParser {
         rawUri: String,
         customPresets: List<EqPreset> = emptyList()
     ): Result<AutomationCommand> {
-        val trimmed = rawUri.trim()
+        val trimmed = rawUri.trim().substringBefore('#')
         if (!trimmed.startsWith("eqpro://action/", ignoreCase = true)) {
             return Result.failure(IllegalArgumentException("Not an eqpro://action/ URI"))
         }
         val afterPrefix = trimmed.substring("eqpro://action/".length)
         val qIdx = afterPrefix.indexOf('?')
-        val pathSegment = (if (qIdx >= 0) afterPrefix.substring(0, qIdx) else afterPrefix).trim().lowercase()
+        val pathSegment = (if (qIdx >= 0) afterPrefix.substring(0, qIdx) else afterPrefix)
+            .trim()
+            .trimEnd('/')
+            .lowercase()
         val queryString = if (qIdx >= 0) afterPrefix.substring(qIdx + 1) else ""
         val params = LinkedHashMap<String, Any?>()
         if (queryString.isNotBlank()) {
-            queryString.split('&').forEach { pair ->
+            for (pair in queryString.split('&')) {
                 val eqIdx = pair.indexOf('=')
                 if (eqIdx > 0) {
-                    val k = pair.substring(0, eqIdx).trim()
-                    val v = java.net.URLDecoder.decode(pair.substring(eqIdx + 1), "UTF-8")
+                    val rawKey = pair.substring(0, eqIdx).trim()
+                    val rawVal = pair.substring(eqIdx + 1)
+                    val k = try {
+                        java.net.URLDecoder.decode(rawKey, "UTF-8")
+                    } catch (iae: IllegalArgumentException) {
+                        return Result.failure(IllegalArgumentException("Malformed URL-encoded key '$rawKey'", iae))
+                    }
+                    val v = try {
+                        java.net.URLDecoder.decode(rawVal, "UTF-8")
+                    } catch (iae: IllegalArgumentException) {
+                        return Result.failure(IllegalArgumentException("Malformed URL-encoded value for '$k'", iae))
+                    }
                     params[k] = v
                 }
             }
+        }
+        // Normalize common shorthand alias for preset deep links
+        if (!params.containsKey(EXTRA_PRESET_ID) && params.containsKey("id")) {
+            params[EXTRA_PRESET_ID] = params["id"]
         }
         val mappedAction = when (pathSegment) {
             "preset" -> ACTION_SET_PRESET

@@ -12,6 +12,7 @@ import com.equiliser.dsp.EquiliserApp
 import com.equiliser.dsp.MainActivity
 import com.equiliser.dsp.R
 import com.equiliser.dsp.preset.BuiltInPresets
+import kotlinx.coroutines.launch
 
 class EquiliserWidgetProvider : AppWidgetProvider() {
 
@@ -161,6 +162,13 @@ class EquiliserWidgetProvider : AppWidgetProvider() {
         val views = buildRemoteViews(context)
         for (appWidgetId in appWidgetIds) {
             appWidgetManager.updateAppWidget(appWidgetId, views)
+        }
+        val app = context.applicationContext as? EquiliserApp ?: return
+        if (!app.repository.isHydratedFlow.value) {
+            app.appScope.launch {
+                app.repository.awaitLoadedConfig()
+                refreshAllWidgets(app)
+            }
         }
     }
 }

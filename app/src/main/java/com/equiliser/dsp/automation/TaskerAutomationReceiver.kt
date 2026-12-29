@@ -19,15 +19,18 @@ class TaskerAutomationReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
         val app = context.applicationContext as? EquiliserApp ?: return
-        val cfg = app.repository.configFlow.value
-        if (!cfg.externalAutomationEnabled) {
-            return
-        }
-        val parsed = TaskerCommandParser.parseAndroidIntent(intent, cfg.customPresets).getOrNull() ?: return
+        if (intent == null) return
         val pendingResult = goAsync()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, _ -> })
         scope.launch {
             try {
+                // Wait for DataStore hydration on cold start so saved externalAutomationEnabled & customPresets are honored
+                val cfg = app.repository.awaitLoadedConfig()
+                if (!cfg.externalAutomationEnabled) {
+                    return@launch
+                }
+                val parsed = TaskerCommandParser.parseAndroidIntent(intent, cfg.customPresets).getOrNull()
+                    ?: return@launch
                 app.executeAutomationCommand(parsed, fromBackgroundReceiver = true)
             } finally {
                 pendingResult.finish()

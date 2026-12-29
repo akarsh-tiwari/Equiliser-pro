@@ -306,17 +306,12 @@ class LiteRtAudioClassifier(context: Context) {
 
     @Synchronized
     fun release() {
-        val old = interpreter
-        interpreter = null
-        mappedModel = null
+        releaseNativeOnly()
         initAttempted = false
         onSleep()
         hasLockedIn = false
         lastDecision = null
         latestPrediction = null
-        if (old != null) {
-            runCatching { old.close() }
-        }
     }
 
     @Synchronized

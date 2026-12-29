@@ -210,6 +210,9 @@ class EquiliserApp : Application() {
                 if (sessionId > 0) {
                     dspEngine.onAppAudioSessionOpened(sessionId, "com.equiliser.dsp.watchparty")
                 }
+            },
+            onProjectionStopped = {
+                EquiliserDspService.setMediaProjectionMode(this, active = false)
             }
         )
         lanStudioController = com.equiliser.dsp.ecosystem.LanStudioRemoteController(
@@ -753,11 +756,11 @@ class EquiliserApp : Application() {
 
     fun onBluetoothDeviceConnected(address: String?, deviceName: String?) {
         appScope.launch {
+            val cfg = repository.awaitLoadedConfig()
             deviceMonitor.refresh()
             val currentOut = deviceMonitor.currentOutput.value
             dspEngine.setHardwareAudioLockState(hardwareAudioLockController.refresh(currentOut))
             updateBluetoothAutoEqSuggestion(currentOut, deviceName)
-            val cfg = repository.configFlow.value
             if (!cfg.dspEnabled || !cfg.bluetoothAutoPresetEnabled) return@launch
             if (cfg.permanentBackgroundMode) {
                 ensureSessionActive()
@@ -777,8 +780,8 @@ class EquiliserApp : Application() {
 
     fun onBluetoothDeviceDisconnected(address: String?, deviceName: String?) {
         appScope.launch {
+            val cfg = repository.awaitLoadedConfig()
             deviceMonitor.refresh()
-            val cfg = repository.configFlow.value
             if (cfg.activeBoundBluetoothKey == null) return@launch
             val stillConnectedOther = BluetoothPresetController.findMatchingBinding(
                 bindings = cfg.bluetoothBindings,
@@ -937,6 +940,7 @@ class EquiliserApp : Application() {
         fromBackgroundReceiver: Boolean = false
     ) {
         externalControlMutex.withLock {
+            repository.awaitLoadedConfig()
             when (command) {
                 is com.equiliser.dsp.automation.AutomationCommand.SetPreset -> {
                     val out = deviceMonitor.currentOutput.value
@@ -1033,6 +1037,7 @@ class EquiliserApp : Application() {
         micCalibrationEngine.cancelSweep()
         diagnosticEngine.stop()
         headTrackingController.release()
+        hardwareAudioLockController.release()
         uiSoundController.stopPreview(dspEngine)
         visualizerEngine.forceStopAll()
         liteRtClassifier.release()

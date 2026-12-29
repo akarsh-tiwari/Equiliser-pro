@@ -187,6 +187,7 @@ class EquiliserDspService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var configSyncJob: Job? = null
     private var overlayJob: Job? = null
+    private var pillOverlayJob: Job? = null
     private var callSafetyWatchdogJob: Job? = null
     private var receiverRegistered = false
     private var screenReceiverRegistered = false
@@ -503,6 +504,22 @@ class EquiliserDspService : Service() {
                         CrashReporter.recordNonFatal(this@EquiliserDspService, "edgeOverlayController.sync", it)
                     }
                 }
+            }
+        }
+
+        // Decouple Floating Mini EQ Pill from 60 fps FFT frameFlow to prevent redraw storms
+        pillOverlayJob = serviceScope.launch {
+            combine(
+                app.repository.configFlow,
+                app.visualizerEngine.uiVisibleFlow,
+                app.visualizerEngine.screenInteractiveFlow
+            ) { cfg, uiVisible, screenInteractive ->
+                PillOverlaySyncState(
+                    config = cfg,
+                    uiVisible = uiVisible,
+                    screenInteractive = screenInteractive
+                )
+            }.collect { st ->
                 if (::floatingMiniPillController.isInitialized) {
                     runCatching {
                         floatingMiniPillController.sync(
@@ -532,6 +549,12 @@ class EquiliserDspService : Service() {
         val uiVisible: Boolean,
         val screenInteractive: Boolean,
         val isAudioActuallyPlaying: Boolean
+    )
+
+    private data class PillOverlaySyncState(
+        val config: PersistedDspConfig,
+        val uiVisible: Boolean,
+        val screenInteractive: Boolean
     )
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -664,6 +687,7 @@ class EquiliserDspService : Service() {
         mainHandler.removeCallbacks(delayedModeNormalCheckRunnable)
         configSyncJob?.cancel()
         overlayJob?.cancel()
+        pillOverlayJob?.cancel()
         if (::edgeOverlayController.isInitialized) {
             edgeOverlayController.detach()
         }
@@ -777,6 +801,7 @@ class EquiliserDspService : Service() {
     private fun shutdownCompletely() {
         configSyncJob?.cancel()
         overlayJob?.cancel()
+        pillOverlayJob?.cancel()
         if (::edgeOverlayController.isInitialized) {
             edgeOverlayController.detach()
         }
@@ -936,6 +961,12 @@ class EquiliserDspService : Service() {
             activeForegroundNotificationId = notifId
             wasCallNotificationShown = (notifId == CALL_NOTIFICATION_ID)
             return
+        }
+
+        // If MEDIA_PROJECTION FGS promotion failed (e.g. missing/revoked consent token on API 34+),
+        // clear the flag so fallback cleanly restores MEDIA_PLAYBACK mode instead of looping.
+        if (mediaProjectionModeActive) {
+            mediaProjectionModeActive = false
         }
 
         val fallbackResult = runCatching {

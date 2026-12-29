@@ -129,37 +129,42 @@ object QrEqProCodec {
 
     private fun deflate(input: ByteArray): ByteArray {
         val deflater = Deflater(Deflater.BEST_COMPRESSION, true)
-        deflater.setInput(input)
-        deflater.finish()
-        val out = ByteArrayOutputStream(input.size)
-        val buf = ByteArray(512)
-        while (!deflater.finished()) {
-            val count = deflater.deflate(buf)
-            if (count <= 0) break
-            out.write(buf, 0, count)
+        return try {
+            deflater.setInput(input)
+            deflater.finish()
+            val out = ByteArrayOutputStream(input.size)
+            val buf = ByteArray(512)
+            while (!deflater.finished()) {
+                val count = deflater.deflate(buf)
+                if (count <= 0) break
+                out.write(buf, 0, count)
+            }
+            out.toByteArray()
+        } finally {
+            deflater.end()
         }
-        deflater.end()
-        return out.toByteArray()
     }
 
     private fun inflate(input: ByteArray, maxBytes: Int): ByteArray {
         val inflater = Inflater(true)
-        inflater.setInput(input)
-        val out = ByteArrayOutputStream()
-        val buf = ByteArray(512)
-        while (!inflater.finished()) {
-            val count = inflater.inflate(buf)
-            if (count == 0) {
-                if (inflater.needsInput() || inflater.needsDictionary()) break
+        return try {
+            inflater.setInput(input)
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(512)
+            while (!inflater.finished()) {
+                val count = inflater.inflate(buf)
+                if (count == 0) {
+                    if (inflater.needsInput() || inflater.needsDictionary()) break
+                }
+                if (out.size() + count > maxBytes) {
+                    throw IllegalArgumentException("Inflated QR payload exceeds safety limit")
+                }
+                out.write(buf, 0, count)
             }
-            if (out.size() + count > maxBytes) {
-                inflater.end()
-                throw IllegalArgumentException("Inflated QR payload exceeds safety limit")
-            }
-            out.write(buf, 0, count)
+            out.toByteArray()
+        } finally {
+            inflater.end()
         }
-        inflater.end()
-        return out.toByteArray()
     }
 
     fun generateQrMatrixForPreset(preset: EqPreset): QrMatrix {

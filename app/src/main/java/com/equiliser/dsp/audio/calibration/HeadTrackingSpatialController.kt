@@ -66,10 +66,12 @@ class HeadTrackingSpatialController(
     private var sensorRegistered = false
     private var headTrackerListener: Any? = null
 
+    private val poseLock = Any()
     private var refAzimuthDeg = 0f
     private var refElevationDeg = 0f
     private var refRollDeg = 0f
     private var hasReferencePose = false
+    private var hasReceivedRawPose = false
     private var lastRawAzimuthDeg = 0f
     private var lastRawElevationDeg = 0f
     private var lastRawRollDeg = 0f
@@ -135,15 +137,26 @@ class HeadTrackingSpatialController(
     }
 
     fun recenter() {
-        refAzimuthDeg = lastRawAzimuthDeg
-        refElevationDeg = lastRawElevationDeg
-        refRollDeg = lastRawRollDeg
-        hasReferencePose = true
-        smoothedAzimuthDeg = 0f
-        smoothedElevationDeg = 0f
-        smoothedRollDeg = 0f
-        val next = _state.value.copy(azimuthDeg = 0f, elevationDeg = 0f, rollDeg = 0f)
-        _state.value = next
+        val next = synchronized(poseLock) {
+            if (hasReceivedRawPose) {
+                refAzimuthDeg = lastRawAzimuthDeg
+                refElevationDeg = lastRawElevationDeg
+                refRollDeg = lastRawRollDeg
+                hasReferencePose = true
+            } else {
+                // No raw pose received yet: defer capturing reference until the first valid sensor sample
+                refAzimuthDeg = 0f
+                refElevationDeg = 0f
+                refRollDeg = 0f
+                hasReferencePose = false
+            }
+            smoothedAzimuthDeg = 0f
+            smoothedElevationDeg = 0f
+            smoothedRollDeg = 0f
+            _state.value.copy(azimuthDeg = 0f, elevationDeg = 0f, rollDeg = 0f).also {
+                _state.value = it
+            }
+        }
         onPoseUpdated?.invoke(next)
     }
 
@@ -163,11 +176,20 @@ class HeadTrackingSpatialController(
 
     private fun startTracking() {
         refreshSpatializerCapabilities()
-        hasReferencePose = false
-        lastGyroTimestampNs = 0L
-        smoothedAzimuthDeg = 0f
-        smoothedElevationDeg = 0f
-        smoothedRollDeg = 0f
+        synchronized(poseLock) {
+            hasReferencePose = false
+            hasReceivedRawPose = false
+            lastRawAzimuthDeg = 0f
+            lastRawElevationDeg = 0f
+            lastRawRollDeg = 0f
+            refAzimuthDeg = 0f
+            refElevationDeg = 0f
+            refRollDeg = 0f
+            lastGyroTimestampNs = 0L
+            smoothedAzimuthDeg = 0f
+            smoothedElevationDeg = 0f
+            smoothedRollDeg = 0f
+        }
 
         val am = audioManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && am != null && headTrackerListener == null) {
@@ -221,10 +243,20 @@ class HeadTrackingSpatialController(
             }
             headTrackerListener = null
         }
-        hasReferencePose = false
-        smoothedAzimuthDeg = 0f
-        smoothedElevationDeg = 0f
-        smoothedRollDeg = 0f
+        synchronized(poseLock) {
+            hasReferencePose = false
+            hasReceivedRawPose = false
+            lastRawAzimuthDeg = 0f
+            lastRawElevationDeg = 0f
+            lastRawRollDeg = 0f
+            refAzimuthDeg = 0f
+            refElevationDeg = 0f
+            refRollDeg = 0f
+            lastGyroTimestampNs = 0L
+            smoothedAzimuthDeg = 0f
+            smoothedElevationDeg = 0f
+            smoothedRollDeg = 0f
+        }
         val next = _state.value.copy(
             enabled = false,
             azimuthDeg = 0f,
@@ -281,36 +313,46 @@ class HeadTrackingSpatialController(
     }
 
     private fun ingestRawEuler(rawYawDeg: Float, rawPitchDeg: Float, rawRollDeg: Float) {
-        lastRawAzimuthDeg = rawYawDeg
-        lastRawElevationDeg = rawPitchDeg
-        lastRawRollDeg = rawRollDeg
-        if (!hasReferencePose) {
-            refAzimuthDeg = rawYawDeg
-            refElevationDeg = rawPitchDeg
-            refRollDeg = rawRollDeg
-            hasReferencePose = true
+        if (!rawYawDeg.isFinite() || !rawPitchDeg.isFinite() || !rawRollDeg.isFinite()) return
+        val updatedState: HeadTrackingState? = synchronized(poseLock) {
+            lastRawAzimuthDeg = rawYawDeg
+            lastRawElevationDeg = rawPitchDeg
+            lastRawRollDeg = rawRollDeg
+            hasReceivedRawPose = true
+            if (!hasReferencePose) {
+                refAzimuthDeg = rawYawDeg
+                refElevationDeg = rawPitchDeg
+                refRollDeg = rawRollDeg
+                hasReferencePose = true
+            }
+            val relAz = wrapAngle180(rawYawDeg - refAzimuthDeg).coerceIn(-90f, 90f)
+            val relEl = wrapAngle180(rawPitchDeg - refElevationDeg).coerceIn(-45f, 45f)
+            val relRoll = wrapAngle180(rawRollDeg - refRollDeg).coerceIn(-45f, 45f)
+
+            // Exponential smoothing for silky zero-jitter head tracking (~60 Hz IMU)
+            val alpha = 0.22f
+            smoothedAzimuthDeg += (relAz - smoothedAzimuthDeg) * alpha
+            smoothedElevationDeg += (relEl - smoothedElevationDeg) * alpha
+            smoothedRollDeg += (relRoll - smoothedRollDeg) * alpha
+
+            val cur = _state.value
+            if (abs(cur.azimuthDeg - smoothedAzimuthDeg) >= 0.4f ||
+                abs(cur.elevationDeg - smoothedElevationDeg) >= 0.4f ||
+                abs(cur.rollDeg - smoothedRollDeg) >= 0.4f
+            ) {
+                val next = cur.copy(
+                    azimuthDeg = smoothedAzimuthDeg,
+                    elevationDeg = smoothedElevationDeg,
+                    rollDeg = smoothedRollDeg,
+                )
+                _state.value = next
+                next
+            } else {
+                null
+            }
         }
-        val relAz = wrapAngle180(rawYawDeg - refAzimuthDeg).coerceIn(-90f, 90f)
-        val relEl = wrapAngle180(rawPitchDeg - refElevationDeg).coerceIn(-45f, 45f)
-        val relRoll = wrapAngle180(rawRollDeg - refRollDeg).coerceIn(-45f, 45f)
-
-        // Exponential smoothing for silky zero-jitter head tracking (~60 Hz IMU)
-        val alpha = 0.22f
-        smoothedAzimuthDeg += (relAz - smoothedAzimuthDeg) * alpha
-        smoothedElevationDeg += (relEl - smoothedElevationDeg) * alpha
-        smoothedRollDeg += (relRoll - smoothedRollDeg) * alpha
-
-        val cur = _state.value
-        if (abs(cur.azimuthDeg - smoothedAzimuthDeg) >= 0.4f ||
-            abs(cur.elevationDeg - smoothedElevationDeg) >= 0.4f
-        ) {
-            val next = cur.copy(
-                azimuthDeg = smoothedAzimuthDeg,
-                elevationDeg = smoothedElevationDeg,
-                rollDeg = smoothedRollDeg,
-            )
-            _state.value = next
-            onPoseUpdated?.invoke(next)
+        if (updatedState != null) {
+            onPoseUpdated?.invoke(updatedState)
         }
     }
 

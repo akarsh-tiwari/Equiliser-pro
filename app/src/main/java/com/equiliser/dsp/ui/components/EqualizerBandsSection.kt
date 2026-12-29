@@ -122,7 +122,8 @@ fun EqualizerBandsSection(
                 }
             }
 
-            // 10 Vertical Bipolar Faders
+            // 10-Band ISO or 16-Band Pro Vertical Bipolar Faders
+            val shortLabels = if (bands.size == 16) DspConstants.PRO_PEQ_SHORT_LABELS else DspConstants.ISO_SHORT_LABELS
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -133,8 +134,8 @@ fun EqualizerBandsSection(
                 bands.forEachIndexed { idx, band ->
                     VerticalBandFader(
                         band = band,
-                        shortLabel = DspConstants.ISO_SHORT_LABELS.getOrElse(idx) { "${band.frequencyHz.toInt()}" },
-                        isSelected = idx == selectedBandIndex,
+                        shortLabel = shortLabels.getOrElse(idx) { "${band.frequencyHz.toInt()}" },
+                        isSelected = idx == safeSelectedIdx,
                         dspEnabled = dspEnabled,
                         onSelect = { onSelectBand(idx) },
                         onGainChange = { newGain -> onBandGainChange(idx, newGain) }
@@ -194,11 +195,11 @@ fun EqualizerBandsSection(
                             modifier = Modifier.width(38.dp)
                         )
                         SmallStepChip(label = "-0.5") {
-                            onBandGainChange(selectedBandIndex, (selectedBand.gainDb - 0.5f).coerceIn(-12f, 12f))
+                            onBandGainChange(safeSelectedIdx, (selectedBand.gainDb - 0.5f).coerceIn(-12f, 12f))
                         }
                         Slider(
                             value = selectedBand.gainDb,
-                            onValueChange = { onBandGainChange(selectedBandIndex, it) },
+                            onValueChange = { onBandGainChange(safeSelectedIdx, it) },
                             valueRange = DspConstants.MIN_BAND_GAIN_DB..DspConstants.MAX_BAND_GAIN_DB,
                             modifier = Modifier
                                 .weight(1f)
@@ -210,7 +211,7 @@ fun EqualizerBandsSection(
                             )
                         )
                         SmallStepChip(label = "+0.5") {
-                            onBandGainChange(selectedBandIndex, (selectedBand.gainDb + 0.5f).coerceIn(-12f, 12f))
+                            onBandGainChange(safeSelectedIdx, (selectedBand.gainDb + 0.5f).coerceIn(-12f, 12f))
                         }
                     }
 
@@ -226,11 +227,11 @@ fun EqualizerBandsSection(
                             modifier = Modifier.width(38.dp)
                         )
                         SmallStepChip(label = "1.41") {
-                            onBandQChange(selectedBandIndex, DspConstants.DEFAULT_Q_FACTOR)
+                            onBandQChange(safeSelectedIdx, DspConstants.DEFAULT_Q_FACTOR)
                         }
                         Slider(
                             value = selectedBand.qFactor,
-                            onValueChange = { onBandQChange(selectedBandIndex, it) },
+                            onValueChange = { onBandQChange(safeSelectedIdx, it) },
                             valueRange = DspConstants.MIN_Q_FACTOR..DspConstants.MAX_Q_FACTOR,
                             modifier = Modifier
                                 .weight(1f)

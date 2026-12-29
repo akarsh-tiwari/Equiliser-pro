@@ -385,7 +385,7 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
             engineRuntimeState = runtimeState,
             dolbyStatus = dolby,
             permissions = perms,
-            selectedBandIndex = selectedIdx.coerceIn(0, 9),
+            selectedBandIndex = selectedIdx.coerceIn(0, (effectiveBands.size - 1).coerceAtLeast(0)),
             effectivePreampDb = effPreamp,
             maxPeakBoostDb = maxBoost,
             netOutputPeakDb = netPeak,
@@ -490,7 +490,8 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun selectBand(index: Int) {
-        _selectedBandIndex.value = index.coerceIn(0, 9)
+        val maxIdx = if (repo.configFlow.value.proPeqEnabled) 15 else 9
+        _selectedBandIndex.value = index.coerceIn(0, maxIdx)
     }
 
     fun setDspEnabled(enabled: Boolean) {
@@ -890,19 +891,28 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun recordUndoCheckpoint() {
         val cfg = repo.configFlow.value
-        studioConsoleController.recordBeforeEdit(cfg.bands, cfg.preampDb)
+        studioConsoleController.recordBeforeEdit(cfg.effectiveEqBands(), cfg.preampDb)
     }
 
     fun undoEqChange() {
         val cfg = repo.configFlow.value
-        val previous = studioConsoleController.undo(cfg.bands, cfg.preampDb) ?: return
+        val previous = studioConsoleController.undo(cfg.effectiveEqBands(), cfg.preampDb) ?: return
         viewModelScope.launch {
             repo.updateConfig {
-                it.copy(
-                    bands = previous.bands,
-                    preampDb = previous.preampDb,
-                    isModifiedFromPreset = true
-                )
+                if (previous.bands.size == 16) {
+                    it.copy(
+                        proPeqEnabled = true,
+                        proPeqBands = previous.bands,
+                        preampDb = previous.preampDb,
+                        isModifiedFromPreset = true
+                    )
+                } else {
+                    it.copy(
+                        bands = previous.bands,
+                        preampDb = previous.preampDb,
+                        isModifiedFromPreset = true
+                    )
+                }
             }
             _bannerMessage.value = "Undo applied"
         }
@@ -910,14 +920,23 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun redoEqChange() {
         val cfg = repo.configFlow.value
-        val next = studioConsoleController.redo(cfg.bands, cfg.preampDb) ?: return
+        val next = studioConsoleController.redo(cfg.effectiveEqBands(), cfg.preampDb) ?: return
         viewModelScope.launch {
             repo.updateConfig {
-                it.copy(
-                    bands = next.bands,
-                    preampDb = next.preampDb,
-                    isModifiedFromPreset = true
-                )
+                if (next.bands.size == 16) {
+                    it.copy(
+                        proPeqEnabled = true,
+                        proPeqBands = next.bands,
+                        preampDb = next.preampDb,
+                        isModifiedFromPreset = true
+                    )
+                } else {
+                    it.copy(
+                        bands = next.bands,
+                        preampDb = next.preampDb,
+                        isModifiedFromPreset = true
+                    )
+                }
             }
             _bannerMessage.value = "Redo applied"
         }
@@ -925,7 +944,12 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun toggleBandLock(index: Int) {
         val locked = studioConsoleController.toggleBandLock(index)
-        val lbl = DspConstants.ISO_FULL_LABELS.getOrElse(index) { "Band ${index + 1}" }
+        val cfg = repo.configFlow.value
+        val lbl = if (cfg.proPeqEnabled) {
+            DspConstants.PRO_PEQ_SHORT_LABELS.getOrElse(index) { "Band ${index + 1}" } + " Hz"
+        } else {
+            DspConstants.ISO_FULL_LABELS.getOrElse(index) { "Band ${index + 1}" }
+        }
         _bannerMessage.value = if (locked) "$lbl locked" else "$lbl unlocked"
     }
 
@@ -951,7 +975,7 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
         val cfg = repo.configFlow.value
         studioConsoleController.saveToSlot(
             slot = slot,
-            bands = cfg.bands,
+            bands = cfg.effectiveEqBands(),
             preampDb = cfg.preampDb,
             bassBoostPercent = cfg.bassBoostPercent,
             virtualizerPercent = cfg.virtualizerPercent,
@@ -967,10 +991,11 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         val currentCfg = repo.configFlow.value
-        studioConsoleController.recordBeforeEdit(currentCfg.bands, currentCfg.preampDb)
+        val currentBands = currentCfg.effectiveEqBands()
+        studioConsoleController.recordBeforeEdit(currentBands, currentCfg.preampDb)
         val fromSnap = ConsoleSnapshot(
             slot = studioConsoleState.value.activeSlot,
-            bands = currentCfg.bands,
+            bands = currentBands,
             preampDb = currentCfg.preampDb,
             bassBoostPercent = currentCfg.bassBoostPercent,
             virtualizerPercent = currentCfg.virtualizerPercent,
@@ -987,13 +1012,24 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
                 val frac = step.toFloat() / steps.toFloat()
                 val blended = EqStageProcessor.interpolateSnapshots(fromSnap, target, frac)
                 repo.updateConfig {
-                    it.copy(
-                        bands = blended.bands,
-                        preampDb = blended.preampDb,
-                        bassBoostPercent = blended.bassBoostPercent,
-                        virtualizerPercent = blended.virtualizerPercent,
-                        isModifiedFromPreset = true
-                    )
+                    if (blended.bands.size == 16) {
+                        it.copy(
+                            proPeqEnabled = true,
+                            proPeqBands = blended.bands,
+                            preampDb = blended.preampDb,
+                            bassBoostPercent = blended.bassBoostPercent,
+                            virtualizerPercent = blended.virtualizerPercent,
+                            isModifiedFromPreset = true
+                        )
+                    } else {
+                        it.copy(
+                            bands = blended.bands,
+                            preampDb = blended.preampDb,
+                            bassBoostPercent = blended.bassBoostPercent,
+                            virtualizerPercent = blended.virtualizerPercent,
+                            isModifiedFromPreset = true
+                        )
+                    }
                 }
                 if (step < steps) delay(delayStep)
             }

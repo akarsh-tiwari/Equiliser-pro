@@ -63,11 +63,13 @@ class EarHealthTracker(context: Context) {
             preampDb: Float,
             rmsLinear: Float
         ): Float {
-            val vol = mediaVolumeFraction.coerceIn(0f, 1f)
+            val vol = if (mediaVolumeFraction.isFinite()) mediaVolumeFraction.coerceIn(0f, 1f) else 0f
             val baseSpl = 48f + vol * 44f // ~48 dB at quiet, ~92 dB at 100% phone volume
-            val boostContribution = volumeBoostDb.coerceIn(0f, 12f) * 0.85f +
-                preampDb.coerceAtLeast(0f) * 0.35f
-            val rmsAdjustment = (rmsLinear.coerceIn(0f, 1f) - 0.35f) * 10f
+            val safeBoost = if (volumeBoostDb.isFinite()) volumeBoostDb.coerceIn(0f, 12f) else 0f
+            val safePreamp = if (preampDb.isFinite()) preampDb.coerceAtLeast(0f) else 0f
+            val safeRms = if (rmsLinear.isFinite()) rmsLinear.coerceIn(0f, 1f) else 0f
+            val boostContribution = safeBoost * 0.85f + safePreamp * 0.35f
+            val rmsAdjustment = (safeRms - 0.35f) * 10f
             return (baseSpl + boostContribution + rmsAdjustment).coerceIn(40f, 112f)
         }
 
@@ -76,9 +78,10 @@ class EarHealthTracker(context: Context) {
          * Every +3 dB halves safe exposure time.
          */
         fun computeDoseIncrementPercent(estimatedSplDbA: Float, elapsedMinutes: Float): Float {
+            if (!estimatedSplDbA.isFinite() || !elapsedMinutes.isFinite()) return 0f
             if (elapsedMinutes <= 0f || estimatedSplDbA < 75f) return 0f
             val allowedMinutes = 480.0 * 2.0.pow(((85.0 - estimatedSplDbA.toDouble()) / 3.0))
-            if (allowedMinutes <= 0.01) return elapsedMinutes * 100f
+            if (!allowedMinutes.isFinite() || allowedMinutes <= 0.01) return elapsedMinutes * 100f
             return ((elapsedMinutes / allowedMinutes) * 100.0).toFloat().coerceAtLeast(0f)
         }
 
@@ -139,8 +142,10 @@ class EarHealthTracker(context: Context) {
         )
     }
 
+    @Synchronized
     fun setMaxDbSafetyLock(enabled: Boolean, maxAllowedBoostDb: Float = _snapshot.value.maxAllowedBoostDb) {
-        val clampedMax = maxAllowedBoostDb.coerceIn(0f, DspConstants.SAFE_VOLUME_BOOST_THRESHOLD_DB)
+        val safeBoost = if (maxAllowedBoostDb.isFinite()) maxAllowedBoostDb else 3.0f
+        val clampedMax = safeBoost.coerceIn(0f, DspConstants.SAFE_VOLUME_BOOST_THRESHOLD_DB)
         prefs.edit()
             .putBoolean(KEY_LOCK_ENABLED, enabled)
             .putFloat(KEY_MAX_BOOST_DB, clampedMax)
@@ -151,7 +156,9 @@ class EarHealthTracker(context: Context) {
         )
     }
 
+    @Synchronized
     fun enforceSafetyLockOnBoost(requestedBoostDb: Float): Float {
+        if (!requestedBoostDb.isFinite()) return 0f
         val st = _snapshot.value
         val maxAllowed = if (st.maxDbSafetyLockEnabled) {
             st.maxAllowedBoostDb.coerceIn(0f, DspConstants.SAFE_VOLUME_BOOST_THRESHOLD_DB)
@@ -161,6 +168,7 @@ class EarHealthTracker(context: Context) {
         return requestedBoostDb.coerceIn(0f, maxAllowed)
     }
 
+    @Synchronized
     fun recordPlaybackTick(
         elapsedSeconds: Float,
         isAudioPlaying: Boolean,
@@ -224,6 +232,7 @@ class EarHealthTracker(context: Context) {
         return updated
     }
 
+    @Synchronized
     fun resetTodayStats() {
         val today = todayDateKey()
         val cur = _snapshot.value

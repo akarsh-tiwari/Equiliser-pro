@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.equiliser.dsp.BuildConfig
+import kotlinx.coroutines.CancellationException
 
 class UpdateCheckWorker(
     appContext: Context,
@@ -16,11 +17,15 @@ class UpdateCheckWorker(
             return Result.success()
         }
 
-        val checkResult = InAppUpdateChecker.fetchLatestReleaseWithCache(
-            cacheStore = cacheStore,
-            currentVersion = BuildConfig.VERSION_NAME,
-            throttleMs = 0L
-        )
+        val checkResult = try {
+            InAppUpdateChecker.fetchLatestReleaseWithCache(
+                cacheStore = cacheStore,
+                currentVersion = BuildConfig.VERSION_NAME,
+                throttleMs = 0L
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        }
 
         val info = checkResult.getOrNull() ?: return Result.retry()
         if (InAppUpdateChecker.shouldNotifyForRelease(info, cacheStore)) {
