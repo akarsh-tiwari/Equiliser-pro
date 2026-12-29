@@ -6,18 +6,27 @@
 
 **Cross-Platform Studio Audio DSP & Adaptive AI Equalizer for Android, macOS, Windows & Safari**
 
-[![Latest Release](https://img.shields.io/badge/release-v1.0.6-FF7A2F?style=flat-square&logo=github&logoColor=white)](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest)
-[![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20macOS%20%7C%20Windows%20%7C%20Safari-14B8A6?style=flat-square)](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest)
+[![Latest Release](https://img.shields.io/github/v/release/akarsh-tiwari/Equiliser-pro?style=flat-square&logo=github&color=FF7A2F)](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest)
+[![Release Workflow](https://img.shields.io/github/actions/workflow/status/akarsh-tiwari/Equiliser-pro/release.yml?branch=main&style=flat-square&label=Release)](https://github.com/akarsh-tiwari/Equiliser-pro/actions/workflows/release.yml)
 [![CI Status](https://img.shields.io/github/actions/workflow/status/akarsh-tiwari/Equiliser-pro/ci.yml?branch=main&style=flat-square&label=CI)](.github/workflows/ci.yml)
+[![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20macOS%20%7C%20Windows%20%7C%20Safari-14B8A6?style=flat-square)](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest)
+[![Core DSP](https://img.shields.io/badge/Core%20DSP-C%2B%2B20%20SIMD-00599C?style=flat-square&logo=cplusplus&logoColor=white)](core-dsp/)
 [![License](https://img.shields.io/badge/license-Commercial-334155?style=flat-square)](PRIVACY_POLICY.md)
+
+[Downloads](#-quick-downloads-v106) •
+[Features](#-core-features-4-tab-studio-overview) •
+[Showcase](#-feature-showcase) •
+[Installation](#-installation--permissions-guide) •
+[Architecture](#-architecture--tech-stack) •
+[Build from Source](#-building-from-source--contributing)
 
 </div>
 
 ---
 
-## Quick Downloads (`v1.0.6`)
+## 📦 Quick Downloads (`v1.0.6`)
 
-All release artifacts are published via GitHub Actions with SHA-256 checksums (`SHA256SUMS.txt`).
+All release artifacts are built and published via GitHub Actions with SHA-256 checksums (`SHA256SUMS.txt`).
 
 | Platform | Package | Target / Compatibility | Download |
 |---|---|---|---|
@@ -33,7 +42,7 @@ All release artifacts are published via GitHub Actions with SHA-256 checksums (`
 
 ---
 
-## Core Features (4-Tab Studio Overview)
+## 🎛️ Core Features (4-Tab Studio Overview)
 
 ### 1. EQ & Studio Mastering
 - **10-band Graphic EQ + 16-band Parametric EQ** with selectable Linear / Minimum Phase filtering.
@@ -56,15 +65,15 @@ All release artifacts are published via GitHub Actions with SHA-256 checksums (`
 
 ### 4. Visuals & Daily Modes
 - **Self-Healing Live Visualizer** animating strictly on real audible PCM with true zero-battery idle suspension when silent.
-- **Edge Glow Lighting** with two new studio presets alongside all existing modes:
+- **Edge Glow Lighting** with studio presets:
   - **Studio Pulse** — Beat-reactive dual vertical rim light along the left and right edges that pulses with low-end bass energy and smoothly decays on pause.
   - **Obsidian Halo** — Ultra-clean, thin slate-to-cyan perimeter glow that breathes gently with overall track loudness for late-night listening.
-- **Studio Obsidian Theme** — Flagship mastering-console palette (`#0B0D11` charcoal base, `#141820` cards, `#1E2430` borders, `#FF7A2F` amber-orange accent, `#14B8A6` teal meters & curves) added alongside all existing themes.
+- **Studio Obsidian Theme** — Flagship mastering-console palette (`#0B0D11` charcoal base, `#141820` cards, `#1E2430` borders, `#FF7A2F` amber-orange accent, `#14B8A6` teal meters & curves) alongside all existing themes.
 - **Gaming Mode** (Footstep Boost / Gunshot Limiter), **Car / Metro / Bike** adaptive modes, **M4 Mac Zero-Battery Silence Gate**, **LAN Studio Remote**, **QR `.eqpro` Preset Sharing**, and battery-friendly **GitHub Release Update Notifications**.
 
 ---
 
-## Feature Showcase
+## 📸 Feature Showcase
 
 | Android EQ & Call Clarity | Live Visualizer Modes | Edge Glow Customizer | macOS Menu Bar Popover |
 |---|---|---|---|
@@ -72,9 +81,11 @@ All release artifacts are published via GitHub Actions with SHA-256 checksums (`
 
 ---
 
-## Installation & Permissions Guide
+## 🛠️ Installation & Permissions Guide
 
-### Android (9+)
+<details>
+<summary><b>🤖 Android (9+)</b></summary>
+
 1. Install the APK from the [latest release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) and allow installation from your browser or file manager.
 2. **Permissions:**
    - **Notifications & Foreground Service (`mediaPlayback`):** Keeps DSP processing alive in the background and during calls with quick status controls.
@@ -82,7 +93,11 @@ All release artifacts are published via GitHub Actions with SHA-256 checksums (`
    - **Display Over Other Apps *(Optional)*:** Needed only if you enable **Outside-App Edge Glow** or the Floating Mini Pill; keeping it off runs zero-notification In-App glow.
    - **Bluetooth / Phone State / Usage Access *(Optional)*:** Enables automatic AutoEq switching, HD Call Clarity, and Per-App EQ rules.
 
-### macOS (14.2+ Apple Silicon / M1–M4)
+</details>
+
+<details>
+<summary><b>🍎 macOS (14.2+ Apple Silicon / M1–M4)</b></summary>
+
 1. Open the `.dmg` and drag **Equiliser DSP.app** into `/Applications`.
 2. **Gatekeeper (first launch on ad-hoc builds):** Right-click **Equiliser DSP.app** → **Open** → **Open**, or run:
    ```bash
@@ -91,23 +106,43 @@ All release artifacts are published via GitHub Actions with SHA-256 checksums (`
 3. **System Audio Permission:** Launch the app, click **Start System DSP**, and approve **Screen & System Audio Recording** in *System Settings → Privacy & Security*.
 4. **Menu Bar & Login Item:** Enable **Keep Alive in Menu Bar** and **Launch at Login** in settings so the DSP agent stays running with near-zero idle power (silence gate suspends to `0.0%` CPU).
 
-### Windows (10 / 11 x64)
+</details>
+
+<details>
+<summary><b>🪟 Windows (10 / 11 x64)</b></summary>
+
 1. Run `Equiliser-Setup-v1.0.6.exe`, `Equiliser-v1.0.6.msi`, or the portable `Equiliser.exe`.
 2. Equiliser runs system-wide via the native WASAPI C++20 engine with a persistent System Tray controller and per-session audio routing.
 
-### Safari (17+)
+</details>
+
+<details>
+<summary><b>🧭 Safari (17+)</b></summary>
+
 1. Unzip `Equiliser-Pro-v1.0.6-Safari-Extension.zip`.
 2. Open **Safari → Settings → Advanced** and enable **Show features for web developers**.
 3. Under **Develop**, allow unsigned extensions (or convert `extension/` with `xcrun safari-web-extension-converter`), then enable **Equiliser Pro** in **Safari → Settings → Extensions**.
 
+</details>
+
 ---
 
-## Architecture & Tech Stack
+## 🏗️ Architecture & Tech Stack
+
+```mermaid
+flowchart TB
+    Core["core-dsp (C++20 SIMD)<br/>PEQ • M/S • DynEQ • Convolver • LTAS • Limiter"]
+
+    Core -->|JNI + AudioFX| Android["Android (app/)<br/>Kotlin • Jetpack Compose • LiteRT v2"]
+    Core -->|CoreAudio Tap + vDSP| macOS["macOS (macos/)<br/>Swift 6 • SwiftUI • HAL • AUv3"]
+    Core -->|WASAPI Native Addon + APO| Windows["Windows (windows/)<br/>Electron • C++20 • MSI/NSIS"]
+    Core -->|WASM Bridge| Safari["Safari (safari/)<br/>Web Extension MV3 • Web Audio API"]
+```
 
 ```
 Equiliser-pro/
 ├── core-dsp/       # Shared C++20 SIMD DSP engine (PEQ, M/S, DynEQ, Convolver, LTAS, Limiter)
-├── app/            # Android — Kotlin, Jetpack Compose, Material 3, Android AudioFX (DynamicsProcessing) + libequiliser_core JNI, LiteRT v2
+├── app/            # Android — Kotlin, Jetpack Compose, Material 3, Android AudioFX + libequiliser_core JNI, LiteRT v2
 ├── macos/          # macOS   — Swift 6, SwiftUI, CoreAudio Process Tap, Accelerate vDSP, AUv3
 ├── windows/        # Windows — Electron, native C++20 WASAPI addon, optional APO, auto-updater
 ├── safari/         # Safari  — Web Extension MV3, Web Audio API + WASM core-dsp bridge
@@ -117,7 +152,15 @@ Equiliser-pro/
 
 ---
 
-## Building from Source & Contributing
+## 🔧 Building from Source & Contributing
+
+### Prerequisites
+- **Common:** `python3` (3.12+), `cmake` & C++20 compiler, `node` (22+)
+- **Android:** JDK 17+, Android SDK / NDK
+- **macOS:** Xcode 15+ (macOS 14.2+)
+- **Windows:** Visual Studio Build Tools (MSVC C++20), Node.js 22+
+
+### Version Sync & Verification
 
 The root **`VERSION`** file is the **single source of truth** across all four platforms, manifests, build scripts, and docs.
 
@@ -135,13 +178,13 @@ cd windows && npm test && npm run build:prod                      # Windows
 cd safari && node --test && node scripts/build_safari.mjs         # Safari
 ```
 
-When contributing:
+### Contribution Guidelines
 - Do not hardcode credentials, API keys, or signing fallbacks—CI/release signing uses environment secrets (`SIGNING_KEYSTORE_BASE64` / `SIGNING_KEYSTORE_PATH`, `SIGNING_KEYSTORE_PASSWORD`, `SIGNING_KEY_ALIAS`, `SIGNING_KEY_PASSWORD`, with legacy `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` compatibility in `app/build.gradle.kts`).
 - Run `python3 scripts/verify_all.py` and keep `scripts/sync_version.py --check` green before opening a pull request.
 
 ---
 
-## Privacy & Security Summary
+## 🔒 Privacy & Security Summary
 
 - **Local / RAM-Only Processing:** Real-time DSP, spectrum visualization, and ambient noise estimation run strictly locally in RAM. Zero audio files are recorded, saved, or transmitted.
 - **Opt-In Microphone Calibration:** Microphone input is strictly user-initiated for brief acoustic calibration sweeps and never runs passively in the background.
