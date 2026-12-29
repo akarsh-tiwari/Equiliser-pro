@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <type_traits>
 #include <vector>
 
 #if defined(__aarch64__) || defined(_M_ARM64)
@@ -122,13 +123,20 @@ struct SimdDouble2 {
     }
 };
 
-/* Lock-free Single-Producer Single-Consumer Triple Buffer for RT parameter snapshots */
+/* Lock-free Single-Producer Single-Consumer Triple Buffer for RT parameter snapshots.
+ * peekLatest() reads from a separate atomic-word seqlock snapshot so non-RT getters
+ * never observe a half-written slot or race with concurrent publish() / consumeLatest(). */
 template <typename T>
 class TripleBuffer {
+    static_assert(std::is_trivially_copyable_v<T>, "TripleBuffer requires trivially copyable T");
+
 public:
     TripleBuffer() noexcept {
         for (auto& slot : slots_) {
             slot = T{};
+        }
+        for (auto& w : peekWords_) {
+            w.store(0u, std::memory_order_relaxed);
         }
     }
 
@@ -136,17 +144,19 @@ public:
         for (auto& slot : slots_) {
             slot = value;
         }
-        writeIdx_ = 0;
-        readIdx_ = 2;
+        writeIdx_ = 0u;
+        readIdx_ = 2u;
         packed_.store(1u, std::memory_order_release);
+        writePeekSnapshot(value);
     }
 
-    /* Writer (UI/Control thread) */
+    /* Writer (UI/Control thread for params, or RT thread for telemetry) - wait-free */
     void publish(const T& value) noexcept {
         slots_[writeIdx_] = value;
         const uint32_t nextPacked = (writeIdx_ & 0x3u) | kDirtyBit;
         const uint32_t prev = packed_.exchange(nextPacked, std::memory_order_acq_rel);
         writeIdx_ = prev & 0x3u;
+        writePeekSnapshot(value);
     }
 
     /* Reader (Real-time audio thread) - strictly lock-free, wait-free */
@@ -162,18 +172,56 @@ public:
         return true;
     }
 
-    /* Non-RT snapshot peek for getter APIs */
+    /* Non-RT snapshot peek for getter APIs (race-free atomic-word seqlock) */
     T peekLatest() const noexcept {
-        const uint32_t idx = packed_.load(std::memory_order_acquire) & 0x3u;
-        return slots_[idx];
+        alignas(uint64_t) unsigned char raw[kRawBytes]{};
+        for (;;) {
+            const uint64_t seq1 = peekSeq_.load(std::memory_order_acquire);
+            if ((seq1 & 1u) != 0u) {
+                continue;
+            }
+            for (size_t i = 0; i < kWordCount; ++i) {
+                const uint64_t word = peekWords_[i].load(std::memory_order_relaxed);
+                std::memcpy(raw + i * sizeof(uint64_t), &word, sizeof(uint64_t));
+            }
+            std::atomic_thread_fence(std::memory_order_acquire);
+            const uint64_t seq2 = peekSeq_.load(std::memory_order_relaxed);
+            if (seq1 == seq2) {
+                T out{};
+                std::memcpy(&out, raw, sizeof(T));
+                return out;
+            }
+        }
     }
 
 private:
     static constexpr uint32_t kDirtyBit = 0x80000000u;
+    static constexpr size_t kWordCount = (sizeof(T) + sizeof(uint64_t) - 1u) / sizeof(uint64_t);
+    static constexpr size_t kRawBytes = kWordCount * sizeof(uint64_t);
+
+    void writePeekSnapshot(const T& value) noexcept {
+        const uint64_t s = peekSeq_.load(std::memory_order_relaxed);
+        peekSeq_.store(s + 1u, std::memory_order_relaxed); // odd: write in progress
+        std::atomic_thread_fence(std::memory_order_release);
+
+        alignas(uint64_t) unsigned char raw[kRawBytes]{};
+        std::memcpy(raw, &value, sizeof(T));
+        for (size_t i = 0; i < kWordCount; ++i) {
+            uint64_t word = 0u;
+            std::memcpy(&word, raw + i * sizeof(uint64_t), sizeof(uint64_t));
+            peekWords_[i].store(word, std::memory_order_relaxed);
+        }
+
+        peekSeq_.store(s + 2u, std::memory_order_release); // even: snapshot complete
+    }
+
     std::array<T, 3> slots_{};
-    uint32_t writeIdx_ = 0;
-    uint32_t readIdx_ = 2;
+    uint32_t writeIdx_ = 0u;
+    uint32_t readIdx_ = 2u;
     std::atomic<uint32_t> packed_{1u};
+
+    std::atomic<uint64_t> peekSeq_{0u};
+    std::array<std::atomic<uint64_t>, kWordCount> peekWords_{};
 };
 
 /* 64-bit Stereo Biquad DF2T using SimdDouble2 */

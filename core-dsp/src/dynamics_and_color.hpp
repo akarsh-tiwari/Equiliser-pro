@@ -448,14 +448,7 @@ public:
     }
 
     void reset() noexcept {
-        kWeightShelf_.reset();
-        kWeightHpf_.reset();
-        lookL_.fill(0.0);
-        lookR_.fill(0.0);
-        lookPos_ = 0u;
-        histL_.fill(0.0);
-        histR_.fill(0.0);
-        limiterEnv_ = 1.0;
+        resetTail();
         normGainLin_ = 1.0;
         blockEnergy_.fill(0.0);
         blockIdx_ = 0u;
@@ -469,6 +462,25 @@ public:
         integratedLufs_ = -70.0;
         lastGrDb_ = 0.0;
         lastTruePeakDbfs_ = -120.0;
+    }
+
+    /* Clears limiter/K-weight filter delay state and peak-hold window while keeping LUFS history. */
+    void resetTail() noexcept {
+        kWeightShelf_.reset();
+        kWeightHpf_.reset();
+        lookL_.fill(0.0);
+        lookR_.fill(0.0);
+        lookPos_ = 0u;
+        histL_.fill(0.0);
+        histR_.fill(0.0);
+        dequePos_.fill(0u);
+        dequeVal_.fill(0.0);
+        dequeHead_ = 0u;
+        dequeTail_ = 0u;
+        dequeCount_ = 0u;
+        sampleCounter_ = 0u;
+        limiterEnv_ = 1.0;
+        lastGrDb_ = 0.0;
     }
 
     void updateParams(const EqCoreParams& params) noexcept {
@@ -534,12 +546,32 @@ public:
                 normGainLin_ = 1.0;
             }
 
-            // 3. 4x Oversampled True-Peak Brickwall Lookahead Limiter
+            // 3. 4x Oversampled True-Peak Brickwall Lookahead Limiter with sliding-window peak-hold deque
             if (limiterEnabled_) {
                 const double tp = estimateTruePeak4x(l, r);
-                const double reqGain = (tp > ceilingLin_) ? (ceilingLin_ / tp) : 1.0;
+                const double samplePeak = std::max(std::fabs(l), std::fabs(r));
+                const double rawPeak = std::max(tp, samplePeak);
+                const double peak = (std::isfinite(rawPeak) && rawPeak > 0.0) ? rawPeak : 0.0;
+
+                // Maintain monotonic decreasing deque of peak magnitudes across [t - kLookaheadSize .. t]
+                const uint64_t t = sampleCounter_++;
+                while (dequeCount_ > 0u && (t - dequePos_[dequeHead_]) > kLookaheadSize) {
+                    dequeHead_ = (dequeHead_ + 1u) & kDequeMask;
+                    --dequeCount_;
+                }
+                while (dequeCount_ > 0u && dequeVal_[(dequeTail_ + kDequeCap - 1u) & kDequeMask] <= peak) {
+                    dequeTail_ = (dequeTail_ + kDequeCap - 1u) & kDequeMask;
+                    --dequeCount_;
+                }
+                dequePos_[dequeTail_] = t;
+                dequeVal_[dequeTail_] = peak;
+                dequeTail_ = (dequeTail_ + 1u) & kDequeMask;
+                ++dequeCount_;
+
+                const double windowPeak = dequeVal_[dequeHead_];
+                const double reqGain = (windowPeak > ceilingLin_) ? (ceilingLin_ / windowPeak) : 1.0;
                 if (reqGain < limiterEnv_) {
-                    limiterEnv_ = reqGain; // Instantaneous brickwall attack
+                    limiterEnv_ = reqGain; // Instantaneous brickwall attack held over full lookahead window
                 } else {
                     limiterEnv_ = releaseCoeff_ * limiterEnv_ + (1.0 - releaseCoeff_) * reqGain;
                 }
@@ -654,11 +686,20 @@ private:
     StereoBiquadD kWeightHpf_{};
     uint32_t samplesPer100ms_ = 4800u;
 
+    static constexpr uint32_t kDequeCap = kLookaheadSize * 2u;
+    static constexpr uint32_t kDequeMask = kDequeCap - 1u;
+
     std::array<double, kLookaheadSize> lookL_{};
     std::array<double, kLookaheadSize> lookR_{};
     uint32_t lookPos_ = 0u;
     std::array<double, 3> histL_{};
     std::array<double, 3> histR_{};
+    std::array<uint64_t, kDequeCap> dequePos_{};
+    std::array<double, kDequeCap> dequeVal_{};
+    uint32_t dequeHead_ = 0u;
+    uint32_t dequeTail_ = 0u;
+    uint32_t dequeCount_ = 0u;
+    uint64_t sampleCounter_ = 0u;
 
     double limiterEnv_ = 1.0;
     double normGainLin_ = 1.0;

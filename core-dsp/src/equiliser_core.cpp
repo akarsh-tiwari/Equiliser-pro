@@ -8,6 +8,7 @@
 #include "simd_math.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -26,6 +27,12 @@ public:
         workL_.assign(chunkSize_, 0.0);
         workR_.assign(chunkSize_, 0.0);
 
+        const uint64_t srBits = doubleToBits(sampleRate_);
+        configuredSampleRateBits_.store(srBits, std::memory_order_release);
+        pendingSampleRateBits_.store(0u, std::memory_order_release);
+        pendingLtasSampleRateBits_.store(0u, std::memory_order_release);
+        pendingReset_.store(false, std::memory_order_release);
+
         EqCoreParams defaults{};
         fillDefaultParams(defaults);
         activeParams_ = defaults;
@@ -41,7 +48,8 @@ public:
         initTel.sample_rate = sampleRate_;
         telemetryBuffer_.initAll(initTel);
 
-        prepareAllModules();
+        prepareAllAudioModules();
+        ltas_.prepare(sampleRate_);
         applyActiveParams();
     }
 
@@ -116,25 +124,15 @@ public:
     }
 
     void setSampleRate(double sampleRate) noexcept {
-        sampleRate_ = clampDouble(sampleRate, 8000.0, 384000.0);
-        prepareAllModules();
-        applyActiveParams();
+        const double clamped = clampDouble(sampleRate, 8000.0, 384000.0);
+        const uint64_t bits = doubleToBits(clamped);
+        configuredSampleRateBits_.store(bits, std::memory_order_release);
+        pendingSampleRateBits_.store(bits, std::memory_order_release);
+        pendingLtasSampleRateBits_.store(bits, std::memory_order_release);
     }
 
     void reset() noexcept {
-        peq_.reset();
-        dynamicEq_.reset();
-        suppressor_.reset();
-        midSide_.reset();
-        virtualBass_.reset();
-        multiband_.reset();
-        autoLoudness_.reset();
-        exciter_.reset();
-        convolver_.reset();
-        spatial_.reset();
-        bs1770_.reset();
-        silentSampleCount_ = 0u;
-        silenceGateActive_ = false;
+        pendingReset_.store(true, std::memory_order_release);
     }
 
     void publishParams(const EqCoreParams& params) noexcept {
@@ -204,7 +202,8 @@ public:
     }
 
     int32_t loadIrWav(const uint8_t* wavBytes, size_t wavSize) noexcept {
-        return convolver_.loadIrWav(wavBytes, wavSize);
+        const double targetSr = bitsToDouble(configuredSampleRateBits_.load(std::memory_order_acquire));
+        return convolver_.loadIrWav(wavBytes, wavSize, targetSr);
     }
 
     int32_t loadIrPcm(const float* leftIr, const float* rightIr, uint32_t irFrames) noexcept {
@@ -219,16 +218,41 @@ public:
         return spatial_.loadCustomHrir(leftHrir, rightHrir, hrirFrames);
     }
 
-    void ltasBeginReference() noexcept { ltas_.beginReference(); }
+    void ltasBeginReference() noexcept {
+        applyPendingLtasSampleRate();
+        ltas_.beginReference();
+    }
     void ltasFeedReference(const float* l, const float* r, uint32_t n) noexcept { ltas_.feedReference(l, r, n); }
-    void ltasBeginTarget() noexcept { ltas_.beginTarget(); }
+    void ltasBeginTarget() noexcept {
+        applyPendingLtasSampleRate();
+        ltas_.beginTarget();
+    }
     void ltasFeedTarget(const float* l, const float* r, uint32_t n) noexcept { ltas_.feedTarget(l, r, n); }
     int32_t ltasComputeMatchEq(double maxGainDb, EqCoreLtasMatchResult* out) const noexcept {
         return ltas_.computeMatchEq(maxGainDb, out);
     }
 
 private:
-    void prepareAllModules() noexcept {
+    static uint64_t doubleToBits(double v) noexcept {
+        uint64_t bits = 0u;
+        std::memcpy(&bits, &v, sizeof(bits));
+        return bits;
+    }
+
+    static double bitsToDouble(uint64_t bits) noexcept {
+        double v = 0.0;
+        std::memcpy(&v, &bits, sizeof(v));
+        return v;
+    }
+
+    void applyPendingLtasSampleRate() noexcept {
+        const uint64_t bits = pendingLtasSampleRateBits_.exchange(0u, std::memory_order_acq_rel);
+        if (bits != 0u) {
+            ltas_.prepare(bitsToDouble(bits));
+        }
+    }
+
+    void prepareAllAudioModules() noexcept {
         silenceHoldSamples_ = static_cast<uint64_t>(std::llround(sampleRate_ * 0.500)); // 500 ms hold
         peq_.prepare(sampleRate_);
         dynamicEq_.prepare(sampleRate_);
@@ -241,7 +265,36 @@ private:
         convolver_.prepare(sampleRate_);
         spatial_.prepare(sampleRate_);
         bs1770_.prepare(sampleRate_);
-        ltas_.prepare(sampleRate_);
+    }
+
+    void resetAllAudioModules() noexcept {
+        peq_.reset();
+        dynamicEq_.reset();
+        suppressor_.reset();
+        midSide_.reset();
+        virtualBass_.reset();
+        multiband_.reset();
+        autoLoudness_.reset();
+        exciter_.reset();
+        convolver_.reset();
+        spatial_.reset();
+        bs1770_.reset();
+        silentSampleCount_ = 0u;
+        silenceGateActive_ = false;
+    }
+
+    void drainAndResetTails() noexcept {
+        peq_.reset();
+        dynamicEq_.reset();
+        suppressor_.reset();
+        midSide_.reset();
+        virtualBass_.reset();
+        multiband_.reset();
+        autoLoudness_.reset();
+        exciter_.reset();
+        convolver_.reset();
+        spatial_.reset();
+        bs1770_.resetTail();
     }
 
     void applyActiveParams() noexcept {
@@ -271,8 +324,21 @@ private:
     }
 
     void processDoubleChunk(double* left, double* right, uint32_t frames) noexcept {
-        if (paramsBuffer_.consumeLatest(activeParams_)) {
+        // Apply control-thread reconfig/reset requests safely at the audio block boundary
+        bool needsApply = paramsBuffer_.consumeLatest(activeParams_);
+        const uint64_t pendingSrBits = pendingSampleRateBits_.exchange(0u, std::memory_order_acq_rel);
+        if (pendingSrBits != 0u) {
+            sampleRate_ = clampDouble(bitsToDouble(pendingSrBits), 8000.0, 384000.0);
+            prepareAllAudioModules();
+            silentSampleCount_ = 0u;
+            silenceGateActive_ = false;
+            needsApply = true;
+        }
+        if (needsApply) {
             applyActiveParams();
+        }
+        if (pendingReset_.exchange(false, std::memory_order_acq_rel)) {
+            resetAllAudioModules();
         }
 
         // Compute input RMS & peak for silence gate and telemetry
@@ -293,22 +359,22 @@ private:
 
         if (activeParams_.bypassed != 0) {
             silenceGateActive_ = false;
+            silentSampleCount_ = 0u;
             publishTelemetry(inRms, inRms);
             return;
         }
 
-        // Zero-CPU Silence Gate (suspend DSP after ~500 ms below threshold; wake instantaneously on first frame)
+        // Zero-CPU Silence Gate: stay awake until BOTH input has been below threshold for >= 500 ms
+        // AND the DSP output tail has drained below threshold. On entry, clear residual state/DC/denormals.
+        // Wake instantaneously on the very first frame above threshold.
         if (activeParams_.silence_gate_enabled != 0) {
-            if (inPeak <= silenceThresholdLin_) {
-                silentSampleCount_ += frames;
-                if (silentSampleCount_ >= silenceHoldSamples_) {
-                    silenceGateActive_ = true;
+            if (silenceGateActive_) {
+                if (inPeak <= silenceThresholdLin_) {
                     publishTelemetry(inRms, inRms);
                     return;
                 }
-            } else {
-                silentSampleCount_ = 0u;
                 silenceGateActive_ = false;
+                silentSampleCount_ = 0u;
             }
         } else {
             silentSampleCount_ = 0u;
@@ -358,16 +424,35 @@ private:
         // 12. ITU-R BS.1770 -14 LUFS Loudness Normalizer + 4x True-Peak Brickwall Limiter
         bs1770_.processBlock(left, right, frames);
 
-        // Output RMS measurement
+        // Output RMS & peak measurement (used for tail-aware silence gating)
         double outSumSq = 0.0;
+        double outPeak = 0.0;
         for (uint32_t i = 0; i < frames; ++i) {
             const double l = sanitizeSample(left[i]);
             const double r = sanitizeSample(right[i]);
             left[i] = l;
             right[i] = r;
             outSumSq += 0.5 * (l * l + r * r);
+            const double p = std::max(std::fabs(l), std::fabs(r));
+            if (p > outPeak) {
+                outPeak = p;
+            }
         }
         const double outRms = std::sqrt(outSumSq / static_cast<double>(frames));
+
+        if (activeParams_.silence_gate_enabled != 0) {
+            if (inPeak <= silenceThresholdLin_) {
+                silentSampleCount_ += frames;
+                if (silentSampleCount_ >= silenceHoldSamples_ && outPeak <= silenceThresholdLin_) {
+                    silenceGateActive_ = true;
+                    drainAndResetTails();
+                }
+            } else {
+                silentSampleCount_ = 0u;
+                silenceGateActive_ = false;
+            }
+        }
+
         publishTelemetry(inRms, outRms);
     }
 
@@ -393,6 +478,10 @@ private:
     }
 
     double sampleRate_ = 48000.0;
+    std::atomic<uint64_t> configuredSampleRateBits_{0u};
+    std::atomic<uint64_t> pendingSampleRateBits_{0u};
+    std::atomic<uint64_t> pendingLtasSampleRateBits_{0u};
+    std::atomic<bool> pendingReset_{false};
     uint32_t chunkSize_ = 512u;
     double masterPreampLin_ = 1.0;
     double autoPreampAppliedDb_ = 0.0;

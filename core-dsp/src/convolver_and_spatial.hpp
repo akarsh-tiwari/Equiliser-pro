@@ -10,6 +10,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
+#include <memory>
 #include <new>
 #include <vector>
 
@@ -113,7 +115,7 @@ public:
         return EQ_CORE_OK;
     }
 
-    int32_t loadIrWav(const uint8_t* wavBytes, size_t wavSize) noexcept {
+    int32_t loadIrWav(const uint8_t* wavBytes, size_t wavSize, double targetSampleRate = 0.0) noexcept {
         if (!wavBytes || wavSize < 44u) {
             return EQ_CORE_ERR_INVALID_ARG;
         }
@@ -123,30 +125,46 @@ public:
 
         uint16_t audioFormat = 0u;
         uint16_t numChannels = 0u;
+        uint32_t wavSampleRate = 0u;
+        uint16_t blockAlign = 0u;
         uint16_t bitsPerSample = 0u;
         const uint8_t* dataPtr = nullptr;
-        uint32_t dataBytes = 0u;
+        size_t dataBytes = 0u;
+        bool hasFmt = false;
 
         size_t pos = 12u;
-        while (pos + 8u <= wavSize) {
+        while (pos <= wavSize && (wavSize - pos) >= 8u) {
             const uint8_t* hdr = wavBytes + pos;
-            const uint32_t chunkSize = readU32LE(hdr + 4);
+            const uint32_t chunkSize32 = readU32LE(hdr + 4);
+            const size_t chunkSize = static_cast<size_t>(chunkSize32);
             pos += 8u;
-            if (pos + chunkSize > wavSize) {
+            if (chunkSize > wavSize - pos) {
                 break;
             }
             if (std::memcmp(hdr, "fmt ", 4) == 0 && chunkSize >= 16u) {
                 audioFormat = readU16LE(wavBytes + pos + 0);
                 numChannels = readU16LE(wavBytes + pos + 2);
+                wavSampleRate = readU32LE(wavBytes + pos + 4);
+                blockAlign = readU16LE(wavBytes + pos + 12);
                 bitsPerSample = readU16LE(wavBytes + pos + 14);
+                hasFmt = true;
             } else if (std::memcmp(hdr, "data", 4) == 0) {
                 dataPtr = wavBytes + pos;
                 dataBytes = chunkSize;
             }
-            pos += chunkSize + (chunkSize & 1u);
+            pos += chunkSize;
+            if ((chunkSize32 & 1u) != 0u) {
+                if (pos >= wavSize) {
+                    break;
+                }
+                ++pos;
+            }
         }
 
-        if (!dataPtr || dataBytes == 0u || numChannels == 0u || numChannels > 8u) {
+        if (!hasFmt || !dataPtr || dataBytes == 0u || numChannels == 0u || numChannels > 8u) {
+            return EQ_CORE_ERR_UNSUPPORTED_FORMAT;
+        }
+        if (wavSampleRate < 8000u || wavSampleRate > 384000u) {
             return EQ_CORE_ERR_UNSUPPORTED_FORMAT;
         }
         const bool isPcm = (audioFormat == 1u) && (bitsPerSample == 16u || bitsPerSample == 24u || bitsPerSample == 32u);
@@ -155,30 +173,99 @@ public:
             return EQ_CORE_ERR_UNSUPPORTED_FORMAT;
         }
 
-        const uint32_t bytesPerSample = bitsPerSample / 8u;
-        const uint32_t frameStride = bytesPerSample * numChannels;
-        if (frameStride == 0u) {
+        const size_t bytesPerSample = static_cast<size_t>(bitsPerSample / 8u);
+        const size_t frameStride = bytesPerSample * static_cast<size_t>(numChannels);
+        if (frameStride == 0u || (blockAlign != 0u && static_cast<size_t>(blockAlign) < frameStride)) {
             return EQ_CORE_ERR_UNSUPPORTED_FORMAT;
         }
-        const uint32_t totalFrames = std::min(kMaxIrFrames, dataBytes / frameStride);
-        if (totalFrames == 0u) {
+
+        const size_t rawFrames = dataBytes / frameStride;
+        if (rawFrames == 0u) {
             return EQ_CORE_ERR_PARSE_FAILED;
         }
 
-        std::vector<float> left(totalFrames, 0.0f);
-        std::vector<float> right(totalFrames, 0.0f);
+        const double dstRate = (std::isfinite(targetSampleRate) && targetSampleRate >= 8000.0 && targetSampleRate <= 384000.0)
+            ? targetSampleRate
+            : static_cast<double>(wavSampleRate);
+        const double srcRate = static_cast<double>(wavSampleRate);
+        const bool needsResample = (std::fabs(srcRate - dstRate) >= 1.0);
+        const double ratio = srcRate / dstRate;
 
-        for (uint32_t f = 0; f < totalFrames; ++f) {
-            const uint8_t* framePtr = dataPtr + static_cast<size_t>(f) * frameStride;
-            left[f] = decodeSample(framePtr, audioFormat, bitsPerSample);
+        // Bound decoded source frames to avoid excessive temporary allocation on long/crafted WAVs
+        constexpr size_t kMaxSourceCap = static_cast<size_t>(kMaxIrFrames) * 8u;
+        const size_t neededSrcFrames = needsResample
+            ? std::min<size_t>(kMaxSourceCap, static_cast<size_t>(std::ceil(static_cast<double>(kMaxIrFrames) * ratio)) + 32u)
+            : static_cast<size_t>(kMaxIrFrames);
+        const size_t srcFrames = std::min(rawFrames, neededSrcFrames);
+        if (srcFrames == 0u) {
+            return EQ_CORE_ERR_PARSE_FAILED;
+        }
+
+        std::unique_ptr<float[]> srcLeft(new (std::nothrow) float[srcFrames]);
+        std::unique_ptr<float[]> srcRight(new (std::nothrow) float[srcFrames]);
+        if (!srcLeft || !srcRight) {
+            return EQ_CORE_ERR_OUT_OF_MEMORY;
+        }
+
+        for (size_t f = 0; f < srcFrames; ++f) {
+            const uint8_t* framePtr = dataPtr + f * frameStride;
+            srcLeft[f] = decodeSample(framePtr, audioFormat, bitsPerSample);
             if (numChannels >= 2u) {
-                right[f] = decodeSample(framePtr + bytesPerSample, audioFormat, bitsPerSample);
+                srcRight[f] = decodeSample(framePtr + bytesPerSample, audioFormat, bitsPerSample);
             } else {
-                right[f] = left[f];
+                srcRight[f] = srcLeft[f];
             }
         }
 
-        return loadIrPcm(left.data(), right.data(), totalFrames);
+        if (!needsResample) {
+            return loadIrPcm(srcLeft.get(), srcRight.get(), static_cast<uint32_t>(srcFrames));
+        }
+
+        // Blackman-windowed sinc resampler from wavSampleRate to engine targetSampleRate.
+        // Scales by min(ratio, 1.0) so passband / Dirac convolution gain stays exact (0 dB).
+        const double estOutFrames = std::floor(static_cast<double>(srcFrames) / ratio);
+        const uint32_t outFrames = static_cast<uint32_t>(std::clamp(
+            static_cast<size_t>(estOutFrames > 0.0 ? estOutFrames : 1.0),
+            static_cast<size_t>(1u),
+            static_cast<size_t>(kMaxIrFrames)
+        ));
+
+        std::unique_ptr<float[]> resL(new (std::nothrow) float[outFrames]);
+        std::unique_ptr<float[]> resR(new (std::nothrow) float[outFrames]);
+        if (!resL || !resR) {
+            return EQ_CORE_ERR_OUT_OF_MEMORY;
+        }
+
+        const double fc = std::min(1.0, 1.0 / ratio);
+        const double gainScale = ratio * fc; // == min(ratio, 1.0), preserves unity DC/passband gain
+        const double halfWidth = 8.0 / fc;
+        const int64_t srcCount = static_cast<int64_t>(srcFrames);
+
+        for (uint32_t m = 0; m < outFrames; ++m) {
+            const double center = static_cast<double>(m) * ratio;
+            const int64_t kStart = std::max<int64_t>(0, static_cast<int64_t>(std::floor(center - halfWidth)));
+            const int64_t kEnd = std::min<int64_t>(srcCount - 1, static_cast<int64_t>(std::ceil(center + halfWidth)));
+
+            double accL = 0.0;
+            double accR = 0.0;
+            for (int64_t k = kStart; k <= kEnd; ++k) {
+                const double d = static_cast<double>(k) - center;
+                if (std::fabs(d) > halfWidth) {
+                    continue;
+                }
+                const double x = fc * d;
+                const double sinc = (std::fabs(x) < 1.0e-9) ? 1.0 : (std::sin(kPi * x) / (kPi * x));
+                const double u = (d / halfWidth) * kPi; // [-pi, +pi]
+                const double win = 0.42 + 0.5 * std::cos(u) + 0.08 * std::cos(2.0 * u);
+                const double coeff = sinc * win;
+                accL += static_cast<double>(srcLeft[static_cast<size_t>(k)]) * coeff;
+                accR += static_cast<double>(srcRight[static_cast<size_t>(k)]) * coeff;
+            }
+            resL[m] = static_cast<float>(sanitizeSample(accL * gainScale));
+            resR[m] = static_cast<float>(sanitizeSample(accR * gainScale));
+        }
+
+        return loadIrPcm(resL.get(), resR.get(), outFrames);
     }
 
     void clearIr() noexcept {
@@ -208,17 +295,18 @@ public:
         const double wetMix = wet_ * gainLin_;
 
         for (uint32_t i = 0; i < frames; ++i) {
-            const double dryL = left[i];
-            const double dryR = right[i];
+            // Delay dry path by exactly kBlockSize samples to stay phase-aligned with partitioned FFT wet output
+            const double delayedDryL = inAccumL_[inPos_];
+            const double delayedDryR = inAccumR_[inPos_];
             const double convL = outReadyL_[inPos_];
             const double convR = outReadyR_[inPos_];
 
-            inAccumL_[inPos_] = dryL;
-            inAccumR_[inPos_] = dryR;
+            inAccumL_[inPos_] = left[i];
+            inAccumR_[inPos_] = right[i];
             ++inPos_;
 
-            left[i] = sanitizeSample(dryL * dryMix + convL * wetMix);
-            right[i] = sanitizeSample(dryR * dryMix + convR * wetMix);
+            left[i] = sanitizeSample(delayedDryL * dryMix + convL * wetMix);
+            right[i] = sanitizeSample(delayedDryR * dryMix + convR * wetMix);
 
             if (inPos_ == kBlockSize) {
                 processPartition(*bank);
@@ -383,11 +471,17 @@ public:
 
     void prepare(double sampleRate) noexcept {
         sampleRate_ = clampDouble(sampleRate, 8000.0, 384000.0);
-        HrirSet identity{};
-        identity.irL[0] = 1.0;
-        identity.irR[0] = 1.0;
-        customHrirBuffer_.initAll(identity);
-        activeCustomHrir_ = identity;
+        if (!hrirInitialized_) {
+            HrirSet identity{};
+            identity.irL[0] = 1.0;
+            identity.irR[0] = 1.0;
+            customHrirBuffer_.initAll(identity);
+            activeCustomHrir_ = identity;
+            hrirInitialized_ = true;
+        }
+        // Force parametric HRIR re-synthesis at the new sample rate on next updateParams()
+        lastAzimuth_ = 999.0;
+        lastElevation_ = 999.0;
         synthesizeParametricHrir(0.0, 0.0);
         reset();
     }
@@ -397,6 +491,8 @@ public:
         bs2bLoR_ = 0.0;
         bs2bHiL_ = 0.0;
         bs2bHiR_ = 0.0;
+        bs2bPrevInL_ = 0.0;
+        bs2bPrevInR_ = 0.0;
         hrtfHistL_.fill(0.0);
         hrtfHistR_.fill(0.0);
         hrtfPos_ = 0u;
@@ -407,19 +503,20 @@ public:
         const double fc = clampDouble(params.bs2b_cutoff_hz, 300.0, 2000.0);
         const double feedDb = clampDouble(params.bs2b_feed_db, 1.0, 15.0);
 
-        // BS2B crossfeed coefficient derivation (Bauer / Mikhaylov)
-        const double gLo = dbToLinear(-feedDb);
-        const double gHi = 1.0 - gLo;
+        // BS2B crossfeed coefficient derivation (Bauer / Mikhaylov):
+        // At DC: H_hi(0) / H_lo(0) = 10^(feedDb/20) and H_hi(0) + H_lo(0) = 1.
+        // With matched pole x = exp(-2*pi*fc/sr), H_hi(z) = 1 - H_lo(z) holds identically
+        // across all frequencies (exact 0 dB flat mono sum, fc = -3 dB crossfeed low-pass,
+        // Nyquist direct gain = 0 dB).
+        const double feedRatio = dbToLinear(feedDb);
+        const double gLo = 1.0 / (1.0 + feedRatio);
         const double x = std::exp(-kTwoPi * fc / sampleRate_);
         bs2bB1Lo_ = x;
         bs2bA0Lo_ = gLo * (1.0 - x);
 
-        // Direct path high-shelf compensation
-        const double fcHi = fc * 2.0;
-        const double xHi = std::exp(-kTwoPi * fcHi / sampleRate_);
-        bs2bB1Hi_ = xHi;
-        bs2bA0Hi_ = 1.0 - gHi * (1.0 - xHi);
-        bs2bA1Hi_ = -xHi;
+        bs2bB1Hi_ = x;
+        bs2bA0Hi_ = 1.0 - gLo * (1.0 - x);
+        bs2bA1Hi_ = -x;
 
         hrtfEnabled_ = (params.hrtf_enabled != 0);
         hrtfWet_ = clampDouble(params.hrtf_wet, 0.0, 1.0);
@@ -571,6 +668,7 @@ private:
     double bs2bPrevInR_ = 0.0;
 
     bool hrtfEnabled_ = false;
+    bool hrirInitialized_ = false;
     double hrtfWet_ = 0.0;
     double lastAzimuth_ = 999.0;
     double lastElevation_ = 999.0;

@@ -1,12 +1,14 @@
 #include "equiliser_core.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <limits>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -597,6 +599,482 @@ void testAllModulesZeroNanStress() {
     eq_core_destroy(h);
 }
 
+void testBs2bFrequencyResponse() {
+    EqCoreHandle* h = eq_core_create(kSampleRate, 512u);
+    EqCoreParams p{};
+    eq_core_default_params(&p);
+    p.auto_preamp_enabled = 0;
+    p.true_peak_limiter_enabled = 0;
+    p.silence_gate_enabled = 0;
+    p.bs2b_enabled = 1;
+    p.bs2b_cutoff_hz = 700.0;
+    p.bs2b_feed_db = 4.5;
+    p.hrtf_enabled = 0;
+    eq_core_set_params(h, &p);
+
+    auto measureHardPan = [&](double freqHz, double& outDirectDb, double& outCrossDb) {
+        eq_core_reset(h);
+        const size_t n = 16384;
+        std::vector<double> l(n), r(n, 0.0);
+        generateSine(l, freqHz, 0.3, kSampleRate);
+        const double inDb = rmsDb(l, 8192);
+        eq_core_process_planar_f64(h, l.data(), r.data(), static_cast<uint32_t>(n));
+        outDirectDb = rmsDb(l, 8192) - inDb;
+        outCrossDb = rmsDb(r, 8192) - inDb;
+    };
+
+    double dLow = 0.0, xLow = 0.0;
+    double dFc = 0.0, xFc = 0.0;
+    double dHigh = 0.0, xHigh = 0.0;
+    measureHardPan(40.0, dLow, xLow);
+    measureHardPan(700.0, dFc, xFc);
+    measureHardPan(12000.0, dHigh, xHigh);
+
+    const double feedMeasured = dLow - xLow;
+    const double lpDropAtFc = xLow - xFc;
+    char msg[192];
+    std::snprintf(msg, sizeof(msg),
+                  "(dLow=%.2f xLow=%.2f feed=%.2f dFc=%.2f xFc=%.2f lpDrop=%.2f dHigh=%.2f xHigh=%.2f)",
+                  dLow, xLow, feedMeasured, dFc, xFc, lpDropAtFc, dHigh, xHigh);
+    expect(std::fabs(feedMeasured - 4.5) < 0.25 &&
+           dLow > xLow &&
+           std::fabs(lpDropAtFc - 3.0) < 0.45 &&
+           dHigh > -0.25 &&
+           xHigh < -20.0,
+           "BS2B Crossfeed low-pass + high-shelf frequency response", msg);
+
+    // Mono sum must be exact 0.00 dB flat at low, cutoff, and high frequencies
+    double maxMonoErr = 0.0;
+    for (double f : {60.0, 700.0, 4000.0, 12000.0}) {
+        eq_core_reset(h);
+        const size_t n = 16384;
+        std::vector<double> l(n), r(n);
+        generateSine(l, f, 0.3, kSampleRate);
+        r = l;
+        const double inDb = rmsDb(l, 8192);
+        eq_core_process_planar_f64(h, l.data(), r.data(), static_cast<uint32_t>(n));
+        const double err = std::fabs((rmsDb(l, 8192) - inDb));
+        maxMonoErr = std::max(maxMonoErr, err);
+    }
+    std::snprintf(msg, sizeof(msg), "(maxMonoErr=%.5f dB)", maxMonoErr);
+    expect(maxMonoErr < 0.02, "BS2B Crossfeed exact 0 dB flat mono sum", msg);
+    eq_core_destroy(h);
+}
+
+void testLookaheadLimiterPeakHoldWindow() {
+    EqCoreHandle* h = eq_core_create(kSampleRate, 512u);
+    EqCoreParams p{};
+    eq_core_default_params(&p);
+    p.auto_preamp_enabled = 0;
+    p.silence_gate_enabled = 0;
+    p.true_peak_limiter_enabled = 1;
+    p.limiter_ceiling_dbfs = -0.5;
+    p.limiter_release_ms = 20.0; // Fast release exposes premature release bugs immediately
+    eq_core_set_params(h, &p);
+
+    const double ceilingLin = std::pow(10.0, -0.5 / 20.0);
+    // Feed a constant low-level probe tone (0.2) with a huge spike (4.0) at sample 0.
+    // While the spike is inside the 64-sample lookahead window [0..64], the probe must stay
+    // held near ceilingLin/4.0 (~0.0472) with ZERO premature release before sample 64 exits.
+    const size_t total = 8192;
+    std::vector<double> l(total, 0.2), r(total, 0.2);
+    l[0] = 4.0;
+    r[0] = 4.0;
+
+    eq_core_process_planar_f64(h, l.data(), r.data(), static_cast<uint32_t>(total));
+
+    const double expectedGain = ceilingLin / 4.0;
+    // Output at sample 64 is delayed sample 0 (4.0 * expectedGain = ceilingLin)
+    // Output at sample 65 is delayed sample 1 (0.2 * expectedGain) -> check no premature release!
+    // Wait: during samples 0..63, delayed samples are 0.0, so check sample 64 (spike) and sample 65 (immediately after spike)
+    const double spikeOut = l[64];
+    const double postSpikeOut = l[65];
+    const double lateOut = l[total - 1]; // After ~170 ms with 20 ms release, peak must NOT be stuck!
+    // Also test a second spike later in the buffer (after wraparound)
+    std::vector<double> l2(1024, 0.0), r2(1024, 0.0);
+    l2[300] = 4.0;
+    r2[300] = 4.0;
+    eq_core_process_planar_f64(h, l2.data(), r2.data(), static_cast<uint32_t>(l2.size()));
+    double maxAbs = 0.0;
+    for (double v : l) maxAbs = std::max(maxAbs, std::fabs(v));
+    for (double v : l2) maxAbs = std::max(maxAbs, std::fabs(v));
+
+    char msg[192];
+    std::snprintf(msg, sizeof(msg),
+                  "(spikeOut=%.4f ceil=%.4f post65=%.4f expPost=%.4f late=%.4f max=%.4f)",
+                  spikeOut, ceilingLin, postSpikeOut, 0.2 * expectedGain, lateOut, maxAbs);
+    expect(allFinite(l, r) &&
+           maxAbs <= ceilingLin + 1.0e-5 &&
+           std::fabs(spikeOut - ceilingLin) < 1.0e-3 &&
+           postSpikeOut <= 0.2 * expectedGain * 1.05 &&
+           lateOut > 0.195,
+           "Lookahead limiter peak-hold tracks full window without premature release or stuck peak",
+           msg);
+    eq_core_destroy(h);
+}
+
+void testTripleBufferConcurrentPeekLatest() {
+    EqCoreHandle* h = eq_core_create(kSampleRate, 256u);
+    {
+        EqCoreParams init{};
+        eq_core_default_params(&init);
+        init.preamp_db = 0.0;
+        init.listening_volume_pct = 0.0;
+        for (int b = 0; b < EQ_CORE_ISO_BAND_COUNT; ++b) {
+            init.iso_gains_db[b] = 0.0;
+        }
+        eq_core_set_params(h, &init);
+    }
+
+    std::atomic<bool> stop{false};
+    std::atomic<int> tornReads{0};
+    std::atomic<uint64_t> totalReads{0};
+
+    std::thread writer([&]() {
+        EqCoreParams p{};
+        eq_core_default_params(&p);
+        for (int i = 1; i <= 30000; ++i) {
+            const double val = static_cast<double>(i % 100);
+            p.preamp_db = val;
+            p.listening_volume_pct = val;
+            for (int b = 0; b < EQ_CORE_ISO_BAND_COUNT; ++b) {
+                p.iso_gains_db[b] = val;
+            }
+            eq_core_set_params(h, &p);
+        }
+        stop.store(true, std::memory_order_release);
+    });
+
+    std::thread audio([&]() {
+        std::vector<float> l(256, 0.0f), r(256, 0.0f);
+        while (!stop.load(std::memory_order_acquire)) {
+            eq_core_process_planar_f32(h, l.data(), r.data(), 256u);
+        }
+    });
+
+    auto readerFn = [&]() {
+        EqCoreParams snap{};
+        EqCoreTelemetry tel{};
+        while (!stop.load(std::memory_order_acquire)) {
+            eq_core_get_params(h, &snap);
+            eq_core_get_telemetry(h, &tel);
+            totalReads.fetch_add(1u, std::memory_order_relaxed);
+            const double ref = snap.preamp_db;
+            if (snap.listening_volume_pct != ref || !std::isfinite(tel.sample_rate)) {
+                tornReads.fetch_add(1, std::memory_order_relaxed);
+                continue;
+            }
+            for (int b = 0; b < EQ_CORE_ISO_BAND_COUNT; ++b) {
+                if (snap.iso_gains_db[b] != ref) {
+                    tornReads.fetch_add(1, std::memory_order_relaxed);
+                    break;
+                }
+            }
+        }
+    };
+
+    std::thread reader1(readerFn);
+    std::thread reader2(readerFn);
+
+    writer.join();
+    audio.join();
+    reader1.join();
+    reader2.join();
+
+    char msg[96];
+    std::snprintf(msg, sizeof(msg), "(tornReads=%d totalReads=%llu)",
+                  tornReads.load(), static_cast<unsigned long long>(totalReads.load()));
+    expect(tornReads.load() == 0 && totalReads.load() > 0u,
+           "TripleBuffer::peekLatest() concurrent race-free snapshot reads", msg);
+    eq_core_destroy(h);
+}
+
+void testConcurrentSetSampleRateAndReset() {
+    EqCoreHandle* h = eq_core_create(48000.0, 256u);
+    EqCoreParams p{};
+    eq_core_default_params(&p);
+    p.silence_gate_enabled = 0;
+    p.iso_eq_enabled = 1;
+    p.iso_gains_db[2] = 4.0;
+    p.phase_mode = EQ_PHASE_LINEAR_FFT;
+    p.resonance_suppressor_enabled = 1;
+    p.resonance_depth = 0.5;
+    p.multiband_enabled = 1;
+    p.bs2b_enabled = 1;
+    p.hrtf_enabled = 1;
+    p.hrtf_azimuth_deg = 30.0;
+    p.hrtf_wet = 0.5;
+    p.convolver_enabled = 1;
+    p.convolver_wet = 0.3;
+    eq_core_set_params(h, &p);
+
+    std::vector<float> ir(128, 0.0f);
+    ir[0] = 0.8f;
+    eq_core_load_ir_pcm(h, ir.data(), ir.data(), 128u);
+
+    std::atomic<bool> stop{false};
+    std::atomic<int> nonFiniteCount{0};
+
+    std::thread audio([&]() {
+        std::vector<float> l(256, 0.0f), r(256, 0.0f);
+        while (!stop.load(std::memory_order_acquire)) {
+            for (uint32_t i = 0; i < 256u; ++i) {
+                const float s = static_cast<float>(0.25 * std::sin(2.0 * kPi * 440.0 * static_cast<double>(i) / 48000.0));
+                l[i] = s;
+                r[i] = -s;
+            }
+            eq_core_process_planar_f32(h, l.data(), r.data(), 256u);
+            for (uint32_t i = 0; i < 256u; ++i) {
+                if (!std::isfinite(l[i]) || !std::isfinite(r[i])) {
+                    nonFiniteCount.fetch_add(1, std::memory_order_relaxed);
+                }
+            }
+        }
+    });
+
+    constexpr double kRates[4] = {44100.0, 48000.0, 96000.0, 192000.0};
+    for (int i = 0; i < 120; ++i) {
+        eq_core_set_sample_rate(h, kRates[i % 4]);
+        if (i % 3 == 0) {
+            eq_core_reset(h);
+        }
+    }
+    eq_core_set_sample_rate(h, 96000.0);
+    stop.store(true, std::memory_order_release);
+    audio.join();
+
+    // Process one final block so pending sample rate applies and telemetry updates
+    std::vector<float> l(256, 0.0f), r(256, 0.0f);
+    eq_core_process_planar_f32(h, l.data(), r.data(), 256u);
+    EqCoreTelemetry tel{};
+    eq_core_get_telemetry(h, &tel);
+
+    char msg[96];
+    std::snprintf(msg, sizeof(msg), "(nonFinite=%d finalSr=%.1f)", nonFiniteCount.load(), tel.sample_rate);
+    expect(nonFiniteCount.load() == 0 && std::fabs(tel.sample_rate - 96000.0) < 1.0,
+           "Concurrent eq_core_set_sample_rate & eq_core_reset race-free", msg);
+    eq_core_destroy(h);
+}
+
+void testWavOverflowResampleAndDryWetAlignment() {
+    EqCoreHandle* h = eq_core_create(48000.0, 512u);
+    EqCoreParams p{};
+    eq_core_default_params(&p);
+    p.auto_preamp_enabled = 0;
+    p.true_peak_limiter_enabled = 0;
+    p.silence_gate_enabled = 0;
+    p.convolver_enabled = 1;
+    p.convolver_wet = 0.5;
+    p.convolver_gain_db = 0.0;
+    eq_core_set_params(h, &p);
+
+    // 1. Malicious 32-bit overflow chunkSize in WAV must be rejected cleanly without OOB read
+    std::vector<float> tiny(32, 0.0f);
+    tiny[0] = 0.5f;
+    auto badWav = buildStereoWav16(tiny, tiny, 48000u);
+    badWav[40] = 0xFFu;
+    badWav[41] = 0xFFu;
+    badWav[42] = 0xFFu;
+    badWav[43] = 0xFFu;
+    const int32_t stOverflow = eq_core_load_ir_wav(h, badWav.data(), badWav.size());
+
+    // 2. Zero sample rate WAV must be rejected cleanly
+    auto badSrWav = buildStereoWav16(tiny, tiny, 0u);
+    const int32_t stBadSr = eq_core_load_ir_wav(h, badSrWav.data(), badSrWav.size());
+    expect(stOverflow != EQ_CORE_OK && stBadSr == EQ_CORE_ERR_UNSUPPORTED_FORMAT,
+           "WAV IR parser rejects chunkSize overflow and invalid sample rate");
+
+    // 3. Dry/wet delay compensation: identity IR at wet=0.5 must produce ONE aligned pulse at sample 256
+    std::vector<float> idIr(256, 0.0f);
+    idIr[0] = 1.0f;
+    const auto idWav = buildStereoWav16(idIr, idIr, 48000u);
+    eq_core_load_ir_wav(h, idWav.data(), idWav.size());
+    eq_core_reset(h);
+
+    std::vector<double> l(2048, 0.0), r(2048, 0.0);
+    l[0] = 1.0;
+    r[0] = 1.0;
+    eq_core_process_planar_f64(h, l.data(), r.data(), static_cast<uint32_t>(l.size()));
+
+    double maxOther = 0.0;
+    for (size_t i = 0; i < l.size(); ++i) {
+        if (i != 256u) {
+            maxOther = std::max(maxOther, std::fabs(l[i]));
+        }
+    }
+    char msg[128];
+    std::snprintf(msg, sizeof(msg), "(pulse256=%.4f maxOther=%.6f)", l[256], maxOther);
+    expect(std::fabs(l[256] - 1.0) < 1.0e-3 && maxOther < 1.0e-4,
+           "Convolver dry/wet delay compensation is sample-exact phase-aligned", msg);
+
+    // 4. Sample-rate resampling: 96 kHz IR with 0.5x impulse at sample 40 -> 48 kHz impulse at sample 20 (out 276)
+    p.convolver_wet = 1.0;
+    eq_core_set_params(h, &p);
+    std::vector<float> ir96(256, 0.0f);
+    ir96[40] = 0.5f;
+    const auto wav96 = buildStereoWav16(ir96, ir96, 96000u);
+    const int32_t st96 = eq_core_load_ir_wav(h, wav96.data(), wav96.size());
+    eq_core_reset(h);
+
+    std::vector<double> impL(2048, 0.0), impR(2048, 0.0);
+    impL[0] = 1.0;
+    impR[0] = 1.0;
+    eq_core_process_planar_f64(h, impL.data(), impR.data(), static_cast<uint32_t>(impL.size()));
+    size_t peakIdx96 = 0;
+    double peakVal96 = 0.0;
+    double sum96 = 0.0;
+    for (size_t i = 0; i < impL.size(); ++i) {
+        sum96 += impL[i];
+        if (std::fabs(impL[i]) > peakVal96) {
+            peakVal96 = std::fabs(impL[i]);
+            peakIdx96 = i;
+        }
+    }
+    std::snprintf(msg, sizeof(msg), "(st=%d peakIdx=%zu peak=%.3f sum=%.3f)", st96, peakIdx96, peakVal96, sum96);
+    expect(st96 == EQ_CORE_OK && peakIdx96 == 276u && std::fabs(sum96 - 0.5) < 0.03,
+           "WAV IR parser resamples 96 kHz -> 48 kHz preserving timing and unity gain", msg);
+
+    // 5. Sample-rate resampling: 44.1 kHz IR with 0.5x impulse at sample 20 -> 48 kHz (~21.77 -> 22, out 278)
+    std::vector<float> ir44(256, 0.0f);
+    ir44[20] = 0.5f;
+    const auto wav44 = buildStereoWav16(ir44, ir44, 44100u);
+    const int32_t st44 = eq_core_load_ir_wav(h, wav44.data(), wav44.size());
+    eq_core_reset(h);
+
+    std::vector<double> impL2(2048, 0.0), impR2(2048, 0.0);
+    impL2[0] = 1.0;
+    impR2[0] = 1.0;
+    eq_core_process_planar_f64(h, impL2.data(), impR2.data(), static_cast<uint32_t>(impL2.size()));
+    size_t peakIdx44 = 0;
+    double peakVal44 = 0.0;
+    double sum44 = 0.0;
+    for (size_t i = 0; i < impL2.size(); ++i) {
+        sum44 += impL2[i];
+        if (std::fabs(impL2[i]) > peakVal44) {
+            peakVal44 = std::fabs(impL2[i]);
+            peakIdx44 = i;
+        }
+    }
+    std::snprintf(msg, sizeof(msg), "(st=%d peakIdx=%zu peak=%.3f sum=%.3f)", st44, peakIdx44, peakVal44, sum44);
+    expect(st44 == EQ_CORE_OK && (peakIdx44 == 277u || peakIdx44 == 278u) && std::fabs(sum44 - 0.5) < 0.03,
+           "WAV IR parser resamples 44.1 kHz -> 48 kHz preserving timing and unity gain", msg);
+
+    eq_core_destroy(h);
+}
+
+void testSilenceGateTailDrain() {
+    EqCoreHandle* h = eq_core_create(kSampleRate, 256u);
+    EqCoreParams p{};
+    eq_core_default_params(&p);
+    p.auto_preamp_enabled = 0;
+    p.true_peak_limiter_enabled = 0;
+    p.silence_gate_enabled = 1;
+    p.silence_threshold_dbfs = -90.0;
+    p.iso_eq_enabled = 0;
+    p.pro_peq_enabled = 1;
+    p.pro_peq_band_count = 1;
+    // High-Q low-frequency resonator rings > 500 ms above -90 dBFS after an impulse
+    p.pro_peq_bands[0] = {1, EQ_FILTER_PEAK, 55.0, 24.0, 30.0};
+    eq_core_set_params(h, &p);
+
+    std::vector<double> l(256, 0.0), r(256, 0.0);
+    l[0] = 0.5;
+    r[0] = 0.5;
+    eq_core_process_planar_f64(h, l.data(), r.data(), 256u);
+
+    // Feed 550 ms of zero input (26,400 samples > 500 ms hold)
+    double peakAt550ms = 0.0;
+    for (int blk = 0; blk < 103; ++blk) {
+        std::fill(l.begin(), l.end(), 0.0);
+        std::fill(r.begin(), r.end(), 0.0);
+        eq_core_process_planar_f64(h, l.data(), r.data(), 256u);
+        if (blk == 102) {
+            for (double v : l) peakAt550ms = std::max(peakAt550ms, std::fabs(v));
+        }
+    }
+    EqCoreTelemetry telMid{};
+    eq_core_get_telemetry(h, &telMid);
+
+    // Keep draining silence until tail drops below -90 dBFS
+    for (int blk = 0; blk < 800; ++blk) {
+        std::fill(l.begin(), l.end(), 0.0);
+        std::fill(r.begin(), r.end(), 0.0);
+        eq_core_process_planar_f64(h, l.data(), r.data(), 256u);
+    }
+    EqCoreTelemetry telEnd{};
+    eq_core_get_telemetry(h, &telEnd);
+
+    double residual = 0.0;
+    for (double v : l) residual = std::max(residual, std::fabs(v));
+
+    char msg[128];
+    std::snprintf(msg, sizeof(msg), "(peak550ms=%.6f gateMid=%d gateEnd=%d res=%.2e)",
+                  peakAt550ms, telMid.silence_gate_active, telEnd.silence_gate_active, residual);
+    expect(peakAt550ms > 3.2e-5 &&
+           telMid.silence_gate_active == 0 &&
+           telEnd.silence_gate_active == 1 &&
+           residual == 0.0,
+           "Silence gate waits for active tail to drain below threshold before gating", msg);
+    eq_core_destroy(h);
+}
+
+void testResonanceSuppressorLowFreqSeparation() {
+    auto runAtRate = [](double sr, int32_t expectedLatency) {
+        EqCoreHandle* h = eq_core_create(sr, 512u);
+        EqCoreParams p{};
+        eq_core_default_params(&p);
+        p.auto_preamp_enabled = 0;
+        p.true_peak_limiter_enabled = 0;
+        p.silence_gate_enabled = 0;
+        p.resonance_suppressor_enabled = 1;
+        p.resonance_depth = 1.0;
+        p.resonance_sharpness = 0.9;
+        p.resonance_sibilance_bias = 0.5;
+        eq_core_set_params(h, &p);
+
+        const size_t total = (sr > 64000.0) ? 98304u : 49152u;
+        const size_t evalStart = total / 2u;
+        const size_t evalLen = total / 4u;
+        std::vector<double> l(total), r(total);
+        uint32_t rng = 0xCAFEBABEu;
+        for (size_t i = 0; i < total; ++i) {
+            rng = rng * 1664525u + 1013904223u;
+            const double noise = (static_cast<double>(rng & 0xFFFFu) / 32768.0 - 1.0) * 0.03;
+            const double boom = 0.35 * std::sin(2.0 * kPi * 115.0 * static_cast<double>(i) / sr);
+            const double neighbor = 0.05 * std::sin(2.0 * kPi * 240.0 * static_cast<double>(i) / sr);
+            l[i] = noise + boom + neighbor;
+            r[i] = l[i];
+        }
+
+        const double preBoom = goertzelMagnitude(l, evalStart, evalLen, 115.0, sr);
+        const double preNeighbor = goertzelMagnitude(l, evalStart, evalLen, 240.0, sr);
+        eq_core_process_planar_f64(h, l.data(), r.data(), static_cast<uint32_t>(total));
+        const double postBoom = goertzelMagnitude(l, evalStart, evalLen, 115.0, sr);
+        const double postNeighbor = goertzelMagnitude(l, evalStart, evalLen, 240.0, sr);
+
+        EqCoreTelemetry tel{};
+        eq_core_get_telemetry(h, &tel);
+        const double boomRatio = postBoom / std::max(preBoom, 1e-12);
+        const double nbrRatio = postNeighbor / std::max(preNeighbor, 1e-12);
+
+        char name[96];
+        char msg[160];
+        std::snprintf(name, sizeof(name), "Resonance suppressor 115 Hz selectivity @ %.0f Hz", sr);
+        std::snprintf(msg, sizeof(msg), "(boomRatio=%.3f nbrRatio=%.3f lat=%d expLat=%d)",
+                      boomRatio, nbrRatio, tel.latency_samples, expectedLatency);
+        expect(allFinite(l, r) &&
+               tel.latency_samples == expectedLatency &&
+               boomRatio < 0.85 &&
+               nbrRatio > boomRatio + 0.08,
+               name, msg);
+        eq_core_destroy(h);
+    };
+
+    runAtRate(44100.0, 2048);
+    runAtRate(48000.0, 2048);
+    runAtRate(96000.0, 4096);
+}
+
 } // namespace
 
 int main() {
@@ -614,6 +1092,13 @@ int main() {
     testLtasMatchEq();
     testBs2bAndHrtf();
     testAllModulesZeroNanStress();
+    testBs2bFrequencyResponse();
+    testLookaheadLimiterPeakHoldWindow();
+    testTripleBufferConcurrentPeekLatest();
+    testConcurrentSetSampleRateAndReset();
+    testWavOverflowResampleAndDryWetAlignment();
+    testSilenceGateTailDrain();
+    testResonanceSuppressorLowFreqSeparation();
 
     if (g_failures > 0) {
         std::fprintf(stderr, "FAILED: %d test(s) failed.\n", g_failures);

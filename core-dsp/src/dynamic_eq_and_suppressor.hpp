@@ -126,23 +126,44 @@ private:
 
 /*
  * (b2) 24-Band Psychoacoustic Sibilance & Resonance Suppressor (Soothe2 / Gullfoss style)
- * STFT overlap-add (512-pt FFT, 256-sample hop, sqrt(Hann) COLA analysis/synthesis)
+ * STFT overlap-add (sample-rate aware 1024/2048/4096-pt FFT, 50% hop, sqrt(Hann) COLA analysis/synthesis)
  * Detects narrowband spectral spikes above the local psychoacoustic neighborhood
  * (focusing on 60-140 Hz boom and 3-8 kHz sibilance) and applies smooth phase-coherent dips.
- * Zero heap allocations during processBlock().
+ * Strictly zero heap allocations during processBlock() and sample-rate changes after initialization.
  */
 class ResonanceSuppressor24 {
 public:
-    static constexpr uint32_t kFftSize = 512u;
-    static constexpr uint32_t kHopSize = 256u;
-    static constexpr uint32_t kHalfBins = kFftSize / 2u + 1u;
+    static constexpr uint32_t kFftSize1024 = 1024u;
+    static constexpr uint32_t kFftSize2048 = 2048u;
+    static constexpr uint32_t kFftSize4096 = 4096u;
+    static constexpr uint32_t kMaxFftSize = kFftSize4096;
+    static constexpr uint32_t kMaxHalfBins = kMaxFftSize / 2u + 1u;
     static constexpr uint32_t kBands = EQ_CORE_RESONANCE_BAND_COUNT;
 
     void prepare(double sampleRate) noexcept {
         sampleRate_ = clampDouble(sampleRate, 8000.0, 384000.0);
-        fft_.prepare(kFftSize);
-        for (uint32_t n = 0; n < kFftSize; ++n) {
-            const double h = 0.5 * (1.0 - std::cos(kTwoPi * static_cast<double>(n) / static_cast<double>(kFftSize)));
+        if (!fftsInitialized_) {
+            fft1024_.prepare(kFftSize1024);
+            fft2048_.prepare(kFftSize2048);
+            fft4096_.prepare(kFftSize4096);
+            fftsInitialized_ = true;
+        }
+        if (sampleRate_ <= 32000.0) {
+            fftSize_ = kFftSize1024;
+            activeFft_ = &fft1024_;
+        } else if (sampleRate_ <= 64000.0) {
+            fftSize_ = kFftSize2048;
+            activeFft_ = &fft2048_;
+        } else {
+            fftSize_ = kFftSize4096;
+            activeFft_ = &fft4096_;
+        }
+        hopSize_ = fftSize_ / 2u;
+        halfBins_ = fftSize_ / 2u + 1u;
+        ringMask_ = fftSize_ - 1u;
+
+        for (uint32_t n = 0; n < fftSize_; ++n) {
+            const double h = 0.5 * (1.0 - std::cos(kTwoPi * static_cast<double>(n) / static_cast<double>(fftSize_)));
             sqrtHann_[n] = std::sqrt(h);
         }
         buildCriticalBandMap();
@@ -169,7 +190,7 @@ public:
     }
 
     int32_t latencySamples() const noexcept {
-        return (enabled_ && depth_ > 1.0e-4) ? static_cast<int32_t>(kFftSize) : 0;
+        return (enabled_ && depth_ > 1.0e-4) ? static_cast<int32_t>(fftSize_) : 0;
     }
 
     double lastAvgReductionDb() const noexcept {
@@ -177,7 +198,7 @@ public:
     }
 
     void processBlock(double* left, double* right, uint32_t frames) noexcept {
-        if (!enabled_ || depth_ <= 1.0e-4 || frames == 0u) {
+        if (!enabled_ || depth_ <= 1.0e-4 || frames == 0u || !activeFft_) {
             lastAvgReductionDb_ = 0.0;
             return;
         }
@@ -194,10 +215,10 @@ public:
             left[i] = sanitizeSample(outL);
             right[i] = sanitizeSample(outR);
 
-            ringPos_ = (ringPos_ + 1u) & (kFftSize - 1u);
+            ringPos_ = (ringPos_ + 1u) & ringMask_;
             ++hopCounter_;
 
-            if (hopCounter_ >= kHopSize) {
+            if (hopCounter_ >= hopSize_) {
                 hopCounter_ = 0u;
                 processStftFrame();
             }
@@ -209,37 +230,46 @@ private:
         const double minF = 55.0;
         const double maxF = std::min(16500.0, sampleRate_ * 0.46);
         const double ratio = std::pow(maxF / minF, 1.0 / static_cast<double>(kBands));
-        const double binHz = sampleRate_ / static_cast<double>(kFftSize);
+        const double binHz = sampleRate_ / static_cast<double>(fftSize_);
+        // Reserve bins [1 .. halfBins_ - 2] so 3-point smoothing stays strictly inside [1, halfBins_ - 2].
+        const uint32_t maxEdgeExclusive = halfBins_ - 1u;
+
+        std::array<uint32_t, kBands + 1u> edgeBin{};
+        edgeBin[0] = std::clamp(static_cast<uint32_t>(std::llround(minF / binHz)), 1u, maxEdgeExclusive - kBands);
+
+        for (uint32_t b = 1u; b <= kBands; ++b) {
+            const double fEdge = minF * std::pow(ratio, static_cast<double>(b));
+            const uint32_t rawEdge = static_cast<uint32_t>(std::llround(fEdge / binHz));
+            const uint32_t minAllowed = edgeBin[b - 1u] + 1u;
+            const uint32_t remainingAfter = kBands - b;
+            const uint32_t maxAllowed = maxEdgeExclusive - remainingAfter;
+            edgeBin[b] = std::clamp(rawEdge, minAllowed, maxAllowed);
+        }
 
         for (uint32_t b = 0; b < kBands; ++b) {
-            const double fLo = minF * std::pow(ratio, static_cast<double>(b));
-            const double fHi = minF * std::pow(ratio, static_cast<double>(b + 1u));
-            const double fCenter = std::sqrt(fLo * fHi);
-            bandCenterHz_[b] = fCenter;
-
-            uint32_t loBin = static_cast<uint32_t>(std::floor(fLo / binHz));
-            uint32_t hiBin = static_cast<uint32_t>(std::ceil(fHi / binHz));
-            loBin = std::clamp(loBin, 1u, kHalfBins - 2u);
-            hiBin = std::clamp(hiBin, loBin, kHalfBins - 1u);
+            const uint32_t loBin = edgeBin[b];
+            const uint32_t hiBin = edgeBin[b + 1u] - 1u;
             bandStartBin_[b] = loBin;
             bandEndBin_[b] = hiBin;
+            bandCenterHz_[b] = std::sqrt(static_cast<double>(loBin) * static_cast<double>(hiBin)) * binHz;
         }
     }
 
     void processStftFrame() noexcept {
-        for (uint32_t n = 0; n < kFftSize; ++n) {
-            const uint32_t idx = (ringPos_ + n) & (kFftSize - 1u);
+        for (uint32_t n = 0; n < fftSize_; ++n) {
+            const uint32_t idx = (ringPos_ + n) & ringMask_;
             fftReL_[n] = inRingL_[idx] * sqrtHann_[n];
             fftImL_[n] = 0.0;
             fftReR_[n] = inRingR_[idx] * sqrtHann_[n];
             fftImR_[n] = 0.0;
         }
 
-        fft_.forward(fftReL_.data(), fftImL_.data());
-        fft_.forward(fftReR_.data(), fftImR_.data());
+        activeFft_->forward(fftReL_.data(), fftImL_.data());
+        activeFft_->forward(fftReR_.data(), fftImR_.data());
 
         // 1. Compute 24-band psychoacoustic RMS energy in dB
         std::array<double, kBands> instBandDb{};
+        const double invFftSize = 1.0 / static_cast<double>(fftSize_);
         for (uint32_t b = 0; b < kBands; ++b) {
             double powerSum = 0.0;
             uint32_t count = 0u;
@@ -249,7 +279,7 @@ private:
                 powerSum += 0.5 * (pL + pR);
                 ++count;
             }
-            const double avgMag = std::sqrt(powerSum / static_cast<double>(std::max(1u, count))) / static_cast<double>(kFftSize);
+            const double avgMag = std::sqrt(powerSum / static_cast<double>(std::max(1u, count))) * invFftSize;
             const double db = linearToDb(avgMag);
             const double coeff = (db > bandEnvDb_[b]) ? 0.35 : 0.12;
             bandEnvDb_[b] += coeff * (db - bandEnvDb_[b]);
@@ -297,32 +327,34 @@ private:
         }
         lastAvgReductionDb_ = totalRedDb / static_cast<double>(kBands);
 
-        // 3. Interpolate band gains smoothly onto FFT bins and apply zero-phase attenuation
-        binGain_.fill(1.0);
+        // 3. Map disjoint band gains onto FFT bins and apply zero-phase smoothed attenuation
+        for (uint32_t k = 0; k < halfBins_; ++k) {
+            binGain_[k] = 1.0;
+        }
         for (uint32_t b = 0; b < kBands; ++b) {
             for (uint32_t k = bandStartBin_[b]; k <= bandEndBin_[b]; ++k) {
-                binGain_[k] = std::min(binGain_[k], bandGainLin_[b]);
+                binGain_[k] = bandGainLin_[b];
             }
         }
         // Smooth 3-point bin gain to eliminate ringing
-        for (uint32_t k = 1u; k + 1u < kHalfBins; ++k) {
+        for (uint32_t k = 1u; k + 1u < halfBins_; ++k) {
             const double g = 0.25 * binGain_[k - 1u] + 0.5 * binGain_[k] + 0.25 * binGain_[k + 1u];
             fftReL_[k] *= g;
             fftImL_[k] *= g;
             fftReR_[k] *= g;
             fftImR_[k] *= g;
-            const uint32_t mirror = kFftSize - k;
+            const uint32_t mirror = fftSize_ - k;
             fftReL_[mirror] *= g;
             fftImL_[mirror] *= g;
             fftReR_[mirror] *= g;
             fftImR_[mirror] *= g;
         }
 
-        fft_.inverse(fftReL_.data(), fftImL_.data());
-        fft_.inverse(fftReR_.data(), fftImR_.data());
+        activeFft_->inverse(fftReL_.data(), fftImL_.data());
+        activeFft_->inverse(fftReR_.data(), fftImR_.data());
 
-        for (uint32_t n = 0; n < kFftSize; ++n) {
-            const uint32_t idx = (ringPos_ + n) & (kFftSize - 1u);
+        for (uint32_t n = 0; n < fftSize_; ++n) {
+            const uint32_t idx = (ringPos_ + n) & ringMask_;
             outRingL_[idx] += fftReL_[n] * sqrtHann_[n];
             outRingR_[idx] += fftReR_[n] * sqrtHann_[n];
         }
@@ -335,17 +367,26 @@ private:
     double sibilanceBias_ = 0.7;
     double lastAvgReductionDb_ = 0.0;
 
-    Radix2FftD fft_{};
-    std::array<double, kFftSize> sqrtHann_{};
-    std::array<double, kFftSize> inRingL_{};
-    std::array<double, kFftSize> inRingR_{};
-    std::array<double, kFftSize> outRingL_{};
-    std::array<double, kFftSize> outRingR_{};
-    std::array<double, kFftSize> fftReL_{};
-    std::array<double, kFftSize> fftImL_{};
-    std::array<double, kFftSize> fftReR_{};
-    std::array<double, kFftSize> fftImR_{};
-    std::array<double, kHalfBins> binGain_{};
+    bool fftsInitialized_ = false;
+    Radix2FftD fft1024_{};
+    Radix2FftD fft2048_{};
+    Radix2FftD fft4096_{};
+    Radix2FftD* activeFft_ = nullptr;
+    uint32_t fftSize_ = kFftSize2048;
+    uint32_t hopSize_ = kFftSize2048 / 2u;
+    uint32_t halfBins_ = kFftSize2048 / 2u + 1u;
+    uint32_t ringMask_ = kFftSize2048 - 1u;
+
+    std::array<double, kMaxFftSize> sqrtHann_{};
+    std::array<double, kMaxFftSize> inRingL_{};
+    std::array<double, kMaxFftSize> inRingR_{};
+    std::array<double, kMaxFftSize> outRingL_{};
+    std::array<double, kMaxFftSize> outRingR_{};
+    std::array<double, kMaxFftSize> fftReL_{};
+    std::array<double, kMaxFftSize> fftImL_{};
+    std::array<double, kMaxFftSize> fftReR_{};
+    std::array<double, kMaxFftSize> fftImR_{};
+    std::array<double, kMaxHalfBins> binGain_{};
 
     std::array<double, kBands> bandCenterHz_{};
     std::array<uint32_t, kBands> bandStartBin_{};
