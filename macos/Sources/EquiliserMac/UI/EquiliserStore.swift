@@ -224,6 +224,7 @@ public final class EquiliserStore: ObservableObject {
     @Published public var aiDetectedClass: MacAudioContentClass = .vocalsBollywood
     @Published public var aiConfidence: Double = 0.0
     public let aiClassifier = MacAiAudioClassifier()
+    public let audioFeatureExtractor = MacAudioFeatureExtractor()
     public let aiPersonalizationEngine = MacAdaptivePersonalizationEngine()
     public let backgroundAiCoordinator = MacBackgroundAiCoordinator()
     public let neuralV2Engine = MacLiteRtV2NeuralEngine()
@@ -926,7 +927,7 @@ public final class EquiliserStore: ObservableObject {
             let kernelRef = audioEngine.kernel
             if isAudioActive {
                 let pcm = kernelRef.copyLatestPreEqSamples(count: 512)
-                let feats = MacAudioFeatureExtractor.extract(samples: pcm, sampleRate: sampleRate)
+                let feats = audioFeatureExtractor.extract(samples: pcm, sampleRate: sampleRate)
                 let prediction = neuralV2Engine.predict(features: feats)
                 let antiMask = MacStudioAiModules.computeMultiInstrumentAntiMasking(properties: prediction.properties)
                 let candidate = (0..<10).map { i in prediction.dspDeltas.peqBandDeltasDb[i] + antiMask[i] }

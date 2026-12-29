@@ -60,6 +60,9 @@ final class Part6EcosystemTests: XCTestCase {
     }
 
     func testLanStudioRfc6455AcceptAndHmacPinVerification() {
+        let generatedPin = MacLanStudioProtocol.generateSixDigitPin()
+        XCTAssertEqual(generatedPin.count, 6)
+        XCTAssertTrue(generatedPin.allSatisfy(\.isNumber))
         let accept = MacLanStudioProtocol.computeWebSocketAcceptKey("dGhlIHNhbXBsZSBub25jZQ==")
         XCTAssertEqual(accept, "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
         let proof = MacLanStudioProtocol.computeAuthProof(pin: "482910", nonce: "nonce_xyz")

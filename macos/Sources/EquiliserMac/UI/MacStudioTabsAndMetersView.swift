@@ -612,7 +612,7 @@ public struct MacFourTabStudioDeckView: View {
                 }
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 250)
-                .onChange(of: hudVm.aiMode) { _, newMode in
+                .onChange(of: hudVm.aiMode) { newMode in
                     switch newMode {
                     case .manualCustom:
                         store.setAiControlMode(.manualCustom)
@@ -830,7 +830,7 @@ public struct MacFourTabStudioDeckView: View {
             ))
             HStack {
                 Toggle("AirPods CoreMotion Head-Tracking", isOn: $hudVm.headTrackingEnabled)
-                    .onChange(of: hudVm.headTrackingEnabled) { _, enabled in
+                    .onChange(of: hudVm.headTrackingEnabled) { enabled in
                         hudVm.bindHardwareCallbacksIfNeeded(store: store)
                         headTracking.setHeadTrackingEnabled(enabled)
                         store.setHeadTrackingPose(headTracking.pose)
@@ -861,7 +861,7 @@ public struct MacFourTabStudioDeckView: View {
                 }
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 240)
-                .onChange(of: hudVm.hardwareSampleRateLock) { _, mode in
+                .onChange(of: hudVm.hardwareSampleRateLock) { mode in
                     hudVm.applySampleRateLock(mode, store: store)
                 }
             }
@@ -899,7 +899,7 @@ public struct MacFourTabStudioDeckView: View {
                         Text(anchor.displayName).tag(anchor)
                     }
                 }
-                .onChange(of: hudVm.targetMorphState.primaryAnchor) { _, _ in
+                .onChange(of: hudVm.targetMorphState.primaryAnchor) { _ in
                     hudVm.targetMorphState.enabled = true
                     hudVm.applyTargetMorphState(store: store)
                 }
@@ -908,7 +908,7 @@ public struct MacFourTabStudioDeckView: View {
                         Text(anchor.displayName).tag(anchor)
                     }
                 }
-                .onChange(of: hudVm.targetMorphState.secondaryAnchor) { _, _ in
+                .onChange(of: hudVm.targetMorphState.secondaryAnchor) { _ in
                     hudVm.targetMorphState.enabled = true
                     hudVm.applyTargetMorphState(store: store)
                 }
@@ -1043,7 +1043,7 @@ public struct MacFourTabStudioDeckView: View {
                 Text("ai_rules.json").tag("ai_rules.json")
             }
             .pickerStyle(.segmented)
-            .onChange(of: hudVm.selectedEditableFile) { _, _ in
+            .onChange(of: hudVm.selectedEditableFile) { _ in
                 hudVm.reloadSelectedEditableFile(store: store)
             }
 

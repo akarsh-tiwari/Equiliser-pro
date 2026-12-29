@@ -489,6 +489,11 @@ public enum MacLanStudioProtocol {
     public static let defaultPort: UInt16 = 47891
     private static let wsMagicGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
+    public static func generateSixDigitPin() -> String {
+        let value = Int.random(in: 100_000...999_999)
+        return String(format: "%06d", value)
+    }
+
     public static func computeWebSocketAcceptKey(_ clientKey: String) -> String {
         let combined = Data((clientKey.trimmingCharacters(in: .whitespacesAndNewlines) + wsMagicGuid).utf8)
         let digest = Insecure.SHA1.hash(data: combined)
