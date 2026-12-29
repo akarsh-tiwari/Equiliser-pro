@@ -52,7 +52,7 @@ All release artifacts are built and published via GitHub Actions with SHA-256 ch
 - **A/B/C/D Instant Snapshots** and full **Undo/Redo** history for effortless critical listening.
 
 ### 2. Adaptive AI & Auto-Pilot
-- **LiteRT v2.0 Offline Neural Engine** (`equiliser_audio_ai_v200.tflite`) predicting live acoustic properties and applying click-free, slew-rate-limited EQ + dynamics deltas.
+- **LiteRT v2.0 Offline Neural Engine** (`equiliser_audio_ai_v200.tflite` on Android; JS/Swift heuristic engines on desktop/web) predicting live acoustic properties and applying click-free, slew-rate-limited EQ + dynamics deltas.
 - **Zero-Feel Continuous Calibration** with stability gating to prevent jarring preset hops between tracks.
 - **Isolated Manual Presets (`.eqpro`)**, editable **`hearing_profile.json`**, and **`ai_rules.json`** so manual tuning never collides with Auto-Pilot learning.
 - **AI Sound Prompt**, **Reference Match EQ** (LTAS spectral matching), and **HD Call Clarity** with automatic music preset restoration when calls end.
@@ -88,10 +88,11 @@ All release artifacts are built and published via GitHub Actions with SHA-256 ch
 
 1. Install the APK from the [latest release](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) and allow installation from your browser or file manager.
 2. **Permissions:**
-   - **Notifications & Foreground Service (`mediaPlayback`):** Keeps DSP processing alive in the background and during calls with quick status controls.
-   - **Audio / Visualizer Access (`RECORD_AUDIO`):** Required by Android's `Visualizer` API to read real-time playback FFT energy for live meters, Edge Glow, and opt-in calibration sweeps. Zero audio is saved.
+   - **Notifications & Foreground Service (`mediaPlayback|mediaProjection`):** Keeps DSP processing alive in the background and during calls with quick status controls. Android 15/16 microphone access runs **only while foregrounded** during explicit opt-in calibration sweeps (no passive microphone FGS).
+   - **Audio / Visualizer Access (`RECORD_AUDIO`):** Required by Android's `Visualizer` API to read real-time playback FFT energy for live meters, Edge Glow, and strictly opt-in calibration sweeps. Zero audio is saved.
    - **Display Over Other Apps *(Optional)*:** Needed only if you enable **Outside-App Edge Glow** or the Floating Mini Pill; keeping it off runs zero-notification In-App glow.
    - **Bluetooth / Phone State / Usage Access *(Optional)*:** Enables automatic AutoEq switching, HD Call Clarity, and Per-App EQ rules.
+   - **External Automation (Tasker/Broadcasts) *(Opt-In, OFF by default)*:** Disabled unless you explicitly enable `externalAutomationEnabled` in settings.
 
 </details>
 
@@ -112,7 +113,8 @@ All release artifacts are built and published via GitHub Actions with SHA-256 ch
 <summary><b>🪟 Windows (10 / 11 x64)</b></summary>
 
 1. Run `Equiliser-Setup-v1.0.6.exe`, `Equiliser-v1.0.6.msi`, or the portable `Equiliser.exe`.
-2. Equiliser runs system-wide via the native WASAPI C++20 engine with a persistent System Tray controller and per-session audio routing.
+2. Equiliser uses the native **WASAPI loopback** engine (captures the shared Windows **endpoint output mix**, not per-app PCM interception) with a persistent System Tray controller, per-app session volume controls, and executable-triggered preset switching.
+3. Optional `EquiliserProAPO.dll` uses cross-session `Global\EquiliserProApoShmV1` shared memory (with `Local\` fallback when non-elevated). `register_apo.ps1` registers the COM class; binding it to an endpoint's `FxProperties` requires a signed APO driver/INF package.
 
 </details>
 
@@ -121,7 +123,7 @@ All release artifacts are built and published via GitHub Actions with SHA-256 ch
 
 1. Unzip `Equiliser-Pro-v1.0.6-Safari-Extension.zip`.
 2. Open **Safari → Settings → Advanced** and enable **Show features for web developers**.
-3. Under **Develop**, allow unsigned extensions (or convert `extension/` with `xcrun safari-web-extension-converter`), then enable **Equiliser Pro** in **Safari → Settings → Extensions**.
+4. **Runtime Note:** No precompiled `.wasm` binary is currently bundled in the Safari release zip; the extension runs the verified local JavaScript / Web Audio DSP fallback engine (`dsp_core.mjs`).
 
 </details>
 
@@ -133,22 +135,28 @@ All release artifacts are built and published via GitHub Actions with SHA-256 ch
 flowchart TB
     Core["core-dsp (C++20 SIMD)<br/>PEQ • M/S • DynEQ • Convolver • LTAS • Limiter"]
 
-    Core -->|JNI + AudioFX| Android["Android (app/)<br/>Kotlin • Jetpack Compose • LiteRT v2"]
-    Core -->|CoreAudio Tap + vDSP| macOS["macOS (macos/)<br/>Swift 6 • SwiftUI • HAL • AUv3"]
-    Core -->|WASAPI Native Addon + APO| Windows["Windows (windows/)<br/>Electron • C++20 • MSI/NSIS"]
-    Core -->|WASM Bridge| Safari["Safari (safari/)<br/>Web Extension MV3 • Web Audio API"]
+    Core -.->|JNI Source (NDK build) + AudioFX| Android["Android (app/)<br/>Kotlin • Jetpack Compose • LiteRT v2"]
+    Core -->|CoreAudio Tap + vDSP + optional dylib| macOS["macOS (macos/)<br/>Swift 6 • SwiftUI • HAL • AUv3"]
+    Core -->|WASAPI Loopback Addon + APO| Windows["Windows (windows/)<br/>Electron • C++20 • MSI/NSIS"]
+    Core -.->|JS/WebAudio Fallback (no .wasm bundled)| Safari["Safari (safari/)<br/>Web Extension MV3 • Web Audio API"]
 ```
 
 ```
 Equiliser-pro/
 ├── core-dsp/       # Shared C++20 SIMD DSP engine (PEQ, M/S, DynEQ, Convolver, LTAS, Limiter)
-├── app/            # Android — Kotlin, Jetpack Compose, Material 3, Android AudioFX + libequiliser_core JNI, LiteRT v2
-├── macos/          # macOS   — Swift 6, SwiftUI, CoreAudio Process Tap, Accelerate vDSP, AUv3
-├── windows/        # Windows — Electron, native C++20 WASAPI addon, optional APO, auto-updater
-├── safari/         # Safari  — Web Extension MV3, Web Audio API + WASM core-dsp bridge
+├── app/            # Android — Kotlin, Jetpack Compose, Material 3, Android AudioFX (+ C++20 JNI source), LiteRT v2
+├── macos/          # macOS   — Swift 6, SwiftUI, CoreAudio Process Tap, Accelerate vDSP, AUv3 source, HAL source
+├── windows/        # Windows — Electron (npm), native C++20 WASAPI loopback addon, optional APO, auto-updater
+├── safari/         # Safari  — Web Extension MV3, Web Audio API JS fallback (feature-flagged WASM bridge)
 ├── scripts/        # Version SSOT sync & cross-platform verification suite
 └── .github/        # GitHub Actions CI & tagged release workflows with SHA-256 verification
 ```
+
+> **Binary & Packaging Status (Honest Disclosure):**
+> - **Android:** Active DSP uses Android AudioFX; `libequiliser_core_jni.so` C++20 source is included in `app/src/main/cpp/` and is not prebuilt under `app/src/main/jniLibs/`.
+> - **macOS:** `install_m4_mac.sh` bundles `libequiliser_core.dylib` into `Contents/Frameworks/` when built (with `AccelerateDspKernel` fallback). Standalone signed AUv3 `.appex` packaging requires an Xcode App Extension target + signing profile, and live HAL driver parameter sync from the GUI requires an XPC/Mach IPC helper + Developer ID System Extension signing.
+> - **Windows:** WASAPI loopback processes the shared endpoint mix (not per-app PCM interception).
+> - **Safari:** No compiled `.wasm` binary is bundled in the release archive; `core_dsp_wasm_bridge.mjs` defaults to JS/WebAudio fallback mode (`DEFAULT_USE_CORE_DSP_WASM = false`).
 
 ---
 
@@ -188,6 +196,6 @@ cd safari && node --test && node scripts/build_safari.mjs         # Safari
 
 - **Local / RAM-Only Processing:** Real-time DSP, spectrum visualization, and ambient noise estimation run strictly locally in RAM. Zero audio files are recorded, saved, or transmitted.
 - **Opt-In Microphone Calibration:** Microphone input is strictly user-initiated for brief acoustic calibration sweeps and never runs passively in the background.
-- **Optional Encrypted Cloud Sync & Signed Releases:** Cloud preset sync is opt-in and AES-256-GCM encrypted; GitHub Releases include `SHA256SUMS.txt` integrity manifests and zero embedded telemetry or ad SDKs.
+- **Optional Encrypted Cloud Sync & Signed Releases:** Cloud preset sync is opt-in and AES-256-GCM encrypted (metadata-AAD binding is planned for a coordinated cross-platform **v3 envelope**); GitHub Releases include `SHA256SUMS.txt` integrity manifests and zero embedded telemetry or ad SDKs.
 
 Read the full disclosure in [PRIVACY_POLICY.md](PRIVACY_POLICY.md).

@@ -104,6 +104,9 @@ struct EquiliserHalState {
 
     LockFreeAudioRing ring;
 
+// Note: On macOS, HAL AudioServerPlugIns run inside the sandboxed `coreaudiod` daemon.
+// Live parameter control from the GUI app requires an explicit XPC/Mach IPC helper and
+// Developer ID System Extension signing; without IPC attached, dspHandle runs flat unity gain.
 #if defined(EQ_HAL_ENABLE_CORE_DSP)
     EqCoreHandle* dspHandle{nullptr};
 #endif

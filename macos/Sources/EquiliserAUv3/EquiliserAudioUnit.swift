@@ -397,7 +397,7 @@ public enum EquiliserAUv3Registry: Sendable {
             EquiliserAudioUnit.self,
             as: EquiliserAudioUnit.componentDescription,
             name: "Equiliser Pro: Studio EQ",
-            version: 0x0001_0005
+            version: 0x0001_0006
         )
     }
 }

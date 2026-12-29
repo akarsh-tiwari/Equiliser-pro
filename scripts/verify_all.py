@@ -94,9 +94,18 @@ def verify_security_and_docs(expected_version: str) -> None:
     require(not (workflows_dir / "release-v101.yml").exists(), "Legacy .github/workflows/release-v101.yml should be removed")
     ci_yml = read(".github/workflows/ci.yml")
     release_yml = read(".github/workflows/release.yml")
+    notarize_sh = read("macos/scripts/notarize_mac.sh")
     require("equiliser_audio_qa_benchmarks" in ci_yml, "ci.yml must run equiliser_audio_qa_benchmarks")
     require("equiliser_audio_qa_benchmarks" in release_yml and "sha256sum -c SHA256SUMS.txt" in release_yml,
             "release.yml must run Audio QA gate and verify SHA256SUMS.txt")
+    require("APPLE_NOTARY_KEY_BASE64" in release_yml and "APPLE_NOTARY_KEY_BASE64" in notarize_sh,
+            "release.yml and notarize_mac.sh must consistently use APPLE_NOTARY_KEY_BASE64")
+    require("APPLE_NOTARY_KEY_PATH:" not in release_yml,
+            "release.yml must not pass mismatched APPLE_NOTARY_KEY_PATH secret")
+    require("base64 --decode" in notarize_sh and 'if [[ ! -s "${TEMP_KEY_FILE}" ]]' in notarize_sh,
+            "notarize_mac.sh must validate decoded APPLE_NOTARY_KEY_BASE64 key file")
+    require(not (ROOT / "public" / "assets" / "aistudio").exists(),
+            "Bloated public/assets/aistudio directory must not exist")
     for wf_path in sorted(workflows_dir.glob("*.yml")):
         wf_text = wf_path.read_text(encoding="utf-8")
         for token in FORBIDDEN_SIGNING_TOKENS:
@@ -127,6 +136,13 @@ def verify_android(expected_version: str) -> None:
         f'Android versionName must be "{expected_version}"',
     )
     require("-optimizationpasses" in proguard and "-keep " in proguard, "Android R8 rules are missing")
+    require("@com.google.gson.annotations.SerializedName" in proguard and "com.equiliser.dsp.model.**" in proguard,
+            "Android R8 keep rules must preserve Gson @SerializedName and com.equiliser.dsp.model.**")
+    repo_kt = read("app/src/main/java/com/equiliser/dsp/data/EquiliserRepository.kt")
+    require("prefs[Keys.SHADOW_BACKUP_JSON] =" not in repo_kt,
+            "EquiliserRepository.kt must not write plaintext SHADOW_BACKUP_JSON backup")
+    require("externalAutomationEnabled: Boolean = false" in models,
+            "externalAutomationEnabled must default to false (opt-in)")
     require(re.search(r"GAIN_RAMP_DURATION_MS\s*=\s*450L", models) is not None, "Android 450ms gain ramp is missing")
     require(
         re.search(r"AUTO_PRESET_STABILITY_MS\s*=\s*3_000L", tuning) is not None,
@@ -209,6 +225,9 @@ def verify_macos(expected_version: str, expected_build_number: str) -> None:
     for speaker_id in ("speaker_unified", "speaker_home_theater", "speaker_party", "speaker_small_clarity"):
         require(speaker_id in sources, f"macos missing speaker preset {speaker_id}")
 
+    install_sh = read("macos/scripts/install_m4_mac.sh")
+    require("libequiliser_core.dylib" in install_sh and "Contents/Frameworks" in install_sh and "@rpath/libequiliser_core.dylib" in install_sh,
+            "macos/scripts/install_m4_mac.sh must bundle libequiliser_core.dylib into Contents/Frameworks with @rpath install_name")
     run_test(["python3", "macos/scripts/verify_macos_sources.py"], ".")
     print(f"PASS macOS v{expected_version} unified package source checks")
 
@@ -219,6 +238,24 @@ def verify_windows(expected_version: str) -> None:
     binding = read("windows/binding.gyp")
     require(re.search(rf'"version"\s*:\s*"{re.escape(expected_version)}"', package) is not None, f'Windows package version must be "{expected_version}"')
     require("mbcEnabled" in wasapi, "Windows native WASAPI DSP missing mbcEnabled support")
+    for key in (
+        "phaseMode",
+        "LINEAR_PHASE_FFT",
+        "suppressor24BandDepthPercent",
+        "firConvolverWetPercent",
+        "analogExciterEnabled",
+        "analogExciterDrivePercent",
+        "useCoreDspV2",
+        "Global\\\\EquiliserProApoShmV1",
+        "Local\\\\EquiliserProApoShmV1",
+    ):
+        require(key in wasapi, f"Windows wasapi_dsp.cc missing JS<->C++ parity key/token: {key}")
+    apo_h = read("windows/native/apo/equiliser_apo.h")
+    apo_cpp = read("windows/native/apo/equiliser_apo.cpp")
+    require("Global\\\\EquiliserProApoShmV1" in apo_h and "Local\\\\EquiliserProApoShmV1" in apo_h,
+            "equiliser_apo.h must define Global\\ with Local\\ fallback shared-memory names")
+    require("kEquiliserApoShmLocalName" in apo_cpp,
+            "equiliser_apo.cpp must fall back to Local\\ shared-memory name when Global\\ is unavailable")
     require("/std:c++20" in binding, "Windows binding.gyp must enable MSVC /std:c++20")
     for rel in (
         "windows/native/apo/equiliser_apo.h",
@@ -239,7 +276,11 @@ def verify_safari(expected_version: str) -> None:
     for rel in ("safari/manifest.json", "safari/extension/manifest.json"):
         manifest = read(rel)
         require(re.search(rf'"version"\s*:\s*"{re.escape(expected_version)}"', manifest) is not None, f'{rel} version must be "{expected_version}"')
-    print(f"PASS Safari v{expected_version} manifest checks")
+    for html_rel in ("safari/src/popup.html", "safari/extension/popup.html", "safari/studio/index.html"):
+        html = read(html_rel)
+        require("Content-Security-Policy" in html and "form-action 'none'" in html,
+                f"{html_rel} must declare a strict Content-Security-Policy with form-action 'none'")
+    print(f"PASS Safari v{expected_version} manifest & CSP checks")
     run_test(["node", "--test"], "safari")
 
 

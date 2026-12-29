@@ -138,7 +138,7 @@ jobs:
       - name: Build macOS release disk image (Developer ID + Notarization when secrets configured)
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_NOTARY_KEY_PATH: ${{ secrets.APPLE_NOTARY_KEY_PATH }}
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
           APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
           APPLE_ID: ${{ secrets.APPLE_ID }}

@@ -81,10 +81,18 @@ EquiliserProAPO::EquiliserProAPO() noexcept {
     }
 
     // Attach to shared-memory parameter block if the Equiliser Pro desktop controller is active.
+    // Prefer Global\ for Session 0 (audiodg.exe) <-> user session IPC, then fall back to Local\.
     shmHandle_ = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, kEquiliserApoShmName);
+    if (shmHandle_ == nullptr) {
+        shmHandle_ = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, kEquiliserApoShmLocalName);
+    }
     if (shmHandle_ != nullptr) {
         shmView_ = static_cast<EquiliserApoSharedMemory*>(
             MapViewOfFile(shmHandle_, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(EquiliserApoSharedMemory)));
+        if (shmView_ == nullptr) {
+            CloseHandle(shmHandle_);
+            shmHandle_ = nullptr;
+        }
     }
 }
 
@@ -376,10 +384,13 @@ STDAPI DllRegisterServer() {
         return SELFREG_E_CLASS;
     }
     const DWORD pathBytes = static_cast<DWORD>((wcslen(modulePath) + 1) * sizeof(WCHAR));
-    RegSetValueExW(clsidKey, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(modulePath), pathBytes);
+    const LSTATUS setPath = RegSetValueExW(clsidKey, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(modulePath), pathBytes);
     const wchar_t* threading = L"Both";
-    RegSetValueExW(clsidKey, L"ThreadingModel", 0, REG_SZ, reinterpret_cast<const BYTE*>(threading), sizeof(L"Both"));
+    const LSTATUS setThread = RegSetValueExW(clsidKey, L"ThreadingModel", 0, REG_SZ, reinterpret_cast<const BYTE*>(threading), sizeof(L"Both"));
     RegCloseKey(clsidKey);
+    if (setPath != ERROR_SUCCESS || setThread != ERROR_SUCCESS) {
+        return SELFREG_E_CLASS;
+    }
     return S_OK;
 }
 

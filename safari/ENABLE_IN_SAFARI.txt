@@ -20,7 +20,15 @@ What's New in Equiliser Pro — Version 3:
    • Smooth 60fps SVG/Canvas animated EQ curve transitions & instant Hindi / English UI toggle
 
 Standalone Studio:
-   Open `studio/index.html` directly in Safari for local audio/video file playback with full 64-bit WebAudio DSP.
+   Open `studio/index.html` directly in Safari for local audio/video file playback with local WebAudio DSP.
 
-100% Local Privacy:
-   Zero microphone access, zero disk recording, and zero network requests. All DSP runs locally in browser RAM.
+Runtime Engine Status:
+   The Safari release archive runs the verified JavaScript / WebAudio DSP pipeline (`dsp_core.mjs`).
+   No compiled `equiliser_core.wasm` binary is currently bundled in the release zip; `core_dsp_wasm_bridge.mjs`
+   remains feature-flagged (`DEFAULT_USE_CORE_DSP_WASM = false`) in JS/WebAudio fallback mode.
+
+Local Privacy Summary:
+   All DSP runs locally in browser RAM with zero disk recording and zero telemetry.
+   The standalone Studio page makes zero network requests and never accesses your microphone.
+   In the Safari Extension, microphone calibration is strictly opt-in (5s local sweep only),
+   and GitHub Release update checks or optional AES-256-GCM cloud sync run only when enabled or triggered by you.

@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Equiliser Pro Studio — Version 3 (Safari Edition)</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';" />
+  <title>Equiliser Pro Studio v1.0.6 (Safari WebAudio Edition)</title>
   <style>
     :root {
       color-scheme: dark;
@@ -190,7 +191,7 @@
     <aside class="glass-panel">
       <div style="display:flex;justify-content:space-between;align-items:center;">
         <h3 style="font-size:14px;">Audiophile Presets</h3>
-        <span class="badge">21 Curves</span>
+        <span class="badge">28 Curves</span>
       </div>
       <label class="ctrl-line" style="margin-top:8px;">
         <span>Auto Mode (By Song)</span>
@@ -211,7 +212,7 @@
         <div>
           <div style="display:flex;align-items:center;gap:10px;">
             <h1 style="font-size:20px;font-weight:800;">EQUILISER PRO STUDIO</h1>
-            <span id="dspBadge" class="badge">SAFARI WEBKIT DSP • VERSION 3</span>
+            <span id="dspBadge" class="badge">SAFARI WEBAUDIO JS DSP • v1.0.6</span>
           </div>
           <p id="presetSub" style="font-size:12px;color:var(--muted);margin-top:3px;"></p>
         </div>
@@ -268,7 +269,7 @@
         </section>
 
         <section class="glass-panel">
-          <h4 style="font-size:11px;color:var(--muted);margin-bottom:8px;">50 AUTOEQ HEADPHONE CALIBRATION &amp; HEADROOM</h4>
+          <h4 style="font-size:11px;color:var(--muted);margin-bottom:8px;">AUTOEQ HEADPHONE CALIBRATION &amp; HEADROOM</h4>
           <div style="display:flex;gap:8px;margin-bottom:8px;">
             <input id="studioAutoEqSearch" class="input-box" style="flex:1;" type="text" placeholder="Filter headphone model..." />
             <select id="studioAutoEqSelect" class="btn" style="flex:1.4;"></select>
@@ -286,7 +287,7 @@
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;">
         <div>
           <h2 id="studioGuideTitle" style="font-size:17px;font-weight:800;">Equiliser Pro Quick Guide &amp; Privacy</h2>
-          <p style="font-size:12px;color:var(--mint);margin-top:2px;">64-bit WebAudio DSP • Zero Mic • Zero Disk Recording • Zero Network</p>
+          <p style="font-size:12px;color:var(--mint);margin-top:2px;">Local WebAudio DSP (JS Fallback • No .wasm Bundled) • Zero Mic • Zero Disk Recording</p>
         </div>
         <button id="closeQuickGuideBtn" class="btn" type="button" aria-label="Close Quick Guide">✕</button>
       </div>
@@ -301,7 +302,7 @@
         <div class="guide-step"><strong>2. 3D Binaural Surround &amp; 8D Orbit</strong><span>Expands stereo staging with HRTF crossfeed ITD, early room reflections, and smooth 8D ear-to-ear spatial panning.</span></div>
         <div class="guide-step"><strong>3. Sub-Bass Punch &amp; Fidelity Exciter</strong><span>Psychoacoustic &lt;65 Hz sub-bass harmonic generator adds deep chest impact without mud, while &gt;4.2 kHz exciter restores vocal &amp; cymbal air.</span></div>
         <div class="guide-step"><strong>4. Night Mode &amp; -0.1 dBFS Limiter</strong><span>Soft-knee downward dialogue compressor keeps late-night whispers clear while clamping loud explosions safely at -0.1 dBFS.</span></div>
-        <div class="guide-step"><strong>5. 50 AutoEQ Headphone Profiles</strong><span>50 built-in headphone calibration curves applied in series before your EQ, plus .eqpro, GraphicEQ &amp; EqualizerAPO .txt import.</span></div>
+        <div class="guide-step"><strong>5. AutoEQ Headphone Profiles</strong><span>Built-in headphone calibration curves applied in series before your EQ, plus .eqpro, GraphicEQ &amp; EqualizerAPO .txt import. (Safari Extension bundles the full 825+ catalog.)</span></div>
         <div class="guide-step"><strong>6. Per-Tab WebAudio DSP &amp; Pin Site</strong><span>Install the Safari Extension to process YouTube, Apple Music, Spotify Web, and Netflix per tab with domain-pinned EQ profiles.</span></div>
         <div class="guide-step"><strong>7. Reactive Edge Glow</strong><span>Audio-reactive viewport edge lighting synced to live bass &amp; vocal energy, automatically throttled when hidden or silent.</span></div>
       </div>
@@ -309,8 +310,8 @@
       <div id="guidePanelSetup" class="guide-body" hidden>
         <div class="guide-step"><strong>Step 1 — Enable Developer Features</strong><span>Open <b>Safari → Settings → Advanced</b> and check <b>"Show features for web developers"</b>.</span></div>
         <div class="guide-step"><strong>Step 2 — Allow Unsigned Extensions</strong><span>Open <b>Safari → Settings → Developer</b> and check <b>"Allow unsigned extensions"</b>.</span></div>
-        <div class="guide-step"><strong>Step 3 — Enable Equiliser &amp; Grant Site Access</strong><span>Open <b>Safari → Settings → Extensions</b>, enable <b>Equiliser DSP</b>, and click <b>"Always Allow on Every Website"</b>.</span></div>
-        <div class="guide-step"><strong>100% Local Privacy Guarantee</strong><span>Equiliser NEVER accesses your microphone, NEVER records or saves audio files to disk, and makes ZERO network requests. All DSP runs locally in real-time browser RAM.</span></div>
+        <div class="guide-step"><strong>Step 3 — Enable Equiliser Pro &amp; Grant Site Access</strong><span>Open <b>Safari → Settings → Extensions</b>, enable <b>Equiliser Pro</b>, and click <b>"Always Allow on Every Website"</b>.</span></div>
+        <div class="guide-step"><strong>Local Privacy Summary</strong><span>This standalone Studio page runs 100% locally in browser RAM with zero microphone access, zero disk recording, and zero network requests (<code>connect-src 'none'</code>). In the Safari Extension, optional user-initiated features (update check, opt-in 5s mic sweep, encrypted cloud sync) run only when you enable or trigger them.</span></div>
       </div>
 
       <div style="display:flex;justify-content:flex-end;">

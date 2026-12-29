@@ -43,12 +43,34 @@ APP_BUNDLE="${STAGE_DIR}/${APP_NAME}"
 
 rm -rf "${APP_BUNDLE}"
 mkdir -p "${APP_BUNDLE}/Contents/MacOS"
+mkdir -p "${APP_BUNDLE}/Contents/Frameworks"
 mkdir -p "${APP_BUNDLE}/Contents/Resources"
 
 cp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/EquiliserMac"
 strip -S -x "${APP_BUNDLE}/Contents/MacOS/EquiliserMac"
 chmod 755 "${APP_BUNDLE}/Contents/MacOS/EquiliserMac"
 cp "${MACOS_DIR}/Resources/Info.plist" "${APP_BUNDLE}/Contents/Info.plist"
+
+# Bundle shared C++20 SIMD libequiliser_core.dylib into Contents/Frameworks and fix @rpath/install_name
+CORE_DYLIB_SRC="${REPO_ROOT}/core-dsp/build/libequiliser_core.dylib"
+if [[ ! -f "${CORE_DYLIB_SRC}" && -f "${SCRIPT_DIR}/build_core_dsp_mac.sh" ]]; then
+  echo "==> Building libequiliser_core.dylib for bundling..."
+  bash "${SCRIPT_DIR}/build_core_dsp_mac.sh" || echo "::warning::libequiliser_core.dylib build failed; falling back to AccelerateDspKernel"
+fi
+if [[ -f "${CORE_DYLIB_SRC}" ]]; then
+  CORE_DYLIB_DEST="${APP_BUNDLE}/Contents/Frameworks/libequiliser_core.dylib"
+  cp "${CORE_DYLIB_SRC}" "${CORE_DYLIB_DEST}"
+  chmod 755 "${CORE_DYLIB_DEST}"
+  if command -v install_name_tool >/dev/null 2>&1; then
+    install_name_tool -id "@rpath/libequiliser_core.dylib" "${CORE_DYLIB_DEST}"
+    if ! otool -l "${APP_BUNDLE}/Contents/MacOS/EquiliserMac" 2>/dev/null | grep -q "@executable_path/../Frameworks"; then
+      install_name_tool -add_rpath "@executable_path/../Frameworks" "${APP_BUNDLE}/Contents/MacOS/EquiliserMac" || true
+    fi
+  fi
+  echo "==> Bundled libequiliser_core.dylib into Contents/Frameworks/"
+else
+  echo "::warning::libequiliser_core.dylib not found; app will use built-in AccelerateDspKernel fallback"
+fi
 
 # Bundle English (en) & Hindi (hi) localization resources, Community fallback JSON & Gatekeeper guide
 for LPROJ in en.lproj hi.lproj; do
@@ -63,8 +85,16 @@ if [[ -f "${MACOS_DIR}/Resources/GATEKEEPER_INSTRUCTIONS.txt" ]]; then
   cp "${MACOS_DIR}/Resources/GATEKEEPER_INSTRUCTIONS.txt" "${APP_BUNDLE}/Contents/Resources/GATEKEEPER_INSTRUCTIONS.txt"
 fi
 
+# NOTE: Swift Package Manager cannot produce a signed sandboxed .appex AUv3 extension bundle with
+# entitlements (requires an Xcode App Extension target + provisioning profile). We stage AUv3Info.plist
+# as reference metadata only until an Xcode .appex target is built and embedded under Contents/PlugIns/.
 if [[ -f "${MACOS_DIR}/Resources/AUv3Info.plist" ]]; then
   cp "${MACOS_DIR}/Resources/AUv3Info.plist" "${APP_BUNDLE}/Contents/Resources/AUv3Info.plist"
+fi
+AUV3_APPEX="${MACOS_DIR}/.build/auv3/EquiliserAUv3.appex"
+if [[ -d "${AUV3_APPEX}" ]]; then
+  mkdir -p "${APP_BUNDLE}/Contents/PlugIns"
+  cp -R "${AUV3_APPEX}" "${APP_BUNDLE}/Contents/PlugIns/EquiliserAUv3.appex"
 fi
 HAL_DRIVER_BUNDLE="${MACOS_DIR}/.build/hal_driver/EquiliserVirtualAudio.driver"
 if [[ -d "${HAL_DRIVER_BUNDLE}" ]]; then
@@ -103,6 +133,21 @@ for TMPL_ICON in MenuBarIconTemplate.png MenuBarIconTemplate@2x.png; do
 done
 
 SIGN_ID="${APPLE_SIGNING_IDENTITY:-}"
+# Sign nested Mach-O libraries/plugins inside-out before signing the outer .app bundle.
+if [[ -f "${APP_BUNDLE}/Contents/Frameworks/libequiliser_core.dylib" ]]; then
+  if [[ -n "${SIGN_ID}" ]]; then
+    codesign --force --options runtime --timestamp --sign "${SIGN_ID}" "${APP_BUNDLE}/Contents/Frameworks/libequiliser_core.dylib"
+  else
+    codesign --force --sign - "${APP_BUNDLE}/Contents/Frameworks/libequiliser_core.dylib"
+  fi
+fi
+if [[ -d "${APP_BUNDLE}/Contents/PlugIns/EquiliserAUv3.appex" ]]; then
+  if [[ -n "${SIGN_ID}" ]]; then
+    codesign --force --options runtime --timestamp --sign "${SIGN_ID}" "${APP_BUNDLE}/Contents/PlugIns/EquiliserAUv3.appex"
+  else
+    codesign --force --sign - "${APP_BUNDLE}/Contents/PlugIns/EquiliserAUv3.appex"
+  fi
+fi
 if [[ -n "${SIGN_ID}" ]]; then
   echo "==> Signing Release .app with Developer ID (${SIGN_ID}, Hardened Runtime)..."
   codesign --force --deep --options runtime --timestamp --sign "${SIGN_ID}" "${APP_BUNDLE}"

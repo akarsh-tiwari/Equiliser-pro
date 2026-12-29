@@ -37,6 +37,24 @@ if MIC_DESC="$(/usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" 
   fi
 fi
 
+# Verify bundled libequiliser_core.dylib install_name/rpath & signature when present
+BUNDLED_DYLIB="${BUNDLE_APP}/Contents/Frameworks/libequiliser_core.dylib"
+if [[ -f "${BUNDLED_DYLIB}" ]]; then
+  DYLIB_ID="$(otool -D "${BUNDLED_DYLIB}" | tail -n 1 | tr -d '[:space:]')"
+  echo "==> Verified bundled core DSP dylib: ${BUNDLED_DYLIB} (id=${DYLIB_ID})"
+  if [[ "${DYLIB_ID}" != "@rpath/libequiliser_core.dylib" ]]; then
+    install_name_tool -id "@rpath/libequiliser_core.dylib" "${BUNDLED_DYLIB}"
+    if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
+      codesign --force --options runtime --timestamp --sign "${APPLE_SIGNING_IDENTITY}" "${BUNDLED_DYLIB}"
+      codesign --force --deep --options runtime --timestamp --sign "${APPLE_SIGNING_IDENTITY}" "${BUNDLE_APP}"
+    else
+      codesign --force --sign - "${BUNDLED_DYLIB}"
+      codesign --force --deep --sign - "${BUNDLE_APP}"
+    fi
+  fi
+  codesign --verify --strict "${BUNDLED_DYLIB}"
+fi
+
 codesign --verify --deep --strict "${BUNDLE_APP}"
 
 mkdir -p "${RELEASES_DIR}"

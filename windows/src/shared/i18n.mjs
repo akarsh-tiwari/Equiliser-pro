@@ -34,10 +34,10 @@ export const EN_STRINGS = {
   tab_settings: "Settings & About",
 
   sidebar_output_title: "Windows Audio Output",
-  wasapi_engine_ready: "WASAPI 64-Bit Engine • 450ms Smooth Ramping",
+  wasapi_engine_ready: "WASAPI Loopback (Endpoint Mix) • 450ms Smooth Ramping",
   wasapi_apo_synced: "WASAPI 64-Bit + Equalizer APO Synced",
 
-  sidebar_presets_title: "Presets (27 + Custom)",
+  sidebar_presets_title: "Presets (28 + Custom)",
   btn_new_preset: "+ Custom",
   smart_auto_mode: "Smart Auto Mode (3.0s stability)",
   smart_auto_hint: "Adapts EQ to active song, VoIP calls & endpoints",
@@ -155,7 +155,7 @@ export const EN_STRINGS = {
   ui_sounds_label: "UI Button Pop Sounds",
 
   about_card_title: "About Equiliser Pro — Version 3",
-  about_privacy_note: "100% Local On-Device RAM DSP • Zero Microphone Access • Zero Virtual Audio Drivers • Zero Telemetry",
+  about_privacy_note: "100% Local On-Device RAM DSP • Opt-In 5s Mic Calibration Only • Zero Telemetry • Optional User-Initiated Updates/Sync",
   btn_open_onboarding: "3-Step Setup Tour",
   btn_open_whats_new: "What's New in Version 3",
   btn_rate_app: "Rate & Feedback ★",
@@ -181,7 +181,7 @@ export const EN_STRINGS = {
   ob_s2_desc: "Tap any preset below to watch the hardware-accelerated EQ spline morph smoothly and play a 2.5s studio harmonic preview.",
   ob_s3_badge: "STEP 3 OF 3 • SYSTEM TRAY & SMART AUTOMATION",
   ob_s3_title: "Background Tray Persistence & Smart Auto Mode",
-  ob_s3_desc: "Equiliser Pro runs uninterrupted in the Windows System Tray when closed, auto-suspends DSP after 15 minutes of silence, and never touches your microphone.",
+  ob_s3_desc: "Equiliser Pro runs uninterrupted in the Windows System Tray when closed, auto-suspends DSP after 15 minutes of silence, and opens the microphone only if you opt in to 5s calibration.",
 
   wn_badge: "VERSION 3 • MAJOR WINDOWS UPGRADE",
   wn_title: "What's New in Equiliser Pro — Version 3",
@@ -195,7 +195,7 @@ export const EN_STRINGS = {
   wn_4_title: "Per-App EQ Bindings & Auto Call Clarity",
   wn_4_desc: "Bind presets to Spotify.exe, chrome.exe, msedge.exe, vlc.exe, VALORANT.exe & auto-activate Call Clarity on Zoom, Teams, Discord & Meet calls.",
   wn_5_title: "Dashboard Quick Sliders, Sleep Timer, Karaoke, Safe Booster & .eqpro",
-  wn_5_desc: "Home Bass/Preamp quick sliders, 27 presets + Custom CRUD, 15s fade-out Sleep Timer, Karaoke Vocal Remover, Safe Volume Booster, Community Hub & .eqpro share.",
+  wn_5_desc: "Home Bass/Preamp quick sliders, 28 presets + Custom CRUD, 15s fade-out Sleep Timer, Karaoke Vocal Remover, Safe Volume Booster, Community Hub & .eqpro share.",
   wn_6_title: "60fps Spline Animations & Instant Hindi / English Switcher",
   wn_6_desc: "Hardware-accelerated EQ curve & spectrum animations, 3-step onboarding, and instant हिंदी / English toggle.",
   wn_cta: "Explore Equiliser Pro — Version 3",
@@ -247,10 +247,10 @@ export const HI_STRINGS = {
   tab_settings: "सेटिंग्स और जानकारी",
 
   sidebar_output_title: "Windows ऑडियो आउटपुट",
-  wasapi_engine_ready: "WASAPI 64-बिट इंजन • 450ms स्मूद रैंपिंग",
+  wasapi_engine_ready: "WASAPI लूपबैक (एंडपॉइंट मिक्स) • 450ms स्मूद रैंपिंग",
   wasapi_apo_synced: "WASAPI 64-बिट + Equalizer APO सिंक",
 
-  sidebar_presets_title: "प्रीसेट (27 + कस्टम)",
+  sidebar_presets_title: "प्रीसेट (28 + कस्टम)",
   btn_new_preset: "+ कस्टम",
   smart_auto_mode: "स्मार्ट ऑटो मोड (3.0 सेकंड स्थिरता)",
   smart_auto_hint: "गाने, VoIP कॉल और हेडफ़ोन के अनुसार स्वतः EQ बदलता है",
@@ -368,7 +368,7 @@ export const HI_STRINGS = {
   ui_sounds_label: "बटन पॉप साउंड",
 
   about_card_title: "Equiliser Pro — Version 3 के बारे में",
-  about_privacy_note: "100% लोकल RAM DSP • शून्य माइक्रोफ़ोन एक्सेस • शून्य वर्चुअल ड्राइवर • शून्य डेटा कलेक्शन",
+  about_privacy_note: "100% लोकल RAM DSP • केवल ऑप्ट-इन 5s माइक कैलिब्रेशन • शून्य टेलीमेट्री • वैकल्पिक उपयोगकर्ता अपडेट/सिंक",
   btn_open_onboarding: "3-चरण सेटअप टूर",
   btn_open_whats_new: "Version 3 में नया क्या है",
   btn_rate_app: "रेटिंग और सुझाव ★",
@@ -394,7 +394,7 @@ export const HI_STRINGS = {
   ob_s2_desc: "नीचे किसी भी प्रीसेट पर क्लिक करें, स्मूद EQ कर्व एनीमेशन देखें और 2.5 सेकंड का स्टूडियो सैंपल सुनें।",
   ob_s3_badge: "चरण 3 / 3 • सिस्टम ट्रे और स्मार्ट ऑटोमेशन",
   ob_s3_title: "बैकग्राउंड ट्रे मोड और स्मार्ट ऑटो मोड",
-  ob_s3_desc: "विंडो बंद करने पर भी Equiliser Pro सिस्टम ट्रे में बिना रुके चलता है, 15 मिनट सन्नाटे के बाद स्वतः सस्पेंड होता है और कभी माइक्रोफ़ोन का उपयोग नहीं करता।",
+  ob_s3_desc: "विंडो बंद करने पर भी Equiliser Pro सिस्टम ट्रे में बिना रुके चलता है, 15 मिनट सन्नाटे के बाद स्वतः सस्पेंड होता है और केवल 5s ऑप्ट-इन कैलिब्रेशन पर ही माइक का उपयोग करता है।",
 
   wn_badge: "VERSION 3 • प्रमुख WINDOWS अपडेट",
   wn_title: "Equiliser Pro — Version 3 में नया क्या है",
@@ -408,7 +408,7 @@ export const HI_STRINGS = {
   wn_4_title: "प्रति-ऐप (.exe) EQ प्रोफ़ाइल और ऑटो कॉल क्लैरिटी",
   wn_4_desc: "Spotify.exe, chrome.exe, msedge.exe, vlc.exe, VALORANT.exe के लिए प्रीसेट बांधें और Zoom, Teams, Discord व Meet कॉल पर स्वतः कॉल क्लैरिटी पाएं।",
   wn_5_title: "त्वरित डैशबोर्ड स्लाइडर, स्लीप टाइमर, कराओके, सेफ़ बूस्टर और .eqpro",
-  wn_5_desc: "होम बेस/प्रीएम्प स्लाइडर, 27 प्रीसेट + कस्टम निर्माण/संपादन, 15s फ़ेड-आउट स्लीप टाइमर, कराओके वोकल रिमूवर, सेफ़ वॉल्यूम बूस्टर और कम्युनिटी हब।",
+  wn_5_desc: "होम बेस/प्रीएम्प स्लाइडर, 28 प्रीसेट + कस्टम निर्माण/संपादन, 15s फ़ेड-आउट स्लीप टाइमर, कराओके वोकल रिमूवर, सेफ़ वॉल्यूम बूस्टर और कम्युनिटी हब।",
   wn_6_title: "60fps स्प्लाइन एनीमेशन और तुरंत हिंदी / English स्विचर",
   wn_6_desc: "हार्डवेयर-एक्सेलरेटेड EQ कर्व व स्पेक्ट्रम एनीमेशन, 3-चरण ऑनबोर्डिंग और तुरंत हिंदी / English भाषा टॉगल।",
   wn_cta: "Equiliser Pro — Version 3 शुरू करें",

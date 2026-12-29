@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none';" />
   <title>Equiliser Pro v1.0.6 (Safari)</title>
   <link rel="stylesheet" href="popup.css" />
 </head>
@@ -792,7 +792,7 @@
       <div class="guide-header">
         <div>
           <h2 id="guideTitle">Equiliser Pro v1.0.6 Onboarding Tour</h2>
-          <p class="guide-sub">100% Local Privacy • Zero Mic • Zero Disk Recording • Zero Network</p>
+          <p class="guide-sub">Local WebAudio DSP (JS Fallback • No .wasm Bundled) • Zero Disk Recording • Opt-In Features Only</p>
         </div>
         <button id="closeQuickGuideBtn" class="ghost-btn tiny" aria-label="Close Quick Guide">✕</button>
       </div>
@@ -821,7 +821,7 @@
         <div id="obSlide2" class="ob-slide" hidden>
           <span class="pill active" data-i18n="ob_step_3_badge">STEP 3 OF 3 • KARAOKE, SLEEP TIMER &amp; 100% PRIVACY</span>
           <h3 data-i18n="ob_step_3_title">Mid-Side Vocal Remover, Safe Booster &amp; Zero Telemetry</h3>
-          <p data-i18n="ob_step_3_desc">Enjoy real-time Karaoke vocal cancellation, 15s fade-out Sleep Timer, .eqpro sharing, and instant हिंदी / English UI — 100% local in browser RAM with zero microphone or network access.</p>
+          <p data-i18n="ob_step_3_desc">Enjoy real-time Karaoke vocal cancellation, 15s fade-out Sleep Timer, .eqpro sharing, and instant हिंदी / English UI — local in browser RAM (JS/WebAudio fallback; no .wasm bundled). Mic calibration and update checks are strictly opt-in.</p>
         </div>
       </div>
 
@@ -829,7 +829,7 @@
         <div class="guide-step"><strong>Step 1 — Enable Developer Features</strong><span>Open <b>Safari → Settings → Advanced</b> and check <b>"Show features for web developers"</b>.</span></div>
         <div class="guide-step"><strong>Step 2 — Allow Unsigned Extensions</strong><span>Open <b>Safari → Settings → Developer</b> and check <b>"Allow unsigned extensions"</b>.</span></div>
         <div class="guide-step"><strong>Step 3 — Enable Equiliser &amp; Grant Site Access</strong><span>Open <b>Safari → Settings → Extensions</b>, enable <b>Equiliser Pro</b>, and choose <b>"Always Allow on Every Website"</b>.</span></div>
-        <div class="guide-step"><strong>100% Local Privacy Guarantee</strong><span>Equiliser NEVER accesses your microphone, NEVER records or saves audio to disk, and makes ZERO network requests. All DSP runs locally in real-time browser RAM.</span></div>
+        <div class="guide-step"><strong>Local Privacy Guarantee</strong><span>All audio DSP runs locally in browser RAM using the WebAudio JS engine (no compiled <code>.wasm</code> binary is bundled in this release). Audio is never recorded or uploaded. Microphone calibration runs only after explicit opt-in consent, and GitHub update checks or encrypted cloud sync occur only when enabled or triggered by you.</span></div>
       </div>
 
       <div class="guide-footer between">

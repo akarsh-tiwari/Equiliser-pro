@@ -49,10 +49,24 @@ fi
 
 if [[ -n "${APPLE_NOTARY_KEY_BASE64:-}" && -n "${APPLE_NOTARY_KEY_ID:-}" && -n "${APPLE_NOTARY_ISSUER_ID:-}" ]]; then
   TEMP_KEY_FILE="$(mktemp -t AuthKey).p8"
-  printf '%s' "${APPLE_NOTARY_KEY_BASE64}" | base64 --decode > "${TEMP_KEY_FILE}"
+  if ! printf '%s' "${APPLE_NOTARY_KEY_BASE64}" | tr -d '[:space:]' | base64 --decode > "${TEMP_KEY_FILE}"; then
+    echo "ERROR: Failed to base64-decode APPLE_NOTARY_KEY_BASE64." >&2
+    exit 1
+  fi
+  if [[ ! -s "${TEMP_KEY_FILE}" ]]; then
+    echo "ERROR: Decoded APPLE_NOTARY_KEY_BASE64 key file is empty." >&2
+    exit 1
+  fi
   echo "==> Submitting ${TARGET_PATH} to Apple Notary Service via API Key..."
   xcrun notarytool submit "${SUBMIT_PATH}" \
     --key "${TEMP_KEY_FILE}" \
+    --key-id "${APPLE_NOTARY_KEY_ID}" \
+    --issuer "${APPLE_NOTARY_ISSUER_ID}" \
+    --wait
+elif [[ -n "${APPLE_NOTARY_KEY_PATH:-}" && -f "${APPLE_NOTARY_KEY_PATH}" && -n "${APPLE_NOTARY_KEY_ID:-}" && -n "${APPLE_NOTARY_ISSUER_ID:-}" ]]; then
+  echo "==> Submitting ${TARGET_PATH} to Apple Notary Service via API Key file..."
+  xcrun notarytool submit "${SUBMIT_PATH}" \
+    --key "${APPLE_NOTARY_KEY_PATH}" \
     --key-id "${APPLE_NOTARY_KEY_ID}" \
     --issuer "${APPLE_NOTARY_ISSUER_ID}" \
     --wait

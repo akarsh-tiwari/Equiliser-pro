@@ -31,7 +31,7 @@ Microphone access is **strictly opt-in** and never activated without an explicit
 
 Network permissions (`INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`) are used **strictly on explicit user request** for optional utility features:
 
-1. **Optional Encrypted Cloud Sync (AES-256-GCM):** If you explicitly configure a cloud sync backend (GitHub Gist, WebDAV, or custom HTTPS endpoint) and supply a passphrase, your EQ presets and settings are encrypted client-side with **AES-256-GCM** (PBKDF2-derived key) before upload. Credentials are stored locally inside hardware-backed `AndroidKeyStore` / OS keychain. If unconfigured, zero sync traffic occurs.
+1. **Optional Encrypted Cloud Sync (AES-256-GCM):** If you explicitly configure a cloud sync backend (GitHub Gist, WebDAV, or custom HTTPS endpoint) and supply a passphrase, your EQ presets and settings are encrypted client-side with **AES-256-GCM** (PBKDF2-derived key, v2 envelope AAD `"equiliser-pro-sync-v2"`) before upload. Credentials are stored locally inside hardware-backed `AndroidKeyStore` / OS keychain. If unconfigured, zero sync traffic occurs. *(Roadmap note: metadata-AAD binding for envelope headers is planned as a coordinated cross-platform **v3 envelope** upgrade so Android, macOS, Windows, and Safari maintain 100% cross-platform decryption compatibility.)*
 2. **Community Presets Hub:** Fetches public community preset catalogs over HTTPS only when you browse or refresh the Community tab (with local offline fallback cache).
 3. **LAN Studio Remote Control:** Optional local-Wi-Fi WebSocket bridge between your own devices on your private LAN (`ACCESS_WIFI_STATE` / `CHANGE_WIFI_MULTICAST_STATE`). No external relay servers are used.
 4. **In-App Update Checker & Desktop Auto-Updaters:**
@@ -50,17 +50,24 @@ Network permissions (`INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`) ar
 
 ### 4.2 Windows (`com.equiliser.dsp.windows`)
 
-- **Windows Audio Processing Object (`EquiliserProAPO.dll`):** Runs locally inside the Windows Audio Engine with lock-free shared-memory parameters (`< 5 ms` latency) and zero telemetry.
+- **WASAPI Loopback Engine:** Captures the shared Windows **endpoint output mix** locally in RAM (not per-app PCM interception) with zero disk recording or telemetry. Per-app controls manage session volume and executable-based preset switching.
+- **Optional Windows Audio Processing Object (`EquiliserProAPO.dll`):** Uses lock-free `Global\EquiliserProApoShmV1` shared memory (with `Local\` fallback when non-elevated) and zero telemetry. Endpoint `FxProperties` binding requires a signed APO driver/INF package.
 
-### 4.3 Android (`com.equiliser.dsp`) — Optional Permissions & Graceful Degradation
+### 4.3 Safari (`com.equiliser.dsp.safari`)
+
+- **Local Web Audio Engine (JS Fallback):** Processes media locally in browser RAM (`dsp_core.mjs`); no compiled `.wasm` binary is currently bundled in the release zip.
+- **Standalone Studio (`studio/index.html`):** Runs strictly offline (`connect-src 'none'`) with zero microphone access and zero network requests.
+- **Safari Extension:** Microphone calibration is strictly opt-in (5s local sweep only); GitHub Release update checks and optional AES-256-GCM cloud sync run only when enabled or triggered by the user.
+
+### 4.4 Android (`com.equiliser.dsp`) — Optional Permissions & Graceful Degradation
 
 Every Android permission declared in `AndroidManifest.xml` exists strictly for local DSP or explicitly opt-in features:
 
 | Permission | Required? | Purpose & Graceful Degradation When Denied | Off-Device? |
 |---|---|---|---|
 | `MODIFY_AUDIO_SETTINGS` | Core | Attaches hardware `DynamicsProcessing`, `Equalizer`, and `LoudnessEnhancer` DSP stages to local media/call sessions. | **No** |
-| `FOREGROUND_SERVICE` & `FOREGROUND_SERVICE_MEDIA_PLAYBACK` | Core | Keeps active DSP filters alive during background media or VoIP playback. | **No** |
-| `RECORD_AUDIO` | Optional | Live FFT visualization, opt-in Mic Calibration sweep, and RAM-only Ambient Noise Detection. **When denied:** core DSP works normally with synthetic beat-reactive fallback visuals. | **No** |
+| `FOREGROUND_SERVICE` & `FOREGROUND_SERVICE_MEDIA_PLAYBACK` | Core | Keeps active DSP filters alive during background media or VoIP playback (`mediaPlayback|mediaProjection` FGS types — no passive microphone FGS on Android 15/16). | **No** |
+| `RECORD_AUDIO` | Optional | Live FFT visualization, opt-in Mic Calibration sweep (**foregrounded only**), and RAM-only Ambient Noise Detection. **When denied:** core DSP works normally with synthetic beat-reactive fallback visuals. | **No** |
 | `SYSTEM_ALERT_WINDOW` | Strictly Optional | Non-touch-blocking Outside-App Edge Glow and optional Floating Mini EQ Pill. Requested only after an explicit rationale dialog. **When denied:** gracefully degrades to in-app Edge Glow and in-app controls. | **No** |
 | `PACKAGE_USAGE_STATS` | Strictly Optional | Automatic Per-App EQ preset switching based on the active foreground media/game app. Requested only after an explicit rationale dialog. **When denied:** gracefully degrades to manual preset selection and active audio-session detection. | **No** |
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Strictly Optional | Helps prevent aggressive OEM Doze termination when Permanent Background Mode is enabled. Requested only after an explicit rationale dialog. **When denied:** gracefully degrades to the standard `mediaPlayback` foreground service. | **No** |
@@ -78,7 +85,7 @@ When you explicitly enable **Call Clarity & Voice Boost Mode**, Equiliser Pro ob
 
 ## 6. Local Encryption at Rest
 
-Custom EQ presets, per-device profile mappings, and optional user-supplied cloud sync tokens are encrypted locally with **AES-256-GCM** using a hardware-backed key in `AndroidKeyStore` (Android) or OS-protected local storage.
+Custom EQ presets, per-device profile mappings, and optional user-supplied cloud sync tokens are encrypted locally with **AES-256-GCM** using a hardware-backed key in `AndroidKeyStore` (Android) or OS-protected local storage. No plaintext shadow backup (`SHADOW_BACKUP_JSON`) is written to DataStore preferences. External automation broadcasts (`TaskerAutomationReceiver`) are disabled by default (`externalAutomationEnabled = false`) and strictly opt-in.
 
 ---
 

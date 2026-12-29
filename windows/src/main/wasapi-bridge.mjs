@@ -162,4 +162,75 @@ export class WasapiBridge {
     }
     return false;
   }
+
+  getCoreDspVersion() {
+    if (this.addon && typeof this.addon.getCoreDspVersion === "function") {
+      try {
+        return String(this.addon.getCoreDspVersion());
+      } catch {
+      }
+    }
+    return "fallback-js";
+  }
+
+  setUseCoreDspV2(enabled) {
+    if (this.addon && typeof this.addon.setUseCoreDspV2 === "function") {
+      try {
+        return Boolean(this.addon.setUseCoreDspV2(Boolean(enabled)));
+      } catch {
+      }
+    }
+    return false;
+  }
+
+  isUseCoreDspV2Enabled() {
+    if (this.addon && typeof this.addon.isUseCoreDspV2Enabled === "function") {
+      try {
+        return Boolean(this.addon.isUseCoreDspV2Enabled());
+      } catch {
+      }
+    }
+    return false;
+  }
+
+  processCoreDspBlock(interleavedFloat32, sampleRate = 48000) {
+    if (this.addon && typeof this.addon.processCoreDspBlock === "function") {
+      try {
+        return Boolean(this.addon.processCoreDspBlock(interleavedFloat32, sampleRate));
+      } catch {
+      }
+    }
+    return false;
+  }
+
+  parseCorePeqText(text, formatHint = 0) {
+    if (this.addon && typeof this.addon.parseCorePeqText === "function") {
+      try {
+        return this.addon.parseCorePeqText(String(text || ""), Number(formatHint) || 0);
+      } catch {
+      }
+    }
+    return { ok: false, preampDb: 0, bands: [] };
+  }
+
+  getCoreDspTelemetry() {
+    if (this.addon && typeof this.addon.getCoreDspTelemetry === "function") {
+      try {
+        return this.addon.getCoreDspTelemetry();
+      } catch {
+      }
+    }
+    return {
+      inputRmsDbfs: -120,
+      outputRmsDbfs: -120,
+      outputTruePeakDbfs: -120,
+      momentaryLufs: -70,
+      shortTermLufs: -70,
+      integratedLufs: -70,
+      limiterGainReductionDb: 0,
+      resonanceAvgReductionDb: 0,
+      silenceGateActive: true,
+      latencySamples: 0
+    };
+  }
 }

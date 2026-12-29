@@ -244,7 +244,7 @@ struct EqCascadeBank {
     const double shelfDb = (std::clamp(cfg.bassBoostPercent, 0.0, 100.0) / 100.0) * 7.5;
     bassShelf.setLowShelf(fs, 85.0, shelfDb);
 
-    double effPreampDb = std::clamp(cfg.preampDb, -15.0, 15.0);
+    double effPreampDb = std::clamp(cfg.preampDb, -18.0, 15.0);
     if (cfg.autoPreamp) {
       double maxBoostDb = 0.0;
       double weightedLinearSum = 0.0;
@@ -270,7 +270,7 @@ struct EqCascadeBank {
       const double rmsDeltaDb = 20.0 * std::log10(std::max(avgLinear, 0.1));
       const double rmsCompDb = std::clamp(-rmsDeltaDb * 0.45, -1.8, 3.0);
       const double peakHeadroomDb = maxBoostDb > 6.0 ? -std::min((maxBoostDb - 6.0) * 0.45, 3.0) : 0.0;
-      effPreampDb = std::clamp(effPreampDb + rmsCompDb + peakHeadroomDb, -9.0, 15.0);
+      effPreampDb = std::clamp(effPreampDb + rmsCompDb + peakHeadroomDb, -18.0, 15.0);
     }
     preampLin = std::pow(10.0, effPreampDb / 20.0);
   }
@@ -783,7 +783,10 @@ void syncDspStateToCoreParams(const DspState& cfg, EqCoreParams& out);
 #ifdef _WIN32
 constexpr uint32_t kApoShmMagic = 0x45515037u; // "EQP7"
 constexpr uint32_t kApoShmVersion = 1u;
-constexpr const wchar_t* kApoShmName = L"Local\\EquiliserProApoShmV1";
+// Global\ allows visibility across user session (Electron) and Session 0 (audiodg.exe APO host).
+// Falls back to Local\ when running non-elevated without SeCreateGlobalPrivilege.
+constexpr const wchar_t* kApoShmGlobalName = L"Global\\EquiliserProApoShmV1";
+constexpr const wchar_t* kApoShmLocalName = L"Local\\EquiliserProApoShmV1";
 
 struct WasapiApoSharedMemory {
   uint32_t magic;
@@ -807,7 +810,16 @@ bool writeApoSharedMemorySnapshot(const EqCoreParams& params, uint32_t sampleRat
       PAGE_READWRITE,
       0,
       static_cast<DWORD>(sizeof(WasapiApoSharedMemory)),
-      kApoShmName);
+      kApoShmGlobalName);
+    if (!g_apoShmHandle && GetLastError() == ERROR_ACCESS_DENIED) {
+      g_apoShmHandle = CreateFileMappingW(
+        INVALID_HANDLE_VALUE,
+        nullptr,
+        PAGE_READWRITE,
+        0,
+        static_cast<DWORD>(sizeof(WasapiApoSharedMemory)),
+        kApoShmLocalName);
+    }
     if (!g_apoShmHandle) return false;
     g_apoShmView = reinterpret_cast<WasapiApoSharedMemory*>(
       MapViewOfFile(g_apoShmHandle, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(WasapiApoSharedMemory)));
@@ -1039,6 +1051,8 @@ void captureLoop(std::string deviceId) {
     hr = audioClient->GetMixFormat(&pwfx);
     if (FAILED(hr) || !pwfx) break;
 
+    // Note: AUDCLNT_STREAMFLAGS_LOOPBACK captures the shared endpoint output mix (not per-app PCM).
+    // Processed audio is forwarded to renderDeviceId only when it differs from the capture device.
     const REFERENCE_TIME hnsBufferDuration = 200000;
     hr = audioClient->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
                                  hnsBufferDuration, 0, pwfx, nullptr);
@@ -1600,19 +1614,46 @@ Napi::Value UpdateDspConfig(const Napi::CallbackInfo& info) {
     next.hardwareSampleRateLockHz = (reqRate == 48000u || reqRate == 96000u || reqRate == 192000u) ? reqRate : 0u;
   }
 
-  if (obj.Has("phaseMode")) next.phaseMode = obj.Get("phaseMode").ToNumber().Int32Value() == 1 ? EQ_PHASE_LINEAR_FFT : EQ_PHASE_MINIMUM;
+  if (obj.Has("phaseMode")) {
+    Napi::Value pm = obj.Get("phaseMode");
+    if (pm.IsString()) {
+      const std::string modeStr = pm.As<Napi::String>().Utf8Value();
+      next.phaseMode = (modeStr == "LINEAR_PHASE_FFT" || modeStr == "linear") ? EQ_PHASE_LINEAR_FFT : EQ_PHASE_MINIMUM;
+    } else if (pm.IsNumber()) {
+      next.phaseMode = pm.ToNumber().Int32Value() == 1 ? EQ_PHASE_LINEAR_FFT : EQ_PHASE_MINIMUM;
+    }
+  }
+  if (obj.Has("useCoreDspV2") && obj.Get("useCoreDspV2").IsBoolean()) {
+    g_useCoreDspV2.store(obj.Get("useCoreDspV2").ToBoolean().Value(), std::memory_order_relaxed);
+  }
   if (obj.Has("dynamicEqEnabled")) next.dynamicEqEnabled = obj.Get("dynamicEqEnabled").ToBoolean().Value();
   if (obj.Has("dynamicEqThresholdDb")) next.dynamicEqThresholdDb = std::clamp(obj.Get("dynamicEqThresholdDb").ToNumber().DoubleValue(), -48.0, -3.0);
   if (obj.Has("suppressor24BandEnabled")) next.suppressor24BandEnabled = obj.Get("suppressor24BandEnabled").ToBoolean().Value();
-  if (obj.Has("resonanceDepth")) next.resonanceDepth = std::clamp(obj.Get("resonanceDepth").ToNumber().DoubleValue(), 0.0, 1.0);
+  if (obj.Has("suppressor24BandDepthPercent")) {
+    next.resonanceDepth = std::clamp(obj.Get("suppressor24BandDepthPercent").ToNumber().DoubleValue() / 100.0, 0.0, 1.0);
+  } else if (obj.Has("resonanceDepth")) {
+    next.resonanceDepth = std::clamp(obj.Get("resonanceDepth").ToNumber().DoubleValue(), 0.0, 1.0);
+  }
   if (obj.Has("midSideEqEnabled")) next.midSideEqEnabled = obj.Get("midSideEqEnabled").ToBoolean().Value();
   if (obj.Has("midGainDb")) next.midGainDb = std::clamp(obj.Get("midGainDb").ToNumber().DoubleValue(), -12.0, 12.0);
   if (obj.Has("sideGainDb")) next.sideGainDb = std::clamp(obj.Get("sideGainDb").ToNumber().DoubleValue(), -12.0, 12.0);
   if (obj.Has("stereoWidth")) next.stereoWidth = std::clamp(obj.Get("stereoWidth").ToNumber().DoubleValue(), 0.0, 2.0);
   if (obj.Has("firConvolverEnabled")) next.firConvolverEnabled = obj.Get("firConvolverEnabled").ToBoolean().Value();
-  if (obj.Has("firConvolverWet")) next.firConvolverWet = std::clamp(obj.Get("firConvolverWet").ToNumber().DoubleValue(), 0.0, 1.0);
-  if (obj.Has("exciterMode")) next.exciterMode = std::clamp(obj.Get("exciterMode").ToNumber().Int32Value(), 0, 3);
-  if (obj.Has("exciterDrive")) next.exciterDrive = std::clamp(obj.Get("exciterDrive").ToNumber().DoubleValue(), 0.0, 1.0);
+  if (obj.Has("firConvolverWetPercent")) {
+    next.firConvolverWet = std::clamp(obj.Get("firConvolverWetPercent").ToNumber().DoubleValue() / 100.0, 0.0, 1.0);
+  } else if (obj.Has("firConvolverWet")) {
+    next.firConvolverWet = std::clamp(obj.Get("firConvolverWet").ToNumber().DoubleValue(), 0.0, 1.0);
+  }
+  if (obj.Has("exciterMode")) {
+    next.exciterMode = std::clamp(obj.Get("exciterMode").ToNumber().Int32Value(), 0, 3);
+  } else if (obj.Has("analogExciterEnabled")) {
+    next.exciterMode = obj.Get("analogExciterEnabled").ToBoolean().Value() ? EQ_EXCITER_WARM_TUBE : EQ_EXCITER_CLEAN_DIGITAL;
+  }
+  if (obj.Has("analogExciterDrivePercent")) {
+    next.exciterDrive = std::clamp(obj.Get("analogExciterDrivePercent").ToNumber().DoubleValue() / 100.0, 0.0, 1.0);
+  } else if (obj.Has("exciterDrive")) {
+    next.exciterDrive = std::clamp(obj.Get("exciterDrive").ToNumber().DoubleValue(), 0.0, 1.0);
+  }
 
   {
     std::lock_guard<std::mutex> lock(g_configMutex);

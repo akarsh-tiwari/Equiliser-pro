@@ -141,7 +141,10 @@ inline constexpr CLSID CLSID_EquiliserProAPO =
 
 static constexpr uint32_t kEquiliserApoShmMagic = 0x45515037u; // "EQP7"
 static constexpr uint32_t kEquiliserApoShmVersion = 1u;
-static constexpr const wchar_t* kEquiliserApoShmName = L"Local\\EquiliserProApoShmV1";
+// Global\ allows cross-session visibility between user session UI and Session 0 audiodg.exe host.
+// Falls back to Local\ when the controller process cannot create Global\ mappings.
+static constexpr const wchar_t* kEquiliserApoShmName = L"Global\\EquiliserProApoShmV1";
+static constexpr const wchar_t* kEquiliserApoShmLocalName = L"Local\\EquiliserProApoShmV1";
 
 // Lock-free seqlock shared memory layout between Electron UI and Windows Audio Engine APO DLL.
 struct EquiliserApoSharedMemory {
