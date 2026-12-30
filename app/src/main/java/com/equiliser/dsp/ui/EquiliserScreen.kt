@@ -86,6 +86,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.equiliser.dsp.EquiliserApp
 import com.equiliser.dsp.R
 import com.equiliser.dsp.audio.DolbyConflictDetector
+import com.equiliser.dsp.model.AppOperatingMode
 import com.equiliser.dsp.model.EngineRuntimeState
 import com.equiliser.dsp.model.EqPreset
 import com.equiliser.dsp.model.OutputDeviceProfile
@@ -141,8 +142,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.equiliser.dsp.ui.tabs.EqTab
 import com.equiliser.dsp.ui.tabs.FxSpatialTab
 import com.equiliser.dsp.ui.tabs.PresetsAutoEqTab
+import com.equiliser.dsp.ui.tabs.ProLiveMicConsole
 import com.equiliser.dsp.ui.tabs.VisualsAutoTab
 import com.equiliser.dsp.ui.theme.AccentAmber
+import com.equiliser.dsp.ui.theme.AccentCoralRed
 import com.equiliser.dsp.ui.theme.AppIcons
 import com.equiliser.dsp.ui.theme.LocalEquiliserTokens
 import com.equiliser.dsp.ui.theme.rememberReducedMotionEnabled
@@ -189,6 +192,8 @@ fun EquiliserScreen(
     val broadcastTelemetry by viewModel.broadcastTelemetry.collectAsStateWithLifecycle()
     val studioSpatialFx by viewModel.studioSpatialFx.collectAsStateWithLifecycle()
     val targetCurveMorphValue by viewModel.targetCurveMorphValue.collectAsStateWithLifecycle()
+    val liveMicRuntime by viewModel.liveMicRuntime.collectAsStateWithLifecycle()
+    val isLiveMicMode = state.config.appOperatingMode == AppOperatingMode.PRO_LIVE_MIC
 
     var showPresetSheet by remember { mutableStateOf(false) }
     var presetSheetInitialTab by remember { mutableStateOf(PresetCategoryTab.ALL) }
@@ -218,8 +223,11 @@ fun EquiliserScreen(
     var showBackgroundThemesSheet by remember { mutableStateOf(false) }
     var activeTab by remember { mutableStateOf(StudioTab.EQ) }
 
-    BackHandler(enabled = activeTab != StudioTab.EQ) {
+    BackHandler(enabled = !isLiveMicMode && activeTab != StudioTab.EQ) {
         activeTab = StudioTab.EQ
+    }
+    BackHandler(enabled = isLiveMicMode && !liveMicRuntime.isOnAir) {
+        viewModel.setAppOperatingMode(AppOperatingMode.MUSIC_EQ)
     }
     var showQuickGuide by remember { mutableStateOf(false) }
     var showSpotlightGuide by remember { mutableStateOf(false) }
@@ -396,58 +404,60 @@ fun EquiliserScreen(
             containerColor = Color.Transparent,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(tokens.cardSurface)
-                ) {
-                    HorizontalDivider(
-                        thickness = 1.dp,
-                        color = tokens.borderSubtle
-                    )
-                    NavigationBar(
-                        containerColor = tokens.cardSurface,
-                        contentColor = tokens.textPrimary,
-                        tonalElevation = 0.dp,
+                if (!isLiveMicMode) {
+                    Column(
                         modifier = Modifier
-                            .navigationBarsPadding()
-                            .testTag("studio_bottom_nav_bar")
+                            .fillMaxWidth()
+                            .background(tokens.cardSurface)
                     ) {
-                        StudioTab.entries.forEach { tab ->
-                            val selected = activeTab == tab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = {
-                                    viewModel.playUiTap(view)
-                                    activeTab = tab
-                                },
-                                icon = {
-                                    Icon(
-                                        imageVector = tab.icon,
-                                        contentDescription = tab.label,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = tab.label,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 10.sp,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                        ),
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = tokens.accentPrimary,
-                                    selectedTextColor = tokens.accentPrimary,
-                                    unselectedIconColor = tokens.textMuted,
-                                    unselectedTextColor = tokens.textMuted,
-                                    indicatorColor = tokens.accentPrimary.copy(alpha = 0.14f)
-                                ),
-                                modifier = Modifier.testTag(tab.testTagId)
-                            )
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = tokens.borderSubtle
+                        )
+                        NavigationBar(
+                            containerColor = tokens.cardSurface,
+                            contentColor = tokens.textPrimary,
+                            tonalElevation = 0.dp,
+                            modifier = Modifier
+                                .navigationBarsPadding()
+                                .testTag("studio_bottom_nav_bar")
+                        ) {
+                            StudioTab.entries.forEach { tab ->
+                                val selected = activeTab == tab
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = {
+                                        viewModel.playUiTap(view)
+                                        activeTab = tab
+                                    },
+                                    icon = {
+                                        Icon(
+                                            imageVector = tab.icon,
+                                            contentDescription = tab.label,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = tab.label,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 10.sp,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                            ),
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = tokens.accentPrimary,
+                                        selectedTextColor = tokens.accentPrimary,
+                                        unselectedIconColor = tokens.textMuted,
+                                        unselectedTextColor = tokens.textMuted,
+                                        indicatorColor = tokens.accentPrimary.copy(alpha = 0.14f)
+                                    ),
+                                    modifier = Modifier.testTag(tab.testTagId)
+                                )
+                            }
                         }
                     }
                 }
@@ -520,6 +530,15 @@ fun EquiliserScreen(
                     }
                 )
 
+                DualModeSwitcherBar(
+                    activeMode = state.config.appOperatingMode,
+                    isLiveMicOnAir = liveMicRuntime.isOnAir,
+                    onSelectMode = { mode ->
+                        viewModel.playUiTap(view)
+                        viewModel.setAppOperatingMode(mode)
+                    }
+                )
+
                 pendingBannerUpdate?.let { updateInfo ->
                     Surface(
                         modifier = Modifier
@@ -578,16 +597,30 @@ fun EquiliserScreen(
                     }
                 }
 
-                if (activeTab == StudioTab.EQ && state.dolbyStatus.isDetected && !state.config.dolbyAlertDismissed) {
-                    DolbyConflictCard(
-                        label = state.dolbyStatus.label,
-                        details = state.dolbyStatus.details,
-                        onOpenDolbySettings = { DolbyConflictDetector.launchDolbyOrSoundSettings(context) },
-                        onDismiss = { viewModel.dismissDolbyAlert() }
+                if (isLiveMicMode) {
+                    ProLiveMicConsole(
+                        state = state,
+                        runtime = liveMicRuntime,
+                        meters = broadcastTelemetry.first,
+                        signalChain = broadcastTelemetry.second,
+                        visualizerFrameFlow = viewModel.visualizerFrame,
+                        context = context,
+                        viewModel = viewModel,
+                        view = view,
+                        isSimpleMode = state.config.isSimpleMode,
+                        onRequestRecordAudioRationale = { showRecordAudioRationale = true }
                     )
-                }
+                } else {
+                    if (activeTab == StudioTab.EQ && state.dolbyStatus.isDetected && !state.config.dolbyAlertDismissed) {
+                        DolbyConflictCard(
+                            label = state.dolbyStatus.label,
+                            details = state.dolbyStatus.details,
+                            onOpenDolbySettings = { DolbyConflictDetector.launchDolbyOrSoundSettings(context) },
+                            onDismiss = { viewModel.dismissDolbyAlert() }
+                        )
+                    }
 
-                when (activeTab) {
+                    when (activeTab) {
                     StudioTab.EQ -> {
                         EqTab(
                             state = state,
@@ -728,16 +761,25 @@ fun EquiliserScreen(
                         )
                     }
                 }
+                }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(
+                    modifier = Modifier
+                        .height(12.dp)
+                        .let { if (isLiveMicMode) it.navigationBarsPadding() else it }
+                )
             }
         }
 
-        if (state.config.dspEnabled && state.config.edgeLightingEnabled && state.isAudioActuallyPlaying) {
+        val edgeGlowActive = state.config.edgeLightingEnabled && (
+            (isLiveMicMode && liveMicRuntime.isOnAir) ||
+                (!isLiveMicMode && state.config.dspEnabled && state.isAudioActuallyPlaying)
+            )
+        if (edgeGlowActive) {
             InAppEdgeGlowOverlay(
                 config = state.config,
                 frameFlow = viewModel.visualizerFrame,
-                isAudioActuallyPlaying = state.isAudioActuallyPlaying
+                isAudioActuallyPlaying = if (isLiveMicMode) liveMicRuntime.isOnAir else state.isAudioActuallyPlaying
             )
         }
 
@@ -2381,3 +2423,145 @@ private fun LaunchLoadingOverlay() {
         )
     }
 }
+
+@Composable
+private fun DualModeSwitcherBar(
+    activeMode: AppOperatingMode,
+    isLiveMicOnAir: Boolean,
+    onSelectMode: (AppOperatingMode) -> Unit
+) {
+    val tokens = LocalEquiliserTokens.current
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("dual_mode_switcher_bar"),
+        color = tokens.cardSurface,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, tokens.borderSubtle)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val musicSelected = activeMode == AppOperatingMode.MUSIC_EQ
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .testTag("mode_switcher_music_eq")
+                    .clickable { onSelectMode(AppOperatingMode.MUSIC_EQ) },
+                shape = RoundedCornerShape(10.dp),
+                color = if (musicSelected) tokens.accentPrimary.copy(alpha = 0.16f) else Color.Transparent,
+                border = if (musicSelected) {
+                    BorderStroke(1.dp, tokens.accentPrimary.copy(alpha = 0.55f))
+                } else {
+                    null
+                }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Equalizer,
+                        contentDescription = null,
+                        tint = if (musicSelected) tokens.accentPrimary else tokens.textMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.mode_switcher_music_eq),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (musicSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (musicSelected) tokens.accentPrimary else tokens.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            val micSelected = activeMode == AppOperatingMode.PRO_LIVE_MIC
+            val micAccent = if (isLiveMicOnAir) AccentCoralRed else tokens.accentPrimary
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .testTag("mode_switcher_pro_live_mic")
+                    .clickable { onSelectMode(AppOperatingMode.PRO_LIVE_MIC) },
+                shape = RoundedCornerShape(10.dp),
+                color = if (micSelected) micAccent.copy(alpha = 0.16f) else Color.Transparent,
+                border = if (micSelected) {
+                    BorderStroke(1.dp, micAccent.copy(alpha = 0.60f))
+                } else if (isLiveMicOnAir) {
+                    BorderStroke(1.dp, AccentCoralRed.copy(alpha = 0.45f))
+                } else {
+                    null
+                }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Mic,
+                        contentDescription = null,
+                        tint = if (micSelected || isLiveMicOnAir) micAccent else tokens.textMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.mode_switcher_pro_live_mic),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (micSelected || isLiveMicOnAir) FontWeight.Bold else FontWeight.Medium,
+                        color = if (micSelected || isLiveMicOnAir) micAccent else tokens.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (isLiveMicOnAir) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = AccentCoralRed.copy(alpha = 0.22f),
+                            border = BorderStroke(1.dp, AccentCoralRed.copy(alpha = 0.65f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(5.dp)
+                                        .clip(CircleShape)
+                                        .background(AccentCoralRed)
+                                )
+                                Text(
+                                    text = stringResource(R.string.live_mic_badge_on_air),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    ),
+                                    color = AccentCoralRed,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

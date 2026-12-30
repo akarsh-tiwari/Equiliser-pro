@@ -1,0 +1,508 @@
+package com.equiliser.dsp.audio.mic
+
+import com.equiliser.dsp.data.EquiliserRepository
+import com.equiliser.dsp.data.InMemoryEquiliserConfigStorage
+import com.equiliser.dsp.model.AppOperatingMode
+import com.equiliser.dsp.model.LiveMicBufferProfile
+import com.equiliser.dsp.model.LiveMicCapsulePreference
+import com.equiliser.dsp.model.LiveMicConfig
+import com.equiliser.dsp.model.LiveMicInputSource
+import com.equiliser.dsp.model.LiveMicPresetId
+import com.equiliser.dsp.model.LiveMicReverbRoom
+import com.equiliser.dsp.preset.BuiltInPresets
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.log10
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+class LiveMicDspProcessorTest {
+
+    private val sampleRateHz = 48_000
+    private val blockFrames = 256
+
+    @Test
+    fun silenceAndNoiseGateAttenuatesLowLevelNoiseWithZeroNanOrInfinity() {
+        val processor = LiveMicDspProcessor(sampleRateHz = sampleRateHz)
+        processor.updateConfig(
+            LiveMicConfig(
+                masterGainDb = 0f,
+                voiceBassBoostPercent = 0f,
+                subHarmonicVoiceBassPercent = 0f,
+                vocalClarityPresencePercent = 0f,
+                trebleAirPercent = 0f,
+                lowCutHpfHz = 65f,
+                deMudCutPercent = 0f,
+                vocalBands = LiveMicConfig.defaultVocalBands(),
+                noiseGateEnabled = true,
+                noiseGateThresholdDbfs = -40f,
+                neuralDenoiseStrengthPercent = 60f,
+                feedbackDestroyerEnabled = false,
+                antiHowlFreqShiftEnabled = false,
+                compressorPunchPercent = 0f,
+                autoGainLevelerEnabled = false,
+                deEsserPercent = 0f,
+                reverbRoom = LiveMicReverbRoom.OFF,
+                reverbMixPercent = 0f,
+                echoEnabled = false,
+                stereoWidenerPercent = 0f
+            )
+        )
+        processor.setOutputActive(true)
+
+        val input = FloatArray(blockFrames)
+        val output = FloatArray(blockFrames * 2)
+        val noiseAmp = 10.0.pow(-60.0 / 20.0).toFloat() // -60 dBFS noise floor (~0.001f)
+        var phase = 0.0
+        var lcg = 1234567
+
+        var settledInSq = 0.0
+        var settledOutSq = 0.0
+        var settledSamples = 0
+
+        for (block in 0 until 90) {
+            for (i in 0 until blockFrames) {
+                lcg = (lcg * 1664525 + 1013904223)
+                val white = ((lcg ushr 8) / 16777216.0f) * 2f - 1f
+                // Mix deterministic white noise + quiet 440 Hz hum at -60 dBFS
+                input[i] = (0.7f * white + 0.3f * sin(phase).toFloat()) * noiseAmp
+                phase += 2.0 * PI * 440.0 / sampleRateHz
+            }
+            processor.processMonoToStereoBlock(input, output, blockFrames)
+
+            for (i in 0 until blockFrames * 2) {
+                assertTrue("Output sample must be finite", output[i].isFinite())
+            }
+
+            // Measure after gate hold + release (> 250 ms = ~50 blocks)
+            if (block >= 65) {
+                for (i in 0 until blockFrames) {
+                    val x = input[i].toDouble()
+                    val y = 0.5 * (output[i * 2].toDouble() + output[i * 2 + 1].toDouble())
+                    settledInSq += x * x
+                    settledOutSq += y * y
+                    settledSamples++
+                }
+            }
+        }
+
+        val inRms = sqrt(settledInSq / settledSamples)
+        val outRms = sqrt(settledOutSq / settledSamples)
+        val telemetry = processor.readTelemetrySnapshot()
+
+        assertFalse("Noise gate must remain closed on -60 dBFS noise floor", telemetry.noiseGateOpen)
+        assertTrue(
+            "Noise gate must strongly attenuate -60 dBFS noise floor (inRms=$inRms, outRms=$outRms)",
+            outRms < inRms * 0.35
+        )
+    }
+
+    @Test
+    fun voiceBassAndSubHarmonicBoostIncreasesLowEndAndHpfAttenuatesPlosiveRumble() {
+        val baseConfig = LiveMicConfig(
+            masterGainDb = 0f,
+            voiceBassBoostPercent = 0f,
+            subHarmonicVoiceBassPercent = 0f,
+            vocalClarityPresencePercent = 0f,
+            trebleAirPercent = 0f,
+            lowCutHpfHz = 45f,
+            deMudCutPercent = 0f,
+            vocalBands = LiveMicConfig.defaultVocalBands(),
+            noiseGateEnabled = false,
+            neuralDenoiseStrengthPercent = 0f,
+            feedbackDestroyerEnabled = false,
+            antiHowlFreqShiftEnabled = false,
+            compressorPunchPercent = 0f,
+            autoGainLevelerEnabled = false,
+            deEsserPercent = 0f,
+            reverbRoom = LiveMicReverbRoom.OFF,
+            reverbMixPercent = 0f,
+            echoEnabled = false,
+            stereoWidenerPercent = 0f
+        )
+
+        val flatProc = LiveMicDspProcessor(sampleRateHz = sampleRateHz).apply {
+            updateConfig(baseConfig)
+            setOutputActive(true)
+        }
+        val boostedProc = LiveMicDspProcessor(sampleRateHz = sampleRateHz).apply {
+            updateConfig(
+                baseConfig.copy(
+                    voiceBassBoostPercent = 85f,
+                    subHarmonicVoiceBassPercent = 70f
+                )
+            )
+            setOutputActive(true)
+        }
+
+        val input = FloatArray(blockFrames)
+        val flatOut = FloatArray(blockFrames * 2)
+        val boostedOut = FloatArray(blockFrames * 2)
+
+        val measureBlocks = 40
+        val warmupBlocks = 30
+        val flatCapture = FloatArray(measureBlocks * blockFrames)
+        val boostedCapture = FloatArray(measureBlocks * blockFrames)
+        var captureOffset = 0
+        var phase = 0.0
+
+        for (block in 0 until warmupBlocks + measureBlocks) {
+            for (i in 0 until blockFrames) {
+                input[i] = (0.18 * sin(phase)).toFloat() // 130 Hz male voice fundamental
+                phase += 2.0 * PI * 130.0 / sampleRateHz
+            }
+            flatProc.processMonoToStereoBlock(input, flatOut, blockFrames)
+            boostedProc.processMonoToStereoBlock(input, boostedOut, blockFrames)
+
+            if (block >= warmupBlocks) {
+                for (i in 0 until blockFrames) {
+                    flatCapture[captureOffset] = flatOut[i * 2]
+                    boostedCapture[captureOffset] = boostedOut[i * 2]
+                    captureOffset++
+                }
+            }
+        }
+
+        val flatLowEnd = goertzelMagnitude(flatCapture, 130.0, sampleRateHz) +
+            goertzelMagnitude(flatCapture, 65.0, sampleRateHz)
+        val boostedLowEnd = goertzelMagnitude(boostedCapture, 130.0, sampleRateHz) +
+            goertzelMagnitude(boostedCapture, 65.0, sampleRateHz)
+        val flatSub65 = goertzelMagnitude(flatCapture, 65.0, sampleRateHz)
+        val boostedSub65 = goertzelMagnitude(boostedCapture, 65.0, sampleRateHz)
+
+        assertTrue(
+            "Voice Bass (85%) + Sub-Harmonic (70%) must measurably boost <140 Hz energy (flat=$flatLowEnd, boosted=$boostedLowEnd)",
+            boostedLowEnd > flatLowEnd * 1.35
+        )
+        assertTrue(
+            "Sub-harmonic synth must generate measurable 65 Hz sub-octave energy (flat=$flatSub65, boosted=$boostedSub65)",
+            boostedSub65 > flatSub65 * 2.0
+        )
+
+        // Verify 90 Hz plosive high-pass filter attenuates 30 Hz plosive rumble
+        val hpfProc = LiveMicDspProcessor(sampleRateHz = sampleRateHz).apply {
+            updateConfig(baseConfig.copy(lowCutHpfHz = 90f))
+            setOutputActive(true)
+        }
+        var rumblePhase = 0.0
+        var inRumbleSq = 0.0
+        var outRumbleSq = 0.0
+        var rumbleCount = 0
+        for (block in 0 until 60) {
+            for (i in 0 until blockFrames) {
+                input[i] = (0.35 * sin(rumblePhase)).toFloat() // 30 Hz plosive pop/rumble
+                rumblePhase += 2.0 * PI * 30.0 / sampleRateHz
+            }
+            hpfProc.processMonoToStereoBlock(input, flatOut, blockFrames)
+            if (block >= 30) {
+                for (i in 0 until blockFrames) {
+                    inRumbleSq += input[i] * input[i]
+                    outRumbleSq += flatOut[i * 2] * flatOut[i * 2]
+                    rumbleCount++
+                }
+            }
+        }
+        val inRumbleRms = sqrt(inRumbleSq / rumbleCount)
+        val outRumbleRms = sqrt(outRumbleSq / rumbleCount)
+        val attenuationDb = 20.0 * log10((inRumbleRms + 1e-12) / (outRumbleRms + 1e-12))
+        assertTrue(
+            "90 Hz HPF must attenuate 30 Hz plosive rumble by > 12 dB (measured=${attenuationDb} dB)",
+            attenuationDb > 12.0
+        )
+    }
+
+    @Test
+    fun automaticFeedbackDestroyerLocksNotchAttenuatesHowlAndResetsCleanly() {
+        val processor = LiveMicDspProcessor(sampleRateHz = sampleRateHz)
+        processor.updateConfig(
+            LiveMicConfig(
+                masterGainDb = 0f,
+                voiceBassBoostPercent = 0f,
+                subHarmonicVoiceBassPercent = 0f,
+                vocalClarityPresencePercent = 0f,
+                trebleAirPercent = 0f,
+                lowCutHpfHz = 60f,
+                deMudCutPercent = 0f,
+                vocalBands = LiveMicConfig.defaultVocalBands(),
+                noiseGateEnabled = false,
+                neuralDenoiseStrengthPercent = 0f,
+                feedbackDestroyerEnabled = true,
+                feedbackSensitivityPercent = 90f,
+                antiHowlFreqShiftEnabled = false,
+                compressorPunchPercent = 0f,
+                autoGainLevelerEnabled = false,
+                deEsserPercent = 0f,
+                reverbRoom = LiveMicReverbRoom.OFF,
+                reverbMixPercent = 0f,
+                echoEnabled = false,
+                stereoWidenerPercent = 0f
+            )
+        )
+        processor.setOutputActive(true)
+
+        val input = FloatArray(blockFrames)
+        val output = FloatArray(blockFrames * 2)
+        val howlFreqHz = 2600.0
+        val howlAmp = 10.0.pow(-4.0 / 20.0).toFloat() // -4 dBFS howling tone
+        var phase = 0.0
+
+        var initialSq = 0.0
+        var initialCount = 0
+        var finalSq = 0.0
+        var finalCount = 0
+
+        for (block in 0 until 240) {
+            for (i in 0 until blockFrames) {
+                input[i] = (howlAmp * sin(phase)).toFloat()
+                phase += 2.0 * PI * howlFreqHz / sampleRateHz
+            }
+            processor.processMonoToStereoBlock(input, output, blockFrames)
+
+            // Capture baseline right after 25 ms unmute ramp finishes (blocks 6..8) before notch locks/deepens
+            if (block in 6..8) {
+                for (i in 0 until blockFrames) {
+                    val s = output[i * 2].toDouble()
+                    initialSq += s * s
+                    initialCount++
+                }
+            }
+            // Capture steady-state suppressed output after AFD locks & deepens notch
+            if (block in 210..239) {
+                for (i in 0 until blockFrames) {
+                    val s = output[i * 2].toDouble()
+                    finalSq += s * s
+                    finalCount++
+                }
+            }
+        }
+
+        val telemetryAfterHowl = processor.readTelemetrySnapshot()
+        assertTrue(
+            "AFD must lock at least one notch on sustained 2600 Hz howl (notches=${telemetryAfterHowl.activeFeedbackNotchesHz})",
+            telemetryAfterHowl.activeFeedbackNotchesHz.isNotEmpty()
+        )
+        val hasNear2600 = telemetryAfterHowl.activeFeedbackNotchesHz.any { abs(it - 2600f) <= 220f }
+        assertTrue(
+            "Locked notch must target ~2600 Hz (actual=${telemetryAfterHowl.activeFeedbackNotchesHz})",
+            hasNear2600
+        )
+
+        val initialRms = sqrt(initialSq / initialCount)
+        val finalRms = sqrt(finalSq / finalCount)
+        val suppressionDb = 20.0 * log10((initialRms + 1e-12) / (finalRms + 1e-12))
+        assertTrue(
+            "AFD must measurably reduce 2600 Hz howl RMS (initialRms=$initialRms, finalRms=$finalRms, suppression=${suppressionDb} dB)",
+            suppressionDb >= 4.0
+        )
+
+        // Reset notches and verify cleared cleanly on next processing block
+        processor.resetFeedbackNotches()
+        input.fill(0f)
+        processor.processMonoToStereoBlock(input, output, blockFrames)
+        val telemetryAfterReset = processor.readTelemetrySnapshot()
+        assertTrue(
+            "resetFeedbackNotches() must clear all locked notches",
+            telemetryAfterReset.activeFeedbackNotchesHz.isEmpty()
+        )
+    }
+
+    @Test
+    fun reverbEchoAndBrickwallLimiterNeverExceedCeilingOnHotSignal() {
+        val processor = LiveMicDspProcessor(sampleRateHz = sampleRateHz)
+        processor.updateConfig(
+            LiveMicConfig(
+                masterGainDb = 15f,
+                voiceBassBoostPercent = 85f,
+                subHarmonicVoiceBassPercent = 65f,
+                vocalClarityPresencePercent = 80f,
+                trebleAirPercent = 70f,
+                lowCutHpfHz = 65f,
+                deMudCutPercent = 30f,
+                vocalBands = LiveMicConfig.vocalBandsWithGains(5f, 0f, 3f, 4f, 4f),
+                noiseGateEnabled = false,
+                neuralDenoiseStrengthPercent = 0f,
+                feedbackDestroyerEnabled = true,
+                feedbackSensitivityPercent = 70f,
+                antiHowlFreqShiftEnabled = true,
+                compressorPunchPercent = 80f,
+                autoGainLevelerEnabled = true,
+                deEsserPercent = 50f,
+                reverbRoom = LiveMicReverbRoom.CONCERT_HALL,
+                reverbMixPercent = 60f,
+                reverbDecayPercent = 80f,
+                echoEnabled = true,
+                echoDelayMs = 120f,
+                echoFeedbackPercent = 55f,
+                echoMixPercent = 50f,
+                stereoWidenerPercent = 65f
+            )
+        )
+        processor.setOutputActive(true)
+
+        val input = FloatArray(blockFrames)
+        val output = FloatArray(blockFrames * 2)
+        var p1 = 0.0
+        var p2 = 0.0
+        var p3 = 0.0
+        var maxAbsSample = 0f
+        var peakNonZeroSeen = false
+
+        for (block in 0 until 150) {
+            for (i in 0 until blockFrames) {
+                // Hot +12 dB overdrive multi-harmonic vocal signal
+                val hot = (1.6 * sin(p1) + 1.1 * sin(p2) + 0.8 * sin(p3)).toFloat()
+                input[i] = hot
+                p1 += 2.0 * PI * 220.0 / sampleRateHz
+                p2 += 2.0 * PI * 660.0 / sampleRateHz
+                p3 += 2.0 * PI * 1850.0 / sampleRateHz
+            }
+            processor.processMonoToStereoBlock(input, output, blockFrames)
+
+            for (i in 0 until blockFrames * 2) {
+                val sample = output[i]
+                assertTrue("Sample must be finite (no NaN/Infinity)", sample.isFinite())
+                val a = abs(sample)
+                if (a > 0.1f) peakNonZeroSeen = true
+                if (a > maxAbsSample) maxAbsSample = a
+            }
+        }
+
+        val telemetry = processor.readTelemetrySnapshot()
+        assertTrue("Hot signal should produce active non-zero output", peakNonZeroSeen)
+        assertTrue(
+            "Brickwall limiter & hard clamp must keep all samples <= 0.98f (maxAbs=$maxAbsSample)",
+            maxAbsSample <= 0.9801f
+        )
+        assertTrue(
+            "Compressor/limiter should report measurable negative gain reduction on hot input (gr=${telemetry.gainReductionDb} dB)",
+            telemetry.gainReductionDb < -1.0f
+        )
+    }
+
+    @Test
+    fun repositoryPersistsLiveMicConfigSafelyHandlesLegacyV5NullsAndIsolatesMusicEq() = runBlocking {
+        val storage = InMemoryEquiliserConfigStorage()
+        val firstSession = EquiliserRepository(
+            storage = storage,
+            encryptFn = { "enc:$it" },
+            decryptFn = { it?.removePrefix("enc:") },
+            autoHydrate = false
+        )
+        firstSession.awaitLoadedConfig()
+
+        // Configure Music / EQ Mode first
+        val musicPreset = requireNotNull(BuiltInPresets.findById("bollywood_hindi_vocals"))
+        val customMusicGains = listOf(3.5f, 2.5f, 1.0f, -0.5f, 0.0f, 1.5f, 2.5f, 2.0f, 1.0f, 3.0f)
+        firstSession.applyPreset(musicPreset.id, currentOutput = null)
+        firstSession.updateConfig { cfg ->
+            cfg.copy(
+                bands = cfg.bands.mapIndexed { idx, band -> band.copy(gainDb = customMusicGains[idx]) },
+                preampDb = -1.5f,
+                bassBoostPercent = 50f
+            )
+        }
+
+        // Switch to Pro Live Mic Mode, apply FM Radio preset, and customize live mic knobs
+        firstSession.setAppOperatingMode(AppOperatingMode.PRO_LIVE_MIC)
+        assertEquals(AppOperatingMode.PRO_LIVE_MIC, firstSession.configFlow.value.appOperatingMode)
+
+        firstSession.applyLiveMicPreset(LiveMicPresetId.DEEP_BASS_FM_RADIO)
+        firstSession.updateLiveMicConfig { mic ->
+            mic.copy(
+                masterGainDb = 8.5f,
+                voiceBassBoostPercent = 88f,
+                subHarmonicVoiceBassPercent = 76f,
+                reverbRoom = LiveMicReverbRoom.VELVET_MEHFIL,
+                reverbMixPercent = 34f,
+                echoEnabled = true,
+                echoDelayMs = 220f,
+                echoFeedbackPercent = 38f,
+                echoMixPercent = 28f,
+                pushToTalkMode = true,
+                mixWithBackgroundMusic = true,
+                autoDuckBackingMusic = true,
+                capsulePreference = LiveMicCapsulePreference.BUILTIN_BOTTOM_MIC,
+                inputSource = LiveMicInputSource.RAW_UNPROCESSED_STUDIO,
+                bufferProfile = LiveMicBufferProfile.BLUETOOTH_STABLE_GUARD
+            )
+        }
+        firstSession.flushPendingWrites()
+
+        // Verify encrypted v5 snapshot serialized PRO_LIVE_MIC and custom LiveMicConfig
+        val serializedPayload = storage.snapshot.encryptedV5.orEmpty()
+        assertTrue("Serialized payload must record PRO_LIVE_MIC", serializedPayload.contains("PRO_LIVE_MIC"))
+        assertTrue("Serialized payload must record deep_bass_fm_radio", serializedPayload.contains("deep_bass_fm_radio"))
+
+        // Cold restart: LiveMicConfig and Music EQ must survive 100% intact; mode resets safely to MUSIC_EQ
+        val restartedRepo = EquiliserRepository(
+            storage = storage,
+            encryptFn = { "enc:$it" },
+            decryptFn = { it?.removePrefix("enc:") },
+            autoHydrate = false
+        )
+        val afterRestart = restartedRepo.awaitLoadedConfig()
+        assertEquals(AppOperatingMode.MUSIC_EQ, afterRestart.appOperatingMode)
+        assertEquals(LiveMicPresetId.DEEP_BASS_FM_RADIO.id, afterRestart.liveMicConfig.activePresetId)
+        assertEquals(8.5f, afterRestart.liveMicConfig.masterGainDb, 0.01f)
+        assertEquals(88f, afterRestart.liveMicConfig.voiceBassBoostPercent, 0.01f)
+        assertEquals(76f, afterRestart.liveMicConfig.subHarmonicVoiceBassPercent, 0.01f)
+        assertEquals(LiveMicReverbRoom.VELVET_MEHFIL, afterRestart.liveMicConfig.reverbRoom)
+        assertTrue(afterRestart.liveMicConfig.echoEnabled)
+        assertEquals(220f, afterRestart.liveMicConfig.echoDelayMs, 0.01f)
+        assertTrue(afterRestart.liveMicConfig.pushToTalkMode)
+        assertTrue(afterRestart.liveMicConfig.mixWithBackgroundMusic)
+        assertTrue(afterRestart.liveMicConfig.autoDuckBackingMusic)
+        assertEquals(LiveMicCapsulePreference.BUILTIN_BOTTOM_MIC, afterRestart.liveMicConfig.capsulePreference)
+        assertEquals(LiveMicInputSource.RAW_UNPROCESSED_STUDIO, afterRestart.liveMicConfig.inputSource)
+        assertEquals(LiveMicBufferProfile.BLUETOOTH_STABLE_GUARD, afterRestart.liveMicConfig.bufferProfile)
+
+        // Music / EQ Mode settings must remain 100% isolated and untouched
+        assertEquals(musicPreset.id, afterRestart.activePresetId)
+        assertEquals(customMusicGains, afterRestart.bands.map { it.gainDb })
+        assertEquals(-1.5f, afterRestart.preampDb, 0.01f)
+        assertEquals(50f, afterRestart.bassBoostPercent, 0.01f)
+
+        // Legacy encrypted v5 JSON upgrade null-safety (missing / null appOperatingMode & liveMicConfig)
+        val legacyStorage = InMemoryEquiliserConfigStorage()
+        legacyStorage.snapshot = legacyStorage.snapshot.copy(
+            encryptedV5 = """enc:{"dspEnabled":true,"activePresetId":"harman_over_ear_2018","preampDb":-2.5,"appOperatingMode":null,"liveMicConfig":null}"""
+        )
+        val legacyRepo = EquiliserRepository(
+            storage = legacyStorage,
+            encryptFn = { "enc:$it" },
+            decryptFn = { it?.removePrefix("enc:") },
+            autoHydrate = false
+        )
+        val upgraded = legacyRepo.awaitLoadedConfig()
+        assertEquals(AppOperatingMode.MUSIC_EQ, upgraded.appOperatingMode)
+        assertNotNull(upgraded.liveMicConfig)
+        assertEquals(5, upgraded.liveMicConfig.vocalBands.size)
+        assertEquals(LiveMicPresetId.STAGE_DYNAMIC_PA.id, upgraded.liveMicConfig.activePresetId)
+        assertEquals(-2.5f, upgraded.preampDb, 0.01f)
+    }
+
+    private fun goertzelMagnitude(samples: FloatArray, targetFreqHz: Double, sampleRate: Int): Double {
+        val n = samples.size
+        val k = (0.5 + (n * targetFreqHz) / sampleRate).toInt()
+        val omega = (2.0 * PI * k) / n
+        val coeff = 2.0 * cos(omega)
+        var q0: Double
+        var q1 = 0.0
+        var q2 = 0.0
+        for (i in 0 until n) {
+            q0 = coeff * q1 - q2 + samples[i].toDouble()
+            q2 = q1
+            q1 = q0
+        }
+        val power = q1 * q1 + q2 * q2 - q1 * q2 * coeff
+        return sqrt(power.coerceAtLeast(0.0)) / n
+    }
+}
