@@ -25,6 +25,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -71,12 +72,14 @@ class EquiliserDspService : Service() {
         const val CHANNEL_ID_PERSISTENT_SILENT = "equiliser_dsp_persistent_silent_v2"
         const val CHANNEL_ID_CALL_PRIORITY = "equiliser_dsp_call_priority_v1"
         const val CHANNEL_ID_LIVE_MIC = "equiliser_dsp_live_mic_v1"
+        private const val CHANNEL_ID_LIVE_MIC_HUD = "equiliser_dsp_live_mic_hud_v1"
         private const val LEGACY_CHANNEL_ID_STANDARD = "equiliser_dsp_foreground_channel"
         private const val LEGACY_CHANNEL_ID_STEALTH = "equiliser_dsp_stealth_channel"
         private const val LEGACY_CHANNEL_ID_NONE = "equiliser_dsp_silent_none_channel"
         const val NOTIFICATION_ID = 4102
         const val CALL_NOTIFICATION_ID = 4104
         const val LIVE_MIC_NOTIFICATION_ID = 4106
+        private const val LIVE_MIC_HUD_NOTIFICATION_ID = 4107
 
         const val ACTION_START_OR_SYNC = "com.equiliser.dsp.action.START_OR_SYNC"
         const val ACTION_STOP_SERVICE = "com.equiliser.dsp.action.STOP_SERVICE"
@@ -243,6 +246,7 @@ class EquiliserDspService : Service() {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             runCatching {
                 nm.cancel(LIVE_MIC_NOTIFICATION_ID)
+                nm.cancel(LIVE_MIC_HUD_NOTIFICATION_ID)
             }
         }
 
@@ -252,6 +256,7 @@ class EquiliserDspService : Service() {
                 // Cancel only DSP/call/live-mic/service notifications — never wipe update notification ID 4105
                 nm.cancel(CALL_NOTIFICATION_ID)
                 nm.cancel(LIVE_MIC_NOTIFICATION_ID)
+                nm.cancel(LIVE_MIC_HUD_NOTIFICATION_ID)
                 nm.cancel(NOTIFICATION_ID)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     nm.deleteNotificationChannel(LEGACY_CHANNEL_ID_STANDARD)
@@ -342,6 +347,10 @@ class EquiliserDspService : Service() {
                 Intent.ACTION_SCREEN_OFF -> {
                     app.visualizerEngine.setScreenInteractive(false)
                     app.liveMicEngine.setScreenInteractive(false)
+                    val cfg = app.repository.configFlow.value
+                    if (app.liveMicEngine.isOnAirActive && cfg.liveMicConfig.hardwareButtonControlEnabled) {
+                        liveMicHardwareButtonController?.reassertSessionFocus()
+                    }
                     if (::edgeOverlayController.isInitialized) {
                         edgeOverlayController.detach()
                     }
@@ -651,16 +660,11 @@ class EquiliserDspService : Service() {
                     LiveMicHudMode.MIC_ON -> {
                         if (isLockedOrScreenOff) {
                             liveMicHudOverlayController?.dismiss()
-                            runCatching {
-                                startActivity(
-                                    LockScreenMicActivity.createIntent(
-                                        context = this@EquiliserDspService,
-                                        mode = LiveMicHudMode.MIC_ON,
-                                        venueLabel = evt.venueLabel,
-                                        echoShieldActive = evt.echoShieldActive
-                                    )
-                                )
-                            }
+                            launchLockScreenMicHud(
+                                mode = LiveMicHudMode.MIC_ON,
+                                venueLabel = evt.venueLabel,
+                                echoShieldActive = evt.echoShieldActive
+                            )
                         } else {
                             liveMicHudOverlayController?.showMicOn(evt.venueLabel, evt.echoShieldActive)
                         }
@@ -668,22 +672,21 @@ class EquiliserDspService : Service() {
                     LiveMicHudMode.MIC_OFF -> {
                         if (isLockedOrScreenOff) {
                             liveMicHudOverlayController?.dismiss()
-                            runCatching {
-                                startActivity(
-                                    LockScreenMicActivity.createIntent(
-                                        context = this@EquiliserDspService,
-                                        mode = LiveMicHudMode.MIC_OFF,
-                                        venueLabel = evt.venueLabel,
-                                        echoShieldActive = evt.echoShieldActive
-                                    )
-                                )
-                            }
+                            launchLockScreenMicHud(
+                                mode = LiveMicHudMode.MIC_OFF,
+                                venueLabel = evt.venueLabel,
+                                echoShieldActive = evt.echoShieldActive
+                            )
                         } else {
                             liveMicHudOverlayController?.showMicOff()
                         }
                     }
                     LiveMicHudMode.HIDDEN -> {
                         liveMicHudOverlayController?.dismiss()
+                        runCatching {
+                            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                            nm?.cancel(LIVE_MIC_HUD_NOTIFICATION_ID)
+                        }
                     }
                 }
             }
@@ -1456,12 +1459,93 @@ class EquiliserDspService : Service() {
                     setSound(null, null)
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 }
+                val liveMicHudChannel = NotificationChannel(
+                    CHANNEL_ID_LIVE_MIC_HUD,
+                    "Lock-Screen Live Mic Animation",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Displays the silent SPEAK • MIC ON / MIC OFF visual HUD over the lock screen"
+                    setShowBadge(false)
+                    enableVibration(false)
+                    enableLights(false)
+                    setSound(null, null)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                }
                 nm.createNotificationChannel(silentChannel)
                 nm.createNotificationChannel(callPriorityChannel)
                 nm.createNotificationChannel(liveMicChannel)
+                nm.createNotificationChannel(liveMicHudChannel)
             }
         }.onFailure {
             CrashReporter.recordNonFatal(this, "ensureNotificationChannels", it)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun launchLockScreenMicHud(
+        mode: LiveMicHudMode,
+        venueLabel: String,
+        echoShieldActive: Boolean
+    ) {
+        // Briefly wake the screen so the lock-screen animation lights up immediately on Vol+/Vol-
+        runCatching {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            if (pm != null && !pm.isInteractive) {
+                val screenWake = pm.newWakeLock(
+                    PowerManager.SCREEN_DIM_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                    "EquiliserPro:LiveMicHudWake"
+                )
+                screenWake.acquire(2_800L)
+            }
+        }
+
+        val hudIntent = LockScreenMicActivity.createIntent(
+            context = this,
+            mode = mode,
+            venueLabel = venueLabel,
+            echoShieldActive = echoShieldActive
+        )
+
+        // Direct launch succeeds whenever SYSTEM_ALERT_WINDOW is granted or app has BAL exemption
+        val directLaunched = runCatching {
+            startActivity(hudIntent)
+            true
+        }.getOrDefault(false)
+
+        // Also provide a silent full-screen-intent notification fallback on Android 10-16 when
+        // overlay permission is not granted so lock-screen animations still appear reliably.
+        val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
+        if (!canOverlay || !directLaunched) {
+            runCatching {
+                ensureNotificationChannels()
+                val fullScreenPending = PendingIntent.getActivity(
+                    this,
+                    112,
+                    hudIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val title = if (mode == LiveMicHudMode.MIC_ON) "SPEAK • MIC ON" else "MIC OFF"
+                val sub = if (mode == LiveMicHudMode.MIC_ON) {
+                    "Zero-Echo • $venueLabel • Press Vol − for OFF"
+                } else {
+                    "Standby Armed • Press Vol + anytime to Speak"
+                }
+                val notif = NotificationCompat.Builder(this, CHANNEL_ID_LIVE_MIC_HUD)
+                    .setSmallIcon(R.drawable.ic_equalizer_notif)
+                    .setContentTitle(title)
+                    .setContentText(sub)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setCategory(NotificationCompat.CATEGORY_STATUS)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .setSilent(true)
+                    .setAutoCancel(true)
+                    .setTimeoutAfter(2_200L)
+                    .setFullScreenIntent(fullScreenPending, true)
+                    .setContentIntent(fullScreenPending)
+                    .build()
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.notify(LIVE_MIC_HUD_NOTIFICATION_ID, notif)
+            }
         }
     }
 
@@ -1494,10 +1578,13 @@ class EquiliserDspService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val title = if (runtime.isMuted) {
-            "Equiliser Pro • Live Mic Muted"
-        } else {
-            "Equiliser Pro • ON AIR Live Mic"
+        val title = when {
+            runtime.isMuted && cfg.liveMicConfig.hardwareButtonControlEnabled ->
+                "Equiliser Pro • Mic Standby (Vol+ Speak)"
+            runtime.isMuted ->
+                "Equiliser Pro • Live Mic Muted"
+            else ->
+                "Equiliser Pro • SPEAK ON AIR"
         }
         val presetName = LiveMicPresetId.fromId(cfg.liveMicConfig.activePresetId).title
         val outputName = runtime.activeOutputRouteName.ifBlank { "External Speaker" }
@@ -1506,8 +1593,9 @@ class EquiliserDspService : Service() {
         } else {
             "Low Latency"
         }
-        val subtitle = "$presetName • $outputName • $latencyLabel"
-        val muteLabel = if (runtime.isMuted) "Unmute" else "Mute"
+        val btnHint = if (cfg.liveMicConfig.hardwareButtonControlEnabled) " • Vol+ ON / Vol− OFF" else ""
+        val subtitle = "$presetName • $outputName • $latencyLabel$btnHint"
+        val muteLabel = if (runtime.isMuted) "Speak (ON)" else "Mic Off"
 
         return NotificationCompat.Builder(this, CHANNEL_ID_LIVE_MIC)
             .setSmallIcon(R.drawable.ic_equalizer_notif)

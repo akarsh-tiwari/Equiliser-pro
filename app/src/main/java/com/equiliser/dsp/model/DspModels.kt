@@ -849,11 +849,12 @@ enum class LiveMicPresetId(
                 echoFeedbackPercent = 24f,
                 echoMixPercent = 0f,
                 stereoWidenerPercent = 0f,
-                mixWithBackgroundMusic = false,
-                autoDuckBackingMusic = false,
+                mixWithBackgroundMusic = true,
+                autoDuckBackingMusic = true,
                 concertAntiEchoEnabled = true,
                 aiAdaptiveVocalEnabled = true,
-                whisperSensitivePickupEnabled = true
+                whisperSensitivePickupEnabled = true,
+                crowdVoiceIsolationEnabled = true
             )
 
             DEEP_BASS_FM_RADIO -> cleanBase.copy(
@@ -884,11 +885,12 @@ enum class LiveMicPresetId(
                 echoFeedbackPercent = 18f,
                 echoMixPercent = 0f,
                 stereoWidenerPercent = 0f,
-                mixWithBackgroundMusic = false,
-                autoDuckBackingMusic = false,
+                mixWithBackgroundMusic = true,
+                autoDuckBackingMusic = true,
                 concertAntiEchoEnabled = true,
                 aiAdaptiveVocalEnabled = true,
-                whisperSensitivePickupEnabled = true
+                whisperSensitivePickupEnabled = true,
+                crowdVoiceIsolationEnabled = true
             )
 
             DJ_PARTY_MEGAPHONE -> cleanBase.copy(
@@ -923,7 +925,8 @@ enum class LiveMicPresetId(
                 autoDuckBackingMusic = true,
                 concertAntiEchoEnabled = true,
                 aiAdaptiveVocalEnabled = true,
-                whisperSensitivePickupEnabled = true
+                whisperSensitivePickupEnabled = true,
+                crowdVoiceIsolationEnabled = true
             )
 
             KARAOKE_CONCERT_HALL -> cleanBase.copy(
@@ -958,7 +961,8 @@ enum class LiveMicPresetId(
                 autoDuckBackingMusic = false,
                 concertAntiEchoEnabled = true,
                 aiAdaptiveVocalEnabled = true,
-                whisperSensitivePickupEnabled = true
+                whisperSensitivePickupEnabled = true,
+                crowdVoiceIsolationEnabled = true
             )
 
             SHAYARI_MEHFIL_STAGE -> cleanBase.copy(
@@ -989,11 +993,12 @@ enum class LiveMicPresetId(
                 echoFeedbackPercent = 20f,
                 echoMixPercent = 0f,
                 stereoWidenerPercent = 12f,
-                mixWithBackgroundMusic = false,
-                autoDuckBackingMusic = false,
+                mixWithBackgroundMusic = true,
+                autoDuckBackingMusic = true,
                 concertAntiEchoEnabled = true,
                 aiAdaptiveVocalEnabled = true,
-                whisperSensitivePickupEnabled = true
+                whisperSensitivePickupEnabled = true,
+                crowdVoiceIsolationEnabled = true
             )
 
             CLEAR_ANNOUNCEMENT_PA -> cleanBase.copy(
@@ -1024,11 +1029,12 @@ enum class LiveMicPresetId(
                 echoFeedbackPercent = 15f,
                 echoMixPercent = 0f,
                 stereoWidenerPercent = 0f,
-                mixWithBackgroundMusic = false,
-                autoDuckBackingMusic = false,
+                mixWithBackgroundMusic = true,
+                autoDuckBackingMusic = true,
                 concertAntiEchoEnabled = true,
                 aiAdaptiveVocalEnabled = true,
-                whisperSensitivePickupEnabled = true
+                whisperSensitivePickupEnabled = true,
+                crowdVoiceIsolationEnabled = true
             )
 
             HOME_THEATRE_VOICE -> cleanBase.copy(
@@ -1059,11 +1065,12 @@ enum class LiveMicPresetId(
                 echoFeedbackPercent = 20f,
                 echoMixPercent = 0f,
                 stereoWidenerPercent = 18f,
-                mixWithBackgroundMusic = false,
-                autoDuckBackingMusic = false,
+                mixWithBackgroundMusic = true,
+                autoDuckBackingMusic = true,
                 concertAntiEchoEnabled = true,
                 aiAdaptiveVocalEnabled = true,
-                whisperSensitivePickupEnabled = true
+                whisperSensitivePickupEnabled = true,
+                crowdVoiceIsolationEnabled = true
             )
 
             STUDIO_DRY_REFERENCE -> cleanBase.copy(
@@ -1098,7 +1105,8 @@ enum class LiveMicPresetId(
                 autoDuckBackingMusic = false,
                 concertAntiEchoEnabled = true,
                 aiAdaptiveVocalEnabled = false,
-                whisperSensitivePickupEnabled = false
+                whisperSensitivePickupEnabled = false,
+                crowdVoiceIsolationEnabled = false
             )
         }
         return tuned.sanitized()
@@ -1144,23 +1152,26 @@ data class LiveMicConfig(
     @SerializedName("stereoWidenerPercent") val stereoWidenerPercent: Float = 0f,
     @SerializedName("pushToTalkMode") val pushToTalkMode: Boolean = false,
     @SerializedName("allowPhoneSpeakerOverride") val allowPhoneSpeakerOverride: Boolean = false,
-    @SerializedName("mixWithBackgroundMusic") val mixWithBackgroundMusic: Boolean = false,
+    @SerializedName("mixWithBackgroundMusic") val mixWithBackgroundMusic: Boolean = true,
     @SerializedName("autoDuckBackingMusic") val autoDuckBackingMusic: Boolean = true,
     @SerializedName("inputSource") val inputSource: LiveMicInputSource = LiveMicInputSource.VOICE_PERFORMANCE_LOW_LATENCY,
     @SerializedName("capsulePreference") val capsulePreference: LiveMicCapsulePreference = LiveMicCapsulePreference.AUTO_BUILTIN_PRIMARY,
     @SerializedName("bufferProfile") val bufferProfile: LiveMicBufferProfile = LiveMicBufferProfile.ULTRA_LOW_LATENCY,
-    // Pro Live Mic V2: Zero-Echo NLMS AEC, Pro AI Adaptive, Whisper Pickup, Hardware Buttons & Lock-Screen HUD, Pocket Mode & Marathon Battery
+    // Pro Live Mic V2/V3: Zero-Echo Dual-Rate NLMS AEC, Pro AI Adaptive, Crowd Voice Isolation, Far-Field Whisper Pickup, Hardware Buttons & Lock-Screen HUD, Pocket Mode & Marathon Battery
     @SerializedName("concertAntiEchoEnabled") val concertAntiEchoEnabled: Boolean = true,
     @SerializedName("aiAdaptiveVocalEnabled") val aiAdaptiveVocalEnabled: Boolean = true,
     @SerializedName("whisperSensitivePickupEnabled") val whisperSensitivePickupEnabled: Boolean = true,
-    @SerializedName("whisperBoostDb") val whisperBoostDb: Float = 9.0f,
+    @SerializedName("whisperBoostDb") val whisperBoostDb: Float = 14.0f,
+    @SerializedName("crowdVoiceIsolationEnabled") val crowdVoiceIsolationEnabled: Boolean = true,
+    @SerializedName("crowdIsolationStrengthPercent") val crowdIsolationStrengthPercent: Float = 78f,
     @SerializedName("hardwareButtonControlEnabled") val hardwareButtonControlEnabled: Boolean = true,
     @SerializedName("lockScreenAnimationEnabled") val lockScreenAnimationEnabled: Boolean = true,
     @SerializedName("pocketEarphoneToBtSpeakerEnabled") val pocketEarphoneToBtSpeakerEnabled: Boolean = false,
     @SerializedName("musicDuckMode") val musicDuckMode: LiveMicMusicDuckMode = LiveMicMusicDuckMode.VOICE_PAUSE_RESUME,
     @SerializedName("musicResumeDelayMs") val musicResumeDelayMs: Float = 1500f,
     @SerializedName("ultraBatterySaverEnabled") val ultraBatterySaverEnabled: Boolean = true,
-    @SerializedName("proV2DefaultsApplied") val proV2DefaultsApplied: Boolean = true
+    @SerializedName("proV2DefaultsApplied") val proV2DefaultsApplied: Boolean = true,
+    @SerializedName("proV3DefaultsApplied") val proV3DefaultsApplied: Boolean = true
 ) {
     @Suppress("SENSELESS_COMPARISON", "UNCHECKED_CAST")
     fun sanitized(): LiveMicConfig {
@@ -1187,8 +1198,10 @@ data class LiveMicConfig(
             defaults
         }
 
-        // Legacy JSON created before Pro V2 lacks proV2DefaultsApplied (Gson sets missing primitive Boolean to false)
+        // Legacy JSON created before Pro V2/V3 lacks defaults-applied flags (Gson sets missing primitive Boolean to false)
         val upgradeLegacyProV2 = !proV2DefaultsApplied
+        val upgradeLegacyProV3 = !proV3DefaultsApplied
+        val isDryRef = cleanPresetId == LiveMicPresetId.STUDIO_DRY_REFERENCE.id
         val cleanMusicDuckMode = (musicDuckMode as LiveMicMusicDuckMode?) ?: LiveMicMusicDuckMode.VOICE_PAUSE_RESUME
         val cleanBufferProfile = (bufferProfile as LiveMicBufferProfile?) ?: LiveMicBufferProfile.ULTRA_LOW_LATENCY
 
@@ -1218,23 +1231,18 @@ data class LiveMicConfig(
             capsulePreference = (capsulePreference as LiveMicCapsulePreference?) ?: LiveMicCapsulePreference.AUTO_BUILTIN_PRIMARY,
             bufferProfile = cleanBufferProfile,
             concertAntiEchoEnabled = if (upgradeLegacyProV2) true else concertAntiEchoEnabled,
-            aiAdaptiveVocalEnabled = if (upgradeLegacyProV2) {
-                cleanPresetId != LiveMicPresetId.STUDIO_DRY_REFERENCE.id
-            } else {
-                aiAdaptiveVocalEnabled
-            },
-            whisperSensitivePickupEnabled = if (upgradeLegacyProV2) {
-                cleanPresetId != LiveMicPresetId.STUDIO_DRY_REFERENCE.id
-            } else {
-                whisperSensitivePickupEnabled
-            },
-            whisperBoostDb = if (upgradeLegacyProV2) 9.0f else whisperBoostDb.safeRange(0f, 14f, 9.0f),
+            aiAdaptiveVocalEnabled = if (upgradeLegacyProV2) !isDryRef else aiAdaptiveVocalEnabled,
+            whisperSensitivePickupEnabled = if (upgradeLegacyProV2) !isDryRef else whisperSensitivePickupEnabled,
+            whisperBoostDb = if (upgradeLegacyProV2) 14.0f else whisperBoostDb.safeRange(0f, 20f, 14.0f),
+            crowdVoiceIsolationEnabled = if (upgradeLegacyProV3) !isDryRef else crowdVoiceIsolationEnabled,
+            crowdIsolationStrengthPercent = if (upgradeLegacyProV3) 78f else crowdIsolationStrengthPercent.safeRange(0f, 100f, 78f),
             hardwareButtonControlEnabled = if (upgradeLegacyProV2) true else hardwareButtonControlEnabled,
             lockScreenAnimationEnabled = if (upgradeLegacyProV2) true else lockScreenAnimationEnabled,
             musicDuckMode = cleanMusicDuckMode,
             musicResumeDelayMs = if (upgradeLegacyProV2) 1500f else musicResumeDelayMs.safeRange(800f, 3000f, 1500f),
             ultraBatterySaverEnabled = if (upgradeLegacyProV2) true else ultraBatterySaverEnabled,
-            proV2DefaultsApplied = true
+            proV2DefaultsApplied = true,
+            proV3DefaultsApplied = true
         )
     }
 

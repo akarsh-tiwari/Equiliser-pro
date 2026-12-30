@@ -37,7 +37,8 @@ data class LiveMicDspTelemetry(
     val echoSuppressionDb: Float = 0f,
     val estimatedEchoDelayMs: Float = 0f,
     val whisperBoostActiveDb: Float = 0f,
-    val speechDetected: Boolean = false
+    val speechDetected: Boolean = false,
+    val crowdSuppressionDb: Float = 0f
 )
 
 /**
@@ -369,15 +370,19 @@ class LiveMicDspProcessor(
     private var currentHopOutPeak = 0f
     private var recentSpeakerPeak = 0f
 
-    // 4-band stationary denoiser (zero allocations)
-    private val dnLowFilter = Biquad()
-    private val dnMidFilter = Biquad()
-    private val dnPresFilter = Biquad()
-    private val dnHighFilter = Biquad()
-    private val dnBandEnv = FloatArray(4)
-    private val dnNoiseFloor = FloatArray(4) { 0.0015f }
-    private val dnBandGain = FloatArray(4) { 1f }
+    // 8-band perfect-reconstruction subband spectral voice isolator & crowd/other-voices rejector (zero alloc)
+    // Complementary 1-pole crossover split edges: 180, 340, 680, 1300, 2400, 4200, 7200 Hz
+    private val dnSplitAlpha = FloatArray(7)
+    private val dnSplitState = FloatArray(7)
+    private val dnBandSample = FloatArray(8)
+    private val dnBandEnv = FloatArray(8)
+    private val dnNoiseFloor = FloatArray(8) { 0.0012f }
+    private val dnBandGain = FloatArray(8) { 1f }
+    private val dnVoiceProtectBias = floatArrayOf(0.85f, 1.10f, 1.25f, 1.35f, 1.30f, 1.15f, 0.85f, 0.72f)
     private var denoiseStrength: Float = 0.55f
+    private var crowdIsolationStrength: Float = 0.78f
+    private var crowdIsolationEnabled: Boolean = true
+    @Volatile private var telCrowdSuppressionDb: Float = 0f
 
     // Stage 3: Automatic Feedback Destroyer (AFD) + 4.5 Hz Hilbert Frequency Shifter
     private val afdNotches = Array(MAX_FEEDBACK_NOTCHES) { Biquad() }
@@ -584,11 +589,12 @@ class LiveMicDspProcessor(
             AllPassDiffuser((ALLPASS_TUNING_R[i] * rateScale).toInt())
         }
 
-        // Fixed analysis/crossover filters
-        dnLowFilter.setLowPass(250f, 0.707f, srFloat)
-        dnMidFilter.setBandPass(1050f, 0.70f, srFloat)
-        dnPresFilter.setBandPass(4000f, 0.85f, srFloat)
-        dnHighFilter.setHighPass(6500f, 0.707f, srFloat)
+        // Pre-compute 7 complementary 1-pole split alphas for 8-band perfect-reconstruction crowd rejector
+        val splitFreqsHz = floatArrayOf(180f, 340f, 680f, 1300f, 2400f, 4200f, 7200f)
+        for (i in 0 until 7) {
+            val fc = min(splitFreqsHz[i], srFloat * 0.44f).toDouble()
+            dnSplitAlpha[i] = (1.0 - exp(-2.0 * PI * fc / srFloat.toDouble())).toFloat().coerceIn(0.001f, 0.99f)
+        }
 
         mudDetectBp.setBandPass(220f, 1.45f, srFloat)
         mudMidRefBp.setBandPass(1100f, 0.90f, srFloat)
@@ -670,13 +676,12 @@ class LiveMicDspProcessor(
         speakerBleedHopCounter = 0
         currentHopOutPeak = 0f
         recentSpeakerPeak = 0f
-        dnLowFilter.resetState()
-        dnMidFilter.resetState()
-        dnPresFilter.resetState()
-        dnHighFilter.resetState()
+        dnSplitState.fill(0f)
+        dnBandSample.fill(0f)
         dnBandEnv.fill(0f)
-        dnNoiseFloor.fill(0.0015f)
+        dnNoiseFloor.fill(0.0012f)
         dnBandGain.fill(1f)
+        telCrowdSuppressionDb = 0f
         clearNotchesInternal()
         afdRing.fill(0f)
         afdRingWrite = 0
@@ -792,9 +797,11 @@ class LiveMicDspProcessor(
             aiPresenceFilter.setBypass()
         }
 
-        // Stage 2: Gate & Denoiser
+        // Stage 2: Gate, 8-Band Spectral Denoiser & Crowd/Other-Voices Rejector
         gateThresholdLinear = dbToLinear(cfg.noiseGateThresholdDbfs)
         denoiseStrength = (cfg.neuralDenoiseStrengthPercent / 100f).coerceIn(0f, 1f)
+        crowdIsolationEnabled = cfg.crowdVoiceIsolationEnabled && !aiAdaptive.isFlatCalibrationConfig(cfg)
+        crowdIsolationStrength = (cfg.crowdIsolationStrengthPercent / 100f).coerceIn(0f, 1f)
 
         // Stage 4: Static + Dynamic De-Mud (removes boxy/hollow room resonance around 235 Hz)
         deMudStrength = (cfg.deMudCutPercent / 100f).coerceIn(0f, 1f)
@@ -980,8 +987,9 @@ class LiveMicDspProcessor(
                 gateGain = 1f
             }
 
-            if (denoiseStrength > 0.01f && s != 0f) {
-                s = processStationaryDenoiser(s, blockGateOpen)
+            val runVoiceIsolator = denoiseStrength > 0.01f || (crowdIsolationEnabled && gateEnabled)
+            if (runVoiceIsolator && s != 0f) {
+                s = processSubbandVoiceIsolator(s, blockGateOpen)
             }
 
             // ---- Stage 3: Automatic Feedback Destroyer (12 Rapid Notches) + 4.5 Hz Hilbert Shift ----
@@ -1315,44 +1323,95 @@ class LiveMicDspProcessor(
         }
     }
 
-    private fun processStationaryDenoiser(sample: Float, gateOpen: Boolean): Float {
-        val b0 = dnLowFilter.process(sample)
-        val b1 = dnMidFilter.process(sample)
-        val b2 = dnPresFilter.process(sample)
-        val b3 = dnHighFilter.process(sample)
-
-        val minGain = 1f - denoiseStrength * 0.85f
-        val g0 = updateDenoiseBand(0, b0, gateOpen, minGain, 1.0f)
-        val g1 = updateDenoiseBand(1, b1, gateOpen, minGain, 1.25f) // preserve core voice formants
-        val g2 = updateDenoiseBand(2, b2, gateOpen, minGain, 1.15f)
-        val g3 = updateDenoiseBand(3, b3, gateOpen, minGain, 0.90f)
-
-        // Blend weighted attenuation cleanly without introducing filter coloration when clean speech is active
-        val avgGain = 0.18f * g0 + 0.42f * g1 + 0.25f * g2 + 0.15f * g3
-        return sample * avgGain
-    }
-
-    private fun updateDenoiseBand(
-        idx: Int,
-        bandSample: Float,
-        gateOpen: Boolean,
-        minGain: Float,
-        voiceProtectBias: Float
-    ): Float {
-        val mag = abs(bandSample)
-        val env = dnBandEnv[idx] + (mag - dnBandEnv[idx]) * 0.015f
-        dnBandEnv[idx] = env
-        var floor = dnNoiseFloor[idx]
-        if (!gateOpen || env < floor * 1.6f) {
-            val alpha = if (!gateOpen) 0.008f else 0.0008f
-            floor = max(1e-5f, floor + (env - floor) * alpha)
-            dnNoiseFloor[idx] = floor
+    /**
+     * 8-Band Perfect-Reconstruction Subband Spectral Voice Isolator & Crowd/Other-Voices Rejector.
+     *
+     * Uses 7 cascaded 1-pole complementary splits (`lo + (x - lo) == x` identically -> 0 dB amplitude
+     * error, zero ringing, zero phase coloration when clean) to isolate the primary speaker's harmonic
+     * voice bands while independently attenuating diffuse crowd babble, distant talkers, fan rumble,
+     * and room hiss by up to -26 dB.
+     */
+    private fun processSubbandVoiceIsolator(sample: Float, gateOpen: Boolean): Float {
+        // 1. Complementary 8-band split (zero allocation, exact algebraic sum == sample)
+        var rem = sample
+        for (i in 0 until 7) {
+            val st = dnSplitState[i] + dnSplitAlpha[i] * (rem - dnSplitState[i])
+            dnSplitState[i] = if (abs(st) < DENORMAL_GUARD) 0f else st
+            dnBandSample[i] = st
+            rem -= st
         }
-        val snr = (env * voiceProtectBias) / max(floor, 1e-5f)
-        val wiener = ((snr * snr) / (snr * snr + 1.8f)).coerceIn(minGain, 1f)
-        val smooth = dnBandGain[idx] + (wiener - dnBandGain[idx]) * 0.04f
-        dnBandGain[idx] = smooth
-        return smooth
+        dnBandSample[7] = rem
+
+        val speakerConf = aiAdaptive.targetSpeakerConfidence
+        val effectiveCrowdStrength = if (crowdIsolationEnabled) {
+            (crowdIsolationStrength + aiAdaptive.aiCrowdRejectBoost).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val combinedStrength = max(denoiseStrength, effectiveCrowdStrength)
+
+        // When primary speaker confidence is low (crowd chatter / distant voices leaking in),
+        // allow noise floor to track diffuse babble faster and deepen non-vocal suppression.
+        val isPrimarySpeakerLocked = gateOpen && speakerConf >= 0.42f
+        val crowdFloorGain = if (crowdIsolationEnabled) {
+            // Up to -26 dB suppression on diffuse crowd/babble bands when primary speaker isn't dominant
+            (1f - combinedStrength * (0.86f + (1f - speakerConf) * 0.09f)).coerceIn(0.05f, 1f)
+        } else {
+            (1f - denoiseStrength * 0.85f).coerceIn(0.15f, 1f)
+        }
+
+        // Extra crowd-babble suppression multiplier applied when crowd/other-voices dominate over target speaker
+        val crowdExtraKnee = if (crowdIsolationEnabled) {
+            val nonTarget = (1f - speakerConf).coerceIn(0f, 1f)
+            1.65f + effectiveCrowdStrength * (1.2f + nonTarget * 2.4f)
+        } else {
+            1.80f
+        }
+
+        var reconstructed = 0f
+        var gainSum = 0f
+
+        for (b in 0 until 8) {
+            val bandX = dnBandSample[b]
+            val mag = abs(bandX)
+            val envAlpha = if (mag > dnBandEnv[b]) 0.032f else 0.012f
+            val env = dnBandEnv[b] + (mag - dnBandEnv[b]) * envAlpha
+            dnBandEnv[b] = env
+
+            var floor = dnNoiseFloor[b]
+            val trackNoise = (!gateOpen || !isPrimarySpeakerLocked || env < floor * 1.45f) && env < 0.12f
+            if (trackNoise) {
+                val floorAlpha = when {
+                    !gateOpen -> 0.0008f
+                    !isPrimarySpeakerLocked && crowdIsolationEnabled -> 0.00075f
+                    else -> 0.00004f
+                }
+                floor = max(1e-5f, floor + (env - floor) * floorAlpha)
+                dnNoiseFloor[b] = floor
+            }
+
+            val bias = dnVoiceProtectBias[b]
+            val snr = (env * bias) / max(floor, 1e-5f)
+            val snrSq = snr * snr
+            var wiener = (snrSq / (snrSq + crowdExtraKnee)).coerceIn(crowdFloorGain, 1f)
+
+            // Non-primary bands (rumble <180 Hz and high chatter/clatter >4.2 kHz) get stricter suppression
+            // when speaker confidence is low so distant voices and room noise vanish cleanly.
+            if (crowdIsolationEnabled && !isPrimarySpeakerLocked && (b == 0 || b >= 6)) {
+                wiener = min(wiener, (0.35f + speakerConf * 0.65f).coerceIn(crowdFloorGain, 1f))
+            }
+
+            val smoothAlpha = if (wiener > dnBandGain[b]) 0.09f else 0.035f
+            val g = dnBandGain[b] + (wiener - dnBandGain[b]) * smoothAlpha
+            dnBandGain[b] = g
+
+            reconstructed += bandX * g
+            gainSum += g
+        }
+
+        val avgGain = (gainSum * 0.125f).coerceIn(0.05f, 1f)
+        telCrowdSuppressionDb = (-20.0 * log10(avgGain.toDouble())).toFloat().coerceIn(0f, 26f)
+        return reconstructed
     }
 
     private fun processHilbertFrequencyShift(x: Float): Float {
@@ -1694,7 +1753,8 @@ class LiveMicDspProcessor(
             echoSuppressionDb = aec.echoSuppressionDb,
             estimatedEchoDelayMs = aec.estimatedEchoDelayMs,
             whisperBoostActiveDb = aiAdaptive.whisperBoostActiveDb,
-            speechDetected = aiAdaptive.isSpeechDetected
+            speechDetected = aiAdaptive.isSpeechDetected,
+            crowdSuppressionDb = telCrowdSuppressionDb
         )
     }
 

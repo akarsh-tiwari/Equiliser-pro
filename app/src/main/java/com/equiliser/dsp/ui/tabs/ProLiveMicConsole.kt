@@ -85,6 +85,7 @@ import com.equiliser.dsp.model.LiveMicBufferProfile
 import com.equiliser.dsp.model.LiveMicCapsulePreference
 import com.equiliser.dsp.model.LiveMicConfig
 import com.equiliser.dsp.model.LiveMicInputSource
+import com.equiliser.dsp.model.LiveMicMusicDuckMode
 import com.equiliser.dsp.model.LiveMicPresetId
 import com.equiliser.dsp.model.LiveMicReverbRoom
 import com.equiliser.dsp.model.VisualizerFrame
@@ -168,6 +169,24 @@ fun ProLiveMicConsole(
                 viewModel.playUiTap(view)
                 viewModel.selectLiveMicPreset(preset)
             }
+        )
+
+        // C2. Pro Auto AI Adaptive, Permanent Zero-Echo Shield, Crowd Rejector & Far-Field Whisper Pickup
+        ProAiAndZeroEchoCard(
+            config = config,
+            runtime = runtime,
+            viewModel = viewModel,
+            view = view
+        )
+
+        // C3. Pocket Mode (Earphone Mic -> BT Speaker), Side Volume Buttons, Lock-Screen HUD, Smart Music & 5-Hr Battery
+        StageOpsPocketAndBatteryCard(
+            state = state,
+            config = config,
+            runtime = runtime,
+            context = context,
+            viewModel = viewModel,
+            view = view
         )
 
         // D. Core Voice Power & Bass Controls (Visible in BOTH Simple & Pro Modes)
@@ -2103,5 +2122,475 @@ private fun openBluetoothSettings(context: Context) {
             }
             context.startActivity(fallback)
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProAiAndZeroEchoCard(
+    config: LiveMicConfig,
+    runtime: LiveMicRuntimeSnapshot,
+    viewModel: EquiliserViewModel,
+    view: View
+) {
+    val tokens = LocalEquiliserTokens.current
+
+    StudioCard(modifier = Modifier.testTag("live_mic_pro_ai_zero_echo_card")) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.AutoAwesome,
+                        contentDescription = null,
+                        tint = AccentEmerald,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.live_mic_pro_ai_header),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = tokens.textPrimary,
+                        letterSpacing = 0.7.sp
+                    )
+                }
+            }
+
+            // Live real-time AI, Zero-Echo, Crowd Rejector & Whisper status telemetry chips
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ProTelemetryPill(
+                    label = if (config.aiAdaptiveVocalEnabled) {
+                        "AI • ${runtime.aiDetectedVenue}"
+                    } else {
+                        "AI Manual"
+                    },
+                    accent = if (config.aiAdaptiveVocalEnabled) AccentEmerald else tokens.textSecondary
+                )
+                if (config.aiAdaptiveVocalEnabled) {
+                    ProTelemetryPill(
+                        label = runtime.aiVoiceProfile,
+                        accent = tokens.accentPrimary
+                    )
+                }
+                ProTelemetryPill(
+                    label = if (config.concertAntiEchoEnabled) {
+                        if (runtime.echoSuppressionDb >= 0.5f) {
+                            String.format(Locale.US, "Zero-Echo -%.0f dB", runtime.echoSuppressionDb)
+                        } else {
+                            "Zero-Echo Locked"
+                        }
+                    } else {
+                        "Echo Shield OFF"
+                    },
+                    accent = if (config.concertAntiEchoEnabled) AccentEmerald else AccentCoralRed
+                )
+                if (config.crowdVoiceIsolationEnabled) {
+                    ProTelemetryPill(
+                        label = if (runtime.crowdSuppressionDb >= 1.0f) {
+                            String.format(Locale.US, "Crowd -%.0f dB", runtime.crowdSuppressionDb)
+                        } else {
+                            "Voice Isolated"
+                        },
+                        accent = tokens.accentPrimary
+                    )
+                }
+                if (config.whisperSensitivePickupEnabled) {
+                    ProTelemetryPill(
+                        label = if (runtime.whisperBoostActiveDb >= 0.4f) {
+                            String.format(Locale.US, "Whisper +%.1f dB", runtime.whisperBoostActiveDb)
+                        } else {
+                            "Far-Field Ready"
+                        },
+                        accent = AccentAmber
+                    )
+                }
+            }
+
+            HorizontalDivider(color = tokens.borderSubtle.copy(alpha = 0.45f))
+
+            StudioToggleRow(
+                title = stringResource(R.string.live_mic_pro_ai_title),
+                subtitle = stringResource(R.string.live_mic_pro_ai_desc),
+                checked = config.aiAdaptiveVocalEnabled,
+                onCheckedChange = {
+                    viewModel.playUiTap(view)
+                    viewModel.setLiveMicAiAdaptiveVocalEnabled(it)
+                },
+                switchTestTag = "live_mic_ai_adaptive_switch",
+                accentColor = AccentEmerald
+            )
+
+            StudioToggleRow(
+                title = stringResource(R.string.live_mic_concert_aec_title),
+                subtitle = stringResource(R.string.live_mic_concert_aec_desc),
+                checked = config.concertAntiEchoEnabled,
+                onCheckedChange = {
+                    viewModel.playUiTap(view)
+                    viewModel.setLiveMicConcertAntiEchoEnabled(it)
+                },
+                switchTestTag = "live_mic_concert_aec_switch",
+                accentColor = AccentEmerald
+            )
+
+            StudioToggleRow(
+                title = stringResource(R.string.live_mic_crowd_iso_title),
+                subtitle = stringResource(R.string.live_mic_crowd_iso_desc),
+                checked = config.crowdVoiceIsolationEnabled,
+                onCheckedChange = {
+                    viewModel.playUiTap(view)
+                    viewModel.setLiveMicCrowdVoiceIsolationEnabled(it)
+                },
+                switchTestTag = "live_mic_crowd_iso_switch",
+                accentColor = tokens.accentPrimary
+            )
+
+            if (config.crowdVoiceIsolationEnabled) {
+                StudioPrecisionSlider(
+                    label = stringResource(R.string.live_mic_crowd_iso_strength_label),
+                    value = config.crowdIsolationStrengthPercent,
+                    valueRange = 0f..100f,
+                    valueLabel = "${config.crowdIsolationStrengthPercent.roundToInt()}%",
+                    onValueChange = { viewModel.setLiveMicCrowdIsolationStrength(it) },
+                    accentStart = tokens.accentPrimary,
+                    accentEnd = AccentEmerald,
+                    sliderTestTag = "live_mic_crowd_iso_strength_slider"
+                )
+            }
+
+            StudioToggleRow(
+                title = stringResource(R.string.live_mic_whisper_pickup_title),
+                subtitle = stringResource(R.string.live_mic_whisper_pickup_desc),
+                checked = config.whisperSensitivePickupEnabled,
+                onCheckedChange = {
+                    viewModel.playUiTap(view)
+                    viewModel.setLiveMicWhisperSensitivePickupEnabled(it)
+                },
+                switchTestTag = "live_mic_whisper_pickup_switch",
+                accentColor = AccentAmber
+            )
+
+            if (config.whisperSensitivePickupEnabled) {
+                StudioPrecisionSlider(
+                    label = stringResource(R.string.live_mic_whisper_boost_label),
+                    value = config.whisperBoostDb,
+                    valueRange = 0f..20f,
+                    valueLabel = String.format(Locale.US, "+%.1f dB", config.whisperBoostDb),
+                    onValueChange = { viewModel.setLiveMicWhisperBoostDb(it) },
+                    accentStart = AccentAmber,
+                    accentEnd = AccentEmerald,
+                    sliderTestTag = "live_mic_whisper_boost_slider"
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StageOpsPocketAndBatteryCard(
+    state: EquiliserUiState,
+    config: LiveMicConfig,
+    runtime: LiveMicRuntimeSnapshot,
+    context: Context,
+    viewModel: EquiliserViewModel,
+    view: View
+) {
+    val tokens = LocalEquiliserTokens.current
+    val pocketStatus = remember(
+        state.connectedOutput,
+        runtime.activeInputCapsuleName,
+        runtime.activeOutputRouteName,
+        config.pocketEarphoneToBtSpeakerEnabled
+    ) {
+        viewModel.inspectLiveMicPocketRoutingStatus()
+    }
+
+    StudioCard(modifier = Modifier.testTag("live_mic_stage_ops_card")) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.BluetoothAudio,
+                        contentDescription = null,
+                        tint = tokens.accentPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.live_mic_stage_ops_header),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = tokens.textPrimary,
+                        letterSpacing = 0.7.sp
+                    )
+                }
+
+                if (runtime.isOnAir && runtime.sessionUptimeSec > 0L) {
+                    val mins = runtime.sessionUptimeSec / 60L
+                    val secs = runtime.sessionUptimeSec % 60L
+                    ProTelemetryPill(
+                        label = String.format(Locale.US, "%02d:%02d LIVE", mins, secs),
+                        accent = AccentEmerald
+                    )
+                }
+            }
+
+            // Pocket Mode: Earphone Mic -> Bluetooth Speaker
+            StudioToggleRow(
+                title = stringResource(R.string.live_mic_pocket_mode_title),
+                subtitle = stringResource(R.string.live_mic_pocket_mode_desc),
+                checked = config.pocketEarphoneToBtSpeakerEnabled,
+                onCheckedChange = {
+                    viewModel.playUiTap(view)
+                    viewModel.setLiveMicPocketEarphoneToBtSpeakerEnabled(it)
+                },
+                switchTestTag = "live_mic_pocket_mode_switch",
+                accentColor = tokens.accentPrimary
+            )
+
+            // Live Pocket Mode hardware pairing indicator
+            if (config.pocketEarphoneToBtSpeakerEnabled) {
+                val statusAccent = when {
+                    runtime.isPocketModeActive || pocketStatus.isReady -> AccentEmerald
+                    else -> AccentAmber
+                }
+                val statusText = when {
+                    runtime.isPocketModeActive ->
+                        "Pocket Active: ${pocketStatus.inputDeviceLabel} → ${pocketStatus.btSpeakerLabel ?: runtime.activeOutputRouteName}"
+                    pocketStatus.isReady ->
+                        "Pocket Ready: ${pocketStatus.inputDeviceLabel} → ${pocketStatus.btSpeakerLabel}"
+                    !pocketStatus.hasExternalMic && pocketStatus.btSpeakerLabel == null ->
+                        "Plug in wired/USB earphones AND connect your Bluetooth speaker for Pocket Mode"
+                    !pocketStatus.hasExternalMic ->
+                        "Bluetooth Speaker (${pocketStatus.btSpeakerLabel}) ready • Plug in earphones to use earphone mic"
+                    else ->
+                        "Earphone Mic ready • Connect your Bluetooth speaker to broadcast from your pocket"
+                }
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("live_mic_pocket_status_banner"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = statusAccent.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, statusAccent.copy(alpha = 0.40f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Headphones,
+                            contentDescription = null,
+                            tint = statusAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = tokens.textPrimary
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = tokens.borderSubtle.copy(alpha = 0.45f))
+
+            // Side Hardware Volume Buttons (Lock-Screen + Minimized)
+            StudioToggleRow(
+                title = stringResource(R.string.live_mic_hw_button_title),
+                subtitle = stringResource(R.string.live_mic_hw_button_desc),
+                checked = config.hardwareButtonControlEnabled,
+                onCheckedChange = {
+                    viewModel.playUiTap(view)
+                    viewModel.setLiveMicHardwareButtonControlEnabled(it)
+                },
+                switchTestTag = "live_mic_hw_buttons_switch",
+                accentColor = AccentEmerald
+            )
+
+            // Lock-Screen & Background Speak Animation
+            StudioToggleRow(
+                title = stringResource(R.string.live_mic_lock_anim_title),
+                subtitle = stringResource(R.string.live_mic_lock_anim_desc),
+                checked = config.lockScreenAnimationEnabled,
+                onCheckedChange = {
+                    viewModel.playUiTap(view)
+                    viewModel.setLiveMicLockScreenAnimationEnabled(it)
+                },
+                switchTestTag = "live_mic_lock_anim_switch",
+                accentColor = tokens.accentPrimary
+            )
+
+            if (config.lockScreenAnimationEnabled && !state.permissions.canDrawOverlays) {
+                OutlinedButton(
+                    onClick = {
+                        viewModel.playUiTap(view)
+                        viewModel.openOverlayPermissionSettings(context)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("live_mic_grant_overlay_btn"),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.65f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = AccentAmber.copy(alpha = 0.12f),
+                        contentColor = AccentAmber
+                    )
+                ) {
+                    Icon(
+                        imageVector = AppIcons.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.live_mic_grant_overlay_btn),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            HorizontalDivider(color = tokens.borderSubtle.copy(alpha = 0.45f))
+
+            // Smart Background Music Auto-Pause / Auto-Duck & Auto-Resume
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.live_mic_music_duck_mode_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = tokens.textSecondary,
+                    letterSpacing = 0.6.sp
+                )
+                if (runtime.isMusicDuckedOrPaused) {
+                    ProTelemetryPill(
+                        label = if (config.musicDuckMode == LiveMicMusicDuckMode.VOICE_PAUSE_RESUME) {
+                            "Music Paused"
+                        } else {
+                            "Music Lowered"
+                        },
+                        accent = AccentAmber
+                    )
+                }
+            }
+
+            StudioSegmentedControl(
+                options = listOf(
+                    LiveMicMusicDuckMode.OFF to stringResource(R.string.live_mic_music_mode_mix),
+                    LiveMicMusicDuckMode.VOICE_DUCK_SMOOTH to stringResource(R.string.live_mic_music_mode_duck),
+                    LiveMicMusicDuckMode.VOICE_PAUSE_RESUME to stringResource(R.string.live_mic_music_mode_pause)
+                ),
+                selected = config.musicDuckMode,
+                onSelect = { mode ->
+                    viewModel.playUiTap(view)
+                    viewModel.setLiveMicMusicDuckMode(mode)
+                },
+                modifier = Modifier.testTag("live_mic_music_duck_segmented")
+            )
+
+            if (config.musicDuckMode != LiveMicMusicDuckMode.OFF) {
+                StudioPrecisionSlider(
+                    label = stringResource(R.string.live_mic_music_resume_delay_label),
+                    value = config.musicResumeDelayMs,
+                    valueRange = 800f..3500f,
+                    valueLabel = String.format(Locale.US, "%.1f s", config.musicResumeDelayMs / 1000f),
+                    onValueChange = { viewModel.setLiveMicMusicResumeDelayMs(it) },
+                    accentStart = tokens.accentPrimary,
+                    accentEnd = AccentAmber,
+                    sliderTestTag = "live_mic_music_resume_delay_slider"
+                )
+            }
+
+            HorizontalDivider(color = tokens.borderSubtle.copy(alpha = 0.45f))
+
+            // 5-Hour Marathon Ultra-Low Battery Mode
+            StudioToggleRow(
+                title = stringResource(R.string.live_mic_battery_saver_title),
+                subtitle = stringResource(R.string.live_mic_battery_saver_desc),
+                checked = config.ultraBatterySaverEnabled,
+                onCheckedChange = {
+                    viewModel.playUiTap(view)
+                    viewModel.setLiveMicUltraBatterySaverEnabled(it)
+                },
+                switchTestTag = "live_mic_ultra_battery_switch",
+                accentColor = AccentEmerald
+            )
+
+            if (!state.permissions.isBatteryUnrestricted) {
+                OutlinedButton(
+                    onClick = {
+                        viewModel.playUiTap(view)
+                        viewModel.requestBatteryOptimizationWhitelist(context)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("live_mic_grant_battery_btn"),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, AccentEmerald.copy(alpha = 0.65f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = AccentEmerald.copy(alpha = 0.12f),
+                        contentColor = AccentEmerald
+                    )
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Bolt,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.live_mic_grant_battery_btn),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProTelemetryPill(
+    label: String,
+    accent: Color
+) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = accent.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.42f))
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = accent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        )
     }
 }

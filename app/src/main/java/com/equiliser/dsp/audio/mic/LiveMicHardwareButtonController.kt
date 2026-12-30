@@ -2,6 +2,7 @@ package com.equiliser.dsp.audio.mic
 
 import android.content.Context
 import android.content.Intent
+import android.media.MediaMetadata
 import android.media.VolumeProvider
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -69,9 +70,10 @@ class HardwareButtonActionResolver(
 /**
  * Background & Lock-Screen Hardware Button Controller for Pro Live Mic.
  *
- * Uses a framework [MediaSession] with [VolumeProvider.VOLUME_CONTROL_RELATIVE] so Android routes
- * hardware Volume UP (Mic ON), Volume DOWN (Mic OFF), and wired/BT headset inline buttons directly
- * to [LiveMicEngine] even when the screen is locked/off or another app is in the foreground.
+ * Uses a framework [MediaSession] with [VolumeProvider.VOLUME_CONTROL_RELATIVE] + [MediaMetadata]
+ * so Android 9-16 routes hardware Volume UP (Mic ON), Volume DOWN (Mic OFF), and wired/BT headset
+ * inline buttons directly to [LiveMicEngine] even when the screen is locked/off or another app is
+ * in the foreground.
  *
  * Only active while Pro Live Mic is armed/ON-AIR and `hardwareButtonControlEnabled == true`;
  * immediately deactivates when Live Mic stops so normal phone volume works untouched.
@@ -91,6 +93,8 @@ class LiveMicHardwareButtonController(
     private var mediaSession: MediaSession? = null
     private var isArmed = false
 
+    fun getSessionToken(): MediaSession.Token? = mediaSession?.sessionToken
+
     fun setArmed(armed: Boolean) {
         if (armed == isArmed) return
         isArmed = armed
@@ -101,6 +105,22 @@ class LiveMicHardwareButtonController(
         }
     }
 
+    /**
+     * Re-asserts active PlaybackState on screen-off / standby transitions so Android 12-16
+     * keeps Volume UP / Volume DOWN routed to Pro Live Mic while the phone is locked in a pocket.
+     */
+    fun reassertSessionFocus() {
+        if (!isArmed) return
+        runCatching {
+            val session = mediaSession ?: run {
+                activateSession()
+                return
+            }
+            session.setPlaybackState(buildPlayingState())
+            session.isActive = true
+        }
+    }
+
     fun release() {
         isArmed = false
         runCatching {
@@ -108,6 +128,18 @@ class LiveMicHardwareButtonController(
             mediaSession?.release()
         }
         mediaSession = null
+    }
+
+    private fun buildPlayingState(): PlaybackState {
+        return PlaybackState.Builder()
+            .setActions(
+                PlaybackState.ACTION_PLAY or
+                    PlaybackState.ACTION_PAUSE or
+                    PlaybackState.ACTION_PLAY_PAUSE or
+                    PlaybackState.ACTION_STOP
+            )
+            .setState(PlaybackState.STATE_PLAYING, 0L, 1.0f)
+            .build()
     }
 
     private fun activateSession() {
@@ -135,7 +167,46 @@ class LiveMicHardwareButtonController(
                         }
                         return super.onMediaButtonEvent(mediaButtonIntent)
                     }
+
+                    override fun onPlay() {
+                        val cmd = resolver.resolveKeyCode(
+                            KeyEvent.KEYCODE_MEDIA_PLAY,
+                            KeyEvent.ACTION_DOWN,
+                            SystemClock.elapsedRealtime()
+                        )
+                        if (cmd != HardwareMicCommand.NONE) {
+                            dispatchCommand(cmd, "media_play")
+                        }
+                    }
+
+                    override fun onPause() {
+                        val cmd = resolver.resolveKeyCode(
+                            KeyEvent.KEYCODE_MEDIA_PAUSE,
+                            KeyEvent.ACTION_DOWN,
+                            SystemClock.elapsedRealtime()
+                        )
+                        if (cmd != HardwareMicCommand.NONE) {
+                            dispatchCommand(cmd, "media_pause")
+                        }
+                    }
+
+                    override fun onStop() {
+                        val cmd = resolver.resolveKeyCode(
+                            KeyEvent.KEYCODE_MEDIA_STOP,
+                            KeyEvent.ACTION_DOWN,
+                            SystemClock.elapsedRealtime()
+                        )
+                        if (cmd != HardwareMicCommand.NONE) {
+                            dispatchCommand(cmd, "media_stop")
+                        }
+                    }
                 })
+
+                val metadata = MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, "Equiliser Pro Live Mic")
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, "Vol+ Speak • Vol− Mic Off")
+                    .build()
+                ms.setMetadata(metadata)
 
                 val volumeProvider = object : VolumeProvider(VOLUME_CONTROL_RELATIVE, 100, 50) {
                     override fun onAdjustVolume(direction: Int) {
@@ -152,16 +223,7 @@ class LiveMicHardwareButtonController(
                 mediaSession = ms
             }
 
-            val playbackState = PlaybackState.Builder()
-                .setActions(
-                    PlaybackState.ACTION_PLAY or
-                        PlaybackState.ACTION_PAUSE or
-                        PlaybackState.ACTION_PLAY_PAUSE or
-                        PlaybackState.ACTION_STOP
-                )
-                .setState(PlaybackState.STATE_PLAYING, 0L, 1.0f)
-                .build()
-            session.setPlaybackState(playbackState)
+            session.setPlaybackState(buildPlayingState())
             session.isActive = true
             Log.i(TAG, "Hardware button MediaSession armed (Vol+ = MIC ON, Vol- = MIC OFF)")
         }.onFailure { e ->

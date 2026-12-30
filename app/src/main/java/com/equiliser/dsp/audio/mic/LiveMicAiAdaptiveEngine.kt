@@ -8,22 +8,25 @@ import kotlin.math.min
 import kotlin.math.pow
 
 /**
- * Zero-heap-allocation Pro Auto AI Adaptive Vocal & Venue DSP Controller.
+ * Zero-heap-allocation Pro Auto AI Adaptive Vocal, Venue, Crowd & Whisper DSP Controller.
  *
  * Runs once per FFT hop (~5.3 ms at 48 kHz) inside [LiveMicDspProcessor] to continuously analyze:
- *  - Acoustic venue signature (Quiet Studio / Home Speaker / Live Hall / Concert PA)
- *  - Vocal timbre & proximity (Soft / Whisper, Deep Baritone, Balanced Vocal, Bright / Crisp, Stage Hype)
- *  - Room mud accumulation (170-320 Hz vs vocal core)
+ *  - Acoustic venue signature (Quiet Studio / Home Speaker / Noisy Crowd / Live Hall / Concert PA)
+ *  - Vocal timbre & distance (Soft / Whisper, Far-Field / Soft, Deep Baritone, Balanced Vocal, Bright / Crisp, Stage Hype)
+ *  - Primary speaker harmonic crest vs diffuse multi-talker crowd babble (`vocalHarmonicityNorm`, `crowdNoiseNorm`, `targetSpeakerConfidence`)
+ *  - Room mud accumulation (165-325 Hz vs vocal core)
  *  - Acoustic echo risk (from [LiveMicAcousticEchoCanceler])
  *
  * Outputs smooth, analog-ramped adaptive targets for:
- *  - Tight woofer bass contour (`aiBassBoostDb`)
+ *  - Rich tight woofer bass contour (`aiBassBoostDb`)
  *  - Dynamic room-mud suppression (`aiMudCutDb`)
  *  - Vocal clarity & intelligibility (`aiPresenceDb`)
  *  - Dynamic sub-sonic HPF tightening (`aiHpfBoostHz`)
  *  - Adaptive AFD sensitivity boost (`aiAfdSensitivityBoost`)
- *  - Ultra-sensitive Soft / Whisper voice pickup (`whisperGainLinear`), strictly voice-gated &
- *    echo-protected so gentle speech sounds loud & clear without ever boosting room hiss or echo.
+ *  - Crowd & other-voices spectral isolation strength (`aiCrowdRejectBoost`, `targetSpeakerConfidence`)
+ *  - Ultra-sensitive Soft / Far-Field / Whisper voice pickup (`whisperGainLinear` up to +20 dB &
+ *    `whisperGateSofteningDb` up to 14.5 dB), strictly harmonic-voice-verified & echo-locked so gentle
+ *    whispering or far-field speaking projects loudly while room hiss, crowd chatter & speaker echo stay silent.
  */
 class LiveMicAiAdaptiveEngine(
     sampleRateHz: Int = 48_000
@@ -31,11 +34,13 @@ class LiveMicAiAdaptiveEngine(
     companion object {
         const val VENUE_QUIET_STUDIO = "Quiet Studio"
         const val VENUE_HOME_SPEAKER = "Home Speaker"
+        const val VENUE_NOISY_CROWD = "Noisy Crowd"
         const val VENUE_LIVE_HALL = "Live Hall"
         const val VENUE_CONCERT_PA = "Concert PA"
 
         const val VOICE_BALANCED = "Balanced Vocal"
         const val VOICE_WHISPER = "Soft / Whisper"
+        const val VOICE_FAR_FIELD = "Far-Field / Soft"
         const val VOICE_DEEP_BARITONE = "Deep Baritone"
         const val VOICE_BRIGHT_CRISP = "Bright / Crisp"
         const val VOICE_STAGE_HYPE = "Stage Hype"
@@ -52,13 +57,15 @@ class LiveMicAiAdaptiveEngine(
     val sampleRate: Int = sampleRateHz.coerceIn(16_000, 96_000)
 
     // Smoothed spectral & acoustic environment trackers (zero allocations)
-    private var ambientFloorRms: Float = 0.0020f
+    private var ambientFloorRms: Float = 0.0018f
     private var speechRmsSmooth: Float = 0.04f
     private var mudRatioSmooth: Float = 0.72f
     private var bassRatioSmooth: Float = 0.85f
     private var presenceRatioSmooth: Float = 0.65f
     private var echoActivitySmooth: Float = 0f
     private var speechActiveHoldHops: Int = 0
+    private var prevHopRms: Float = 0f
+    private var rmsModulationSmooth: Float = 0.15f
 
     // Smoothed adaptive DSP outputs (read lock-free by LiveMicDspProcessor)
     var aiBassBoostDb: Float = 0f
@@ -74,6 +81,14 @@ class LiveMicAiAdaptiveEngine(
     var whisperGainLinear: Float = 1f
         private set
     var whisperGateSofteningDb: Float = 0f
+        private set
+    var vocalHarmonicityNorm: Float = 0f
+        private set
+    var crowdNoiseNorm: Float = 0f
+        private set
+    var targetSpeakerConfidence: Float = 0.55f
+        private set
+    var aiCrowdRejectBoost: Float = 0f
         private set
 
     // Live UI telemetry strings (pointing to compile-time constants -> zero heap allocations)
@@ -94,13 +109,15 @@ class LiveMicAiAdaptiveEngine(
         private set
 
     fun reset() {
-        ambientFloorRms = 0.0020f
+        ambientFloorRms = 0.0018f
         speechRmsSmooth = 0.04f
         mudRatioSmooth = 0.72f
         bassRatioSmooth = 0.85f
         presenceRatioSmooth = 0.65f
         echoActivitySmooth = 0f
         speechActiveHoldHops = 0
+        prevHopRms = 0f
+        rmsModulationSmooth = 0.15f
         aiBassBoostDb = 0f
         aiMudCutDb = 0f
         aiPresenceDb = 0f
@@ -108,6 +125,10 @@ class LiveMicAiAdaptiveEngine(
         aiAfdSensitivityBoost = 0f
         whisperGainLinear = 1f
         whisperGateSofteningDb = 0f
+        vocalHarmonicityNorm = 0f
+        crowdNoiseNorm = 0f
+        targetSpeakerConfidence = 0.55f
+        aiCrowdRejectBoost = 0f
         detectedVenue = VENUE_HOME_SPEAKER
         detectedVoiceProfile = VOICE_BALANCED
         whisperBoostActiveDb = 0f
@@ -144,19 +165,31 @@ class LiveMicAiAdaptiveEngine(
         val aiEnabled = config.aiAdaptiveVocalEnabled && !flatBypass
         val whisperEnabled = config.whisperSensitivePickupEnabled && !flatBypass && !safetyCap
 
-        // 1. Track ambient noise floor when gate is closed or input is near floor
-        if (!gateOpen || inputRms < ambientFloorRms * 1.45f) {
-            val alpha = if (!gateOpen) 0.025f else 0.005f
+        // 1. Track ambient noise floor when gate is closed, input is near floor,
+        // or steady unharmonic diffuse crowd babble is present
+        val steadyDiffuseNoise = vocalHarmonicityNorm < 0.18f && rmsModulationSmooth < 0.14f && inputRms < 0.09f
+        if (!gateOpen || inputRms < ambientFloorRms * 1.45f || steadyDiffuseNoise) {
+            val alpha = when {
+                !gateOpen -> 0.030f
+                steadyDiffuseNoise -> 0.022f
+                else -> 0.006f
+            }
             ambientFloorRms = (ambientFloorRms + (inputRms - ambientFloorRms) * alpha)
-                .coerceIn(0.0004f, 0.045f)
+                .coerceIn(0.00035f, 0.065f)
         }
 
-        // Track long-term echo environment risk
-        val instantEchoActivity = max(echoRiskNorm, (echoSuppressionDb / 28f).coerceIn(0f, 1f))
-        echoActivitySmooth += (instantEchoActivity - echoActivitySmooth) *
-            (if (instantEchoActivity > echoActivitySmooth) 0.08f else 0.012f)
+        // Track short-term envelope modulation depth (single speaker has strong syllable modulation;
+        // multi-talker crowd babble / fan noise has flat, unmodulated steady RMS).
+        val instMod = abs(inputRms - prevHopRms) / max(inputRms + prevHopRms, 0.0015f)
+        prevHopRms = inputRms
+        rmsModulationSmooth += (instMod - rmsModulationSmooth) * 0.14f
 
-        // 2. Measure 5 vocal & room spectral bands from pre-computed FFT magnitudes (zero alloc)
+        // Track long-term echo environment risk
+        val instantEchoActivity = max(echoRiskNorm, (echoSuppressionDb / 26f).coerceIn(0f, 1f))
+        echoActivitySmooth += (instantEchoActivity - echoActivitySmooth) *
+            (if (instantEchoActivity > echoActivitySmooth) 0.09f else 0.012f)
+
+        // 2. Measure 5 vocal/room spectral bands + top-3 harmonic peak crest inside 120..3600 Hz (zero alloc)
         var subLowSum = 0f
         var subLowCnt = 0
         var mudSum = 0f
@@ -167,6 +200,12 @@ class LiveMicAiAdaptiveEngine(
         var presCnt = 0
         var highSum = 0f
         var highCnt = 0
+
+        var harmBandSum = 0f
+        var harmBandCnt = 0
+        var peak1 = 0f
+        var peak2 = 0f
+        var peak3 = 0f
 
         for (k in 1 until fftHalfSize) {
             val hz = k * binHz
@@ -193,6 +232,26 @@ class LiveMicAiAdaptiveEngine(
                     highCnt++
                 }
             }
+
+            if (hz in 120f..3600f) {
+                harmBandSum += m
+                harmBandCnt++
+                // Local spectral peak test captures vocal fundamental + harmonics (F0, 2F0, 3F0, formants)
+                val isLocalPeak = k > 1 && k + 1 < fftHalfSize &&
+                    m >= fftMag[k - 1] && m >= fftMag[k + 1]
+                if (isLocalPeak) {
+                    if (m >= peak1) {
+                        peak3 = peak2
+                        peak2 = peak1
+                        peak1 = m
+                    } else if (m >= peak2) {
+                        peak3 = peak2
+                        peak2 = m
+                    } else if (m > peak3) {
+                        peak3 = m
+                    }
+                }
+            }
         }
 
         val subLowAvg = subLowSum / max(1, subLowCnt).toFloat()
@@ -202,21 +261,56 @@ class LiveMicAiAdaptiveEngine(
         val highAvg = highSum / max(1, highCnt).toFloat()
         val totalAvg = subLowAvg + mudAvg + bodyAvg + presAvg + highAvg + 1e-6f
 
-        // Voice formant concentration: human speech has strong energy in 160 Hz .. 5.4 kHz
+        // Spectral crest / harmonicity of top 3 peaks over band mean:
+        // Diffuse crowd babble / white noise -> ~1.6..2.4; harmonic primary human voice -> ~3.2..9.0+
+        val harmBandMean = harmBandSum / max(1, harmBandCnt).toFloat()
+        val top3Mean = (peak1 + peak2 + peak3) / 3f
+        val spectralCrest = top3Mean / max(harmBandMean, 1e-5f)
+        val instHarmonicity = ((spectralCrest - 2.15f) / 3.4f).coerceIn(0f, 1f)
+        vocalHarmonicityNorm += (instHarmonicity - vocalHarmonicityNorm) *
+            (if (instHarmonicity > vocalHarmonicityNorm) 0.24f else 0.12f)
+
+        // Voice formant concentration: human speech has strong energy in 165 Hz .. 5.4 kHz
         val vocalBandShare = (mudAvg + bodyAvg + presAvg) / totalAvg
-        val snrOverFloor = inputRms / max(ambientFloorRms, 0.0018f)
+        val snrOverFloor = inputRms / max(ambientFloorRms, 0.0014f)
         val rawInDbfs = linearToDbfs(inputRms)
 
-        // Speech activity detection (used both for whisper pickup AND background music auto-pause!)
-        val voiceFloorGate = if (whisperEnabled) -50f else -42f
-        val speechCandidate = gateOpen &&
+        // Crowd babble / multi-talker background index:
+        // Elevated ambient floor + smeared mid-band spectrum (low crest) + steady unmodulated floor
+        val floorCrowdTerm = ((ambientFloorRms - 0.0042f) / 0.018f).coerceIn(0f, 1f)
+        val smearTerm = (1f - vocalHarmonicityNorm).coerceIn(0f, 1f)
+        val steadyTerm = (1f - (rmsModulationSmooth / 0.35f).coerceIn(0f, 1f))
+        val instCrowd = (floorCrowdTerm * 0.55f + smearTerm * steadyTerm * 0.45f).coerceIn(0f, 1f)
+        crowdNoiseNorm += (instCrowd - crowdNoiseNorm) *
+            (if (instCrowd > crowdNoiseNorm) 0.05f else 0.015f)
+
+        // Primary near-end speaker confidence (0 = background crowd/other people/hiss, 1 = clear target speaker).
+        // Multiply by harmonic/modulation voice gate so loud diffuse crowd noise never impersonates a close speaker.
+        val snrNorm = ((snrOverFloor - 1.35f) / 2.6f).coerceIn(0f, 1f)
+        val formantNorm = ((vocalBandShare - 0.30f) / 0.35f).coerceIn(0f, 1f)
+        val echoClearNorm = (1f - echoRiskNorm * 1.45f).coerceIn(0f, 1f)
+        val harmonicVoiceGate = (vocalHarmonicityNorm * 1.15f + rmsModulationSmooth * 1.25f).coerceIn(0.12f, 1f)
+        val rawSpeakerConf = (
+            snrNorm * 0.38f +
+                vocalHarmonicityNorm * 0.44f +
+                formantNorm * 0.18f
+            ) * harmonicVoiceGate * echoClearNorm
+        val speakerConfAlpha = if (rawSpeakerConf > targetSpeakerConfidence) 0.30f else 0.16f
+        targetSpeakerConfidence += (rawSpeakerConf - targetSpeakerConfidence) * speakerConfAlpha
+
+        // Speech activity detection (drives Whisper Pickup + Background Music Auto-Pause/Resume!)
+        val voiceFloorGate = if (whisperEnabled) -56f else -42f
+        val minSnr = if (whisperEnabled) 1.48f else 1.85f
+        val harmonicPass = vocalHarmonicityNorm >= 0.24f || snrOverFloor >= 2.6f
+        val speechCandidate = (gateOpen || (whisperEnabled && snrOverFloor >= 1.65f && vocalHarmonicityNorm >= 0.30f)) &&
             rawInDbfs >= voiceFloorGate &&
-            snrOverFloor >= 1.85f &&
-            vocalBandShare >= 0.38f &&
-            echoRiskNorm < 0.62f
+            snrOverFloor >= minSnr &&
+            vocalBandShare >= 0.36f &&
+            harmonicPass &&
+            echoRiskNorm < 0.58f
 
         if (speechCandidate) {
-            speechActiveHoldHops = 18 // ~96 ms vocal syllable bridge
+            speechActiveHoldHops = 22 // ~117 ms vocal syllable bridge
         } else if (speechActiveHoldHops > 0) {
             speechActiveHoldHops--
         }
@@ -236,67 +330,80 @@ class LiveMicAiAdaptiveEngine(
 
         // 3. Classify live acoustic venue (constant strings -> zero heap allocations)
         detectedVenue = when {
-            safetyCap || echoActivitySmooth >= 0.42f || (mudRatioSmooth >= 1.28f && ambientFloorRms >= 0.008f) ->
+            safetyCap || echoActivitySmooth >= 0.40f || (mudRatioSmooth >= 1.28f && ambientFloorRms >= 0.0085f) ->
                 VENUE_CONCERT_PA
-            echoActivitySmooth >= 0.22f || mudRatioSmooth >= 1.04f ->
+            crowdNoiseNorm >= 0.44f && echoActivitySmooth < 0.35f ->
+                VENUE_NOISY_CROWD
+            echoActivitySmooth >= 0.20f || mudRatioSmooth >= 1.04f ->
                 VENUE_LIVE_HALL
-            ambientFloorRms <= 0.0032f && echoActivitySmooth < 0.10f ->
+            ambientFloorRms <= 0.0030f && echoActivitySmooth < 0.10f ->
                 VENUE_QUIET_STUDIO
             else ->
                 VENUE_HOME_SPEAKER
         }
 
-        // 4. Classify live vocal timbre
+        // 4. Classify live vocal timbre / distance
         val speechDbfs = linearToDbfs(speechRmsSmooth)
         detectedVoiceProfile = when {
             !speechActive -> detectedVoiceProfile
-            speechDbfs <= -23f -> VOICE_WHISPER
+            speechDbfs <= -31f -> VOICE_FAR_FIELD
+            speechDbfs <= -22f -> VOICE_WHISPER
             speechDbfs >= -11f -> VOICE_STAGE_HYPE
             bassRatioSmooth >= 1.15f && presenceRatioSmooth < 0.60f -> VOICE_DEEP_BARITONE
             presenceRatioSmooth >= 0.92f -> VOICE_BRIGHT_CRISP
             else -> VOICE_BALANCED
         }
 
-        // 5. Compute Pro AI Adaptive EQ & Feedback targets
+        // 5. Compute Pro AI Adaptive Concert-Bassy EQ, Crowd Rejection & Feedback targets
         if (aiEnabled) {
-            // Concert PA & Live Hall get tighter anti-mud & cleaner low-end control;
-            // Home/Quiet venues get richer deep woofer warmth.
             val targetBassDb = when (detectedVenue) {
-                VENUE_CONCERT_PA -> if (bassRatioSmooth < 0.85f) 1.6f else 0.4f
-                VENUE_LIVE_HALL -> if (bassRatioSmooth < 0.90f) 2.2f else 0.9f
+                VENUE_CONCERT_PA -> if (bassRatioSmooth < 0.88f) 2.2f else 0.9f
+                VENUE_NOISY_CROWD -> if (bassRatioSmooth < 0.92f) 2.5f else 1.2f
+                VENUE_LIVE_HALL -> if (bassRatioSmooth < 0.92f) 2.6f else 1.3f
                 else -> when (detectedVoiceProfile) {
-                    VOICE_BRIGHT_CRISP -> 3.4f
-                    VOICE_WHISPER -> 2.8f
-                    VOICE_DEEP_BARITONE -> 1.4f
-                    else -> 2.5f
+                    VOICE_BRIGHT_CRISP -> 3.8f
+                    VOICE_WHISPER, VOICE_FAR_FIELD -> 3.2f
+                    VOICE_DEEP_BARITONE -> 1.8f
+                    else -> 2.9f
                 }
             }
 
-            val mudExcess = max(0f, mudRatioSmooth - 0.78f)
+            val mudExcess = max(0f, mudRatioSmooth - 0.76f)
             val venueMudBase = when (detectedVenue) {
-                VENUE_CONCERT_PA -> -2.4f
-                VENUE_LIVE_HALL -> -1.6f
-                else -> -0.7f
+                VENUE_CONCERT_PA -> -2.8f
+                VENUE_NOISY_CROWD -> -2.2f
+                VENUE_LIVE_HALL -> -1.8f
+                else -> -0.8f
             }
-            val targetMudCutDb = (venueMudBase - min(mudExcess * 3.0f, 3.0f)).coerceIn(-5.5f, 0f)
+            val targetMudCutDb = (venueMudBase - min(mudExcess * 3.2f, 3.0f)).coerceIn(-5.8f, 0f)
 
             val targetPresenceDb = when {
-                detectedVoiceProfile == VOICE_BRIGHT_CRISP -> 0.4f
-                detectedVoiceProfile == VOICE_WHISPER -> 2.9f
-                detectedVoiceProfile == VOICE_DEEP_BARITONE -> 2.6f
-                detectedVenue == VENUE_CONCERT_PA -> 2.2f
-                else -> 1.6f
+                detectedVoiceProfile == VOICE_BRIGHT_CRISP -> 0.5f
+                detectedVoiceProfile == VOICE_FAR_FIELD -> 3.4f
+                detectedVoiceProfile == VOICE_WHISPER -> 3.1f
+                detectedVoiceProfile == VOICE_DEEP_BARITONE -> 2.8f
+                detectedVenue == VENUE_NOISY_CROWD -> 2.9f
+                detectedVenue == VENUE_CONCERT_PA -> 2.5f
+                else -> 1.8f
             }
 
             val targetHpfBoost = when (detectedVenue) {
                 VENUE_CONCERT_PA -> 22f
+                VENUE_NOISY_CROWD -> 18f
                 VENUE_LIVE_HALL -> 12f
                 else -> 0f
             }
 
             val targetAfdBoost = when (detectedVenue) {
-                VENUE_CONCERT_PA -> 16f
-                VENUE_LIVE_HALL -> 9f
+                VENUE_CONCERT_PA -> 18f
+                VENUE_LIVE_HALL -> 10f
+                else -> 0f
+            }
+
+            val targetCrowdBoost = when (detectedVenue) {
+                VENUE_NOISY_CROWD -> 0.24f
+                VENUE_CONCERT_PA -> 0.16f
+                VENUE_LIVE_HALL -> 0.10f
                 else -> 0f
             }
 
@@ -305,37 +412,45 @@ class LiveMicAiAdaptiveEngine(
             aiPresenceDb += (targetPresenceDb - aiPresenceDb) * 0.08f
             aiHpfBoostHz += (targetHpfBoost - aiHpfBoostHz) * 0.06f
             aiAfdSensitivityBoost += (targetAfdBoost - aiAfdSensitivityBoost) * 0.08f
+            aiCrowdRejectBoost += (targetCrowdBoost - aiCrowdRejectBoost) * 0.06f
         } else {
             aiBassBoostDb += (0f - aiBassBoostDb) * 0.25f
             aiMudCutDb += (0f - aiMudCutDb) * 0.25f
             aiPresenceDb += (0f - aiPresenceDb) * 0.25f
             aiHpfBoostHz += (0f - aiHpfBoostHz) * 0.25f
             aiAfdSensitivityBoost = 0f
+            aiCrowdRejectBoost = 0f
         }
 
-        // 6. Ultra-Sensitive Soft / Whisper Voice Pickup (strictly voice-gated & echo-protected!)
+        // 6. Ultra-Sensitive Far-Field / Whisper Voice Pickup
+        // Strictly harmonic-voice-verified & echo-locked so soft whispering or far-field speaking
+        // sounds loud, full & crisp on speakers while ambient hiss, crowd babble & echo stay muted.
         if (whisperEnabled) {
-            // Soften gate opening threshold when room is echo-free so whispers open cleanly
-            val safeEchoHeadroom = (1f - echoRiskNorm * 1.8f).coerceIn(0f, 1f)
-            val targetSofteningDb = if (snrOverFloor > 1.55f && safeEchoHeadroom > 0.5f) {
-                min(6.5f, config.whisperBoostDb * 0.55f) * safeEchoHeadroom
+            val safeEchoHeadroom = (1f - echoRiskNorm * 1.95f).coerceIn(0f, 1f)
+            val voiceVerified = vocalHarmonicityNorm >= 0.26f || vocalBandShare >= 0.44f
+            val targetSofteningDb = if (snrOverFloor > 1.42f && safeEchoHeadroom > 0.45f && voiceVerified) {
+                val maxSoft = min(14.5f, config.whisperBoostDb * 0.78f)
+                val harmonicWeight = (0.45f + vocalHarmonicityNorm * 0.55f).coerceIn(0.45f, 1f)
+                maxSoft * safeEchoHeadroom * harmonicWeight
             } else {
                 0f
             }
-            whisperGateSofteningDb += (targetSofteningDb - whisperGateSofteningDb) * 0.15f
+            val softAlpha = if (targetSofteningDb > whisperGateSofteningDb) 0.34f else 0.12f
+            whisperGateSofteningDb += (targetSofteningDb - whisperGateSofteningDb) * softAlpha
 
             val targetBoostDb = if (speechActive && safeEchoHeadroom > 0.35f) {
-                // Target comfortable stage loudness around -15 dBFS for soft voices (-44 .. -15 dBFS)
-                val deficitDb = (-15.0f - rawInDbfs).coerceIn(0f, config.whisperBoostDb)
-                // Scale smoothly with SNR so faint room rustle doesn't jump
-                val snrConfidence = ((snrOverFloor - 1.7f) / 2.2f).coerceIn(0f, 1f)
-                (deficitDb * snrConfidence * safeEchoHeadroom).coerceIn(0f, config.whisperBoostDb)
+                // Target strong broadcast stage loudness around -14 dBFS for whispers/far-field (-54 .. -14 dBFS)
+                val deficitDb = (-14.0f - rawInDbfs).coerceIn(0f, config.whisperBoostDb)
+                val snrConfidence = ((snrOverFloor - 1.45f) / 2.0f).coerceIn(0f, 1f)
+                val harmonicConfidence = (0.40f + vocalHarmonicityNorm * 0.60f).coerceIn(0.40f, 1f)
+                (deficitDb * snrConfidence * harmonicConfidence * safeEchoHeadroom)
+                    .coerceIn(0f, config.whisperBoostDb)
             } else {
                 0f
             }
 
-            // Fast attack to catch soft first syllables, gentle release so syllables never pump
-            val boostAlpha = if (targetBoostDb > whisperBoostActiveDb) 0.26f else 0.08f
+            // Fast attack to catch whisper first syllables, gentle release so soft speech never pumps
+            val boostAlpha = if (targetBoostDb > whisperBoostActiveDb) 0.32f else 0.06f
             val nextDb = whisperBoostActiveDb + (targetBoostDb - whisperBoostActiveDb) * boostAlpha
             whisperBoostActiveDb = if (abs(nextDb) < 0.08f) 0f else nextDb
             whisperGainLinear = dbToLinear(whisperBoostActiveDb)

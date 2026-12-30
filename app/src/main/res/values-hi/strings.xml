@@ -321,4 +321,35 @@
     <string name="live_mic_source_label">एंड्रॉइड ऑडियो सोर्स</string>
     <string name="live_mic_buffer_label">लेटेंसी और ब्लूटूथ बफ़र प्रोफ़ाइल</string>
     <string name="live_mic_switch_speaker_output">स्पीकर / ऑडियो आउटपुट बदलें</string>
+
+    <!-- Pro Live Mic V2/V3: Zero-Echo, AI Adaptive, Crowd Rejector, Pocket Mode, Side Buttons & Lock-Screen HUD -->
+    <string name="live_mic_pro_ai_header">प्रो ऑटो AI अडैप्टिव और ज़ीरो-इको इंजन</string>
+    <string name="live_mic_pro_ai_title">प्रो ऑटो AI अडैप्टिव वोकल ट्यूनर</string>
+    <string name="live_mic_pro_ai_desc">बेस, कॉन्सर्ट क्लैरिटी और वॉल्यूम अपने आप एडजस्ट करता है — कुछ बदलने की ज़रूरत नहीं</string>
+    <string name="live_mic_concert_aec_title">परमानेंट कॉन्सर्ट एंटी-इको शील्ड (NLMS AEC)</string>
+    <string name="live_mic_concert_aec_desc">डुअल-रेट इको कैंसलर और 800 ms लॉक हर PA या ब्लूटूथ स्पीकर पर आवाज़ गूंजने और रिपीट होने से रोकता है</string>
+    <string name="live_mic_crowd_iso_title">भीड़ और अन्य आवाज़ रिजेक्टर (8-बैंड AI)</string>
+    <string name="live_mic_crowd_iso_desc">आसपास की भीड़ और दूसरों की बातचीत हटाता है ताकि सिर्फ़ आपकी आवाज़ साफ़ सुनाई दे</string>
+    <string name="live_mic_crowd_iso_strength_label">भीड़ और बैकग्राउंड आवाज़ रिजेक्शन</string>
+    <string name="live_mic_whisper_pickup_title">अल्ट्रा-सेंसिटिव धीमी / दूर की आवाज़ पिकअप</string>
+    <string name="live_mic_whisper_pickup_desc">धीमे बोलने या दूर से बोलने पर भी आवाज़ तेज़ और साफ़ स्पीकर पर पहुँचाता है, बिना शोर या इको बढ़ाए</string>
+    <string name="live_mic_whisper_boost_label">धीमी आवाज़ पिकअप बूस्ट सीमा</string>
+    <string name="live_mic_stage_ops_header">पॉकेट मोड, साइड बटन और 5-घंटे बैटरी मोड</string>
+    <string name="live_mic_pocket_mode_title">पॉकेट मोड: इयरफ़ोन माइक → ब्लूटूथ स्पीकर</string>
+    <string name="live_mic_pocket_mode_desc">फ़ोन जेब में रखकर वायर्ड/USB इयरफ़ोन माइक से बोलें और सीधे ब्लूटूथ स्पीकर पर लाइव बजाएँ</string>
+    <string name="live_mic_hw_button_title">साइड वॉल्यूम बटन (Vol + ON / Vol − OFF)</string>
+    <string name="live_mic_hw_button_desc">फ़ोन लॉक होने या दूसरे ऐप चलाते समय भी साइड बटन से कभी भी माइक ON/OFF करें</string>
+    <string name="live_mic_lock_anim_title">लॉक-स्क्रीन और ओवरले स्पीक एनिमेशन</string>
+    <string name="live_mic_lock_anim_desc">बोलते समय लॉक स्क्रीन पर SPEAK MIC ON एनिमेशन और बंद करने पर MIC OFF एनिमेशन दिखाता है</string>
+    <string name="live_mic_music_duck_mode_label">बैकग्राउंड म्यूज़िक ऑटो-पॉज़ / रिज़्यूम</string>
+    <string name="live_mic_music_mode_mix">सिर्फ़ मिक्स</string>
+    <string name="live_mic_music_mode_duck">ऑटो-धीमा</string>
+    <string name="live_mic_music_mode_pause">ऑटो-पॉज़</string>
+    <string name="live_mic_music_resume_delay_label">म्यूज़िक ऑटो-रिज़्यूम होल्ड समय</string>
+    <string name="live_mic_battery_saver_title">5-घंटे मैराथन अल्ट्रा-लो बैटरी मोड</string>
+    <string name="live_mic_battery_saver_desc">वेक-लॉक रखता है, स्क्रीन ऑफ़ पर विज़ुअलाइज़र बंद करता है और म्यूट पर न्यूनतम बैटरी खर्च करता है</string>
+    <string name="live_mic_grant_overlay_btn">दूसरे ऐप्स के ऊपर ओवरले अनुमति दें</string>
+    <string name="live_mic_grant_battery_btn">बैटरी किल रोकें (Unrestricted Battery)</string>
+    <string name="live_mic_speak_on_hud">SPEAK • MIC ON</string>
+    <string name="live_mic_speak_off_hud">MIC OFF</string>
 </resources>

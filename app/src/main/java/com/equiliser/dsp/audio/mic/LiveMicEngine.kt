@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
@@ -16,6 +17,8 @@ import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
@@ -105,7 +108,15 @@ data class LiveMicRuntimeSnapshot(
     val isMusicDuckedOrPaused: Boolean = false,
     val isPocketModeActive: Boolean = false,
     val isStandbyArmed: Boolean = false,
-    val sessionUptimeSec: Long = 0L
+    val sessionUptimeSec: Long = 0L,
+    val crowdSuppressionDb: Float = 0f
+)
+
+data class PocketRoutingStatus(
+    val inputDeviceLabel: String = "Built-in Phone Mic",
+    val btSpeakerLabel: String? = null,
+    val hasExternalMic: Boolean = false,
+    val isReady: Boolean = false
 )
 
 /**
@@ -174,11 +185,12 @@ class LiveMicEngine(
 ) {
     companion object {
         private const val TAG = "LiveMicEngine"
-        private const val UI_TELEMETRY_INTERVAL_MS = 16L   // ~60 Hz when UI visible
-        private const val BG_TELEMETRY_INTERVAL_MS = 250L  // ~4 Hz in background
-        private const val BATTERY_SAVER_BG_TELEMETRY_MS = 1000L // 1 Hz in screen-off marathon saver
+        private const val UI_TELEMETRY_INTERVAL_MS = 33L   // ~30 Hz smooth UI meters (halves battery draw)
+        private const val BG_TELEMETRY_INTERVAL_MS = 300L  // ~3.3 Hz in background
+        private const val BATTERY_SAVER_BG_TELEMETRY_MS = 1500L // ultra-low power in screen-off marathon saver
         private const val FADE_OUT_MAX_WAIT_MS = 55L
-        private const val WAKE_LOCK_TIMEOUT_MS = 6L * 60L * 60L * 1000L // 6 hours continuous safety cap
+        private const val WAKE_LOCK_TIMEOUT_MS = 6L * 60L * 60L * 1000L // 6 hours per acquire (auto-renewed every 3h)
+        private const val WAKE_LOCK_RENEW_INTERVAL_MS = 3L * 60L * 60L * 1000L
         private const val MAX_TRANSIENT_RECONNECTS = 3
 
         /**
@@ -346,6 +358,90 @@ class LiveMicEngine(
     private var currentAudioFocusRequest: AudioFocusRequest? = null
     private var currentFocusMode: Int = AudioManager.AUDIOFOCUS_NONE
     private val musicDuckStateMachine = LiveMicMusicDuckStateMachine()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile
+    private var deviceCallbackRegistered: Boolean = false
+    @Volatile
+    private var lastDeviceHotplugRestartMs: Long = 0L
+
+    private val hotplugDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+            handleHotplugRouteChange(addedDevices)
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            handleHotplugRouteChange(removedDevices)
+        }
+    }
+
+    private fun handleHotplugRouteChange(devices: Array<out AudioDeviceInfo>?) {
+        if (devices.isNullOrEmpty()) return
+        val relevant = devices.any { dev ->
+            dev.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                dev.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                dev.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                dev.type == AudioDeviceInfo.TYPE_LINE_ANALOG ||
+                OutputRoutePresetResolver.isBluetoothMediaOutputType(dev.type)
+        }
+        if (!relevant) return
+        if (!isOnAirDesired) {
+            _runtimeStateFlow.value = buildIdleSnapshot()
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastDeviceHotplugRestartMs < 500L) return
+        lastDeviceHotplugRestartMs = now
+        // Re-pin earphone mic + Bluetooth speaker dynamically without killing the live session
+        val restartThread = Thread(
+            {
+                runCatching { Thread.sleep(220L) }
+                if (isOnAirDesired) {
+                    restartLivePipeline()
+                }
+            },
+            "LiveMicHotplugRepin"
+        )
+        restartThread.isDaemon = true
+        restartThread.start()
+    }
+
+    private fun registerHotplugCallbackLocked() {
+        if (deviceCallbackRegistered) return
+        runCatching {
+            audioManager.registerAudioDeviceCallback(hotplugDeviceCallback, mainHandler)
+            deviceCallbackRegistered = true
+        }
+    }
+
+    private fun unregisterHotplugCallbackLocked() {
+        if (!deviceCallbackRegistered) return
+        runCatching {
+            audioManager.unregisterAudioDeviceCallback(hotplugDeviceCallback)
+        }
+        deviceCallbackRegistered = false
+    }
+
+    /**
+     * Live inspection of Pocket Mode readiness (Wired/USB Earphone Mic + Bluetooth Media Speaker).
+     */
+    fun inspectPocketRoutingStatus(): PocketRoutingStatus {
+        val (inDev, inLabel) = resolvePreferredInputDevice(
+            preference = LiveMicCapsulePreference.WIRED_EXTERNAL_MIC,
+            pocketMode = true
+        )
+        val hasExternalMic = inDev != null && inDev.type != AudioDeviceInfo.TYPE_BUILTIN_MIC
+        val btSink = findConnectedBluetoothMediaSink()
+        val btLabel = btSink?.let { sink ->
+            val prod = runCatching { sink.productName?.toString()?.trim().orEmpty() }.getOrDefault("")
+            if (prod.isNotBlank() && !prod.equals(Build.MODEL, ignoreCase = true)) prod else "Bluetooth Speaker"
+        }
+        return PocketRoutingStatus(
+            inputDeviceLabel = inLabel,
+            btSpeakerLabel = btLabel,
+            hasExternalMic = hasExternalMic,
+            isReady = hasExternalMic && btSink != null
+        )
+    }
 
     private val _isOnAirFlow = MutableStateFlow(false)
     val isOnAirFlow: StateFlow<Boolean> = _isOnAirFlow.asStateFlow()
@@ -730,6 +826,7 @@ class LiveMicEngine(
             musicDuckStateMachine.reset()
             _isOnAirFlow.value = false
             stopPipelineLocked(waitForJoin = true)
+            unregisterHotplugCallbackLocked()
             abandonAudioFocusLocked()
             releaseWakeLockLocked()
         }
@@ -756,9 +853,7 @@ class LiveMicEngine(
                 setReferenceCounted(false)
                 wakeLock = this
             }
-            if (!wl.isHeld) {
-                wl.acquire(WAKE_LOCK_TIMEOUT_MS)
-            }
+            wl.acquire(WAKE_LOCK_TIMEOUT_MS)
         }
     }
 
@@ -773,6 +868,7 @@ class LiveMicEngine(
     private fun startPipelineLocked() {
         val gen = generationCounter.incrementAndGet()
         stopRequested.set(false)
+        registerHotplugCallbackLocked()
         acquireWakeLockLocked()
         ensureNormalA2dpAudioMode()
         ensureExternalMediaVolumeAudibleLocked()
@@ -1204,24 +1300,26 @@ class LiveMicEngine(
         isBluetoothOutput: Boolean
     ): OpenedTrackHandle? {
         val encodings = intArrayOf(AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_16BIT)
-        val perfModes = if (isBluetoothOutput) {
-            // Bluetooth A2DP does not support FAST/LOW_LATENCY HAL output and some OEMs silently
-            // fall back to the internal speaker if LOW_LATENCY is requested.
-            intArrayOf(AudioTrack.PERFORMANCE_MODE_NONE)
-        } else {
-            intArrayOf(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY, AudioTrack.PERFORMANCE_MODE_NONE)
-        }
+        // Always attempt LOW_LATENCY first; if an OEM BT HAL rejects or misroutes LOW_LATENCY,
+        // fallback seamlessly to PERFORMANCE_MODE_NONE while USAGE_GAME still bypasses DEEP_BUFFER!
+        val perfModes = intArrayOf(
+            AudioTrack.PERFORMANCE_MODE_LOW_LATENCY,
+            AudioTrack.PERFORMANCE_MODE_NONE
+        )
 
+        // USAGE_GAME + CONTENT_TYPE_SPEECH stays on full-bandwidth 48 kHz Stereo STREAM_MUSIC
+        // (A2DP / Wired / USB / HDMI, never triggers BT SCO), while explicitly opting OUT of
+        // Android's 500-1200 ms AUDIO_OUTPUT_FLAG_DEEP_BUFFER mixer!
         val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .setUsage(AudioAttributes.USAGE_GAME)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
 
         val dedicatedSessionId = runCatching { audioManager.generateAudioSessionId() }
             .getOrDefault(AudioManager.ERROR)
             .takeIf { it > 0 }
 
-        // Keep active playback queue ultra-tight (2 blocks wired, 3 blocks BT) to abolish 1-2s delay
+        // Keep active playback queue ultra-tight (2 blocks wired, 3 blocks BT) for instant voice response
         val targetActiveBlocks = if (isBluetoothOutput) 3 else 2
 
         for (encoding in encodings) {
@@ -1432,11 +1530,14 @@ class LiveMicEngine(
         val notchScratch = FloatArray(LiveMicDspProcessor.MAX_FEEDBACK_NOTCHES)
 
         val basePipelineLatencyMs = ((blockFrames.toFloat() * 1000f) / activeSr.toFloat()) + 1.5f
+        // Strictly time-bounded playback queue cap (26 ms wired / 55 ms BT) so oversized HAL buffers
+        // can NEVER accumulate 1-2 seconds of voice delay.
         val maxAllowedQueuedFrames = if (isBluetoothOutput) {
-            max(blockFrames * 8, trackHandle.bufferFrames + blockFrames * 2)
+            max(blockFrames * 4, (activeSr * 0.055f).toInt())
         } else {
-            max(blockFrames * 4, trackHandle.bufferFrames + blockFrames)
+            max(blockFrames * 3, (activeSr * 0.026f).toInt())
         }
+        val blockDurationMs = max(2L, (blockFrames * 1000L) / activeSr)
 
         var abortedBySpeakerLeakGuard = false
         var verifiedOutputRouteLabel = effectiveOutput.deviceName
@@ -1452,27 +1553,38 @@ class LiveMicEngine(
             if (preferredOutput != null) {
                 runCatching { track.setPreferredDevice(preferredOutput) }
             }
+            // Second drain right after AudioTrack warm-up eliminates initial HAL startup skew
+            drainStaleRecordBuffers(record, recHandle.useFloat, monoFloatBuf, monoShortBuf, blockFrames)
 
             var lastEmitMs = 0L
+            var lastWakeLockRenewMs = SystemClock.elapsedRealtime()
+            var lastReadCompleteMs = lastWakeLockRenewMs
             var blockCounter = 0L
             var leakRetryAttempted = false
             var framesWrittenSinceFlush = 0L
             var lastHeadBase = 0L
             var inStandbyPause = false
+            var recordStoppedInStandby = false
             var lastMeasuredLatencyMs = basePipelineLatencyMs
 
             while (!stopRequested.get() && generationCounter.get() == expectedGen) {
                 val liveCfg = currentConfig
 
-                // Ultra-Low-Power Hardware-Button Standby:
-                // When muted via Volume DOWN while armed, pause+flush AudioTrack & sleep 35 ms ticks
-                // (<0.3% CPU, zero DSP/FFT) while keeping Android 14+ microphone FGS legally alive!
+                // Ultra-Low-Power Hardware-Button Standby (5-Hour Marathon Endurance):
+                // When muted via Volume DOWN while armed, pause+flush AudioTrack AND stop AudioRecord ADC
+                // (~0 mW idle capture power, <0.2% CPU) while keeping Android 14+ mic FGS legally alive!
                 if (isMutedFlag && liveCfg.hardwareButtonControlEnabled && processor.isOutputFullyMuted()) {
                     if (!inStandbyPause) {
                         inStandbyPause = true
                         runCatching {
                             track.pause()
                             track.flush()
+                        }
+                        if (liveCfg.ultraBatterySaverEnabled) {
+                            recordStoppedInStandby = runCatching {
+                                record.stop()
+                                true
+                            }.getOrDefault(false)
                         }
                         framesWrittenSinceFlush = 0L
                         lastHeadBase = runCatching { track.playbackHeadPosition.toLong() and 0xFFFFFFFFL }.getOrDefault(0L)
@@ -1482,7 +1594,11 @@ class LiveMicEngine(
                         }
                     }
                     val nowStandbyMs = SystemClock.elapsedRealtime()
-                    val standbyThrottle = if (uiVisible && screenInteractive) 200L else BATTERY_SAVER_BG_TELEMETRY_MS
+                    if ((nowStandbyMs - lastWakeLockRenewMs) >= WAKE_LOCK_RENEW_INTERVAL_MS) {
+                        lastWakeLockRenewMs = nowStandbyMs
+                        synchronized(stateLock) { acquireWakeLockLocked() }
+                    }
+                    val standbyThrottle = if (uiVisible && screenInteractive) 250L else BATTERY_SAVER_BG_TELEMETRY_MS
                     if ((nowStandbyMs - lastEmitMs) >= standbyThrottle) {
                         lastEmitMs = nowStandbyMs
                         publishLiveTelemetry(
@@ -1497,13 +1613,28 @@ class LiveMicEngine(
                             isPocketModeActive = isPocketModeActive
                         )
                     }
-                    runCatching { Thread.sleep(35L) }
+                    runCatching { Thread.sleep(40L) }
                     continue
                 }
 
-                // Instant <15 ms wake from Standby when Volume UP turns Mic ON
+                // Instant <20 ms wake from Standby when Volume UP turns Mic ON
                 if (inStandbyPause) {
                     inStandbyPause = false
+                    if (recordStoppedInStandby) {
+                        recordStoppedInStandby = false
+                        val restarted = runCatching {
+                            record.startRecording()
+                            if (preferredInput != null) {
+                                record.setPreferredDevice(preferredInput)
+                            }
+                            record.recordingState == AudioRecord.RECORDSTATE_RECORDING
+                        }.getOrDefault(false)
+                        if (!restarted) {
+                            Log.w(TAG, "Standby AudioRecord restart required fresh pipeline reconnect")
+                            shouldAttemptReconnect = true
+                            break
+                        }
+                    }
                     processor.resetAllState()
                     processor.setOutputActive(isTransmissionUnmutedNow())
                     drainStaleRecordBuffers(record, recHandle.useFloat, monoFloatBuf, monoShortBuf, blockFrames)
@@ -1514,8 +1645,10 @@ class LiveMicEngine(
                             track.setPreferredDevice(preferredOutput)
                         }
                     }
+                    drainStaleRecordBuffers(record, recHandle.useFloat, monoFloatBuf, monoShortBuf, blockFrames)
                     framesWrittenSinceFlush = 0L
                     lastHeadBase = runCatching { track.playbackHeadPosition.toLong() and 0xFFFFFFFFL }.getOrDefault(0L)
+                    lastReadCompleteMs = SystemClock.elapsedRealtime()
                 }
 
                 val framesRead = readMonoBlockZeroAlloc(
@@ -1533,10 +1666,21 @@ class LiveMicEngine(
                     }
                     continue
                 }
+                val nowMs = SystemClock.elapsedRealtime()
+                // If scheduler/CPU stalled for > 3 block durations, discard stale capture backlog so voice stays instant
+                if ((nowMs - lastReadCompleteMs) > max(28L, blockDurationMs * 3L)) {
+                    drainStaleRecordBuffers(record, recHandle.useFloat, monoFloatBuf, monoShortBuf, blockFrames)
+                }
+                lastReadCompleteMs = nowMs
+
+                if ((nowMs - lastWakeLockRenewMs) >= WAKE_LOCK_RENEW_INTERVAL_MS) {
+                    lastWakeLockRenewMs = nowMs
+                    synchronized(stateLock) { acquireWakeLockLocked() }
+                }
+
                 blockCounter++
                 transientReconnectAttempts = 0
 
-                val nowMs = SystemClock.elapsedRealtime()
                 val throttleMs = when {
                     uiVisible && screenInteractive -> UI_TELEMETRY_INTERVAL_MS
                     liveCfg.ultraBatterySaverEnabled -> BATTERY_SAVER_BG_TELEMETRY_MS
@@ -1837,7 +1981,8 @@ class LiveMicEngine(
             isMusicDuckedOrPaused = isMusicDuckedOrPaused,
             isPocketModeActive = isPocketModeActive,
             isStandbyArmed = isMutedFlag && cfg.hardwareButtonControlEnabled,
-            sessionUptimeSec = uptimeSec
+            sessionUptimeSec = uptimeSec,
+            crowdSuppressionDb = tel.crowdSuppressionDb
         )
         if (uiVisible && screenInteractive) {
             _visualizerFrameFlow.value = processor.buildVisualizerFrame(isOnAir = transmitting)

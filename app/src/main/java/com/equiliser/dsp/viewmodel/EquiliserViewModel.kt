@@ -47,6 +47,7 @@ import com.equiliser.dsp.audio.dsp.telemetry.BroadcastMeterSnapshot
 import com.equiliser.dsp.audio.dsp.telemetry.SignalChainTelemetry
 import com.equiliser.dsp.audio.mic.LiveMicEngine
 import com.equiliser.dsp.audio.mic.LiveMicRuntimeSnapshot
+import com.equiliser.dsp.audio.mic.PocketRoutingStatus
 import com.equiliser.dsp.audio.power.AmbientMixerState
 import com.equiliser.dsp.audio.power.CarModeState
 import com.equiliser.dsp.audio.power.CarRoadNoiseLevel
@@ -83,6 +84,7 @@ import com.equiliser.dsp.model.LiveMicBufferProfile
 import com.equiliser.dsp.model.LiveMicCapsulePreference
 import com.equiliser.dsp.model.LiveMicConfig
 import com.equiliser.dsp.model.LiveMicInputSource
+import com.equiliser.dsp.model.LiveMicMusicDuckMode
 import com.equiliser.dsp.model.LiveMicPresetId
 import com.equiliser.dsp.model.LiveMicReverbRoom
 import com.equiliser.dsp.model.PairedBluetoothDeviceItem
@@ -3339,7 +3341,80 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun setLiveMicAutoDuckBackingMusic(enabled: Boolean) {
-        updateLiveMicField { it.copy(autoDuckBackingMusic = enabled) }
+        updateLiveMicField {
+            it.copy(
+                autoDuckBackingMusic = enabled,
+                musicDuckMode = if (enabled) LiveMicMusicDuckMode.VOICE_PAUSE_RESUME else LiveMicMusicDuckMode.OFF
+            )
+        }
+    }
+
+    fun setLiveMicConcertAntiEchoEnabled(enabled: Boolean) {
+        updateLiveMicField { it.copy(concertAntiEchoEnabled = enabled) }
+    }
+
+    fun setLiveMicAiAdaptiveVocalEnabled(enabled: Boolean) {
+        updateLiveMicField { it.copy(aiAdaptiveVocalEnabled = enabled) }
+    }
+
+    fun setLiveMicCrowdVoiceIsolationEnabled(enabled: Boolean) {
+        updateLiveMicField { it.copy(crowdVoiceIsolationEnabled = enabled) }
+    }
+
+    fun setLiveMicCrowdIsolationStrength(percent: Float) {
+        updateLiveMicField { it.copy(crowdIsolationStrengthPercent = percent.coerceIn(0f, 100f)) }
+    }
+
+    fun setLiveMicWhisperSensitivePickupEnabled(enabled: Boolean) {
+        updateLiveMicField { it.copy(whisperSensitivePickupEnabled = enabled) }
+    }
+
+    fun setLiveMicWhisperBoostDb(boostDb: Float) {
+        updateLiveMicField { it.copy(whisperBoostDb = boostDb.coerceIn(0f, 20f)) }
+    }
+
+    fun setLiveMicPocketEarphoneToBtSpeakerEnabled(enabled: Boolean) {
+        updateLiveMicField { it.copy(pocketEarphoneToBtSpeakerEnabled = enabled) }
+        _bannerMessage.value = if (enabled) {
+            "Pocket Mode ON • Earphone Mic → Bluetooth Speaker"
+        } else {
+            "Pocket Mode OFF • Standard phone mic routing"
+        }
+    }
+
+    fun setLiveMicHardwareButtonControlEnabled(enabled: Boolean) {
+        updateLiveMicField { it.copy(hardwareButtonControlEnabled = enabled) }
+        _bannerMessage.value = if (enabled) {
+            "Side Volume Buttons Armed • Vol+ Speak / Vol− Mic Off"
+        } else {
+            "Side Volume Buttons OFF • Normal media volume"
+        }
+    }
+
+    fun setLiveMicLockScreenAnimationEnabled(enabled: Boolean) {
+        updateLiveMicField { it.copy(lockScreenAnimationEnabled = enabled) }
+    }
+
+    fun setLiveMicMusicDuckMode(mode: LiveMicMusicDuckMode) {
+        updateLiveMicField {
+            it.copy(
+                musicDuckMode = mode,
+                autoDuckBackingMusic = mode != LiveMicMusicDuckMode.OFF,
+                mixWithBackgroundMusic = true
+            )
+        }
+    }
+
+    fun setLiveMicMusicResumeDelayMs(delayMs: Float) {
+        updateLiveMicField { it.copy(musicResumeDelayMs = delayMs.coerceIn(800f, 3500f)) }
+    }
+
+    fun setLiveMicUltraBatterySaverEnabled(enabled: Boolean) {
+        updateLiveMicField { it.copy(ultraBatterySaverEnabled = enabled) }
+    }
+
+    fun inspectLiveMicPocketRoutingStatus(): PocketRoutingStatus {
+        return app.liveMicEngine.inspectPocketRoutingStatus()
     }
 
     fun setLiveMicInputSource(source: LiveMicInputSource) {
