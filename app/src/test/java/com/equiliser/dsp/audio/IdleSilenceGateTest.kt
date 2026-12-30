@@ -182,4 +182,33 @@ class IdleSilenceGateTest {
         assertFalse(idleFrame.isAudioActive)
         assertFalse(idleFrame.isUsingFallbackSynthesis)
     }
+
+    @Test
+    fun hardwarePeakRmsSilenceGateRejectsDigitalSilenceWithoutMutingUnsupportedHals() {
+        assertTrue(AudioVisualizerEngine.isHardwareMeasurementSilent(peakMb = -9600, rmsMb = -9600))
+        assertTrue(AudioVisualizerEngine.isHardwareMeasurementSilent(peakMb = -5800, rmsMb = -6400))
+        assertFalse(AudioVisualizerEngine.isHardwareMeasurementSilent(peakMb = -1800, rmsMb = -2600))
+        assertFalse(AudioVisualizerEngine.isHardwareMeasurementSilent(peakMb = -3500, rmsMb = -4200))
+        // Unsupported OEM HALs returning (0, 0) must not falsely mute genuine playback
+        assertFalse(AudioVisualizerEngine.isHardwareMeasurementSilent(peakMb = 0, rmsMb = 0))
+    }
+
+    @Test
+    fun waveformAndFftNoiseGatesRejectIdleQuantizationDitherAndAcceptRealAudio() {
+        // 1-LSB 8-bit PCM dither (1/128 = 0.0078125) and minor DC ripple must NOT wake visualizer
+        assertFalse(AudioVisualizerEngine.isWaveformSignalAudible(centeredRms = 0.0f, centeredPeak = 0.0f))
+        assertFalse(AudioVisualizerEngine.isWaveformSignalAudible(centeredRms = 0.0078f, centeredPeak = 0.0078f))
+        assertFalse(AudioVisualizerEngine.isWaveformSignalAudible(centeredRms = 0.011f, centeredPeak = 0.020f))
+        // Genuine audible music/speech waveform passes cleanly
+        assertTrue(AudioVisualizerEngine.isWaveformSignalAudible(centeredRms = 0.045f, centeredPeak = 0.14f))
+        assertTrue(AudioVisualizerEngine.isWaveformSignalAudible(centeredRms = 0.18f, centeredPeak = 0.55f))
+
+        // Idle single-bin FFT dither/noise must NOT wake visualizer
+        assertFalse(AudioVisualizerEngine.isFftSignalAudible(maxBinEnergy = 0.0f, activeBinCount = 0))
+        assertFalse(AudioVisualizerEngine.isFftSignalAudible(maxBinEnergy = 0.05f, activeBinCount = 1))
+        assertFalse(AudioVisualizerEngine.isFftSignalAudible(maxBinEnergy = 0.11f, activeBinCount = 1))
+        // Broadband or clear tonal signal passes cleanly
+        assertTrue(AudioVisualizerEngine.isFftSignalAudible(maxBinEnergy = 0.10f, activeBinCount = 3))
+        assertTrue(AudioVisualizerEngine.isFftSignalAudible(maxBinEnergy = 0.24f, activeBinCount = 1))
+    }
 }

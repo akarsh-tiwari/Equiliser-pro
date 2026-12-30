@@ -64,32 +64,27 @@ class AudioFeatureExtractor {
         private fun melToHz(mel: Double): Double = 700.0 * (10.0.pow(mel / 2595.0) - 1.0)
 
         private fun buildMelFilterbank(): Array<FloatArray> {
-            val melMin = hzToMel(MIN_HZ.toDouble())
-            val melMax = hzToMel(MAX_HZ.toDouble())
-            val points = DoubleArray(MEL_BAND_COUNT + 2) { i ->
-                melToHz(melMin + (melMax - melMin) * i.toDouble() / (MEL_BAND_COUNT + 1).toDouble())
-            }
+            // Smooth 16-band perceptual log-frequency filterbank aligned directly to the 32 log-spaced
+            // Visualizer FFT bins (24 Hz .. 17.5 kHz):
+            //   bands 0..2  = true Sub-Bass (24 - 120 Hz)
+            //   bands 3..4  = Mid-Bass (120 - 290 Hz)
+            //   bands 5..8  = Vocal Mids (290 - 1,500 Hz)
+            //   bands 9..11 = Presence (1,500 - 4,500 Hz)
+            //   bands 12..15 = Treble / Air (4,500 - 17,500 Hz)
             return Array(MEL_BAND_COUNT) { m ->
-                val left = points[m]
-                val center = points[m + 1]
-                val right = points[m + 2]
+                val center = m * 2.0f + 0.5f
                 val weights = FloatArray(BIN_COUNT)
                 var sumW = 0f
                 for (b in 0 until BIN_COUNT) {
-                    val f = binCenterFreqs[b].toDouble()
-                    val w = when {
-                        f <= left || f >= right -> 0.0
-                        f <= center -> (f - left) / (center - left).coerceAtLeast(1.0)
-                        else -> (right - f) / (right - center).coerceAtLeast(1.0)
-                    }.toFloat()
+                    val dist = abs(b.toFloat() - center)
+                    val w = (1.0f - dist / 1.85f).coerceAtLeast(0f)
                     weights[b] = w
                     sumW += w
                 }
                 if (sumW > 1e-5f) {
                     for (b in 0 until BIN_COUNT) weights[b] /= sumW
                 } else {
-                    val nearest = (0 until BIN_COUNT).minByOrNull { abs(binCenterFreqs[it] - center.toFloat()) } ?: 0
-                    weights[nearest] = 1f
+                    weights[(m * 2).coerceIn(0, BIN_COUNT - 1)] = 1f
                 }
                 weights
             }
@@ -150,7 +145,8 @@ class AudioFeatureExtractor {
         autoEqProfileId: String? = null,
         subBassPunchPercent: Float = 0f,
         fidelityEnhancerPercent: Float = 0f,
-        outVector32: FloatArray = internalFeatureVec
+        outVector32: FloatArray = internalFeatureVec,
+        visualizerSensitivity: Float = 1.0f
     ): AcousticFeatureSnapshot? {
         if (!frame.isAudioActive || frame.isUsingFallbackSynthesis || frame.spectrum.size < BIN_COUNT) {
             return null
@@ -165,6 +161,7 @@ class AudioFeatureExtractor {
             fidelityEnhancerPercent = fidelityEnhancerPercent
         )
 
+        val safeSens = visualizerSensitivity.takeIf { it.isFinite() && it > 0.25f }?.coerceIn(0.4f, 2.5f) ?: 1.0f
         val bins = frame.spectrum
         var rawPeak = 0f
         var linearSum = 0f
@@ -172,24 +169,29 @@ class AudioFeatureExtractor {
         var spectralSecondMoment = 0f
 
         for (b in 0 until BIN_COUNT) {
-            val v = bins[b].coerceIn(0f, 1f)
-            if (v > rawPeak) rawPeak = v
+            val rawBin = bins[b].coerceIn(0f, 1f)
+            if (rawBin > rawPeak) rawPeak = rawBin
+            val v = (rawBin / safeSens).coerceIn(0f, 1f)
             val tilt = 1.0f + (b.toFloat() / BIN_COUNT.toFloat()) * 0.85f
             val lin = ((10.0.pow((v * 2.1).coerceIn(0.0, 2.2)).toFloat() - 1.0f).coerceAtLeast(0f)) / tilt
-            val debiased = (lin / cachedDeBiasLinear[b]).coerceAtLeast(0f)
+            // Undo active EQ/Bass boost and apply pink-noise perceptual whitening relative to 420 Hz
+            // so natural -3 dB/oct music rolloff does not make every song look bass-heavy / Hip-Hop.
+            val whiten = (binCenterFreqs[b] / 420.0).pow(0.36).toFloat()
+            val debiased = ((lin / cachedDeBiasLinear[b]) * whiten).coerceAtLeast(0f)
             debiasedBins[b] = debiased
-            linearSum += debiased
+            val percWeight = debiased.toDouble().pow(0.82).toFloat()
+            linearSum += percWeight
             val normBinPos = (b + 0.5f) / BIN_COUNT.toFloat()
-            weightedFreqSum += debiased * normBinPos
-            spectralSecondMoment += debiased * normBinPos * normBinPos
+            weightedFreqSum += percWeight * normBinPos
+            spectralSecondMoment += percWeight * normBinPos * normBinPos
         }
 
         if (rawPeak < 0.04f || linearSum < 0.02f) {
             return null
         }
 
-        // 1) 16-band Log-Mel energy normalized into [0, 1]
-        var maxLogMel = 0.001f
+        // 1) 16-band perceptual log-frequency envelope normalized cleanly without double-log compression
+        var maxBandVal = 0.05f
         var spectralFluxRaw = 0f
         for (m in 0 until MEL_BAND_COUNT) {
             val weights = melFilterbank[m]
@@ -197,13 +199,12 @@ class AudioFeatureExtractor {
             for (b in 0 until BIN_COUNT) {
                 energy += debiasedBins[b] * weights[b]
             }
-            val sqrtE = sqrt(energy.coerceAtLeast(0f))
-            melEnergies[m] = sqrtE
-            val lm = ln(1f + sqrtE * 1.35f)
-            logMel[m] = lm
-            if (lm > maxLogMel) maxLogMel = lm
+            val perceptual = energy.coerceAtLeast(0f).toDouble().pow(0.82).toFloat()
+            melEnergies[m] = perceptual
+            logMel[m] = perceptual
+            if (perceptual > maxBandVal) maxBandVal = perceptual
         }
-        val invMaxMel = 1f / maxLogMel.coerceAtLeast(0.05f)
+        val invMaxMel = 0.84f / maxBandVal.coerceAtLeast(0.05f)
         for (m in 0 until MEL_BAND_COUNT) {
             val normMel = (logMel[m] * invMaxMel).coerceIn(0f, 1f)
             logMel[m] = normMel
@@ -227,15 +228,15 @@ class AudioFeatureExtractor {
             mfcc[k] = (sum * scale).coerceIn(-1f, 1f)
         }
 
-        // 3) Spectral Centroid [0, 1]
+        // 3) Perceptual Spectral Centroid [0, 1]
         val spectralCentroid = (weightedFreqSum / linearSum).coerceIn(0f, 1f)
 
-        // 4) Bass-to-Mid/High Energy Ratio mapped via r / (1 + r) into [0, 1]
+        // 4) True Bass (24-160 Hz, bins 0..6) to Mid/High (160 Hz-17.5 kHz, bins 7..31) Energy Ratio
         var bassEnergy = 0f
         var midHighEnergy = 0f
-        for (b in 0..8) bassEnergy += sqrt(debiasedBins[b].coerceAtLeast(0f))
-        for (b in 9 until BIN_COUNT) midHighEnergy += sqrt(debiasedBins[b].coerceAtLeast(0f))
-        val bassRatioRaw = bassEnergy / (midHighEnergy + 1e-4f)
+        for (b in 0..6) bassEnergy += debiasedBins[b].coerceAtLeast(0f).toDouble().pow(0.80).toFloat()
+        for (b in 7 until BIN_COUNT) midHighEnergy += debiasedBins[b].coerceAtLeast(0f).toDouble().pow(0.80).toFloat()
+        val bassRatioRaw = (bassEnergy * 1.65f) / (midHighEnergy + 1e-4f)
         val bassToMidHighRatio = (bassRatioRaw / (1f + bassRatioRaw)).coerceIn(0f, 1f)
 
         // 5) RMS Energy & Crest Factor
@@ -382,8 +383,10 @@ class AudioFeatureExtractor {
             fidelityEnhancerPercent = fidelityEnhancerPercent
         )
         for (b in 0 until BIN_COUNT) {
-            val attenuatedDb = (dbResp[b] * 0.72f).coerceIn(-12f, 14f)
-            cachedDeBiasLinear[b] = 10.0.pow((attenuatedDb / 20.0)).toFloat().coerceAtLeast(0.25f)
+            // Near-full EQ response de-biasing prevents an active bass-heavy preset (e.g. Hip-Hop 808)
+            // from reinforcing itself on Session 0 post-EQ capture when switching to vocal/acoustic songs.
+            val attenuatedDb = (dbResp[b] * 0.94f).coerceIn(-14f, 16f)
+            cachedDeBiasLinear[b] = 10.0.pow((attenuatedDb / 20.0)).toFloat().coerceAtLeast(0.20f)
         }
     }
 }

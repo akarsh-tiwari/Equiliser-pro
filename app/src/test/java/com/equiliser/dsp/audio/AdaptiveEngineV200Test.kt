@@ -489,4 +489,192 @@ class AdaptiveEngineV200Test {
             EquiliserTileService.formatQuickTileSubtitle(offCfg, "Harman", 0, 4, "Harman")
         )
     }
+
+    @Test
+    fun aiAdaptiveClassifiesDistinctGenresWithoutGettingStuckOnHipHop() {
+        val extractor = AudioFeatureExtractor()
+        val hipHopBands = requireNotNull(BuiltInPresets.findById("hip_hop_808_boom")).bands
+        val flatBands = PersistedDspConfig.defaultFlatBands()
+
+        // Helper modeling realistic Android Visualizer log-dB bins with natural pink-noise rolloff
+        fun buildGenreFrame(
+            subGain: Float,
+            midBassGain: Float,
+            vocalGain: Float,
+            presenceGain: Float,
+            airGain: Float,
+            waveFreq: Double,
+            waveAmp: Float,
+            sensitivity: Float = 1.0f
+        ): VisualizerFrame {
+            val spec = FloatArray(32) { b ->
+                val bandGain = when {
+                    b <= 5 -> subGain
+                    b <= 10 -> midBassGain
+                    b <= 19 -> vocalGain
+                    b <= 25 -> presenceGain
+                    else -> airGain
+                }
+                // Realistic mastered-music pink-noise rolloff (~1/f^0.55) + Visualizer tilt compensation
+                val binHz = 24.0 * Math.pow(17500.0 / 24.0, b / 31.0)
+                val pinkMag = 24.0 * Math.pow(420.0 / binHz, 0.55) * bandGain.toDouble()
+                val tilt = 1.0 + (b / 32.0) * 0.85
+                val dbScaled = ((20.0 * kotlin.math.log10(pinkMag * tilt + 1.0)) / 42.0).toFloat()
+                (dbScaled * sensitivity).coerceIn(0f, 1f)
+            }
+            val wave = FloatArray(64) { i -> (sin(i * waveFreq) * waveAmp).toFloat().coerceIn(-1f, 1f) }
+            val subLvl = (0..5).map { spec[it] }.average().toFloat()
+            val vocLvl = (11..19).map { spec[it] }.average().toFloat()
+            val airLvl = (26..31).map { spec[it] }.average().toFloat()
+            return VisualizerFrame(
+                spectrum = spec,
+                waveform = wave,
+                subBassLevel = subLvl,
+                vocalMidLevel = vocLvl,
+                highShimmerLevel = airLvl,
+                overallRms = waveAmp * 0.7f,
+                isAudioActive = true,
+                isUsingFallbackSynthesis = false
+            )
+        }
+
+        val genres = listOf(
+            Triple(
+                "bollywood_hindi_vocals",
+                buildGenreFrame(0.60f, 0.90f, 1.45f, 0.92f, 0.65f, 0.65, 0.40f, sensitivity = 1.25f),
+                flatBands
+            ),
+            Triple(
+                "acoustic_ghazal_unplugged",
+                buildGenreFrame(0.18f, 0.55f, 1.40f, 1.15f, 0.95f, 0.72, 0.34f, sensitivity = 1.25f),
+                flatBands
+            ),
+            Triple(
+                "podcast_clear_speech",
+                buildGenreFrame(0.08f, 0.32f, 1.55f, 0.72f, 0.16f, 0.95, 0.28f, sensitivity = 1.25f),
+                flatBands
+            ),
+            Triple(
+                "rock_metal_clarity",
+                buildGenreFrame(0.55f, 0.88f, 1.30f, 1.85f, 1.40f, 0.90, 0.58f, sensitivity = 1.25f),
+                flatBands
+            ),
+            Triple(
+                "punchy_club_edm",
+                buildGenreFrame(1.55f, 0.80f, 0.50f, 1.00f, 2.20f, 0.75, 0.62f, sensitivity = 1.25f),
+                flatBands
+            ),
+            Triple(
+                "lofi_chill_fletcher",
+                buildGenreFrame(0.85f, 1.45f, 0.72f, 0.25f, 0.08f, 0.35, 0.26f, sensitivity = 1.25f),
+                flatBands
+            ),
+            Triple(
+                "hip_hop_808_boom",
+                buildGenreFrame(2.20f, 0.52f, 0.55f, 0.55f, 0.40f, 0.32, 0.52f, sensitivity = 1.05f),
+                flatBands
+            )
+        )
+
+        val probs = FloatArray(com.equiliser.dsp.model.AudioContentCategory.entries.size)
+        val feat = FloatArray(32)
+        for ((expectedPresetId, frame, bands) in genres) {
+            extractor.reset()
+            requireNotNull(
+                extractor.extract(
+                    frame = frame,
+                    activeBands = bands,
+                    bassBoostPercent = 0f,
+                    dspEnabled = true,
+                    visualizerSensitivity = 1.25f,
+                    outVector32 = feat
+                )
+            )
+            SmartAutoPresetClassifier.computeAcousticProbabilities(feat, probs)
+            var bestIdx = 0
+            for (i in 1 until probs.size) {
+                if (probs[i] > probs[bestIdx]) bestIdx = i
+            }
+            val predictedId = com.equiliser.dsp.model.AudioContentCategory.fromIndex(bestIdx).defaultPresetId
+            if (expectedPresetId != "hip_hop_808_boom") {
+                assertFalse(
+                    "Genre $expectedPresetId must NOT collapse to hip_hop_808_boom",
+                    predictedId == "hip_hop_808_boom"
+                )
+            }
+            assertEquals(
+                "Genre spectrum should classify into $expectedPresetId",
+                expectedPresetId,
+                predictedId
+            )
+        }
+
+        // Verify live song transition out of active Hip-Hop preset (including active Hip-Hop EQ de-biasing!)
+        val classifier = SmartAutoPresetClassifier(evalIntervalMs = 0L)
+        // Simulate Session 0 post-EQ capture while hip_hop_808_boom (+6 dB @ 31-62 Hz, +18% bass boost) is active
+        // on a Bollywood track: sub-bass magnitude is ~2.2x (+6.8 dB) higher before EQ de-biasing.
+        val postEqBollywood = buildGenreFrame(
+            subGain = 0.60f * 2.25f,
+            midBassGain = 0.90f * 1.45f,
+            vocalGain = 1.45f,
+            presenceGain = 0.92f,
+            airGain = 0.65f,
+            waveFreq = 0.65,
+            waveAmp = 0.40f,
+            sensitivity = 1.0f
+        )
+
+        classifier.evaluateDetailed(postEqBollywood, "hip_hop_808_boom", hipHopBands, 18f, true, nowMs = 1_000L, visualizerSensitivity = 1.0f)
+        classifier.evaluateDetailed(postEqBollywood, "hip_hop_808_boom", hipHopBands, 18f, true, nowMs = 1_600L, visualizerSensitivity = 1.0f)
+        val switched = requireNotNull(
+            classifier.evaluateDetailed(postEqBollywood, "hip_hop_808_boom", hipHopBands, 18f, true, nowMs = 2_700L, visualizerSensitivity = 1.0f)
+        )
+        assertTrue("AI Adaptive should switch away from Hip-Hop when a Bollywood song plays", switched.shouldSwitchDominant)
+        assertEquals("bollywood_hindi_vocals", switched.dominantPresetId)
+    }
+
+    @Test
+    fun liteRtNeuralFusionOverridesBiasedHipHopLogitsWhenSpectrumContradicts() {
+        // Biased neural output strongly favoring Hip-Hop (index 3)
+        val biasedNeural = floatArrayOf(0.02f, 0.02f, 0.03f, 0.75f, 0.06f, 0.04f, 0.02f, 0.02f, 0.02f, 0.02f)
+        // Calibrated acoustic feature vector matching Bollywood Hindi Vocals (sub < 0.62, bassRatio < 0.44)
+        val bollywoodFeat = FloatArray(32) { 0f }
+        for (i in 0..2) bollywoodFeat[i] = 0.52f
+        for (i in 3..4) bollywoodFeat[i] = 0.60f
+        for (i in 5..8) bollywoodFeat[i] = 0.74f
+        for (i in 9..11) bollywoodFeat[i] = 0.56f
+        for (i in 12..15) bollywoodFeat[i] = 0.30f
+        bollywoodFeat[17] = 0.18f // mfcc1
+        bollywoodFeat[18] = -0.10f // mfcc2
+        bollywoodFeat[19] = -0.05f // mfcc3
+        bollywoodFeat[24] = 0.44f // centroid
+        bollywoodFeat[25] = 0.34f // bassRatio (< 0.44 -> contradicts Hip-Hop!)
+        bollywoodFeat[26] = 0.20f // zcr
+        bollywoodFeat[27] = 0.32f // zcrMod
+        bollywoodFeat[28] = 0.48f // rms
+        bollywoodFeat[29] = 0.46f // crest
+        bollywoodFeat[30] = 0.34f // dynRange
+        bollywoodFeat[31] = 0.42f // flux
+
+        val acousticProbs = FloatArray(10)
+        SmartAutoPresetClassifier.computeAcousticProbabilities(bollywoodFeat, acousticProbs)
+        val fusedOut = FloatArray(10)
+        LiteRtAudioClassifier.fuseNeuralAndAcousticProbs(
+            neuralProbs10 = biasedNeural,
+            acousticProbs10 = acousticProbs,
+            meanFeatures32 = bollywoodFeat,
+            outFused10 = fusedOut
+        )
+
+        var bestIdx = 0
+        for (i in 1 until fusedOut.size) {
+            if (fusedOut[i] > fusedOut[bestIdx]) bestIdx = i
+        }
+        assertEquals("Fused probabilities must sum to 1.0", 1.0f, fusedOut.sum(), 0.01f)
+        assertEquals(
+            "Spectral contradiction guard must select BOLLYWOOD_POP (4) over biased HIP_HOP (3)",
+            com.equiliser.dsp.model.AudioContentCategory.BOLLYWOOD_POP.index,
+            bestIdx
+        )
+    }
 }

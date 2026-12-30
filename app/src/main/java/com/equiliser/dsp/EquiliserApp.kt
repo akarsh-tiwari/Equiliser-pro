@@ -804,7 +804,8 @@ class EquiliserApp : Application() {
                         autoEqProfileId = cfg.autoEqProfileId,
                         subBassPunchPercent = cfg.subBassPunchPercent,
                         fidelityEnhancerPercent = cfg.fidelityEnhancerPercent,
-                        nowMs = nowMs
+                        nowMs = nowMs,
+                        visualizerSensitivity = cfg.visualizerSensitivity
                     )
                     neuralPrediction = liteRtClassifier.runMultiHeadInferenceIfDue(
                         nowMs = nowMs,
@@ -816,7 +817,8 @@ class EquiliserApp : Application() {
                         autoEqProfileId = cfg.autoEqProfileId,
                         subBassPunchPercent = cfg.subBassPunchPercent,
                         fidelityEnhancerPercent = cfg.fidelityEnhancerPercent,
-                        fallbackClassifier = autoPresetClassifier
+                        fallbackClassifier = autoPresetClassifier,
+                        visualizerSensitivity = cfg.visualizerSensitivity
                     )
                     neuralPrediction?.decision
                 } else {
@@ -829,7 +831,8 @@ class EquiliserApp : Application() {
                         nowMs = nowMs,
                         autoEqProfileId = cfg.autoEqProfileId,
                         subBassPunchPercent = cfg.subBassPunchPercent,
-                        fidelityEnhancerPercent = cfg.fidelityEnhancerPercent
+                        fidelityEnhancerPercent = cfg.fidelityEnhancerPercent,
+                        visualizerSensitivity = cfg.visualizerSensitivity
                     )
                 }
 

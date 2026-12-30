@@ -239,6 +239,56 @@ class LiteRtAudioClassifier(context: Context) {
             )
             return props to deltas
         }
+
+        /**
+         * Fuses LiteRT neural scene probabilities with calibrated acoustic prototype probabilities
+         * so out-of-distribution real-world FFT frames never collapse onto Hip-Hop when the song's
+         * actual sub-bass and spectral balance clearly belong to another genre.
+         */
+        fun fuseNeuralAndAcousticProbs(
+            neuralProbs10: FloatArray,
+            acousticProbs10: FloatArray,
+            meanFeatures32: FloatArray,
+            outFused10: FloatArray
+        ) {
+            if (neuralProbs10.size < CLASS_COUNT ||
+                acousticProbs10.size < CLASS_COUNT ||
+                meanFeatures32.size < FEATURE_DIM ||
+                outFused10.size < CLASS_COUNT
+            ) {
+                return
+            }
+            val sub = (meanFeatures32[0] + meanFeatures32[1] + meanFeatures32[2]) / 3f
+            val bassRatio = meanFeatures32[25]
+            // Guard against synthetic-trained TFLite bias toward Hip-Hop (idx 3) on non-808 tracks
+            val hipHopIdx = AudioContentCategory.HIP_HOP.index
+            val neuralHipHopProb = neuralProbs10[hipHopIdx].let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0f }
+            val hipHopSpectralContradiction = neuralHipHopProb > 0.45f && (bassRatio < 0.44f || sub < 0.62f)
+            val neuralWeight = if (hipHopSpectralContradiction) 0.18f else 0.38f
+            val acousticWeight = 1f - neuralWeight
+
+            var sum = 0f
+            for (c in 0 until CLASS_COUNT) {
+                val np = neuralProbs10[c].let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0f }
+                val ap = acousticProbs10[c].let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0f }
+                var fused = neuralWeight * np + acousticWeight * ap
+                if (c == hipHopIdx && hipHopSpectralContradiction) {
+                    fused *= 0.45f
+                }
+                outFused10[c] = fused
+                sum += fused
+            }
+            if (sum > 1e-6f) {
+                val inv = 1f / sum
+                for (c in 0 until CLASS_COUNT) {
+                    outFused10[c] = (outFused10[c] * inv).coerceIn(0f, 1f)
+                }
+            } else {
+                for (c in 0 until CLASS_COUNT) {
+                    outFused10[c] = acousticProbs10[c].coerceIn(0f, 1f)
+                }
+            }
+        }
     }
 
     private val appContext = context.applicationContext
@@ -252,6 +302,9 @@ class LiteRtAudioClassifier(context: Context) {
     private val outputSceneProbs = Array(1) { FloatArray(CLASS_COUNT) }
     private val outputAudioProps = Array(1) { FloatArray(PROPERTY_COUNT) }
     private val outputDspDeltas = Array(1) { FloatArray(DSP_DELTA_COUNT) }
+    private val temporalMeanFeatures = FloatArray(FEATURE_DIM)
+    private val acousticProbsScratch = FloatArray(CLASS_COUNT)
+    private val fusedProbsScratch = FloatArray(CLASS_COUNT)
 
     private var ringWriteIndex = 0
     private var ringFilledCount = 0
@@ -323,7 +376,8 @@ class LiteRtAudioClassifier(context: Context) {
         autoEqProfileId: String? = null,
         subBassPunchPercent: Float = 0f,
         fidelityEnhancerPercent: Float = 0f,
-        nowMs: Long
+        nowMs: Long,
+        visualizerSensitivity: Float = 1.0f
     ) {
         if (!frame.isAudioActive || frame.isUsingFallbackSynthesis) return
         if (lastRingPushMs > 0L && (nowMs - lastRingPushMs) < RING_PUSH_INTERVAL_MS) return
@@ -336,7 +390,8 @@ class LiteRtAudioClassifier(context: Context) {
             autoEqProfileId = autoEqProfileId,
             subBassPunchPercent = subBassPunchPercent,
             fidelityEnhancerPercent = fidelityEnhancerPercent,
-            outVector32 = frameScratch
+            outVector32 = frameScratch,
+            visualizerSensitivity = visualizerSensitivity
         ) ?: return
 
         if (snap.rmsEnergy < 0.04f) return
@@ -349,9 +404,26 @@ class LiteRtAudioClassifier(context: Context) {
             ringFilledCount = TEMPORAL_WINDOWS
             ringWriteIndex = 0
         } else {
-            frameScratch.copyInto(temporalRing[ringWriteIndex])
-            ringWriteIndex = (ringWriteIndex + 1) % TEMPORAL_WINDOWS
-            if (ringFilledCount < TEMPORAL_WINDOWS) ringFilledCount++
+            val prevSlot = (ringWriteIndex - 1 + TEMPORAL_WINDOWS) % TEMPORAL_WINDOWS
+            val prevVec = temporalRing[prevSlot]
+            var bandDelta = 0f
+            for (m in 0 until AudioFeatureExtractor.MEL_BAND_COUNT) {
+                bandDelta += kotlin.math.abs(frameScratch[m] - prevVec[m])
+            }
+            val meanBandJump = bandDelta / AudioFeatureExtractor.MEL_BAND_COUNT.toFloat()
+            if (meanBandJump >= 0.20f) {
+                // Song / section change detected: flush oldest slots so stale Hip-Hop/previous track
+                // frames do not drag down adaptation for 2+ seconds.
+                for (w in 0 until TEMPORAL_WINDOWS) {
+                    frameScratch.copyInto(temporalRing[w])
+                }
+                ringFilledCount = TEMPORAL_WINDOWS
+                ringWriteIndex = 0
+            } else {
+                frameScratch.copyInto(temporalRing[ringWriteIndex])
+                ringWriteIndex = (ringWriteIndex + 1) % TEMPORAL_WINDOWS
+                if (ringFilledCount < TEMPORAL_WINDOWS) ringFilledCount++
+            }
         }
     }
 
@@ -370,7 +442,8 @@ class LiteRtAudioClassifier(context: Context) {
         autoEqProfileId: String?,
         subBassPunchPercent: Float,
         fidelityEnhancerPercent: Float,
-        fallbackClassifier: SmartAutoPresetClassifier
+        fallbackClassifier: SmartAutoPresetClassifier,
+        visualizerSensitivity: Float = 1.0f
     ): MultiHeadNeuralPrediction? {
         if (!frame.isAudioActive || frame.isUsingFallbackSynthesis) return null
         if (lastInferenceMs > 0L && (nowMs - lastInferenceMs) < INFERENCE_INTERVAL_MS) {
@@ -394,7 +467,8 @@ class LiteRtAudioClassifier(context: Context) {
                 nowMs = nowMs,
                 autoEqProfileId = autoEqProfileId,
                 subBassPunchPercent = subBassPunchPercent,
-                fidelityEnhancerPercent = fidelityEnhancerPercent
+                fidelityEnhancerPercent = fidelityEnhancerPercent,
+                visualizerSensitivity = visualizerSensitivity
             ) ?: return null
             val (props, deltas) = estimateAnalyticalMultiHead(frame)
             val elapsedMs = (System.nanoTime() - startNs) / 1_000_000f
@@ -418,12 +492,19 @@ class LiteRtAudioClassifier(context: Context) {
 
         return try {
             inputByteBuffer.rewind()
+            temporalMeanFeatures.fill(0f)
             for (offset in 0 until TEMPORAL_WINDOWS) {
                 val slot = (ringWriteIndex + offset) % TEMPORAL_WINDOWS
                 val vec = temporalRing[slot]
                 for (f in 0 until FEATURE_DIM) {
-                    inputByteBuffer.putFloat(vec[f])
+                    val v = vec[f]
+                    inputByteBuffer.putFloat(v)
+                    temporalMeanFeatures[f] += v
                 }
+            }
+            val invWin = 1f / TEMPORAL_WINDOWS.toFloat()
+            for (f in 0 until FEATURE_DIM) {
+                temporalMeanFeatures[f] *= invWin
             }
             inputByteBuffer.rewind()
 
@@ -444,7 +525,15 @@ class LiteRtAudioClassifier(context: Context) {
                 deltas = analytical.second
             }
 
-            val decision = buildDecisionFromProbs(outputSceneProbs[0], currentPresetId)
+            SmartAutoPresetClassifier.computeAcousticProbabilities(temporalMeanFeatures, acousticProbsScratch)
+            fuseNeuralAndAcousticProbs(
+                neuralProbs10 = outputSceneProbs[0],
+                acousticProbs10 = acousticProbsScratch,
+                meanFeatures32 = temporalMeanFeatures,
+                outFused10 = fusedProbsScratch
+            )
+
+            val decision = buildDecisionFromProbs(fusedProbsScratch, currentPresetId)
             val elapsedMs = (System.nanoTime() - startNs) / 1_000_000f
             val prediction = MultiHeadNeuralPrediction(
                 decision = decision,
@@ -471,7 +560,8 @@ class LiteRtAudioClassifier(context: Context) {
                 nowMs = nowMs,
                 autoEqProfileId = autoEqProfileId,
                 subBassPunchPercent = subBassPunchPercent,
-                fidelityEnhancerPercent = fidelityEnhancerPercent
+                fidelityEnhancerPercent = fidelityEnhancerPercent,
+                visualizerSensitivity = visualizerSensitivity
             ) ?: return null
             val (props, deltas) = estimateAnalyticalMultiHead(frame)
             MultiHeadNeuralPrediction(
@@ -501,7 +591,8 @@ class LiteRtAudioClassifier(context: Context) {
         autoEqProfileId: String?,
         subBassPunchPercent: Float,
         fidelityEnhancerPercent: Float,
-        fallbackClassifier: SmartAutoPresetClassifier
+        fallbackClassifier: SmartAutoPresetClassifier,
+        visualizerSensitivity: Float = 1.0f
     ): AutoClassificationDecision? {
         return runMultiHeadInferenceIfDue(
             nowMs = nowMs,
@@ -513,7 +604,8 @@ class LiteRtAudioClassifier(context: Context) {
             autoEqProfileId = autoEqProfileId,
             subBassPunchPercent = subBassPunchPercent,
             fidelityEnhancerPercent = fidelityEnhancerPercent,
-            fallbackClassifier = fallbackClassifier
+            fallbackClassifier = fallbackClassifier,
+            visualizerSensitivity = visualizerSensitivity
         )?.decision
     }
 

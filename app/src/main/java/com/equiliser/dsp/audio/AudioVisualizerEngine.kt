@@ -56,7 +56,15 @@ class AudioVisualizerEngine(
         const val SILENCE_SLEEP_TIMEOUT_MS = 1_200L
         const val SILENCE_RMS_DBFS_THRESHOLD = -60.0f
         const val SILENCE_RMS_THRESHOLD = 0.001f // -60 dBFS linear amplitude (20*log10(0.001) = -60)
-        private const val SILENCE_FFT_PEAK_THRESHOLD = 0.008f
+        private const val HW_MEASUREMENT_SILENT_PEAK_MB = -5400 // -54 dBFS true pre-scaling peak
+        private const val HW_MEASUREMENT_SILENT_RMS_MB = -6000  // -60 dBFS true pre-scaling RMS
+        private const val WAVEFORM_MIN_AUDIBLE_RMS = 0.014f     // Safely above 8-bit 1-LSB dither (0.0078125)
+        private const val WAVEFORM_MIN_AUDIBLE_PEAK = 0.025f    // Safely above 3-LSB quantization ripple
+        private const val FFT_BIN_NOISE_FLOOR_MAG = 1.35f       // Rejects 1-LSB FFT noise floor
+        private const val FFT_MIN_SINGLE_BIN_ENERGY = 0.14f
+        private const val FFT_MIN_MULTI_BIN_ENERGY = 0.07f
+        private const val FFT_ACTIVE_BIN_THRESHOLD = 0.06f
+        private const val CONSECUTIVE_ACTIVE_CONFIRM_FRAMES = 2
         private const val PCM_FRESH_WINDOW_MS = 450L
         private const val DECAY_TO_ZERO_DURATION_MS = 300L
         private const val MUSIC_ACTIVE_POLL_INTERVAL_MS = 200L
@@ -73,6 +81,34 @@ class AudioVisualizerEngine(
             if (!rmsLinear.isFinite() || rmsLinear <= 0f) return true
             val dbfs = 20.0 * log10(rmsLinear.toDouble())
             return dbfs < SILENCE_RMS_DBFS_THRESHOLD.toDouble()
+        }
+
+        /**
+         * Evaluates Android Visualizer [Visualizer.MEASUREMENT_MODE_PEAK_RMS] millibel readings
+         * captured before SCALING_MODE_NORMALIZED amplification. Returns true when output is
+         * digital silence or sub-noise-floor. Returns false for (0, 0) so unsupported OEM HALs
+         * do not falsely mute real playback.
+         */
+        fun isHardwareMeasurementSilent(peakMb: Int, rmsMb: Int): Boolean {
+            if (peakMb == 0 && rmsMb == 0) return false
+            return peakMb <= HW_MEASUREMENT_SILENT_PEAK_MB && rmsMb <= HW_MEASUREMENT_SILENT_RMS_MB
+        }
+
+        /**
+         * Returns true when DC-centered 8-bit PCM waveform exceeds quantization/dither noise floor.
+         */
+        fun isWaveformSignalAudible(centeredRms: Float, centeredPeak: Float): Boolean {
+            if (!centeredRms.isFinite() || !centeredPeak.isFinite()) return false
+            return centeredRms >= WAVEFORM_MIN_AUDIBLE_RMS && centeredPeak >= WAVEFORM_MIN_AUDIBLE_PEAK
+        }
+
+        /**
+         * Returns true when FFT capture contains genuine audible spectral energy rather than idle noise.
+         */
+        fun isFftSignalAudible(maxBinEnergy: Float, activeBinCount: Int): Boolean {
+            if (!maxBinEnergy.isFinite()) return false
+            return maxBinEnergy >= FFT_MIN_SINGLE_BIN_ENERGY ||
+                (maxBinEnergy >= FFT_MIN_MULTI_BIN_ENERGY && activeBinCount >= 2)
         }
 
         /**
@@ -121,6 +157,9 @@ class AudioVisualizerEngine(
     private var sessionSuspended: Boolean = true
 
     private var visualizer: Visualizer? = null
+    private val measurementPeakRms = Visualizer.MeasurementPeakRms()
+    @Volatile
+    private var measurementModeEnabled: Boolean = false
     private var attachedSessionId: Int = -999
     private var attachedNeedWaveform: Boolean = false
     private var attachedRateMhz: Int = 0
@@ -141,6 +180,8 @@ class AudioVisualizerEngine(
     @Volatile
     private var lastRealSignalTimeMs: Long = 0L
     @Volatile
+    private var consecutiveActiveCallbacks: Int = 0
+    @Volatile
     private var lastAttachTimeMs: Long = 0L
     @Volatile
     private var playbackProbeStartMs: Long = 0L
@@ -157,6 +198,7 @@ class AudioVisualizerEngine(
     @Volatile
     private var lastReconnectAttemptMs: Long = 0L
     private var lastMusicActiveCheckMs: Long = 0L
+    @Volatile
     private var cachedMusicActive: Boolean = false
 
     private val smoothBins = FloatArray(BIN_COUNT)
@@ -299,16 +341,18 @@ class AudioVisualizerEngine(
         val rawMusicActive = dspEngine.isPlaybackLikelyActive()
         cachedMusicActive = rawMusicActive
         lastMusicActiveCheckMs = nowMs
-        val musicActive = rawMusicActive || hasFreshPcm
 
-        // Suspend and release hardware visualizer immediately when playback reports idle and no fresh PCM exists
-        if (!musicActive) {
+        // Suspend and release hardware visualizer immediately whenever no active media playback exists.
+        // Never allow stale PCM noise to self-sustain an idle session.
+        if (!rawMusicActive) {
             silenceSleepLatched = false
             sawRealPcmInSession = false
+            lastRealSignalTimeMs = 0L
+            consecutiveActiveCallbacks = 0
             return false
         }
 
-        // Strict True Sleep (foreground AND background): stay suspended after >1200ms of RMS < -60 dBFS silence
+        // Strict True Sleep (foreground AND background): stay suspended after >1200ms of silence
         if (silenceSleepLatched && !hasFreshPcm) {
             return false
         }
@@ -384,9 +428,30 @@ class AudioVisualizerEngine(
         uiIdleWatchdogJob = null
     }
 
+    private fun isCurrentCaptureHardwareSilent(): Boolean {
+        if (!measurementModeEnabled) return false
+        val vis = visualizer ?: return false
+        return runCatching {
+            synchronized(measurementPeakRms) {
+                val status = vis.getMeasurementPeakRms(measurementPeakRms)
+                if (status == Visualizer.SUCCESS) {
+                    isHardwareMeasurementSilent(measurementPeakRms.mPeak, measurementPeakRms.mRms)
+                } else {
+                    false
+                }
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun clearRawCaptureBuffers() {
+        synchronized(rawFftBins) { rawFftBins.fill(0f) }
+        synchronized(rawWave) { rawWave.fill(0f) }
+    }
+
     @Synchronized
     private fun attachHardwareVisualizer(sessionId: Int, needWaveform: Boolean, rateMhz: Int) {
         releaseHardwareVisualizer()
+        var measEnabled = false
         val created = runCatching {
             val range = Visualizer.getCaptureSizeRange()
             // 512-point FFT halves CPU & Binder transfer vs 1024 while keeping crisp 32-bin visuals
@@ -397,6 +462,10 @@ class AudioVisualizerEngine(
             runCatching {
                 vis.scalingMode = Visualizer.SCALING_MODE_NORMALIZED
             }
+            measEnabled = runCatching {
+                vis.measurementMode = Visualizer.MEASUREMENT_MODE_PEAK_RMS
+                vis.measurementMode == Visualizer.MEASUREMENT_MODE_PEAK_RMS
+            }.getOrDefault(false)
             samplingRateHz = (vis.samplingRate / 1000).coerceIn(8000, 96000)
             val maxRate = Visualizer.getMaxCaptureRate().coerceAtLeast(1_000)
             val clampedRate = rateMhz.coerceIn(min(2_000, maxRate), maxRate)
@@ -442,9 +511,11 @@ class AudioVisualizerEngine(
 
         if (created != null) {
             visualizer = created
+            measurementModeEnabled = measEnabled
             attachedSessionId = sessionId
             attachedNeedWaveform = needWaveform
             attachedRateMhz = rateMhz
+            consecutiveActiveCallbacks = 0
             val now = SystemClock.elapsedRealtime()
             lastAttachTimeMs = now
             if (!forceGlobalSessionFallback || playbackProbeStartMs == 0L) {
@@ -457,10 +528,14 @@ class AudioVisualizerEngine(
     private fun releaseHardwareVisualizer() {
         val old = visualizer
         visualizer = null
+        measurementModeEnabled = false
         attachedSessionId = -999
         attachedNeedWaveform = false
         attachedRateMhz = 0
         sawRealPcmInSession = false
+        consecutiveActiveCallbacks = 0
+        lastRealSignalTimeMs = 0L
+        clearRawCaptureBuffers()
         if (old != null) {
             runCatching {
                 old.enabled = false
@@ -482,27 +557,56 @@ class AudioVisualizerEngine(
         reconnectAttemptCount = 0
         lastReconnectAttemptMs = 0L
         releaseHardwareVisualizer()
+        clearBuffersToZero()
         _isSleepingFlow.value = true
         _frameFlow.value = VisualizerFrame()
     }
 
     private fun ingestWaveform(bytes: ByteArray) {
+        val playbackActive = cachedMusicActive || dspEngine.isPlaybackLikelyActive()
+        if (!playbackActive || isCurrentCaptureHardwareSilent()) {
+            synchronized(rawWave) { rawWave.fill(0f) }
+            consecutiveActiveCallbacks = 0
+            return
+        }
+
+        val step = max(1, bytes.size / WAVE_COUNT)
+        var mean = 0f
+        for (i in 0 until WAVE_COUNT) {
+            val srcIdx = min(bytes.lastIndex, i * step)
+            val unsigned = bytes[srcIdx].toInt() and 0xFF
+            mean += (unsigned - 128) / 128f
+        }
+        mean /= WAVE_COUNT.toFloat()
+
         var peakDelta = 0f
         var sumSq = 0f
-        val step = max(1, bytes.size / WAVE_COUNT)
+        for (i in 0 until WAVE_COUNT) {
+            val srcIdx = min(bytes.lastIndex, i * step)
+            val unsigned = bytes[srcIdx].toInt() and 0xFF
+            val centered = (((unsigned - 128) / 128f) - mean).coerceIn(-1f, 1f)
+            peakDelta = max(peakDelta, abs(centered))
+            sumSq += centered * centered
+        }
+        val centeredRms = sqrt(sumSq / WAVE_COUNT.toFloat())
+        if (!isWaveformSignalAudible(centeredRms, peakDelta)) {
+            synchronized(rawWave) { rawWave.fill(0f) }
+            consecutiveActiveCallbacks = 0
+            return
+        }
+
         synchronized(rawWave) {
             for (i in 0 until WAVE_COUNT) {
                 val srcIdx = min(bytes.lastIndex, i * step)
                 val unsigned = bytes[srcIdx].toInt() and 0xFF
-                val norm = ((unsigned - 128) / 128f).coerceIn(-1f, 1f)
-                rawWave[i] = norm
-                peakDelta = max(peakDelta, abs(norm))
-                sumSq += norm * norm
+                rawWave[i] = (((unsigned - 128) / 128f) - mean).coerceIn(-1f, 1f)
             }
         }
-        val rms = sqrt(sumSq / WAVE_COUNT.toFloat())
-        if (!isBelowSilenceThreshold(rms) || peakDelta > 0.004f) {
-            lastRealSignalTimeMs = SystemClock.elapsedRealtime()
+        val now = SystemClock.elapsedRealtime()
+        val alreadyActive = (now - lastRealSignalTimeMs) < PCM_FRESH_WINDOW_MS
+        consecutiveActiveCallbacks = (consecutiveActiveCallbacks + 1).coerceAtMost(8)
+        if (alreadyActive || consecutiveActiveCallbacks >= CONSECUTIVE_ACTIVE_CONFIRM_FRAMES) {
+            lastRealSignalTimeMs = now
             silenceSleepLatched = false
             sawRealPcmInSession = true
             reconnectAttemptCount = 0
@@ -513,8 +617,16 @@ class AudioVisualizerEngine(
     private fun ingestFft(fft: ByteArray) {
         val halfCount = fft.size / 2
         if (halfCount <= 2) return
+        val playbackActive = cachedMusicActive || dspEngine.isPlaybackLikelyActive()
+        if (!playbackActive || isCurrentCaptureHardwareSilent()) {
+            synchronized(rawFftBins) { rawFftBins.fill(0f) }
+            consecutiveActiveCallbacks = 0
+            return
+        }
+
         val binHzWidth = samplingRateHz.toFloat() / fft.size.toFloat()
         var maxEnergy = 0f
+        var activeBinCount = 0
 
         synchronized(rawFftBins) {
             for (b in 0 until BIN_COUNT) {
@@ -532,19 +644,31 @@ class AudioVisualizerEngine(
                     count++
                 }
                 val avgMag = if (count > 0) sumMag / count else 0f
-                // Perceptual dB compression + slight high-frequency pink-noise tilt compensation
+                // Perceptual dB compression + slight high-frequency pink-noise tilt compensation.
+                // Floor threshold > 1.35 rejects 1-LSB idle quantization & SCALING_MODE_NORMALIZED noise.
                 val tilt = 1.0f + (b.toFloat() / BIN_COUNT.toFloat()) * 0.85f
-                val dbScaled = if (avgMag > 0.20f) {
+                val dbScaled = if (avgMag > FFT_BIN_NOISE_FLOOR_MAG) {
                     ((20f * log10(avgMag * tilt + 1f)) / 42f).coerceIn(0f, 1f)
                 } else {
                     0f
                 }
                 rawFftBins[b] = dbScaled
                 maxEnergy = max(maxEnergy, dbScaled)
+                if (dbScaled >= FFT_ACTIVE_BIN_THRESHOLD) {
+                    activeBinCount++
+                }
+            }
+            if (!isFftSignalAudible(maxEnergy, activeBinCount)) {
+                rawFftBins.fill(0f)
+                consecutiveActiveCallbacks = 0
+                return
             }
         }
-        if (maxEnergy > SILENCE_FFT_PEAK_THRESHOLD) {
-            lastRealSignalTimeMs = SystemClock.elapsedRealtime()
+        val now = SystemClock.elapsedRealtime()
+        val alreadyActive = (now - lastRealSignalTimeMs) < PCM_FRESH_WINDOW_MS
+        consecutiveActiveCallbacks = (consecutiveActiveCallbacks + 1).coerceAtMost(8)
+        if (alreadyActive || consecutiveActiveCallbacks >= CONSECUTIVE_ACTIVE_CONFIRM_FRAMES) {
+            lastRealSignalTimeMs = now
             silenceSleepLatched = false
             sawRealPcmInSession = true
             reconnectAttemptCount = 0
@@ -560,7 +684,12 @@ class AudioVisualizerEngine(
                 val cfg = latestConfig
                 val nowMs = SystemClock.elapsedRealtime()
                 val musicPlaying = isMusicActiveThrottled(nowMs)
-                val hasFreshPcm = (nowMs - lastRealSignalTimeMs) < PCM_FRESH_WINDOW_MS
+                val hardwareSilent = isCurrentCaptureHardwareSilent()
+                if (!musicPlaying || hardwareSilent) {
+                    clearRawCaptureBuffers()
+                }
+                val hasFreshPcm = musicPlaying && !hardwareSilent &&
+                    (nowMs - lastRealSignalTimeMs) < PCM_FRESH_WINDOW_MS
                 val visualActive = needsVisualFps(cfg)
 
                 if (musicPlaying || hasFreshPcm) {
@@ -575,7 +704,7 @@ class AudioVisualizerEngine(
                     break
                 }
 
-                val playbackStopped = !musicPlaying && !hasFreshPcm
+                val playbackStopped = !musicPlaying
                 val silentAnchorMs = max(lastRealSignalTimeMs, lastAttachTimeMs)
                 val silenceGateTripped = hasRecordAudioPermission() &&
                     visualizer != null &&
@@ -736,7 +865,7 @@ class AudioVisualizerEngine(
                 val rmsRaw = sqrt((smoothSubBass * smoothSubBass * 0.45f + smoothVocalMid * smoothVocalMid * 0.35f + smoothHighShimmer * smoothHighShimmer * 0.20f))
                 smoothRms = rmsRaw.coerceIn(0f, 1f)
 
-                val isActiveAudio = hasFreshPcm && maxSmooth > 0.004f
+                val isActiveAudio = hasFreshPcm && maxSmooth > 0.012f
                 val speed = cfg.edgeSpeed.coerceIn(0.3f, 2.5f)
                 if (isActiveAudio && visualActive) {
                     phaseAccumulator = (phaseAccumulator + (0.055f + smoothSubBass * 0.080f) * speed) % (2f * PI.toFloat())

@@ -721,8 +721,18 @@ private fun DrawScope.drawMirrorSymmetricalBars(frame: VisualizerFrame, colors: 
         // Center-outward frequency mapping so sub-bass anchors the center spine
         val distFromCenter = kotlin.math.abs(i - (totalCols - 1) / 2f) / (totalCols / 2f)
         val binIdx = (distFromCenter * (n - 1)).toInt().coerceIn(0, n - 1)
-        val halfH = (bins[binIdx].coerceIn(0.02f, 1f) * (size.height * 0.46f)).coerceAtLeast(2.dp.toPx())
+        val amp = bins[binIdx].coerceIn(0f, 1f)
         val x = i * (barW + gap)
+        if (!frame.isAudioActive && amp <= 0.004f) {
+            drawRoundRect(
+                color = colors.primary.copy(alpha = 0.22f),
+                topLeft = Offset(x, centerY - 0.75.dp.toPx()),
+                size = Size(barW, 1.5.dp.toPx()),
+                cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+            )
+            continue
+        }
+        val halfH = (amp * (size.height * 0.46f)).coerceAtLeast(2.dp.toPx())
 
         drawRoundRect(
             brush = Brush.verticalGradient(
@@ -744,15 +754,26 @@ private fun DrawScope.drawParticleStarburst(frame: VisualizerFrame, colors: Pale
 
     val stepX = size.width / n
     for (i in 0 until n) {
-        val amp = bins[i].coerceIn(0.02f, 1f)
+        val rawAmp = bins[i].coerceIn(0f, 1f)
+        val isIdleDot = !frame.isAudioActive && rawAmp <= 0.004f
+        val amp = if (isIdleDot) 0f else rawAmp.coerceIn(0.02f, 1f)
         val x = stepX * (i + 0.5f)
-        val floatDrift = sin(frame.phaseRad * 1.7f + i * 0.9f) * 8.dp.toPx()
+        val floatDrift = if (isIdleDot) 0f else sin(frame.phaseRad * 1.7f + i * 0.9f) * 8.dp.toPx()
         val y = (size.height * (0.86f - amp * 0.74f) + floatDrift).coerceIn(8.dp.toPx(), size.height - 8.dp.toPx())
-        val radius = (2.5f + amp * 5.5f).dp.toPx()
+        val radius = if (isIdleDot) 2.dp.toPx() else (2.5f + amp * 5.5f).dp.toPx()
         val col = when {
             i < 8 -> colors.primary
             i < 20 -> colors.secondary
             else -> colors.tertiary
+        }
+
+        if (isIdleDot) {
+            drawCircle(
+                color = col.copy(alpha = 0.28f),
+                radius = radius,
+                center = Offset(x, y)
+            )
+            continue
         }
 
         // Glow halo

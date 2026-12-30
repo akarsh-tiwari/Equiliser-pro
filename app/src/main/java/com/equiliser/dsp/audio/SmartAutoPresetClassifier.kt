@@ -57,7 +57,7 @@ class SmartAutoPresetClassifier(
 
     private var candidatePresetId: String? = null
     private var candidateVotes: Int = 0
-    private val stabilityDebouncer = AutoPresetStabilityDebouncer(stabilityDurationMs = 1_200L)
+    private val stabilityDebouncer = AutoPresetStabilityDebouncer(stabilityDurationMs = 1_000L)
     private var lastEvalTimeMs: Long = 0L
 
     @Synchronized
@@ -167,7 +167,8 @@ class SmartAutoPresetClassifier(
         nowMs: Long,
         autoEqProfileId: String? = null,
         subBassPunchPercent: Float = 0f,
-        fidelityEnhancerPercent: Float = 0f
+        fidelityEnhancerPercent: Float = 0f,
+        visualizerSensitivity: Float = 1.0f
     ): AutoClassificationDecision? {
         if (!frame.isAudioActive || frame.isUsingFallbackSynthesis) {
             candidatePresetId = null
@@ -185,7 +186,8 @@ class SmartAutoPresetClassifier(
             autoEqProfileId = autoEqProfileId,
             subBassPunchPercent = subBassPunchPercent,
             fidelityEnhancerPercent = fidelityEnhancerPercent,
-            outVector32 = rawFeatureVec
+            outVector32 = rawFeatureVec,
+            visualizerSensitivity = visualizerSensitivity
         ) ?: run {
             candidatePresetId = null
             candidateVotes = 0
@@ -205,75 +207,33 @@ class SmartAutoPresetClassifier(
             rawFeatureVec.copyInto(emaFeatures)
             initialized = true
         } else {
-            val alpha = 0.24f
+            // Detect abrupt spectral shift (new track / section change) and accelerate EMA tracking
+            var spectralDelta = 0f
+            for (i in 0 until AudioFeatureExtractor.MEL_BAND_COUNT) {
+                spectralDelta += abs(rawFeatureVec[i] - emaFeatures[i])
+            }
+            val meanBandShift = spectralDelta / AudioFeatureExtractor.MEL_BAND_COUNT.toFloat()
+            val alpha = if (meanBandShift >= 0.16f) 0.65f else 0.36f
             for (i in emaFeatures.indices) {
                 emaFeatures[i] += alpha * (rawFeatureVec[i] - emaFeatures[i])
             }
         }
 
-        // Compute weighted prototype distances across Mel energy summary, MFCC1-4,
-        // Spectral Centroid, Bass-to-Mid/High Ratio, ZCR, ZCR modulation, RMS, Crest, Dynamic Range & Flux
-        val sub = (emaFeatures[0] + emaFeatures[1] + emaFeatures[2]) / 3f
-        val midBass = (emaFeatures[3] + emaFeatures[4]) * 0.5f
-        val vocal = (emaFeatures[5] + emaFeatures[6] + emaFeatures[7] + emaFeatures[8]) * 0.25f
-        val presence = (emaFeatures[9] + emaFeatures[10] + emaFeatures[11]) / 3f
-        val air = (emaFeatures[12] + emaFeatures[13] + emaFeatures[14] + emaFeatures[15]) * 0.25f
+        computeAcousticProbabilities(emaFeatures, probBuffer)
 
-        val mfcc1 = emaFeatures[17]
-        val mfcc2 = emaFeatures[18]
-        val mfcc3 = emaFeatures[19]
-        val centroid = emaFeatures[24]
-        val bassRatio = emaFeatures[25]
-        val zcr = emaFeatures[26]
-        val zcrMod = emaFeatures[27]
-        val rms = emaFeatures[28]
-        val crest = emaFeatures[29]
-        val dynRange = emaFeatures[30]
-        val flux = emaFeatures[31]
-
-        val temperature = 0.14f
-        var minDist = Float.MAX_VALUE
         var activeProtoIdx = -1
         for (idx in PROTOTYPES.indices) {
-            val p = PROTOTYPES[idx]
-            val dSub = (sub - p.sub) * 2.1f
-            val dMid = (midBass - p.midBass) * 1.4f
-            val dVoc = (vocal - p.vocal) * 2.1f
-            val dPres = (presence - p.presence) * 1.7f
-            val dAir = (air - p.air) * 1.7f
-            val dCent = (centroid - p.centroid) * 2.0f
-            val dBr = (bassRatio - p.bassRatio) * 2.3f
-            val dZcr = (zcr - p.zcr) * 2.1f
-            val dZcrMod = (zcrMod - p.zcrMod) * 2.2f
-            val dRms = (rms - p.rms) * 0.9f
-            val dCrest = (crest - p.crest) * 1.2f
-            val dDyn = (dynRange - p.dynRange) * 1.4f
-            val dFlux = (flux - p.flux) * 1.2f
-            val dMfcc = (mfcc1 - p.mfcc1) * 0.8f + (mfcc2 - p.mfcc2) * 0.6f + (mfcc3 - p.mfcc3) * 0.5f
-
-            val dist = dSub * dSub + dMid * dMid + dVoc * dVoc + dPres * dPres + dAir * dAir +
-                dCent * dCent + dBr * dBr + dZcr * dZcr + dZcrMod * dZcrMod +
-                dRms * dRms + dCrest * dCrest + dDyn * dDyn + dFlux * dFlux + dMfcc * dMfcc * 0.35f
-            probBuffer[idx] = dist
-            if (dist < minDist) minDist = dist
-            if (p.presetId == currentPresetId) activeProtoIdx = idx
+            if (PROTOTYPES[idx].presetId == currentPresetId) {
+                activeProtoIdx = idx
+                break
+            }
         }
-
-        // Convert distances to Softmax probabilities
-        var expSum = 0.0
-        for (idx in PROTOTYPES.indices) {
-            val e = exp(-((probBuffer[idx] - minDist) / temperature).toDouble())
-            probBuffer[idx] = e.toFloat()
-            expSum += e
-        }
-        val invExp = if (expSum > 1e-8) (1.0 / expSum).toFloat() else 0f
         var bestIdx = 0
         var bestProb = -1f
         var secondIdx = -1
         var secondProb = -1f
         for (idx in PROTOTYPES.indices) {
-            val prob = probBuffer[idx] * invExp
-            probBuffer[idx] = prob
+            val prob = probBuffer[idx]
             if (prob > bestProb) {
                 secondProb = bestProb
                 secondIdx = bestIdx
@@ -311,8 +271,8 @@ class SmartAutoPresetClassifier(
             candidateVotes = 0
             stabilityDebouncer.reset()
         } else {
-            // Require 3 consecutive consistent windows (2 on initial lock) + debouncer before switching
-            val requiredVotes = if (!hasLockedIn || activeProtoIdx < 0) 2 else 3
+            // Require 2 consecutive consistent windows + debouncer so song switches respond cleanly
+            val requiredVotes = 2
             if (dominantProto.presetId == candidatePresetId) {
                 candidateVotes++
             } else {
@@ -365,7 +325,8 @@ class SmartAutoPresetClassifier(
         nowMs: Long,
         autoEqProfileId: String? = null,
         subBassPunchPercent: Float = 0f,
-        fidelityEnhancerPercent: Float = 0f
+        fidelityEnhancerPercent: Float = 0f,
+        visualizerSensitivity: Float = 1.0f
     ): String? {
         val decision = evaluateDetailed(
             frame = frame,
@@ -376,7 +337,8 @@ class SmartAutoPresetClassifier(
             nowMs = nowMs,
             autoEqProfileId = autoEqProfileId,
             subBassPunchPercent = subBassPunchPercent,
-            fidelityEnhancerPercent = fidelityEnhancerPercent
+            fidelityEnhancerPercent = fidelityEnhancerPercent,
+            visualizerSensitivity = visualizerSensitivity
         ) ?: return null
         return if (decision.shouldSwitchDominant) decision.dominantPresetId else null
     }
@@ -406,75 +368,143 @@ class SmartAutoPresetClassifier(
         private val PROTOTYPES = listOf(
             GenrePrototype(
                 "podcast_clear_speech", AudioContentCategory.VOCALS_PODCAST,
-                sub = 0.11f, midBass = 0.38f, vocal = 0.65f, presence = 0.31f, air = 0.11f,
-                centroid = 0.38f, bassRatio = 0.17f, zcr = 0.30f, zcrMod = 0.72f,
+                sub = 0.11f, midBass = 0.30f, vocal = 0.72f, presence = 0.44f, air = 0.10f,
+                centroid = 0.44f, bassRatio = 0.14f, zcr = 0.30f, zcrMod = 0.72f,
                 rms = 0.28f, crest = 0.64f, dynRange = 0.56f, flux = 0.36f,
                 mfcc1 = 0.10f, mfcc2 = -0.35f, mfcc3 = -0.10f
             ),
             GenrePrototype(
                 "sub_bass_cannon_808", AudioContentCategory.HEAVY_BASS,
-                sub = 0.90f, midBass = 0.51f, vocal = 0.26f, presence = 0.18f, air = 0.11f,
-                centroid = 0.18f, bassRatio = 0.76f, zcr = 0.09f, zcrMod = 0.14f,
+                sub = 0.84f, midBass = 0.44f, vocal = 0.26f, presence = 0.20f, air = 0.11f,
+                centroid = 0.24f, bassRatio = 0.68f, zcr = 0.09f, zcrMod = 0.14f,
                 rms = 0.56f, crest = 0.54f, dynRange = 0.34f, flux = 0.44f,
                 mfcc1 = 0.68f, mfcc2 = 0.18f, mfcc3 = 0.12f
             ),
             GenrePrototype(
                 "punchy_club_edm", AudioContentCategory.EDM_CLUB,
-                sub = 0.78f, midBass = 0.44f, vocal = 0.30f, presence = 0.53f, air = 0.58f,
-                centroid = 0.54f, bassRatio = 0.56f, zcr = 0.24f, zcrMod = 0.22f,
+                sub = 0.76f, midBass = 0.48f, vocal = 0.34f, presence = 0.46f, air = 0.60f,
+                centroid = 0.50f, bassRatio = 0.50f, zcr = 0.24f, zcrMod = 0.22f,
                 rms = 0.68f, crest = 0.44f, dynRange = 0.28f, flux = 0.68f,
                 mfcc1 = 0.15f, mfcc2 = 0.38f, mfcc3 = 0.05f
             ),
             GenrePrototype(
                 "hip_hop_808_boom", AudioContentCategory.HIP_HOP,
-                sub = 0.81f, midBass = 0.43f, vocal = 0.42f, presence = 0.40f, air = 0.25f,
-                centroid = 0.34f, bassRatio = 0.60f, zcr = 0.18f, zcrMod = 0.38f,
+                sub = 0.80f, midBass = 0.48f, vocal = 0.50f, presence = 0.46f, air = 0.26f,
+                centroid = 0.38f, bassRatio = 0.54f, zcr = 0.18f, zcrMod = 0.38f,
                 rms = 0.52f, crest = 0.62f, dynRange = 0.46f, flux = 0.54f,
                 mfcc1 = 0.42f, mfcc2 = 0.08f, mfcc3 = 0.10f
             ),
             GenrePrototype(
                 "bollywood_hindi_vocals", AudioContentCategory.BOLLYWOOD_POP,
-                sub = 0.51f, midBass = 0.53f, vocal = 0.57f, presence = 0.44f, air = 0.31f,
-                centroid = 0.44f, bassRatio = 0.38f, zcr = 0.20f, zcrMod = 0.32f,
+                sub = 0.58f, midBass = 0.60f, vocal = 0.70f, presence = 0.54f, air = 0.30f,
+                centroid = 0.44f, bassRatio = 0.36f, zcr = 0.20f, zcrMod = 0.32f,
                 rms = 0.48f, crest = 0.46f, dynRange = 0.34f, flux = 0.42f,
                 mfcc1 = 0.18f, mfcc2 = -0.10f, mfcc3 = -0.05f
             ),
             GenrePrototype(
                 "rock_metal_clarity", AudioContentCategory.ROCK_METAL,
-                sub = 0.51f, midBass = 0.62f, vocal = 0.65f, presence = 0.69f, air = 0.44f,
-                centroid = 0.58f, bassRatio = 0.32f, zcr = 0.34f, zcrMod = 0.18f,
+                sub = 0.54f, midBass = 0.60f, vocal = 0.68f, presence = 0.72f, air = 0.44f,
+                centroid = 0.52f, bassRatio = 0.30f, zcr = 0.34f, zcrMod = 0.18f,
                 rms = 0.66f, crest = 0.28f, dynRange = 0.22f, flux = 0.62f,
                 mfcc1 = -0.08f, mfcc2 = -0.22f, mfcc3 = 0.08f
             ),
             GenrePrototype(
                 "lofi_chill_fletcher", AudioContentCategory.LOFI_CHILL,
-                sub = 0.56f, midBass = 0.52f, vocal = 0.31f, presence = 0.12f, air = 0.04f,
-                centroid = 0.22f, bassRatio = 0.52f, zcr = 0.10f, zcrMod = 0.12f,
+                sub = 0.64f, midBass = 0.72f, vocal = 0.46f, presence = 0.22f, air = 0.06f,
+                centroid = 0.28f, bassRatio = 0.48f, zcr = 0.10f, zcrMod = 0.12f,
                 rms = 0.24f, crest = 0.36f, dynRange = 0.20f, flux = 0.18f,
                 mfcc1 = 0.54f, mfcc2 = -0.04f, mfcc3 = -0.08f
             ),
             GenrePrototype(
                 "acoustic_ghazal_unplugged", AudioContentCategory.ACOUSTIC_CLASSICAL,
-                sub = 0.25f, midBass = 0.46f, vocal = 0.57f, presence = 0.52f, air = 0.38f,
-                centroid = 0.52f, bassRatio = 0.22f, zcr = 0.22f, zcrMod = 0.26f,
+                sub = 0.24f, midBass = 0.48f, vocal = 0.70f, presence = 0.60f, air = 0.38f,
+                centroid = 0.52f, bassRatio = 0.18f, zcr = 0.22f, zcrMod = 0.26f,
                 rms = 0.34f, crest = 0.66f, dynRange = 0.68f, flux = 0.28f,
                 mfcc1 = -0.14f, mfcc2 = -0.18f, mfcc3 = 0.02f
             ),
             GenrePrototype(
                 "dolby_cinema_pro", AudioContentCategory.CINEMA,
-                sub = 0.61f, midBass = 0.39f, vocal = 0.52f, presence = 0.41f, air = 0.24f,
+                sub = 0.64f, midBass = 0.42f, vocal = 0.56f, presence = 0.42f, air = 0.24f,
                 centroid = 0.40f, bassRatio = 0.48f, zcr = 0.19f, zcrMod = 0.48f,
                 rms = 0.40f, crest = 0.78f, dynRange = 0.84f, flux = 0.48f,
                 mfcc1 = 0.24f, mfcc2 = -0.04f, mfcc3 = 0.14f
             ),
             GenrePrototype(
                 "competitive_gaming_fps", AudioContentCategory.GAMING,
-                sub = 0.18f, midBass = 0.27f, vocal = 0.58f, presence = 0.73f, air = 0.36f,
-                centroid = 0.66f, bassRatio = 0.16f, zcr = 0.42f, zcrMod = 0.36f,
+                sub = 0.16f, midBass = 0.24f, vocal = 0.58f, presence = 0.78f, air = 0.42f,
+                centroid = 0.66f, bassRatio = 0.14f, zcr = 0.42f, zcrMod = 0.36f,
                 rms = 0.44f, crest = 0.58f, dynRange = 0.52f, flux = 0.74f,
                 mfcc1 = -0.35f, mfcc2 = -0.26f, mfcc3 = -0.12f
             )
         )
+
+        /**
+         * Zero-allocation calibrated 10-class Softmax acoustic probability estimator matching
+         * [AudioContentCategory] index order. Prioritizes de-biased spectral shape over noisy
+         * 8-bit waveform stats so genres never collapse into Hip-Hop.
+         */
+        fun computeAcousticProbabilities(
+            features32: FloatArray,
+            outProbs10: FloatArray,
+            temperature: Float = 0.16f
+        ) {
+            if (features32.size < AudioFeatureExtractor.FEATURE_VECTOR_SIZE || outProbs10.size < PROTOTYPES.size) {
+                return
+            }
+            val sub = (features32[0] + features32[1] + features32[2]) / 3f
+            val midBass = (features32[3] + features32[4]) * 0.5f
+            val vocal = (features32[5] + features32[6] + features32[7] + features32[8]) * 0.25f
+            val presence = (features32[9] + features32[10] + features32[11]) / 3f
+            val air = (features32[12] + features32[13] + features32[14] + features32[15]) * 0.25f
+
+            val mfcc1 = features32[17]
+            val mfcc2 = features32[18]
+            val mfcc3 = features32[19]
+            val centroid = features32[24]
+            val bassRatio = features32[25]
+            val zcr = features32[26]
+            val zcrMod = features32[27]
+            val rms = features32[28]
+            val crest = features32[29]
+            val dynRange = features32[30]
+            val flux = features32[31]
+
+            var minDist = Float.MAX_VALUE
+            for (idx in PROTOTYPES.indices) {
+                val p = PROTOTYPES[idx]
+                val dSub = (sub - p.sub) * 2.3f
+                val dMid = (midBass - p.midBass) * 1.7f
+                val dVoc = (vocal - p.vocal) * 2.4f
+                val dPres = (presence - p.presence) * 2.1f
+                val dAir = (air - p.air) * 2.2f
+                val dCent = (centroid - p.centroid) * 2.1f
+                val dBr = (bassRatio - p.bassRatio) * 2.5f
+                val dZcr = (zcr - p.zcr) * 1.0f
+                val dZcrMod = (zcrMod - p.zcrMod) * 1.0f
+                val dRms = (rms - p.rms) * 0.6f
+                val dCrest = (crest - p.crest) * 0.7f
+                val dDyn = (dynRange - p.dynRange) * 0.8f
+                val dFlux = (flux - p.flux) * 0.7f
+                val dMfcc = (mfcc1 - p.mfcc1) * 0.7f + (mfcc2 - p.mfcc2) * 0.5f + (mfcc3 - p.mfcc3) * 0.4f
+
+                val dist = dSub * dSub + dMid * dMid + dVoc * dVoc + dPres * dPres + dAir * dAir +
+                    dCent * dCent + dBr * dBr + dZcr * dZcr + dZcrMod * dZcrMod +
+                    dRms * dRms + dCrest * dCrest + dDyn * dDyn + dFlux * dFlux + dMfcc * dMfcc * 0.25f
+                outProbs10[idx] = dist
+                if (dist < minDist) minDist = dist
+            }
+
+            var expSum = 0.0
+            for (idx in PROTOTYPES.indices) {
+                val e = exp(-((outProbs10[idx] - minDist) / temperature).toDouble())
+                outProbs10[idx] = e.toFloat()
+                expSum += e
+            }
+            val invExp = if (expSum > 1e-8) (1.0 / expSum).toFloat() else 0f
+            for (idx in PROTOTYPES.indices) {
+                outProbs10[idx] = (outProbs10[idx] * invExp).coerceIn(0f, 1f)
+            }
+        }
 
         fun classifyProfile(
             sub: Float,

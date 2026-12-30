@@ -562,6 +562,7 @@ class DspEngineManager(context: Context) {
         return runCatching {
             val controllers = msm.getActiveSessions(null)
             for (controller in controllers) {
+                if (controller.playbackState?.state != PlaybackState.STATE_PLAYING) continue
                 val meta = controller.metadata ?: continue
                 val genre = meta.getString(MediaMetadata.METADATA_KEY_GENRE)?.trim()
                 if (!genre.isNullOrEmpty()) return@runCatching genre
