@@ -362,6 +362,10 @@ class LiveMicDspProcessor(
     private val gateEnvAttackCoeff: Float = 1f - exp(-1.0 / (0.002 * srFloat)).toFloat()
     private val gateEnvReleaseCoeff: Float = 1f - exp(-1.0 / (0.042 * srFloat)).toFloat()
     private val gateHoldSamples: Int = max(1, (0.072f * srFloat).toInt())
+    private val gateConfirmSamples: Int = max(1, (0.016f * srFloat).toInt()) // 16 ms sustained onset rejects clicks/taps/scratches
+    private var gateConfirmCounter: Int = 0
+    private var clickSlowEnv: Float = 0f
+    private val clickSlowCoeff: Float = 1f - exp(-1.0 / (0.016 * srFloat)).toFloat()
     private var gateThresholdLinear: Float = dbToLinear(-37f)
 
     // Zero-allocation speaker-bleed peak ring (~341 ms at 48 kHz = 64 hops x 256 samples)
@@ -672,6 +676,8 @@ class LiveMicDspProcessor(
         gateEnv = 0f
         gateGain = 0f
         gateHoldSamplesRemaining = 0
+        gateConfirmCounter = 0
+        clickSlowEnv = 0f
         gateWasOpen = false
         speakerBleedRing.fill(0f)
         speakerBleedRingWrite = 0
@@ -954,11 +960,23 @@ class LiveMicDspProcessor(
             // are ALWAYS seen by the AI engine even while the noise gate is currently closed.
             val preGateSample = s
 
-            // ---- Stage 2: Smooth Soft-Knee Noise Gate + Smart Post-Pause Bleed Guard + Voice Isolator ----
+            // ---- Stage 2: Smooth Soft-Knee Noise Gate + Click/Scratch Rejection + Bleed Guard + Voice Isolator ----
             val absS = abs(s)
             gateEnv += (absS - gateEnv) * (if (absS > gateEnv) gateEnvAttackCoeff else gateEnvReleaseCoeff)
+            clickSlowEnv += (absS - clickSlowEnv) * clickSlowCoeff
 
             if (gateEnabled) {
+                val rejectClicks = !aiAdaptive.isFlatCalibrationConfig(cfg)
+                val isSharpClick = rejectClicks &&
+                    !gateWasOpen &&
+                    clickSlowEnv > 1e-5f &&
+                    (absS > clickSlowEnv * 4.2f) &&
+                    !aiAdaptive.isSpeechDetected
+                val isScratchBlocked = rejectClicks &&
+                    !gateWasOpen &&
+                    aiAdaptive.isNonVoiceTransient &&
+                    !aiAdaptive.isSpeechDetected
+
                 val echoActive = aec.echoRiskNorm >= 0.45f
                 val guardSpeakerPeak = if (safetyCap || echoActive) {
                     max(recentSpeakerPeak, aec.recentSpeakerPeak)
@@ -980,18 +998,35 @@ class LiveMicDspProcessor(
                     gateThresholdLinear
                 }
                 val effectiveGateThreshold = max(whisperSoftenedThreshold, bleedThreshold)
+                val aboveThreshold = gateEnv >= effectiveGateThreshold && !isScratchBlocked
+
                 val targetGateGain: Float
-                if (gateEnv >= effectiveGateThreshold) {
+                if (aboveThreshold && (gateWasOpen || !rejectClicks)) {
+                    gateConfirmCounter = gateConfirmSamples
                     gateHoldSamplesRemaining = gateHoldSamples
                     gateWasOpen = true
                     targetGateGain = 1f
                     blockGateOpen = true
+                } else if (aboveThreshold && !isSharpClick) {
+                    // Require ~16 ms of sustained voice energy before opening from closed state
+                    // so tiny clicks, fingernail taps, and desk knocks never open the mic or trigger echo.
+                    gateConfirmCounter++
+                    if (gateConfirmCounter >= gateConfirmSamples) {
+                        gateHoldSamplesRemaining = gateHoldSamples
+                        gateWasOpen = true
+                        targetGateGain = 1f
+                        blockGateOpen = true
+                    } else {
+                        targetGateGain = 0f
+                    }
                 } else if (gateHoldSamplesRemaining > 0) {
+                    gateConfirmCounter = 0
                     gateHoldSamplesRemaining--
                     gateWasOpen = true
                     targetGateGain = 1f
                     blockGateOpen = true
                 } else {
+                    gateConfirmCounter = 0
                     val ratio = (gateEnv / max(effectiveGateThreshold, 1e-6f)).coerceIn(0f, 1f)
                     val expanded = if (bleedThreshold > whisperSoftenedThreshold) {
                         ratio * ratio * ratio * ratio
@@ -1008,6 +1043,7 @@ class LiveMicDspProcessor(
                 }
                 s *= gateGain
             } else {
+                gateConfirmCounter = 0
                 gateGain = 1f
                 gateWasOpen = true
             }

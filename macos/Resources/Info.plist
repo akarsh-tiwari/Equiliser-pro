@@ -24,11 +24,11 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.1.5</string>
+    <string>1.1.6</string>
     <key>CFBundleVersion</key>
     <string>10</string>
     <key>MARKETING_VERSION</key>
-    <string>1.1.5</string>
+    <string>1.1.6</string>
     <key>CURRENT_PROJECT_VERSION</key>
     <string>10</string>
     <key>LSMinimumSystemVersion</key>

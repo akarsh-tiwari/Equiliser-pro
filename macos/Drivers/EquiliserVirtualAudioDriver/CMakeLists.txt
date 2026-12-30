@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(EquiliserVirtualAudio VERSION 1.1.5 LANGUAGES CXX)
+project(EquiliserVirtualAudio VERSION 1.1.6 LANGUAGES CXX)
 
 if(NOT APPLE)
     message(FATAL_ERROR "EquiliserVirtualAudio HAL AudioServerPlugIn can only be built on macOS (Darwin).")

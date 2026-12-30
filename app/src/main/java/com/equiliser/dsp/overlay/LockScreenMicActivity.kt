@@ -93,6 +93,7 @@ class LockScreenMicActivity : Activity() {
 
         val view = LiveMicStatusOverlayView(this).apply {
             onAutoDismissComplete = {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 if (!isFinishing && !isDestroyed) {
                     finish()
                 }

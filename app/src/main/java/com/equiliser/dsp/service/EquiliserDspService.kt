@@ -1495,7 +1495,7 @@ class EquiliserDspService : Service() {
                     PowerManager.SCREEN_DIM_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
                     "EquiliserPro:LiveMicHudWake"
                 )
-                screenWake.acquire(2_800L)
+                screenWake.acquire(2_400L)
             }
         }
 
@@ -1539,7 +1539,7 @@ class EquiliserDspService : Service() {
                     .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                     .setSilent(true)
                     .setAutoCancel(true)
-                    .setTimeoutAfter(2_200L)
+                    .setTimeoutAfter(2_000L)
                     .setFullScreenIntent(fullScreenPending, true)
                     .setContentIntent(fullScreenPending)
                     .build()

@@ -16,8 +16,8 @@ android {
         applicationId = "com.equiliser.dsp"
         minSdk = 28
         targetSdk = 36
-        versionCode = 18
-        versionName = "1.1.5"
+        versionCode = 19
+        versionName = "1.1.6"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -147,7 +147,7 @@ android {
     }
 
     applicationVariants.all {
-        val ver = versionName ?: "1.1.5"
+        val ver = versionName ?: "1.1.6"
         val bt = buildType.name
         if (bt != "debug") {
             outputs.all {
@@ -186,7 +186,7 @@ android {
 
 tasks.matching { it.name == "assembleRelease" }.configureEach {
     doLast {
-        val ver = android.defaultConfig.versionName ?: "1.1.5"
+        val ver = android.defaultConfig.versionName ?: "1.1.6"
         val relApk = layout.buildDirectory.file("outputs/apk/release/Equiliser-Pro-v${ver}-release.apk").get().asFile
         val isSigned = android.signingConfigs.findByName("release")?.storeFile != null
         if (relApk.exists() && isSigned) {

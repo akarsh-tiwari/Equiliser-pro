@@ -20,11 +20,11 @@ import kotlin.math.sin
  * Hardware-accelerated, zero-allocation Studio Obsidian HUD view displaying:
  *  - **SPEAK • MIC ON**: Neon Emerald/Cyan breathing outer aura, 3 voice-reactive concentric sonar
  *    ripples, pulsing LIVE status dot, 15-bar mirrored live voice waveform equalizer, glowing mic
- *    emblem, Zero-Echo + AI Venue + Crowd Isolated badge, and "Press Vol − to turn Mic OFF" hint —
- *    stays smoothly animated the entire time the user is speaking.
+ *    emblem, Zero-Echo + AI Venue + Crowd Isolated badge, and "Press Vol − to turn Mic OFF" hint.
  *  - **MIC OFF**: Crisp Crimson/Amber collapsing shockwave + animated diagonal slash across the mic
- *    emblem + "MIC OFF" headline + "Standby Ready • Press Vol + to Speak" that gracefully fades out
- *    after 1.65 seconds and invokes [onAutoDismissComplete].
+ *    emblem + "MIC OFF" headline + "Standby Armed • Ultra-Low Battery".
+ *
+ * Both states auto-dismiss after 2 seconds and invoke [onAutoDismissComplete].
  */
 class LiveMicStatusOverlayView @JvmOverloads constructor(
     context: Context,
@@ -32,18 +32,19 @@ class LiveMicStatusOverlayView @JvmOverloads constructor(
 ) : View(context, attrs) {
 
     companion object {
-        private const val MIC_OFF_DURATION_MS = 1650L
-        private const val MIC_OFF_FADE_START_MS = 1220L
+        const val HUD_DURATION_MS = 2_000L
+        private const val HUD_FADE_START_MS = 1_650L
+        private const val HUD_ENTER_MS = 140f
         private const val BAR_COUNT = 15
 
-        private const val COLOR_CARD_BG_TOP = 0xF2101A2E.toInt()
-        private const val COLOR_CARD_BG_BOT = 0xF2070C17.toInt()
+        private const val COLOR_CARD_BG_TOP = 0xFA0E172A.toInt()
+        private const val COLOR_CARD_BG_BOT = 0xFA060A14.toInt()
         private const val COLOR_ON_PRIMARY = 0xFF00E676.toInt()
         private const val COLOR_ON_SECONDARY = 0xFF00E5FF.toInt()
         private const val COLOR_OFF_PRIMARY = 0xFFFF5252.toInt()
         private const val COLOR_OFF_SECONDARY = 0xFFFFB300.toInt()
         private const val COLOR_TEXT_PRIMARY = 0xFFF5F8FF.toInt()
-        private const val COLOR_TEXT_MUTED = 0xFFA9B7D0.toInt()
+        private const val COLOR_TEXT_MUTED = 0xFFB8C6DE.toInt()
     }
 
     var onAutoDismissComplete: (() -> Unit)? = null
@@ -88,18 +89,18 @@ class LiveMicStatusOverlayView @JvmOverloads constructor(
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = COLOR_TEXT_PRIMARY
-        textSize = 19.5f * density
+        textSize = 18.0f * density
         typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        letterSpacing = 0.06f
+        letterSpacing = 0.04f
     }
     private val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = COLOR_TEXT_MUTED
-        textSize = 12.2f * density
+        textSize = 11.4f * density
         typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
     }
     private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = COLOR_TEXT_MUTED
-        textSize = 11.4f * density
+        textSize = 11.0f * density
         typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
     }
 
@@ -183,7 +184,9 @@ class LiveMicStatusOverlayView @JvmOverloads constructor(
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val desiredW = (348f * density).toInt()
+        val screenW = resources.displayMetrics.widthPixels
+        val maxScreenW = (screenW - (16f * density)).toInt().coerceAtLeast((260f * density).toInt())
+        val desiredW = minOf((372f * density).toInt(), maxScreenW)
         val desiredH = (154f * density).toInt()
         val w = resolveSize(desiredW, widthMeasureSpec)
         val h = resolveSize(desiredH, heightMeasureSpec)
@@ -220,27 +223,26 @@ class LiveMicStatusOverlayView @JvmOverloads constructor(
         var globalAlpha = 1f
         var scaleFactor = 1f
 
-        if (isOn) {
-            val enterT = (elapsedMs / 230f).coerceIn(0f, 1f)
+        if (elapsedMs >= HUD_DURATION_MS) {
+            stopLoop()
+            mode = LiveMicHudMode.HIDDEN
+            if (!dismissNotified) {
+                dismissNotified = true
+                post { onAutoDismissComplete?.invoke() }
+            }
+            return
+        }
+
+        if (elapsedMs < HUD_ENTER_MS) {
+            val enterT = (elapsedMs / HUD_ENTER_MS).coerceIn(0f, 1f)
             val eased = 1f - (1f - enterT) * (1f - enterT)
             globalAlpha = eased
-            scaleFactor = 0.90f + 0.10f * eased
-        } else {
-            if (elapsedMs >= MIC_OFF_DURATION_MS) {
-                stopLoop()
-                mode = LiveMicHudMode.HIDDEN
-                if (!dismissNotified) {
-                    dismissNotified = true
-                    post { onAutoDismissComplete?.invoke() }
-                }
-                return
-            }
-            if (elapsedMs > MIC_OFF_FADE_START_MS) {
-                val fadeT = ((elapsedMs - MIC_OFF_FADE_START_MS).toFloat() /
-                    (MIC_OFF_DURATION_MS - MIC_OFF_FADE_START_MS).toFloat()).coerceIn(0f, 1f)
-                globalAlpha = 1f - fadeT
-                scaleFactor = 1f - 0.08f * fadeT
-            }
+            scaleFactor = 0.93f + 0.07f * eased
+        } else if (elapsedMs > HUD_FADE_START_MS) {
+            val fadeT = ((elapsedMs - HUD_FADE_START_MS).toFloat() /
+                (HUD_DURATION_MS - HUD_FADE_START_MS).toFloat()).coerceIn(0f, 1f)
+            globalAlpha = 1f - fadeT
+            scaleFactor = 1f - 0.06f * fadeT
         }
 
         val primaryColor = if (isOn) COLOR_ON_PRIMARY else COLOR_OFF_PRIMARY
@@ -268,8 +270,8 @@ class LiveMicStatusOverlayView @JvmOverloads constructor(
             .coerceIn(0, 255)
         canvas.drawRoundRect(auraRect, corner + auraExpand * 0.5f, corner + auraExpand * 0.5f, auraPaint)
 
-        // 1. Glassmorphic obsidian card background
-        bgPaint.alpha = (244 * globalAlpha).toInt()
+        // 1. Glassmorphic obsidian card background (high-opacity so text stays crisp)
+        bgPaint.alpha = (250 * globalAlpha).toInt().coerceIn(0, 255)
         canvas.drawRoundRect(cardRect, corner, corner, bgPaint)
 
         // 2. Live reactive neon accent border
@@ -345,31 +347,36 @@ class LiveMicStatusOverlayView @JvmOverloads constructor(
         }
 
         // 4. Right text column + pulsing LIVE dot + 15-bar mirrored voice waveform
-        val textLeft = cardRect.left + 98f * density
+        val textLeft = cardRect.left + 94f * density
+        val innerRightPad = 18f * density
+        val maxContentWidth = (cardRect.right - innerRightPad - textLeft).coerceAtLeast(80f * density)
         val titleY = cardRect.top + 36f * density
 
         if (isOn) {
             val dotPulse = 0.45f + 0.55f * sin(tSec * 6.0f).toFloat()
             dotPaint.color = primaryColor
             dotPaint.alpha = ((140 + dotPulse * 115f) * globalAlpha).toInt().coerceIn(0, 255)
-            canvas.drawCircle(textLeft + 4.5f * density, titleY - 6.5f * density, 4.5f * density, dotPaint)
+            canvas.drawCircle(textLeft + 4.5f * density, titleY - 6.0f * density, 4.5f * density, dotPaint)
         }
 
         titlePaint.color = if (isOn) COLOR_TEXT_PRIMARY else COLOR_OFF_PRIMARY
         titlePaint.alpha = (255 * globalAlpha).toInt()
         val headline = if (isOn) "SPEAK • MIC ON" else "MIC OFF"
         val titleX = if (isOn) textLeft + 14f * density else textLeft
-        canvas.drawText(headline, titleX, titleY, titlePaint)
+        val titleMaxW = (cardRect.right - innerRightPad - titleX).coerceAtLeast(60f * density)
+        drawFittedText(canvas, headline, titleX, titleY, titleMaxW, titlePaint)
 
-        // Sub-label (Zero-Echo + Venue + Crowd Isolated)
-        subPaint.alpha = (230 * globalAlpha).toInt()
-        canvas.drawText(venueSubtitle, textLeft, titleY + 19f * density, subPaint)
+        // Sub-label (Zero-Echo + Venue + Crowd Isolated) — auto-fitted strictly inside border
+        subPaint.alpha = (235 * globalAlpha).toInt()
+        drawFittedText(canvas, venueSubtitle, textLeft, titleY + 19f * density, maxContentWidth, subPaint)
 
         // Live 15-bar mirrored voice equalizer when MIC ON (or subtle flat bars when MIC OFF)
         val eqTop = titleY + 29f * density
         val eqHeight = 28f * density
         val barWidth = 4.6f * density
-        val barGap = 4.4f * density
+        val maxBarSpan = (maxContentWidth - barWidth).coerceAtLeast(40f * density)
+        val barGap = minOf(4.4f * density, (maxBarSpan / (BAR_COUNT - 1)) - barWidth).coerceAtLeast(1.8f * density)
+        val effectiveBarWidth = minOf(barWidth, (maxContentWidth - barGap * (BAR_COUNT - 1)) / BAR_COUNT).coerceAtLeast(2f * density)
         val centerIndex = (BAR_COUNT - 1) * 0.5f
         for (i in 0 until BAR_COUNT) {
             val wave = if (isOn) {
@@ -387,23 +394,42 @@ class LiveMicStatusOverlayView @JvmOverloads constructor(
             }
             barHeights[i] += (wave - barHeights[i]) * 0.38f
             val h = max(3.5f * density, barHeights[i] * eqHeight)
-            val left = textLeft + i * (barWidth + barGap)
+            val left = textLeft + i * (effectiveBarWidth + barGap)
             val top = eqTop + (eqHeight - h) * 0.5f
-            barRect.set(left, top, left + barWidth, top + h)
+            barRect.set(left, top, left + effectiveBarWidth, top + h)
             barPaint.color = if (isOn) {
                 if (i % 2 == 0) primaryColor else secondaryColor
             } else {
                 secondaryColor
             }
             barPaint.alpha = ((if (isOn) 242 else 135) * globalAlpha).toInt().coerceIn(0, 255)
-            canvas.drawRoundRect(barRect, barWidth * 0.5f, barWidth * 0.5f, barPaint)
+            canvas.drawRoundRect(barRect, effectiveBarWidth * 0.5f, effectiveBarWidth * 0.5f, barPaint)
         }
 
-        // Bottom hardware-button hint
+        // Bottom hardware-button hint — auto-fitted strictly inside border
         hintPaint.color = if (isOn) secondaryColor else COLOR_TEXT_MUTED
-        hintPaint.alpha = (220 * globalAlpha).toInt()
-        canvas.drawText(hintSubtitle, textLeft, cardRect.bottom - 14f * density, hintPaint)
+        hintPaint.alpha = (230 * globalAlpha).toInt()
+        drawFittedText(canvas, hintSubtitle, textLeft, cardRect.bottom - 14f * density, maxContentWidth, hintPaint)
 
         canvas.restore()
+    }
+
+    private fun drawFittedText(
+        canvas: Canvas,
+        text: String,
+        x: Float,
+        y: Float,
+        maxWidth: Float,
+        paint: Paint
+    ) {
+        if (text.isEmpty() || maxWidth <= 0f) return
+        val originalSize = paint.textSize
+        val measured = paint.measureText(text)
+        if (measured > maxWidth) {
+            val scale = (maxWidth / measured).coerceIn(0.68f, 1f)
+            paint.textSize = originalSize * scale
+        }
+        canvas.drawText(text, x, y, paint)
+        paint.textSize = originalSize
     }
 }

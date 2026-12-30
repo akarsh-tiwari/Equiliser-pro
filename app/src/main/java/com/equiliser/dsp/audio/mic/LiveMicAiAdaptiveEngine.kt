@@ -66,6 +66,8 @@ class LiveMicAiAdaptiveEngine(
     private var speechActiveHoldHops: Int = 0
     private var prevHopRms: Float = 0f
     private var rmsModulationSmooth: Float = 0.15f
+    private var speechOnsetConfirmHops: Int = 0
+    private var isScratchImpulseNow: Boolean = false
 
     // Smoothed adaptive DSP outputs (read lock-free by LiveMicDspProcessor)
     var aiBassBoostDb: Float = 0f
@@ -108,6 +110,10 @@ class LiveMicAiAdaptiveEngine(
     var isSpeechDetected: Boolean = false
         private set
 
+    @Volatile
+    var isNonVoiceTransient: Boolean = false
+        private set
+
     fun reset() {
         ambientFloorRms = 0.0018f
         speechRmsSmooth = 0.04f
@@ -116,6 +122,9 @@ class LiveMicAiAdaptiveEngine(
         presenceRatioSmooth = 0.65f
         echoActivitySmooth = 0f
         speechActiveHoldHops = 0
+        speechOnsetConfirmHops = 0
+        isScratchImpulseNow = false
+        isNonVoiceTransient = false
         prevHopRms = 0f
         rmsModulationSmooth = 0.15f
         aiBassBoostDb = 0f
@@ -300,21 +309,37 @@ class LiveMicAiAdaptiveEngine(
         val speakerConfAlpha = if (rawSpeakerConf > targetSpeakerConfidence) 0.30f else 0.16f
         targetSpeakerConfidence += (rawSpeakerConf - targetSpeakerConfidence) * speakerConfAlpha
 
+        // Scratch / click / cloth-rub detector: sharp high-frequency (6..11 kHz) energy without vocal harmonics
+        val scratchRatio = highAvg / max(bodyAvg + mudAvg, 1e-5f)
+        val abruptClickJump = inputRms > prevHopRms * 4.2f && vocalHarmonicityNorm < 0.24f
+        isScratchImpulseNow = (scratchRatio > 1.25f && vocalHarmonicityNorm < 0.30f) || abruptClickJump
+        isNonVoiceTransient = isScratchImpulseNow
+
         // Speech activity detection (drives Whisper Pickup + Background Music Auto-Pause/Resume!)
+        // Strict human-voice-only gating: small clicks, taps, and scratches are ignored.
         val voiceFloorGate = if (whisperEnabled) -56f else -44f
-        val minSnr = if (whisperEnabled) 1.38f else 1.75f
-        val harmonicPass = vocalHarmonicityNorm >= 0.20f || snrOverFloor >= 2.2f
-        val speechCandidate = (gateOpen || (whisperEnabled && snrOverFloor >= 1.45f && (vocalHarmonicityNorm >= 0.22f || vocalBandShare >= 0.42f))) &&
+        val minSnr = if (whisperEnabled) 1.42f else 1.85f
+        val harmonicPass = vocalHarmonicityNorm >= 0.24f ||
+            (vocalHarmonicityNorm >= 0.18f && rmsModulationSmooth >= 0.12f && scratchRatio < 0.90f)
+        val speechCandidate = !isScratchImpulseNow &&
+            (gateOpen || (whisperEnabled && snrOverFloor >= 1.50f && vocalHarmonicityNorm >= 0.24f && vocalBandShare >= 0.42f)) &&
             rawInDbfs >= voiceFloorGate &&
             snrOverFloor >= minSnr &&
-            vocalBandShare >= 0.34f &&
+            vocalBandShare >= 0.38f &&
             harmonicPass &&
-            echoRiskNorm < 0.58f
+            echoRiskNorm < 0.56f
 
         if (speechCandidate) {
-            speechActiveHoldHops = 26 // ~138 ms vocal syllable bridge
-        } else if (speechActiveHoldHops > 0) {
-            speechActiveHoldHops--
+            speechOnsetConfirmHops = min(speechOnsetConfirmHops + 1, 10)
+            // Require ~2 hops (~10.7 ms) of real voiced signal to reject 1-frame clicks/pops
+            if (speechOnsetConfirmHops >= 2 || speechActiveHoldHops > 0) {
+                speechActiveHoldHops = 26 // ~138 ms vocal syllable bridge
+            }
+        } else {
+            speechOnsetConfirmHops = 0
+            if (speechActiveHoldHops > 0) {
+                speechActiveHoldHops--
+            }
         }
         val speechActive = speechActiveHoldHops > 0
         isSpeechDetected = speechActive
@@ -371,29 +396,32 @@ class LiveMicAiAdaptiveEngine(
             }
 
             val mudExcess = max(0f, mudRatioSmooth - 0.76f)
-            val venueMudBase = when (detectedVenue) {
-                VENUE_CONCERT_PA -> -2.8f
-                VENUE_NOISY_CROWD -> -2.2f
-                VENUE_LIVE_HALL -> -1.8f
-                else -> -0.8f
+            val venueMudBase = when {
+                detectedVoiceProfile == VOICE_FAR_FIELD -> -3.2f
+                detectedVoiceProfile == VOICE_WHISPER -> -2.4f
+                detectedVenue == VENUE_CONCERT_PA -> -2.8f
+                detectedVenue == VENUE_NOISY_CROWD -> -2.2f
+                detectedVenue == VENUE_LIVE_HALL -> -1.8f
+                else -> -1.0f
             }
-            val targetMudCutDb = (venueMudBase - min(mudExcess * 3.2f, 3.0f)).coerceIn(-5.8f, 0f)
+            val targetMudCutDb = (venueMudBase - min(mudExcess * 3.4f, 3.2f)).coerceIn(-6.4f, 0f)
 
             val targetPresenceDb = when {
-                detectedVoiceProfile == VOICE_BRIGHT_CRISP -> 0.5f
-                detectedVoiceProfile == VOICE_FAR_FIELD -> 3.4f
-                detectedVoiceProfile == VOICE_WHISPER -> 3.1f
-                detectedVoiceProfile == VOICE_DEEP_BARITONE -> 2.8f
-                detectedVenue == VENUE_NOISY_CROWD -> 2.9f
-                detectedVenue == VENUE_CONCERT_PA -> 2.5f
-                else -> 1.8f
+                detectedVoiceProfile == VOICE_BRIGHT_CRISP -> 0.8f
+                detectedVoiceProfile == VOICE_FAR_FIELD -> 5.0f
+                detectedVoiceProfile == VOICE_WHISPER -> 4.2f
+                detectedVoiceProfile == VOICE_DEEP_BARITONE -> 3.1f
+                detectedVenue == VENUE_NOISY_CROWD -> 3.2f
+                detectedVenue == VENUE_CONCERT_PA -> 2.8f
+                else -> 2.2f
             }
 
-            val targetHpfBoost = when (detectedVenue) {
-                VENUE_CONCERT_PA -> 22f
-                VENUE_NOISY_CROWD -> 18f
-                VENUE_LIVE_HALL -> 12f
-                else -> 0f
+            val targetHpfBoost = when {
+                detectedVoiceProfile == VOICE_FAR_FIELD -> 24f
+                detectedVenue == VENUE_CONCERT_PA -> 24f
+                detectedVenue == VENUE_NOISY_CROWD -> 18f
+                detectedVenue == VENUE_LIVE_HALL -> 14f
+                else -> 6f
             }
 
             val targetAfdBoost = when (detectedVenue) {
@@ -426,18 +454,20 @@ class LiveMicAiAdaptiveEngine(
 
         // 6. Ultra-Sensitive Far-Field / Whisper Voice Pickup
         // Strictly harmonic-voice-verified & echo-locked so soft whispering or far-field speaking
-        // sounds loud, full & crisp on speakers while ambient hiss, crowd babble & echo stay muted.
+        // sounds loud, full & crisp on speakers while ambient hiss, clicks, scratches & echo stay muted.
         if (whisperEnabled) {
             val safeEchoHeadroom = (1f - echoRiskNorm * 1.85f).coerceIn(0f, 1f)
-            val voiceVerified = vocalHarmonicityNorm >= 0.20f || (vocalBandShare >= 0.42f && snrOverFloor >= 1.85f)
-            val targetSofteningDb = if (rawInDbfs >= -54f && snrOverFloor > 1.38f && safeEchoHeadroom > 0.35f && voiceVerified) {
+            val voiceVerified = !isScratchImpulseNow &&
+                vocalHarmonicityNorm >= 0.24f &&
+                vocalBandShare >= 0.38f
+            val targetSofteningDb = if (rawInDbfs >= -54f && snrOverFloor > 1.42f && safeEchoHeadroom > 0.35f && voiceVerified) {
                 val maxSoft = min(15.5f, config.whisperBoostDb * 0.85f)
                 val harmonicWeight = (0.55f + vocalHarmonicityNorm * 0.45f).coerceIn(0.55f, 1f)
                 maxSoft * safeEchoHeadroom * harmonicWeight
             } else {
                 0f
             }
-            val softAlpha = if (targetSofteningDb > whisperGateSofteningDb) 0.42f else 0.10f
+            val softAlpha = if (targetSofteningDb > whisperGateSofteningDb) 0.42f else 0.14f
             whisperGateSofteningDb += (targetSofteningDb - whisperGateSofteningDb) * softAlpha
 
             val targetBoostDb = if (speechActive && safeEchoHeadroom > 0.30f) {

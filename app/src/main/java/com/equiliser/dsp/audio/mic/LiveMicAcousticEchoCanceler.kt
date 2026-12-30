@@ -41,7 +41,7 @@ class LiveMicAcousticEchoCanceler(
         private const val SUB_HOP_SIZE = 32       // 0.67 ms fine delay resolution at 48 kHz
         private const val ENV_HISTORY_HOPS = 160  // ~853 ms at 48 kHz
         private const val CORR_WINDOW_HOPS = 22   // ~117 ms correlation window
-        private const val MIN_DELAY_HOPS = 5      // ~26.7 ms minimum physical acoustic round-trip delay
+        private const val MIN_DELAY_HOPS = 3      // ~16.0 ms minimum physical acoustic round-trip delay (catches close speakers)
         private const val MAX_DELAY_HOPS = 142    // ~757 ms
         private const val FINE_SEARCH_HALF_SPAN = 12 // ±12 sub-hops = ±8 ms fine refinement
 
@@ -408,11 +408,11 @@ class LiveMicAcousticEchoCanceler(
                 latestZeroLagCorrelation >= latestPeakCorrelation - 0.04f
             )
 
-        // Returning repeat echo: requires a verified time-shifted delay peak (lag >= 27 ms)
+        // Returning repeat echo: requires a verified time-shifted delay peak (lag >= 16 ms)
         val echoLoopSuspected = delayedEchoLocked && !activeNearEndThroughput && (
-            (latestPeakCorrelation >= 0.54f && instEnvCoherence >= 0.64f) ||
+            (latestPeakCorrelation >= 0.48f && instEnvCoherence >= 0.60f) ||
                 speakerPausedWithEchoTail ||
-                (errFastEnv < micFastEnv * 0.62f && expectedEchoFloor > 0.006f)
+                (errFastEnv < micFastEnv * 0.64f && expectedEchoFloor > 0.0055f)
             )
 
         val nearEndStrong = activeNearEndThroughput || (
@@ -611,12 +611,12 @@ class LiveMicAcousticEchoCanceler(
         }
 
         latestPeakCorrelation = bestCorr
-        // A true acoustic echo produces a distinctly higher correlation at physical delay lag >= 27 ms
+        // A true acoustic echo produces a distinctly higher correlation at physical delay lag >= 16 ms
         // than at zero lag AND a physically plausible coupling ratio (at least -24 dB relative to speaker).
         val measuredRatio = if (bestRefEnergy > 1e-6f) sqrt(micEnergy / bestRefEnergy) else 0f
         val speakerMostlySilentNow = bestRefEnergy > 1e-6f && zeroRefEnergy < bestRefEnergy * 0.16f
         val hasDistinctDelayedPeak = bestLag >= MIN_DELAY_HOPS &&
-            bestCorr >= 0.54f &&
+            bestCorr >= 0.48f &&
             measuredRatio >= 0.06f &&
             (bestCorr > zeroLagCorr + 0.08f || speakerMostlySilentNow)
 
