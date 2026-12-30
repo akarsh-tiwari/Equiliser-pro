@@ -169,9 +169,9 @@ class EquiliserDspService : Service() {
         fun clearAllNotifications(context: Context) {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             runCatching {
+                // Cancel only DSP/call/service notifications — never wipe update notification ID 4105
                 nm.cancel(CALL_NOTIFICATION_ID)
                 nm.cancel(NOTIFICATION_ID)
-                nm.cancelAll()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     nm.deleteNotificationChannel(LEGACY_CHANNEL_ID_STANDARD)
                     nm.deleteNotificationChannel(LEGACY_CHANNEL_ID_STEALTH)
@@ -182,7 +182,9 @@ class EquiliserDspService : Service() {
     }
 
     private val serviceScope = CoroutineScope(
-        SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, _ -> }
+        SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, err ->
+            com.equiliser.dsp.crash.CrashReporter.recordNonFatal(applicationContext, "EquiliserDspService", err)
+        }
     )
     private val mainHandler = Handler(Looper.getMainLooper())
     private var configSyncJob: Job? = null
@@ -631,8 +633,12 @@ class EquiliserDspService : Service() {
                 if (mustPromoteForContract) {
                     configSyncJob?.cancel()
                     overlayJob?.cancel()
+                    pillOverlayJob?.cancel()
                     if (::edgeOverlayController.isInitialized) {
                         edgeOverlayController.detach()
+                    }
+                    if (::floatingMiniPillController.isInitialized) {
+                        floatingMiniPillController.detach()
                     }
                     app.onSwipedFromRecents()
                     scheduleSafeStop(startId = startId, demoteBeforeStop = false)
@@ -926,11 +932,19 @@ class EquiliserDspService : Service() {
             return
         }
         if (wasCallFg) {
-            isForegroundPromoted = false
-            activeForegroundNotificationId = 0
-            runCatching {
-                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            }
+            val app = application as EquiliserApp
+            val cfg = app.repository.configFlow.value
+            val idleSuspended = app.dspEngine.isIdleAutoSuspendedFlow.value
+            ensureNotificationChannels()
+            // Atomically swap back to the silent foreground notification instead of dropping FGS
+            promoteForeground(
+                notification = buildServiceNotification(
+                    cfg = cfg,
+                    idleSuspended = idleSuspended,
+                    isCallActive = false
+                ),
+                notifId = NOTIFICATION_ID
+            )
             cancelCallNotification(this)
         }
     }

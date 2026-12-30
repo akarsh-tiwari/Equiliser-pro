@@ -105,16 +105,25 @@
     <string name="label_version_format">v%1$s (Build %2$d)</string>
     <string name="label_compat_badge">Android 9 – 17+ Ready • 16 KB Aligned</string>
     <string name="label_wear_bridge">Wear OS Control Bridge Active (/eq/toggle, /eq/preset)</string>
-    <string name="btn_whats_new">What\'s New (v1.1.0)</string>
+    <string name="btn_whats_new">What\'s New (v1.1.1)</string>
     <string name="btn_check_updates">Check Updates</string>
     <string name="btn_rate_app">Rate App</string>
     <string name="btn_replay_onboarding">Setup Wizard</string>
     <string name="title_update_checker">Equiliser Pro Updates</string>
     <string name="status_checking_updates">Checking GitHub Releases &amp; SHA-256 checksums…</string>
-    <string name="btn_verify_apk_sha256">Verify Downloaded APK (SHA-256)</string>
-    <string name="btn_download_verified_release">Open Verified Release</string>
-    <string name="btn_view_release_notes">Open Release Page</string>
+    <string name="btn_verify_apk_sha256">Verify APK File</string>
+    <string name="btn_download_verified_release">Open Release</string>
+    <string name="btn_view_release_notes">Release Notes</string>
     <string name="btn_check_again">Check Again</string>
+    <string name="btn_download_and_install">Download &amp; Install</string>
+    <string name="btn_install_now">Install Now</string>
+    <string name="btn_retry_update">Retry</string>
+    <string name="btn_allow_unknown_sources">Allow Installs</string>
+    <string name="title_allow_unknown_sources">Permission Needed to Install Update</string>
+    <string name="desc_allow_unknown_sources">Allow Equiliser Pro to install verified app updates, then return here to finish installing.</string>
+    <string name="status_downloading_update">Downloading v%1$s…</string>
+    <string name="status_verifying_update">Verifying SHA-256 checksum &amp; signing certificate…</string>
+    <string name="status_update_ready">v%1$s Verified &amp; Ready to Install</string>
 
     <!-- Preset Manager & Community Hub -->
     <string name="title_preset_manager">Presets, Genres, Community &amp; AutoEQ</string>
@@ -163,9 +172,9 @@
     <string name="btn_grant">Allow</string>
     <string name="btn_granted">Granted ✓</string>
 
-    <!-- What's New (v1.1.0) -->
-    <string name="whats_new_badge">v1.1.0 • WHAT\'S NEW</string>
-    <string name="whats_new_title">What\'s New in Equiliser Pro v1.1.0</string>
+    <!-- What's New (v1.1.1) -->
+    <string name="whats_new_badge">v1.1.1 • WHAT\'S NEW</string>
+    <string name="whats_new_title">What\'s New in Equiliser Pro v1.1.1</string>
     <string name="whats_new_subtitle">Highlights in this release:</string>
     <string name="whats_new_cta">Got It</string>
     <string name="wn_item1_title">Studio Category Tabs &amp; Interactive Graph</string>
@@ -197,7 +206,7 @@
     <string name="btn_got_it">Got It</string>
     <string name="btn_cancel">Cancel</string>
 
-    <!-- Simple / Pro Mode & Standby Labels (v1.1.0) -->
+    <!-- Simple / Pro Mode & Standby Labels (v1.1.1) -->
     <string name="mode_simple">Simple</string>
     <string name="mode_pro">Pro</string>
     <string name="status_standby">STANDBY</string>

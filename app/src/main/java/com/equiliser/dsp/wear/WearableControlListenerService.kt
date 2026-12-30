@@ -1,10 +1,12 @@
 package com.equiliser.dsp.wear
 
 import com.equiliser.dsp.EquiliserApp
+import com.equiliser.dsp.crash.CrashReporter
 import com.equiliser.dsp.preset.BuiltInPresets
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
+import com.google.gson.JsonObject
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +28,9 @@ class WearableControlListenerService : WearableListenerService() {
     }
 
     private val wearScope = CoroutineScope(
-        SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, _ -> }
+        SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, err ->
+            CrashReporter.recordNonFatal(applicationContext, "WearableListener", err)
+        }
     )
 
     override fun onMessageReceived(messageEvent: MessageEvent) {
@@ -38,11 +42,12 @@ class WearableControlListenerService : WearableListenerService() {
         when (messageEvent.path) {
             PATH_EQ_TOGGLE -> {
                 wearScope.launch {
-                    val current = app.repository.configFlow.value.dspEnabled
+                    val cfg = runCatching { app.repository.awaitLoadedConfig() }
+                        .getOrDefault(app.repository.configFlow.value)
                     val target = when (payload.lowercase()) {
                         "on", "true", "1" -> true
                         "off", "false", "0" -> false
-                        else -> !current
+                        else -> !cfg.dspEnabled
                     }
                     app.setDspEnabledFromExternalControl(target, fromBackgroundReceiver = true)
                     sendStatusAck(messageEvent.sourceNodeId, app)
@@ -51,7 +56,8 @@ class WearableControlListenerService : WearableListenerService() {
 
             PATH_EQ_PRESET -> {
                 wearScope.launch {
-                    val cfg = app.repository.configFlow.value
+                    val cfg = runCatching { app.repository.awaitLoadedConfig() }
+                        .getOrDefault(app.repository.configFlow.value)
                     if (payload.isBlank() || payload.equals("next", ignoreCase = true)) {
                         val favorites = app.repository.resolveFavoritePresets(cfg, fallbackIfEmpty = true)
                         if (favorites.isNotEmpty()) {
@@ -81,9 +87,13 @@ class WearableControlListenerService : WearableListenerService() {
             val cfg = app.repository.configFlow.value
             val presetName = app.repository.findPreset(cfg.activePresetId, cfg.customPresets)?.name
                 ?: cfg.activePresetId
-            val statusJson = """{"dspEnabled":${cfg.dspEnabled},"presetId":"${cfg.activePresetId}","presetName":"$presetName"}"""
+            val statusObj = JsonObject().apply {
+                addProperty("dspEnabled", cfg.dspEnabled)
+                addProperty("presetId", cfg.activePresetId)
+                addProperty("presetName", presetName)
+            }
             Wearable.getMessageClient(this)
-                .sendMessage(nodeId, PATH_EQ_STATUS, statusJson.toByteArray(Charsets.UTF_8))
+                .sendMessage(nodeId, PATH_EQ_STATUS, statusObj.toString().toByteArray(Charsets.UTF_8))
         }
     }
 

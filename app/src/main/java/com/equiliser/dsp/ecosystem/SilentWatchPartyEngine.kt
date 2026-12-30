@@ -558,7 +558,7 @@ class SilentWatchPartyController(
                     if (seq % 25 == 0) {
                         _state.value = _state.value.copy(packetsTransmittedOrReceived = seq.toLong())
                     }
-                    Thread.sleep(10L)
+                    kotlinx.coroutines.delay(10L)
                 }
             } catch (err: Throwable) {
                 Log.w(TAG, "Test tone host stopped: ${err.message}")

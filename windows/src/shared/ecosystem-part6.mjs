@@ -336,6 +336,8 @@ export function decodeWebSocketFrame(buffer) {
  * Zero-dependency RFC 6455 LAN Studio WebSocket server for Windows Equiliser Pro.
  */
 export class LanStudioServer {
+  #failedAuth = new Map();
+
   constructor(delegate = {}) {
     this.delegate = delegate;
     this.pin = String(crypto.randomInt(100000, 1000000));
@@ -386,7 +388,13 @@ export class LanStudioServer {
 
   #handleUpgrade(req, socket) {
     const wsKey = req.headers["sec-websocket-key"];
-    if (!wsKey) {
+    if (!wsKey || this.clients.size >= 8) {
+      socket.destroy();
+      return;
+    }
+    const remoteAddr = String(socket.remoteAddress || "");
+    const failedInfo = this.#failedAuth?.get(remoteAddr);
+    if (failedInfo && failedInfo.lockUntil > Date.now()) {
       socket.destroy();
       return;
     }
@@ -401,6 +409,16 @@ export class LanStudioServer {
     const nonce = crypto.randomBytes(16).toString("hex");
     let authenticated = false;
     let rxBuf = Buffer.alloc(0);
+    const MAX_RX_BYTES = 2 * 1024 * 1024;
+    const authTimer = setTimeout(() => {
+      if (!authenticated) {
+        try { socket.destroy(); } catch {}
+      }
+    }, 10000);
+    authTimer.unref?.();
+
+    socket.on("close", () => clearTimeout(authTimer));
+    socket.on("error", () => clearTimeout(authTimer));
 
     socket.write(encodeWebSocketFrame(JSON.stringify({
       type: "HELLO",
@@ -410,6 +428,10 @@ export class LanStudioServer {
     })));
 
     socket.on("data", (chunk) => {
+      if (rxBuf.length + chunk.length > MAX_RX_BYTES) {
+        try { socket.destroy(); } catch {}
+        return;
+      }
       rxBuf = Buffer.concat([rxBuf, chunk]);
       while (true) {
         let frame;
@@ -435,6 +457,8 @@ export class LanStudioServer {
         if (!authenticated) {
           if (msg.type === "AUTH" && verifyLanAuthProof(this.pin, nonce, msg.authProof)) {
             authenticated = true;
+            clearTimeout(authTimer);
+            this.#failedAuth.delete(remoteAddr);
             this.clients.add(socket);
             const snap = this.delegate.getSnapshot ? this.delegate.getSnapshot() : {};
             socket.write(encodeWebSocketFrame(JSON.stringify({
@@ -446,7 +470,14 @@ export class LanStudioServer {
               bandsDb: Array.isArray(snap.bands) ? snap.bands.map((b) => Number(b.gainDb) || 0) : []
             })));
           } else {
-            socket.write(encodeWebSocketFrame(JSON.stringify({ type: "AUTH_ERROR", error: "Invalid PIN" })));
+            const prev = this.#failedAuth.get(remoteAddr) || { count: 0, lockUntil: 0 };
+            const count = prev.count + 1;
+            const lockUntil = count >= 5 ? Date.now() + 60_000 : 0;
+            this.#failedAuth.set(remoteAddr, { count: lockUntil ? 0 : count, lockUntil });
+            socket.write(encodeWebSocketFrame(JSON.stringify({
+              type: "AUTH_ERROR",
+              error: lockUntil ? "Too many invalid PIN attempts. Try again in 60s." : "Invalid PIN"
+            })));
             socket.end();
             return;
           }

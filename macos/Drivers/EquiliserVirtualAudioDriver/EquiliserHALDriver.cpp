@@ -257,7 +257,7 @@ static OSStatus Equiliser_AddDeviceClient(
     AudioServerPlugInDriverRef /*inDriver*/,
     AudioObjectID inDeviceObjectID,
     const AudioServerPlugInClientInfo* /*inClientInfo*/) {
-    if (inDeviceObjectID != kObjectID_Device) {
+    if (inDeviceObjectID != kObjectID_Device || outSampleTime == nullptr || outHostTime == nullptr || outSeed == nullptr) {
         return kAudioHardwareBadObjectError;
     }
     return kAudioHardwareNoError;
@@ -267,7 +267,7 @@ static OSStatus Equiliser_RemoveDeviceClient(
     AudioServerPlugInDriverRef /*inDriver*/,
     AudioObjectID inDeviceObjectID,
     const AudioServerPlugInClientInfo* inClientInfo) {
-    if (inDeviceObjectID != kObjectID_Device) {
+    if (inDeviceObjectID != kObjectID_Device || outSampleTime == nullptr || outHostTime == nullptr || outSeed == nullptr) {
         return kAudioHardwareBadObjectError;
     }
     if (inClientInfo != nullptr) {
@@ -282,7 +282,7 @@ static OSStatus Equiliser_PerformDeviceConfigurationChange(
     AudioObjectID inDeviceObjectID,
     UInt64 inChangeAction,
     void* /*inChangeInfo*/) {
-    if (inDeviceObjectID != kObjectID_Device) {
+    if (inDeviceObjectID != kObjectID_Device || outSampleTime == nullptr || outHostTime == nullptr || outSeed == nullptr) {
         return kAudioHardwareBadObjectError;
     }
     const double nextSr = static_cast<double>(inChangeAction);
@@ -849,15 +849,21 @@ static OSStatus Equiliser_SetPropertyData(
             return kAudioHardwareNoError;
         }
         if (inAddress->mSelector == kEquiliserPropertyHogMode) {
-            // Supports exclusive-mode (hog mode) apps cleanly alongside multi-output shared mode
-            if (inDataSize < sizeof(pid_t)) return kAudioHardwareBadPropertySizeError;
-            const pid_t currentHog = gState.hogModePid.load(std::memory_order_acquire);
-            if (currentHog == -1) {
-                gState.hogModePid.store(inClientProcessID, std::memory_order_release);
+            // Supports exclusive-mode (hog mode) apps atomically without TOCTOU race
+            if (inDataSize < sizeof(pid_t) || inData == nullptr) return kAudioHardwareBadPropertySizeError;
+            const pid_t requestedPid = *reinterpret_cast<const pid_t*>(inData);
+            if (requestedPid == -1) {
+                pid_t expected = inClientProcessID;
+                if (gState.hogModePid.compare_exchange_strong(expected, -1, std::memory_order_acq_rel) || expected == -1) {
+                    return kAudioHardwareNoError;
+                }
+                return kAudioDevicePermissionsError;
+            }
+            pid_t expected = -1;
+            if (gState.hogModePid.compare_exchange_strong(expected, inClientProcessID, std::memory_order_acq_rel)) {
                 return kAudioHardwareNoError;
             }
-            if (currentHog == inClientProcessID) {
-                gState.hogModePid.store(-1, std::memory_order_release);
+            if (expected == inClientProcessID) {
                 return kAudioHardwareNoError;
             }
             return kAudioDevicePermissionsError;
@@ -875,7 +881,8 @@ static OSStatus Equiliser_SetPropertyData(
             return kAudioHardwareNoError;
         }
     } else if (inObjectID == kObjectID_Mute_Output_Master) {
-        if (inDataSize < sizeof(UInt32)) return kAudioHardwareBadPropertySizeError;
+        if (inAddress->mSelector != kAudioBooleanControlPropertyValue) return kAudioHardwareUnknownPropertyError;
+        if (inDataSize < sizeof(UInt32) || inData == nullptr) return kAudioHardwareBadPropertySizeError;
         const UInt32 muted = *reinterpret_cast<const UInt32*>(inData);
         gState.outputMuted.store(muted != 0u, std::memory_order_release);
         return kAudioHardwareNoError;
@@ -888,7 +895,7 @@ static OSStatus Equiliser_StartIO(
     AudioServerPlugInDriverRef /*inDriver*/,
     AudioObjectID inDeviceObjectID,
     UInt32 /*inClientID*/) {
-    if (inDeviceObjectID != kObjectID_Device) {
+    if (inDeviceObjectID != kObjectID_Device || outSampleTime == nullptr || outHostTime == nullptr || outSeed == nullptr) {
         return kAudioHardwareBadObjectError;
     }
     const uint32_t prev = gState.ioClientCount.fetch_add(1u, std::memory_order_acq_rel);
@@ -904,7 +911,7 @@ static OSStatus Equiliser_StopIO(
     AudioServerPlugInDriverRef /*inDriver*/,
     AudioObjectID inDeviceObjectID,
     UInt32 /*inClientID*/) {
-    if (inDeviceObjectID != kObjectID_Device) {
+    if (inDeviceObjectID != kObjectID_Device || outSampleTime == nullptr || outHostTime == nullptr || outSeed == nullptr) {
         return kAudioHardwareBadObjectError;
     }
     uint32_t current = gState.ioClientCount.load(std::memory_order_acquire);
@@ -926,7 +933,7 @@ static OSStatus Equiliser_GetZeroTimeStamp(
     Float64* outSampleTime,
     UInt64* outHostTime,
     UInt64* outSeed) {
-    if (inDeviceObjectID != kObjectID_Device) {
+    if (inDeviceObjectID != kObjectID_Device || outSampleTime == nullptr || outHostTime == nullptr || outSeed == nullptr) {
         return kAudioHardwareBadObjectError;
     }
     const uint64_t nowHost = mach_absolute_time();

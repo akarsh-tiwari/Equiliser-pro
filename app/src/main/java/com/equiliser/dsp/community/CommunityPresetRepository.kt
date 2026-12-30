@@ -335,8 +335,10 @@ class CommunityPresetRepository(
         }
     }
 
+    private val pendingQueueLock = Any()
+
     suspend fun syncPendingEngagement(): CommunitySyncSummary = withContext(Dispatchers.IO) {
-        val queue = loadPendingActions()
+        val queue = synchronized(pendingQueueLock) { loadPendingActions() }
         val configured = customBackendClient != null || getBackendEndpointUrl().startsWith("https://")
         if (queue.isEmpty() || !configured) {
             return@withContext CommunitySyncSummary(0, queue.size, configured)
@@ -348,9 +350,12 @@ class CommunityPresetRepository(
             val ok = when (action.type) {
                 "upvote" -> backendClient.syncUpvote(action.presetId, action.delta)
                 "download" -> backendClient.syncDownload(action.presetId)
-                "publish" -> action.payloadJson?.let { raw ->
-                    runCatching { gson.fromJson(raw, CommunityPresetItem::class.java) }.getOrNull()
-                }?.let { backendClient.publishPreset(it) } ?: true
+                "publish" -> {
+                    val parsed = action.payloadJson?.let { raw ->
+                        runCatching { gson.fromJson(raw, CommunityPresetItem::class.java) }.getOrNull()
+                    }
+                    if (parsed != null) backendClient.publishPreset(parsed) else false
+                }
                 else -> true
             }
             if (ok) {
@@ -365,7 +370,7 @@ class CommunityPresetRepository(
             }
         }
         edit.apply()
-        savePendingActions(remaining)
+        synchronized(pendingQueueLock) { savePendingActions(remaining) }
         CommunitySyncSummary(flushed, remaining.size, configured)
     }
 

@@ -50,11 +50,23 @@ export function isTrustedHttpsDownloadUrl(rawUrl) {
   try {
     const parsed = new URL(String(rawUrl || ""));
     if (parsed.protocol !== "https:") return false;
-    return TRUSTED_DOWNLOAD_HOSTS.has(parsed.hostname.toLowerCase());
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase();
+    if (!TRUSTED_DOWNLOAD_HOSTS.has(host)) return false;
+    const pathname = (parsed.pathname || "").toLowerCase();
+    if (host === "github.com") {
+      return pathname === "/akarsh-tiwari/equiliser-pro" || pathname.startsWith("/akarsh-tiwari/equiliser-pro/");
+    }
+    if (host === "api.github.com") {
+      return pathname.startsWith("/repos/akarsh-tiwari/equiliser-pro/");
+    }
+    return pathname.length > 1;
   } catch {
     return false;
   }
 }
+
+export const MAX_INSTALLER_BYTES = 300 * 1024 * 1024;
 
 export function parseSha256SumsText(sumsText) {
   const map = new Map();
@@ -223,7 +235,7 @@ export class WindowsAutoUpdater {
     cacheFilePath = null,
     nowImpl = () => Date.now()
   } = {}) {
-    this.currentVersion = String(currentVersion || "1.1.0");
+    this.currentVersion = String(currentVersion || "1.1.1");
     this.preferredChannel = preferredChannel;
     this.fetchImpl = fetchImpl;
     this.cacheFilePath = cacheFilePath;
@@ -425,7 +437,14 @@ export class WindowsAutoUpdater {
     if (!res.ok) {
       throw new Error(`Installer download failed with HTTP ${res.status}`);
     }
+    const contentLength = Number(res.headers?.get?.("content-length") || 0);
+    if (Number.isFinite(contentLength) && contentLength > MAX_INSTALLER_BYTES) {
+      throw new Error("Installer exceeds maximum allowed size (300 MiB).");
+    }
     const bytes = Buffer.from(await res.arrayBuffer());
+    if (bytes.byteLength > MAX_INSTALLER_BYTES) {
+      throw new Error("Installer exceeded maximum allowed size (300 MiB).");
+    }
     fs.mkdirSync(resolvedDir, { recursive: true });
     fs.writeFileSync(outPath, bytes);
 

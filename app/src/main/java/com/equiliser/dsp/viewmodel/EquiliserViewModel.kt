@@ -703,15 +703,7 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setEdgeOverlayOverOtherApps(context: Context, enabled: Boolean) {
         if (enabled && !Settings.canDrawOverlays(context)) {
-            viewModelScope.launch {
-                repo.updateConfig {
-                    it.copy(
-                        edgeLightingEnabled = true,
-                        edgeOverlayOverOtherApps = true
-                    )
-                }
-            }
-            _bannerMessage.value = "Allow 'Display over other apps' for outside-app Edge Glow"
+            _bannerMessage.value = "Allow 'Display over other apps' for outside-app Edge Glow, then toggle ON again"
             openOverlayPermissionSettings(context)
             return
         }
@@ -1559,6 +1551,7 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
                 repo.updateConfig { cfg ->
                     cfg.copy(
                         bands = preset.bands.map { it.clamped() },
+                        proPeqEnabled = false,
                         preampDb = preset.preampDb,
                         bassBoostPercent = preset.bassBoostPercent,
                         virtualizerPercent = preset.virtualizerPercent,
@@ -2044,6 +2037,26 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private fun readBoundedTextFromUri(context: Context, uri: Uri, maxBytes: Int = 5 * 1024 * 1024): String {
+        val stream = context.contentResolver.openInputStream(uri)
+            ?: throw IllegalArgumentException("Unable to read selected file")
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var total = 0
+        stream.use { input ->
+            while (true) {
+                val read = input.read(buf)
+                if (read < 0) break
+                total += read
+                if (total > maxBytes) {
+                    throw IllegalArgumentException("Selected file is too large (max ${maxBytes / (1024 * 1024)} MiB)")
+                }
+                out.write(buf, 0, read)
+            }
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
+
     fun importEqProOrBackupFromUri(context: Context, uri: Uri) {
         viewModelScope.launch {
             val readResult = withContext(Dispatchers.IO) {
@@ -2064,9 +2077,7 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
                         ?.removeSuffix(".json")
                         ?.removeSuffix(".txt")
                         ?: "Imported Preset"
-                    val content = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use {
-                        it.readText()
-                    } ?: throw IllegalArgumentException("Unable to read selected file")
+                    val content = readBoundedTextFromUri(context, uri)
                     fileName to content
                 }
             }
@@ -2129,9 +2140,7 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
                         ?.substringAfterLast(':')
                         ?.removeSuffix(".txt")
                         ?: "AutoEQ Profile"
-                    val content = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use {
-                        it.readText()
-                    } ?: throw IllegalArgumentException("Unable to read selected file")
+                    val content = readBoundedTextFromUri(context, uri)
                     fileName to content
                 }
             }
@@ -2165,9 +2174,7 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val readResult = withContext(Dispatchers.IO) {
                 runCatching {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use {
-                        it.readText()
-                    } ?: throw IllegalStateException("Cannot read backup file")
+                    readBoundedTextFromUri(context, uri)
                 }
             }
             readResult.onSuccess { rawJson ->
@@ -2503,7 +2510,13 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
                 gunshotLimiterEnabled = gunshotLimiterEnabled,
                 gunshotThresholdDbfs = gunshotThresholdDbfs.coerceIn(-12f, -1f)
             )
-            repo.updateConfig { it.copy(gamingFpsMode = next) }
+            repo.updateConfig { cur ->
+                cur.copy(
+                    gamingFpsMode = next,
+                    carMode = if (enabled) cur.carMode.copy(enabled = false) else cur.carMode,
+                    bikeMode = if (enabled) cur.bikeMode.copy(enabled = false) else cur.bikeMode
+                )
+            }
             _bannerMessage.value = if (enabled) {
                 "${profile.displayName} Footstep Boost (+${String.format(java.util.Locale.US, "%.1f", next.footstepBoostDb)} dB) & Gunshot Limiter ON"
             } else {
@@ -2526,7 +2539,13 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
                 autoActivateOnCarBluetooth = autoActivateOnCarBluetooth,
                 cabinPunchEnabled = cabinPunchEnabled
             )
-            repo.updateConfig { it.copy(carMode = next) }
+            repo.updateConfig { cur ->
+                cur.copy(
+                    carMode = next,
+                    gamingFpsMode = if (enabled) cur.gamingFpsMode.copy(enabled = false) else cur.gamingFpsMode,
+                    bikeMode = if (enabled) cur.bikeMode.copy(enabled = false) else cur.bikeMode
+                )
+            }
             _bannerMessage.value = if (enabled) {
                 "Car / Road-Noise Mode ON (${roadNoiseLevel.displayName})"
             } else {
@@ -2591,9 +2610,9 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
                 _bannerMessage.value = "Floating Mini EQ Pill requires optional Display over other apps permission (in-app controls remain active)"
                 return@launch
             }
-            repo.updateConfig { it.copy(floatingMiniPillEnabled = enabled) }
-            if (enabled) {
-                EquiliserDspService.ensureRunning(context, true)
+            val updated = repo.updateConfig { it.copy(floatingMiniPillEnabled = enabled) }
+            if (enabled && updated.dspEnabled) {
+                EquiliserDspService.ensureRunning(context, updated.permanentBackgroundMode)
             }
             _bannerMessage.value = if (enabled) {
                 "Floating Mini EQ Pill ON (tap edge pill over Spotify/YouTube/Games)"
@@ -2695,7 +2714,16 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun configureCloudSyncCredentials(token: String?, customEndpointUrl: String?) {
         app.cloudSyncManager.configureCredentials(token, customEndpointUrl)
-        _bannerMessage.value = "Encrypted cloud sync credentials saved in AndroidKeyStore"
+        val err = app.cloudSyncManager.state.value.statusMessage
+        if (err.contains("fail", ignoreCase = true) ||
+            err.contains("invalid", ignoreCase = true) ||
+            err.contains("error", ignoreCase = true) ||
+            err.contains("unsafe", ignoreCase = true)
+        ) {
+            _bannerMessage.value = err
+        } else {
+            _bannerMessage.value = "Encrypted cloud sync credentials saved in AndroidKeyStore"
+        }
     }
 
     fun clearCloudSyncCredentials() {
@@ -2738,15 +2766,22 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun configureLiveCommunityBackend(apiBaseUrl: String, bearerToken: String?) {
-        app.communityRepository.configureLiveBackend(apiBaseUrl, bearerToken)
+        val result = app.communityRepository.configureLiveBackend(apiBaseUrl, bearerToken)
         _communityBackendEndpoint.value = app.communityRepository.getBackendEndpointUrl()
         _communityPendingSyncCount.value = app.communityRepository.getPendingSyncCount()
-        _bannerMessage.value = if (apiBaseUrl.isBlank()) {
-            "Community Hub switched to bundled + default GitHub catalog"
-        } else {
-            "Live Community Hub backend configured"
-        }
-        loadCommunityPresets(forceRefresh = true)
+        result.fold(
+            onSuccess = {
+                _bannerMessage.value = if (apiBaseUrl.isBlank()) {
+                    "Community Hub switched to bundled + default GitHub catalog"
+                } else {
+                    "Live Community Hub backend configured"
+                }
+                loadCommunityPresets(forceRefresh = true)
+            },
+            onFailure = { err ->
+                _bannerMessage.value = "Invalid Community Hub endpoint: ${err.message}"
+            }
+        )
     }
 
     fun syncCommunityPendingActions() {
@@ -2821,6 +2856,50 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    val updateDownloadState: StateFlow<com.equiliser.dsp.update.InAppUpdateDownloadState> = app.updateDownloadState
+
+    fun startInAppUpdateDownload(info: ReleaseUpdateInfo) {
+        app.startInAppUpdateDownload(info)
+    }
+
+    fun cancelInAppUpdateDownload() {
+        app.cancelInAppUpdateDownload()
+    }
+
+    fun installReadyUpdate(context: Context) {
+        when (val st = app.updateDownloadState.value) {
+            is com.equiliser.dsp.update.InAppUpdateDownloadState.ReadyToInstall -> {
+                val apk = java.io.File(st.apkFilePath)
+                if (!InAppUpdateChecker.canInstallPackages(context)) {
+                    InAppUpdateChecker.openUnknownSourcesSettings(context)
+                    return
+                }
+                InAppUpdateChecker.launchApkInstaller(context, apk).onFailure { err ->
+                    _bannerMessage.value = "Unable to launch installer: ${err.message}"
+                }
+            }
+            is com.equiliser.dsp.update.InAppUpdateDownloadState.PermissionRequired -> {
+                if (InAppUpdateChecker.canInstallPackages(context)) {
+                    app.refreshReadyUpdatePermissionState()
+                    InAppUpdateChecker.launchApkInstaller(context, java.io.File(st.apkFilePath)).onFailure { err ->
+                        _bannerMessage.value = "Unable to launch installer: ${err.message}"
+                    }
+                } else {
+                    InAppUpdateChecker.openUnknownSourcesSettings(context)
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    fun openUnknownSourcesSettings(context: Context) {
+        InAppUpdateChecker.openUnknownSourcesSettings(context)
+    }
+
+    fun refreshUpdateInstallPermission() {
+        app.refreshReadyUpdatePermissionState()
+    }
+
     fun checkForAppUpdates() {
         viewModelScope.launch {
             _apkVerificationResult.value = null
@@ -2832,13 +2911,18 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
                 onSuccess = { info ->
                     _updateCheckState.value = if (info.isUpdateAvailable) {
                         _pendingBannerUpdate.value = info
+                        if (app.consumePendingAutoDownloadAfterCheck() && info.apkAsset != null) {
+                            app.startInAppUpdateDownload(info)
+                        }
                         UpdateCheckUiState.UpdateAvailable(info)
                     } else {
+                        app.consumePendingAutoDownloadAfterCheck()
                         _pendingBannerUpdate.value = null
                         UpdateCheckUiState.UpToDate(info)
                     }
                 },
                 onFailure = { err ->
+                    app.consumePendingAutoDownloadAfterCheck()
                     _updateCheckState.value = UpdateCheckUiState.Error(
                         err.message ?: "Unable to reach GitHub Releases"
                     )
@@ -2854,7 +2938,10 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
         _pendingBannerUpdate.value = null
     }
 
-    fun requestOpenUpdateDialogFromNotification() {
+    fun requestOpenUpdateDialogFromNotification(autoStartDownload: Boolean = false) {
+        if (autoStartDownload) {
+            app.setPendingAutoDownloadAfterCheck(true)
+        }
         _openUpdateDialogEvent.value = true
         checkForAppUpdates()
     }
@@ -2912,8 +2999,27 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
             else -> return
         }
         viewModelScope.launch {
-            recordUndoCheckpoint()
             repo.updateConfig { cfg ->
+                if (cfg.proPeqEnabled && cfg.proPeqBands.isNotEmpty()) {
+                    val rangeHz = when (group) {
+                        "bass" -> 20f..250f
+                        "mid" -> 250f..4000f
+                        else -> 4000f..20000f
+                    }
+                    val matching = cfg.proPeqBands.indices.filter { cfg.proPeqBands[it].frequencyHz in rangeHz }
+                    if (matching.isNotEmpty()) {
+                        val updatedPro = cfg.proPeqBands.toMutableList()
+                        val avg = matching.map { updatedPro[it].gainDb }.average().toFloat()
+                            .takeIf { it.isFinite() } ?: 0f
+                        val delta = clampedTarget - avg
+                        for (i in matching) {
+                            updatedPro[i] = updatedPro[i].copy(
+                                gainDb = (updatedPro[i].gainDb + delta).coerceIn(-12f, 12f)
+                            ).clamped()
+                        }
+                        return@updateConfig cfg.copy(proPeqBands = updatedPro, isModifiedFromPreset = true)
+                    }
+                }
                 val updated = cfg.bands.toMutableList()
                 val avg = bandIndices.mapNotNull { updated.getOrNull(it)?.gainDb }.average().toFloat()
                     .takeIf { it.isFinite() } ?: 0f
@@ -2924,7 +3030,7 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 cfg.copy(bands = updated, isModifiedFromPreset = true)
             }
-            app.recordUserManualEqTweak(updatedBands = repo.configFlow.value.bands)
+            app.recordUserManualEqTweak(updatedBands = repo.configFlow.value.effectiveEqBands())
         }
     }
 

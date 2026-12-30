@@ -15,7 +15,9 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.BLUETOOTH" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Optional network features only: Community Presets JSON, LAN Studio local Wi-Fi, opt-in AES-256-GCM Cloud Sync, and GitHub Releases In-App Update Checker (zero ads/telemetry, zero background package-install permissions) -->
+    <!-- Used strictly for user-initiated in-app updates downloaded from the official GitHub Releases repository, verified by SHA-256 and signing certificate before invoking Android's system Package Installer -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Optional network features only: Community Presets JSON, LAN Studio local Wi-Fi, opt-in AES-256-GCM Cloud Sync, and GitHub Releases In-App Update Checker (zero ads/telemetry) -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -175,6 +177,11 @@
 
         <receiver
             android:name=".widget.WidgetActionReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
+        <receiver
+            android:name=".update.UpdateActionReceiver"
             android:enabled="true"
             android:exported="false" />
 

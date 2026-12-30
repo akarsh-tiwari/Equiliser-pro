@@ -822,6 +822,16 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
         let preset = MacBuiltInPresets.findById(raw.activePresetId)
             ?? raw.customPresets.first(where: { $0.id == raw.activePresetId })
         effective.speakerHighPassHz = preset?.highPassHz ?? 0.0
+        if raw.autoGenrePresetMode || raw.aiControlMode != .manualCustom {
+            let hasOffset = adaptiveOffsetsDb.contains { abs($0) > 0.01 }
+            if hasOffset && effective.bands.count == adaptiveOffsetsDb.count {
+                effective.bands = effective.bands.enumerated().map { idx, band in
+                    var next = band
+                    next.gainDb = min(max(band.gainDb + adaptiveOffsetsDb[idx], -12.0), 12.0)
+                    return next
+                }
+            }
+        }
         return effective
     }
 
@@ -2247,7 +2257,8 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
                     outputDeviceUID: newUID,
                     excludeProcessObjectIds: excludeIds,
                     sampleRate: newRate,
-                    kernel: kernel
+                    kernel: kernel,
+                    coreDspBridge: coreDspBridge
                 ) {
                     processTapBridge = rebound
                     routeDebouncer.reset(committedUID: newUID)
@@ -2257,6 +2268,11 @@ public final class CoreAudioSystemEngine: @unchecked Sendable {
                     registerSampleRateListener(for: newOutId)
                     syncPerAppTaps(config: lastAppliedConfig)
                     scheduleTapHealthCheck(for: rebound)
+                } else {
+                    isLoopbackRunning = false
+                    DispatchQueue.main.async {
+                        self.onTapHealthFailure?("Audio route changed and process tap could not be recreated.")
+                    }
                 }
             }
         }

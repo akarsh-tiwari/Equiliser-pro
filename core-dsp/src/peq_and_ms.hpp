@@ -51,15 +51,29 @@ public:
     }
 
     void updateParams(const EqCoreParams& params) noexcept {
-        phaseMode_ = (params.phase_mode == EQ_PHASE_LINEAR_FFT) ? EQ_PHASE_LINEAR_FFT : EQ_PHASE_MINIMUM;
-        isoEnabled_ = (params.iso_eq_enabled != 0);
-        proEnabled_ = (params.pro_peq_enabled != 0);
-        proCount_ = static_cast<uint32_t>(std::clamp(params.pro_peq_band_count, 0, EQ_CORE_PRO_PEQ_MAX_BANDS));
+        const auto nextPhaseMode = (params.phase_mode == EQ_PHASE_LINEAR_FFT) ? EQ_PHASE_LINEAR_FFT : EQ_PHASE_MINIMUM;
+        const bool nextIsoEnabled = (params.iso_eq_enabled != 0);
+        const bool nextProEnabled = (params.pro_peq_enabled != 0);
+        const uint32_t nextProCount = static_cast<uint32_t>(std::clamp(params.pro_peq_band_count, 0, EQ_CORE_PRO_PEQ_MAX_BANDS));
+        bool eqChanged = (phaseMode_ != nextPhaseMode) ||
+            (isoEnabled_ != nextIsoEnabled) ||
+            (proEnabled_ != nextProEnabled) ||
+            (proCount_ != nextProCount);
+
+        phaseMode_ = nextPhaseMode;
+        isoEnabled_ = nextIsoEnabled;
+        proEnabled_ = nextProEnabled;
+        proCount_ = nextProCount;
 
         bool anyActive = false;
         for (uint32_t i = 0; i < EQ_CORE_ISO_BAND_COUNT; ++i) {
             const double gain = isoEnabled_ ? clampDouble(params.iso_gains_db[i], -24.0, 24.0) : 0.0;
+            const auto prev = isoBiquads_[i].coeffs();
             const auto c = StereoBiquadD::makeFilter(EQ_FILTER_PEAK, sampleRate_, kIsoBandFrequencies[i], gain, 1.41);
+            if (prev.b0 != c.b0 || prev.b1 != c.b1 || prev.b2 != c.b2 ||
+                prev.a1 != c.a1 || prev.a2 != c.a2 || prev.isIdentity != c.isIdentity) {
+                eqChanged = true;
+            }
             isoBiquads_[i].setCoeffs(c);
             if (!c.isIdentity) {
                 anyActive = true;
@@ -67,23 +81,27 @@ public:
         }
 
         for (uint32_t i = 0; i < EQ_CORE_PRO_PEQ_MAX_BANDS; ++i) {
+            const auto prev = proBiquads_[i].coeffs();
+            BiquadCoeffsD c = StereoBiquadD::makeIdentity();
             if (proEnabled_ && i < proCount_ && params.pro_peq_bands[i].enabled != 0) {
                 const auto& bp = params.pro_peq_bands[i];
                 const auto fType = static_cast<EqCoreFilterType>(
                     std::clamp(bp.type, static_cast<int32_t>(EQ_FILTER_PEAK), static_cast<int32_t>(EQ_FILTER_ALLPASS))
                 );
-                const auto c = StereoBiquadD::makeFilter(fType, sampleRate_, bp.frequency_hz, bp.gain_db, bp.q);
-                proBiquads_[i].setCoeffs(c);
+                c = StereoBiquadD::makeFilter(fType, sampleRate_, bp.frequency_hz, bp.gain_db, bp.q);
                 if (!c.isIdentity) {
                     anyActive = true;
                 }
-            } else {
-                proBiquads_[i].setCoeffs(StereoBiquadD::makeIdentity());
             }
+            if (prev.b0 != c.b0 || prev.b1 != c.b1 || prev.b2 != c.b2 ||
+                prev.a1 != c.a1 || prev.a2 != c.a2 || prev.isIdentity != c.isIdentity) {
+                eqChanged = true;
+            }
+            proBiquads_[i].setCoeffs(c);
         }
 
         anyEqActive_ = anyActive;
-        if (phaseMode_ == EQ_PHASE_LINEAR_FFT) {
+        if (phaseMode_ == EQ_PHASE_LINEAR_FFT && eqChanged) {
             rebuildLinearPhaseKernel();
         }
     }

@@ -33,6 +33,12 @@ constexpr double kIsoBandFrequencies[EQ_CORE_ISO_BAND_COUNT] = {
 };
 
 inline double clampDouble(double x, double lo, double hi) noexcept {
+    if (!std::isfinite(x)) {
+        return lo;
+    }
+    if (lo > hi) {
+        return hi;
+    }
     return x < lo ? lo : (x > hi ? hi : x);
 }
 
@@ -379,7 +385,9 @@ public:
             }
         }
 
-        if (std::fabs(a0) < 1.0e-18) {
+        if (!std::isfinite(a0) || !std::isfinite(b0) || !std::isfinite(b1) ||
+            !std::isfinite(b2) || !std::isfinite(a1) || !std::isfinite(a2) ||
+            std::fabs(a0) < 1.0e-18) {
             return makeIdentity();
         }
         const double invA0 = 1.0 / a0;

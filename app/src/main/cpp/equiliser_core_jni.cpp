@@ -174,10 +174,12 @@ Java_com_equiliser_dsp_audio_CoreDspNativeBridge_nativeSetProPeq(
         EQ_CORE_PRO_PEQ_MAX_BANDS
     );
     params.pro_peq_enabled = enabled ? 1 : 0;
-    params.pro_peq_band_count = count;
     params.phase_mode = (phaseMode == EQ_PHASE_LINEAR_FFT) ? EQ_PHASE_LINEAR_FFT : EQ_PHASE_MINIMUM;
 
-    if (count > 0 && types && freqsHz && gainsDb && qFactors && bandEnabled) {
+    if (count > 0) {
+        if (!types || !freqsHz || !gainsDb || !qFactors || !bandEnabled) {
+            return EQ_CORE_ERR_INVALID_ARG;
+        }
         jint* tPtr = env->GetIntArrayElements(types, nullptr);
         jdouble* fPtr = env->GetDoubleArrayElements(freqsHz, nullptr);
         jdouble* gPtr = env->GetDoubleArrayElements(gainsDb, nullptr);
@@ -209,6 +211,8 @@ Java_com_equiliser_dsp_audio_CoreDspNativeBridge_nativeSetProPeq(
         if (gPtr) env->ReleaseDoubleArrayElements(gainsDb, gPtr, JNI_ABORT);
         if (qPtr) env->ReleaseDoubleArrayElements(qFactors, qPtr, JNI_ABORT);
         if (ePtr) env->ReleaseBooleanArrayElements(bandEnabled, ePtr, JNI_ABORT);
+    } else {
+        params.pro_peq_band_count = 0;
     }
 
     return eq_core_set_params(core, &params);
@@ -288,7 +292,7 @@ Java_com_equiliser_dsp_audio_CoreDspNativeBridge_nativeProcessInterleavedF32(
         return EQ_CORE_ERR_INVALID_ARG;
     }
     const jsize len = env->GetArrayLength(interleavedLr);
-    if (len < frameCount * 2) {
+    if (frameCount > len / 2) {
         return EQ_CORE_ERR_BUFFER_TOO_SMALL;
     }
     jfloat* ptr = env->GetFloatArrayElements(interleavedLr, nullptr);

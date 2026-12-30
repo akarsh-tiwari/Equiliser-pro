@@ -21,6 +21,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -44,14 +45,21 @@ import com.equiliser.dsp.ui.theme.AccentEmerald
 import com.equiliser.dsp.ui.theme.AppIcons
 import com.equiliser.dsp.ui.theme.LocalEquiliserTokens
 import com.equiliser.dsp.update.ApkVerificationResult
+import com.equiliser.dsp.update.InAppUpdateDownloadState
 import com.equiliser.dsp.update.ReleaseUpdateInfo
 import com.equiliser.dsp.update.UpdateCheckUiState
+import java.util.Locale
 
 @Composable
 fun UpdateCheckerDialog(
     updateState: UpdateCheckUiState,
+    downloadState: InAppUpdateDownloadState = InAppUpdateDownloadState.Idle,
     verificationResult: ApkVerificationResult?,
     onCheckAgain: () -> Unit,
+    onStartDownload: (ReleaseUpdateInfo) -> Unit = {},
+    onCancelDownload: () -> Unit = {},
+    onInstallReadyUpdate: () -> Unit = {},
+    onOpenUnknownSourcesSettings: () -> Unit = {},
     onOpenReleasePage: (String) -> Unit,
     onPickApkToVerify: () -> Unit,
     onCopiedSha256: () -> Unit,
@@ -59,6 +67,8 @@ fun UpdateCheckerDialog(
 ) {
     val tokens = LocalEquiliserTokens.current
     val context = LocalContext.current
+    val isDownloading = downloadState is InAppUpdateDownloadState.Downloading ||
+        downloadState is InAppUpdateDownloadState.Verifying
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -161,6 +171,171 @@ fun UpdateCheckerDialog(
                     }
                 }
 
+                when (downloadState) {
+                    is InAppUpdateDownloadState.Idle -> Unit
+
+                    is InAppUpdateDownloadState.Downloading -> {
+                        val mbDone = downloadState.bytesDownloaded / (1024f * 1024f)
+                        val progressLabel = if (downloadState.totalBytes > 0L) {
+                            val mbTotal = downloadState.totalBytes / (1024f * 1024f)
+                            String.format(
+                                Locale.US,
+                                "%.1f / %.1f MB (%d%%)",
+                                mbDone,
+                                mbTotal,
+                                downloadState.percent.coerceIn(0, 100)
+                            )
+                        } else {
+                            String.format(Locale.US, "%.1f MB downloaded…", mbDone)
+                        }
+                        Surface(
+                            color = tokens.elevatedSurface,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, tokens.accentPrimary.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.status_downloading_update, downloadState.version),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = tokens.accentPrimary
+                                )
+                                if (downloadState.totalBytes > 0L) {
+                                    LinearProgressIndicator(
+                                        progress = { (downloadState.percent.coerceIn(0, 100)) / 100f },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        color = tokens.accentPrimary
+                                    )
+                                } else {
+                                    LinearProgressIndicator(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        color = tokens.accentPrimary
+                                    )
+                                }
+                                Text(
+                                    text = progressLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.textSecondary
+                                )
+                            }
+                        }
+                    }
+
+                    is InAppUpdateDownloadState.Verifying -> {
+                        Surface(
+                            color = tokens.elevatedSurface,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = AccentAmber
+                                )
+                                Text(
+                                    text = stringResource(R.string.status_verifying_update),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.textPrimary
+                                )
+                            }
+                        }
+                    }
+
+                    is InAppUpdateDownloadState.ReadyToInstall -> {
+                        Surface(
+                            color = tokens.elevatedSurface,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, AccentEmerald.copy(alpha = 0.65f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.status_update_ready, downloadState.info.latestVersion),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = AccentEmerald
+                                )
+                                Text(
+                                    text = "SHA-256 & signing certificate verified.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.textSecondary
+                                )
+                                Text(
+                                    text = downloadState.sha256,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = tokens.textMuted
+                                )
+                            }
+                        }
+                    }
+
+                    is InAppUpdateDownloadState.PermissionRequired -> {
+                        Surface(
+                            color = tokens.elevatedSurface,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.65f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.title_allow_unknown_sources),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = AccentAmber
+                                )
+                                Text(
+                                    text = stringResource(R.string.desc_allow_unknown_sources),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.textSecondary
+                                )
+                            }
+                        }
+                    }
+
+                    is InAppUpdateDownloadState.Error -> {
+                        Surface(
+                            color = tokens.elevatedSurface,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, AccentCoralRed.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "Download / Verification Failed",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = AccentCoralRed
+                                )
+                                Text(
+                                    text = downloadState.message,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.textSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+
                 verificationResult?.let { result ->
                     val statusColor = when {
                         result.matched -> AccentEmerald
@@ -200,79 +375,133 @@ fun UpdateCheckerDialog(
                     }
                 }
 
-                if (updateState is UpdateCheckUiState.UpToDate || updateState is UpdateCheckUiState.UpdateAvailable) {
-                    OutlinedButton(
-                        onClick = onPickApkToVerify,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("btn_verify_apk_sha256"),
-                        border = BorderStroke(1.dp, tokens.accentPrimary.copy(alpha = 0.55f)),
-                        shape = RoundedCornerShape(10.dp)
+                val currentReleaseInfo = when (updateState) {
+                    is UpdateCheckUiState.UpToDate -> updateState.info
+                    is UpdateCheckUiState.UpdateAvailable -> updateState.info
+                    else -> null
+                }
+                if (currentReleaseInfo != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = AppIcons.Shield,
-                            contentDescription = null,
-                            tint = tokens.accentPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.btn_verify_apk_sha256),
-                            color = tokens.accentPrimary,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        OutlinedButton(
+                            onClick = { onOpenReleasePage(currentReleaseInfo.releasePageUrl) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("btn_open_verified_release"),
+                            border = BorderStroke(1.dp, tokens.textMuted.copy(alpha = 0.45f)),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.btn_view_release_notes),
+                                color = tokens.textSecondary,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                        if (!isDownloading) {
+                            OutlinedButton(
+                                onClick = onPickApkToVerify,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("btn_verify_apk_sha256"),
+                                border = BorderStroke(1.dp, tokens.accentPrimary.copy(alpha = 0.55f)),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.btn_verify_apk_sha256),
+                                    color = tokens.accentPrimary,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
                     }
                 }
 
                 Text(
-                    text = "Play-compliant flow: downloads open in your browser on github.com with no background self-install permissions.",
+                    text = "Direct verified update: downloads over HTTPS from akarsh-tiwari/Equiliser-pro, verifies SHA-256 & signing certificate, then opens Android's installer.",
                     style = MaterialTheme.typography.labelSmall,
                     color = tokens.textMuted
                 )
             }
         },
         confirmButton = {
-            val releaseUrl = when (updateState) {
-                is UpdateCheckUiState.UpdateAvailable -> {
-                    updateState.info.apkAsset?.downloadUrl ?: updateState.info.releasePageUrl
+            when {
+                downloadState is InAppUpdateDownloadState.Downloading -> {
+                    OutlinedButton(
+                        onClick = onCancelDownload,
+                        modifier = Modifier.testTag("btn_cancel_update_download"),
+                        border = BorderStroke(1.dp, AccentCoralRed.copy(alpha = 0.6f))
+                    ) {
+                        Text(stringResource(R.string.btn_cancel), color = AccentCoralRed, fontWeight = FontWeight.Bold)
+                    }
                 }
-                is UpdateCheckUiState.UpToDate -> updateState.info.releasePageUrl
-                else -> null
-            }
-            if (releaseUrl != null) {
-                Button(
-                    onClick = { onOpenReleasePage(releaseUrl) },
-                    modifier = Modifier.testTag("btn_open_verified_release"),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = tokens.accentPrimary,
-                        contentColor = if (tokens.isLight) Color.White else Color.Black
-                    )
-                ) {
-                    Text(
-                        text = if (updateState is UpdateCheckUiState.UpdateAvailable) {
-                            stringResource(R.string.btn_download_verified_release)
-                        } else {
-                            stringResource(R.string.btn_view_release_notes)
-                        },
-                        fontWeight = FontWeight.Bold
-                    )
+                downloadState is InAppUpdateDownloadState.ReadyToInstall -> {
+                    Button(
+                        onClick = onInstallReadyUpdate,
+                        modifier = Modifier.testTag("btn_install_ready_update"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AccentEmerald,
+                            contentColor = Color.Black
+                        )
+                    ) {
+                        Text(stringResource(R.string.btn_install_now), fontWeight = FontWeight.Bold)
+                    }
                 }
-            } else {
-                Button(
-                    onClick = onCheckAgain,
-                    modifier = Modifier.testTag("btn_retry_update_check"),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = tokens.accentPrimary,
-                        contentColor = if (tokens.isLight) Color.White else Color.Black
-                    )
-                ) {
-                    Text(stringResource(R.string.btn_check_again), fontWeight = FontWeight.Bold)
+                downloadState is InAppUpdateDownloadState.PermissionRequired -> {
+                    Button(
+                        onClick = onOpenUnknownSourcesSettings,
+                        modifier = Modifier.testTag("btn_allow_unknown_sources"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AccentAmber,
+                            contentColor = Color.Black
+                        )
+                    ) {
+                        Text(stringResource(R.string.btn_allow_unknown_sources), fontWeight = FontWeight.Bold)
+                    }
+                }
+                updateState is UpdateCheckUiState.UpdateAvailable &&
+                    updateState.info.apkAsset != null -> {
+                    Button(
+                        onClick = { onStartDownload(updateState.info) },
+                        modifier = Modifier.testTag("btn_download_and_install_update"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = tokens.accentPrimary,
+                            contentColor = if (tokens.isLight) Color.White else Color.Black
+                        )
+                    ) {
+                        Text(stringResource(R.string.btn_download_and_install), fontWeight = FontWeight.Bold)
+                    }
+                }
+                updateState is UpdateCheckUiState.UpdateAvailable -> {
+                    Button(
+                        onClick = { onOpenReleasePage(updateState.info.releasePageUrl) },
+                        modifier = Modifier.testTag("btn_open_release_fallback"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = tokens.accentPrimary,
+                            contentColor = if (tokens.isLight) Color.White else Color.Black
+                        )
+                    ) {
+                        Text(stringResource(R.string.btn_download_verified_release), fontWeight = FontWeight.Bold)
+                    }
+                }
+                else -> {
+                    Button(
+                        onClick = onCheckAgain,
+                        modifier = Modifier.testTag("btn_retry_update_check"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = tokens.accentPrimary,
+                            contentColor = if (tokens.isLight) Color.White else Color.Black
+                        )
+                    ) {
+                        Text(stringResource(R.string.btn_check_again), fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         },
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (updateState is UpdateCheckUiState.UpToDate || updateState is UpdateCheckUiState.UpdateAvailable) {
+                if (!isDownloading && (updateState is UpdateCheckUiState.UpToDate || updateState is UpdateCheckUiState.UpdateAvailable)) {
                     TextButton(
                         onClick = onCheckAgain,
                         modifier = Modifier.testTag("btn_recheck_updates")
@@ -322,16 +551,19 @@ private fun ReleaseDetailsCard(
             )
             if (info.releaseNotes.isNotBlank()) {
                 Text(
-                    text = info.releaseNotes.take(320),
+                    text = info.releaseNotes.take(360),
                     style = MaterialTheme.typography.labelSmall,
                     color = tokens.textSecondary
                 )
             }
             val sha = info.apkAsset?.sha256
             if (!sha.isNullOrBlank()) {
+                val sizeMb = if (info.apkAsset.sizeBytes > 0L) {
+                    String.format(Locale.US, " • %.1f MB", info.apkAsset.sizeBytes / (1024f * 1024f))
+                } else ""
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Official APK SHA-256 (${info.apkAsset.name}):",
+                    text = "Official APK SHA-256 (${info.apkAsset.name}$sizeMb):",
                     style = MaterialTheme.typography.labelSmall,
                     color = tokens.textPrimary,
                     fontWeight = FontWeight.SemiBold

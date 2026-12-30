@@ -74,11 +74,14 @@ public:
                 const double sL = sub.left() * vbDrive_;
                 const double sR = sub.right() * vbDrive_;
 
-                // Generate 2nd (even, full-wave rectified) + 3rd (soft odd) upper harmonics
-                double hL = 0.65 * (std::fabs(sL) - dcL_) + 0.35 * (std::tanh(sL * 1.4) - sL * 0.5);
-                double hR = 0.65 * (std::fabs(sR) - dcR_) + 0.35 * (std::tanh(sR * 1.4) - sR * 0.5);
-                dcL_ += 0.002 * (std::fabs(sL) - dcL_);
-                dcR_ += 0.002 * (std::fabs(sR) - dcR_);
+                // Generate bounded 2nd (even, full-wave rectified) + 3rd (soft odd) upper harmonics
+                const double sLc = clampDouble(sL, -4.0, 4.0);
+                const double sRc = clampDouble(sR, -4.0, 4.0);
+                const double dcCoeff = 1.0 - std::exp(-1.0 / (0.0104 * sampleRate_)); // ~0.002 @ 48 kHz
+                double hL = 0.65 * (std::fabs(sLc) - dcL_) + 0.35 * (std::tanh(sLc * 1.4) - std::tanh(sLc * 0.5));
+                double hR = 0.65 * (std::fabs(sRc) - dcR_) + 0.35 * (std::tanh(sRc * 1.4) - std::tanh(sRc * 0.5));
+                dcL_ += dcCoeff * (std::fabs(sLc) - dcL_);
+                dcR_ += dcCoeff * (std::fabs(sRc) - dcR_);
 
                 // Band-limit synthesized harmonics strictly to 90-240 Hz
                 harmOut = harmBandLp_.processStereo(harmBandHp_.processStereo(SimdDouble2(hL, hR)));
@@ -165,9 +168,10 @@ public:
         enabled_ = (params.multiband_enabled != 0);
         bandCount_ = (params.multiband_count == 3) ? 3 : 4;
 
-        const double f1 = clampDouble(params.multiband_crossovers_hz[0], 40.0, 800.0);
-        const double f2 = clampDouble(params.multiband_crossovers_hz[1], f1 + 100.0, 4000.0);
-        const double f3 = clampDouble(params.multiband_crossovers_hz[2], f2 + 200.0, sampleRate_ * 0.42);
+        const double nyquistSafe = sampleRate_ * 0.42;
+        const double f1 = clampDouble(params.multiband_crossovers_hz[0], 40.0, std::min(800.0, nyquistSafe * 0.45));
+        const double f2 = clampDouble(params.multiband_crossovers_hz[1], f1 + 100.0, std::min(4000.0, nyquistSafe * 0.78));
+        const double f3 = clampDouble(params.multiband_crossovers_hz[2], f2 + 150.0, nyquistSafe);
 
         splitLow_.configure(sampleRate_, f1);
         splitMid_.configure(sampleRate_, f2);
@@ -370,8 +374,9 @@ public:
             (void)downLp_.processStereo(os0);
             SimdDouble2 wet = downLp_.processStereo(os1);
 
-            // Subtle DC blocker (essential for asymmetric Warm Tube 2nd-order harmonics)
-            const SimdDouble2 dcOut = (wet - dcBlockPrevIn_) + (dcBlockState_ * SimdDouble2::splat(0.995));
+            // Sample-rate-compensated DC blocker (~38 Hz HPF equivalent to 0.995 @ 48 kHz)
+            const double dcPole = std::exp(-kTwoPi * 38.0 / sampleRate_);
+            const SimdDouble2 dcOut = (wet - dcBlockPrevIn_) + (dcBlockState_ * SimdDouble2::splat(dcPole));
             dcBlockPrevIn_ = wet;
             dcBlockState_ = dcOut.sanitized();
             wet = dcOut;
@@ -396,8 +401,9 @@ private:
                 return y / (g * 0.85 + 0.15);
             }
             case EQ_EXCITER_CONSOLE_PUNCH: {
-                // Soft-knee Neve/SSL transformer saturation (even + odd punch)
-                const double y = (s / (1.0 + 0.65 * std::fabs(s))) + 0.08 * drive_ * s * s;
+                // Soft-knee Neve/SSL transformer saturation (bounded even + odd punch)
+                const double sClip = std::tanh(s * 0.5) * 2.0;
+                const double y = (s / (1.0 + 0.65 * std::fabs(s))) + 0.08 * drive_ * std::tanh(sClip * sClip);
                 return y / (g * 0.72 + 0.28);
             }
             case EQ_EXCITER_TAPE_WARMTH: {
@@ -478,6 +484,8 @@ public:
         dequeHead_ = 0u;
         dequeTail_ = 0u;
         dequeCount_ = 0u;
+        lastTruePeakDbfs_ = -120.0;
+        lastGrDb_ = 0.0;
         sampleCounter_ = 0u;
         limiterEnv_ = 1.0;
         lastGrDb_ = 0.0;

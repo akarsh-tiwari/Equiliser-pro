@@ -30,6 +30,9 @@ class InAppUpdateCheckerTest {
         assertTrue(InAppUpdateChecker.compareSemver("1.0.4", "1.0.5") < 0)
         assertTrue(InAppUpdateChecker.compareSemver("1.0.5", "1.0.5-rc.1") > 0)
         assertTrue(InAppUpdateChecker.compareSemver("1.0.5-beta.1", "1.0.5") < 0)
+        // SemVer 2.0 numeric pre-release ordering
+        assertTrue(InAppUpdateChecker.compareSemver("1.1.1-alpha.10", "1.1.1-alpha.2") > 0)
+        assertTrue(InAppUpdateChecker.compareSemver("1.1.1-beta.2", "1.1.1-alpha.10") > 0)
     }
 
     @Test
@@ -251,14 +254,31 @@ class InAppUpdateCheckerTest {
         val tampered = "Equiliser Pro v1.0.5 TAMPERED payload".toByteArray(Charsets.UTF_8)
         val bad = InAppUpdateChecker.verifyStreamSha256(ByteArrayInputStream(tampered), expectedHash)
         assertFalse(bad.matched)
+
+        // Missing expected checksum must fail closed
+        val missing = InAppUpdateChecker.verifyStreamSha256(ByteArrayInputStream(payload), null)
+        assertFalse(missing.matched)
+        assertNull(missing.expectedSha256)
     }
 
     @Test
     fun isTrustedHttpsUrl_rejectsHttpAndUntrustedDomains() {
         assertTrue(InAppUpdateChecker.isTrustedHttpsUrl("https://api.github.com/repos/akarsh-tiwari/Equiliser-pro/releases/latest"))
         assertTrue(InAppUpdateChecker.isTrustedHttpsUrl("https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest"))
+        assertTrue(InAppUpdateChecker.isTrustedHttpsUrl("https://release-assets.githubusercontent.com/github-production-release-asset/1234/abc"))
+        assertFalse(InAppUpdateChecker.isTrustedHttpsUrl("https://github.com/other-owner/Equiliser-pro/releases/latest"))
+        assertFalse(InAppUpdateChecker.isTrustedHttpsUrl("https://api.github.com/repos/evil/repo/releases/latest"))
+        assertFalse(InAppUpdateChecker.isTrustedHttpsUrl("https://user:pass@github.com/akarsh-tiwari/Equiliser-pro/releases/latest"))
         assertFalse(InAppUpdateChecker.isTrustedHttpsUrl("http://github.com/akarsh-tiwari/Equiliser-pro/releases/latest"))
         assertFalse(InAppUpdateChecker.isTrustedHttpsUrl("https://evil.example.com/fake.apk"))
         assertFalse(InAppUpdateChecker.isTrustedHttpsUrl(""))
+    }
+
+    @Test
+    fun validateDownloadSize_enforcesMaxApkCap() {
+        assertTrue(InAppUpdateChecker.validateDownloadSize(-1L)) // chunked/unknown checked while streaming
+        assertTrue(InAppUpdateChecker.validateDownloadSize(28L * 1024L * 1024L))
+        assertTrue(InAppUpdateChecker.validateDownloadSize(InAppUpdateChecker.MAX_APK_BYTES))
+        assertFalse(InAppUpdateChecker.validateDownloadSize(InAppUpdateChecker.MAX_APK_BYTES + 1L))
     }
 }

@@ -1,7 +1,10 @@
 #include "CEquiliserCoreBridge.h"
 
 #include <dlfcn.h>
+#include <pthread.h>
 #include <string.h>
+
+static pthread_mutex_t g_bridge_load_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 /* Exact ABI mirror of core-dsp/include/equiliser_core.h structs for dynamic loading */
 #define EQ_BRIDGE_ISO_COUNT 10
@@ -163,28 +166,34 @@ static bool try_bind_handle(void* lib) {
 }
 
 bool eq_core_bridge_load(const char* dylib_path) {
+    pthread_mutex_lock(&g_bridge_load_mutex);
     if (g_dylib != NULL) {
+        pthread_mutex_unlock(&g_bridge_load_mutex);
         return true;
     }
     if (dylib_path != NULL && dylib_path[0] != '\0') {
         void* lib = dlopen(dylib_path, RTLD_NOW | RTLD_LOCAL);
         if (try_bind_handle(lib)) {
+            pthread_mutex_unlock(&g_bridge_load_mutex);
             return true;
         }
     }
     static const char* kCandidates[] = {
         "@executable_path/../Frameworks/libequiliser_core.dylib",
-        "@loader_path/../Frameworks/libequiliser_core.dylib",
-        "core-dsp/build/libequiliser_core.dylib",
-        "../core-dsp/build/libequiliser_core.dylib",
-        "libequiliser_core.dylib"
+        "@loader_path/../Frameworks/libequiliser_core.dylib"
+#if defined(DEBUG)
+        ,"core-dsp/build/libequiliser_core.dylib",
+        "../core-dsp/build/libequiliser_core.dylib"
+#endif
     };
     for (size_t i = 0; i < sizeof(kCandidates) / sizeof(kCandidates[0]); ++i) {
         void* lib = dlopen(kCandidates[i], RTLD_NOW | RTLD_LOCAL);
         if (try_bind_handle(lib)) {
+            pthread_mutex_unlock(&g_bridge_load_mutex);
             return true;
         }
     }
+    pthread_mutex_unlock(&g_bridge_load_mutex);
     return false;
 }
 
@@ -354,7 +363,7 @@ int32_t eq_core_bridge_load_ir_pcm(
     const float* right_ir,
     uint32_t ir_frames
 ) {
-    if (!handle || !g_fn_load_ir_pcm || !left_ir || !right_ir || ir_frames == 0) {
+    if (!handle || !g_fn_load_ir_pcm || !left_ir || ir_frames == 0) {
         return -1;
     }
     return g_fn_load_ir_pcm(handle, left_ir, right_ir, ir_frames);
@@ -366,7 +375,7 @@ int32_t eq_core_bridge_load_hrtf_ir(
     const float* right_hrir,
     uint32_t hrir_frames
 ) {
-    if (!handle || !g_fn_load_hrtf_ir || !left_hrir || !right_hrir || hrir_frames == 0) {
+    if (!handle || !g_fn_load_hrtf_ir || !left_hrir || hrir_frames == 0) {
         return -1;
     }
     return g_fn_load_hrtf_ir(handle, left_hrir, right_hrir, hrir_frames);

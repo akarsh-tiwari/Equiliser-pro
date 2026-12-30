@@ -79,8 +79,14 @@ def verify_security_and_docs(expected_version: str) -> None:
     manifest = read("app/src/main/AndroidManifest.xml")
     manifest_no_comments = re.sub(r"<!--.*?-->", "", manifest, flags=re.DOTALL)
     require('android:debuggable="false"' not in manifest_no_comments, "AndroidManifest.xml must not hardcode android:debuggable=\"false\"")
-    require("REQUEST_INSTALL_PACKAGES" not in manifest_no_comments, "AndroidManifest.xml must not request REQUEST_INSTALL_PACKAGES")
     require("READ_EXTERNAL_STORAGE" not in manifest_no_comments, "AndroidManifest.xml must not request broad READ_EXTERNAL_STORAGE")
+    if "REQUEST_INSTALL_PACKAGES" in manifest_no_comments:
+        updater_kt = read("app/src/main/java/com/equiliser/dsp/update/InAppUpdateChecker.kt")
+        file_paths_xml = read("app/src/main/res/xml/file_paths.xml")
+        require("verifyDownloadedApkArchive" in updater_kt and "REPO_PATH_PREFIX" in updater_kt,
+                "REQUEST_INSTALL_PACKAGES requires repo-scoped HTTPS + SHA-256 + signing cert verification in InAppUpdateChecker.kt")
+        require("FileProvider" in updater_kt and 'path="updates/"' in file_paths_xml,
+                "REQUEST_INSTALL_PACKAGES requires FileProvider apk_updates path in file_paths.xml")
 
     privacy = read("PRIVACY_POLICY.md")
     require("Opt-In Microphone Calibration" in privacy or "opt-in" in privacy.lower(), "PRIVACY_POLICY.md must disclose opt-in mic calibration")

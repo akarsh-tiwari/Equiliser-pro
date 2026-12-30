@@ -659,6 +659,7 @@ class EncryptedCloudSyncManager(
 
     private fun tokenKey(backend: CloudSyncBackendType): String = "${KEY_TOKEN_ENC}_${backend.name}"
     private fun remoteIdKey(backend: CloudSyncBackendType): String = "${KEY_REMOTE_ID}_${backend.name}"
+    private fun lastSyncKey(backend: CloudSyncBackendType): String = "${KEY_LAST_SYNC_MS}_${backend.name}"
 
     private fun loadInitialState(): CloudSyncUiState {
         val backendName = prefs.getString(KEY_BACKEND, CloudSyncBackendType.GITHUB_GIST.name)
@@ -670,7 +671,7 @@ class EncryptedCloudSyncManager(
             customEndpointUrl = prefs.getString(KEY_CUSTOM_URL, "").orEmpty(),
             hasTokenConfigured = hasToken,
             remoteVaultId = prefs.getString(remoteIdKey(backend), "").orEmpty(),
-            lastSyncEpochMs = prefs.getLong(KEY_LAST_SYNC_MS, 0L)
+            lastSyncEpochMs = prefs.getLong(lastSyncKey(backend), 0L)
         )
     }
 
@@ -684,6 +685,7 @@ class EncryptedCloudSyncManager(
             backendType = backendType,
             hasTokenConfigured = !getDecryptedToken(backendType).isNullOrBlank(),
             remoteVaultId = prefs.getString(remoteIdKey(backendType), "").orEmpty(),
+            lastSyncEpochMs = prefs.getLong(lastSyncKey(backendType), 0L),
             statusMessage = "Selected ${backendType.label}"
         )
     }
@@ -699,14 +701,27 @@ class EncryptedCloudSyncManager(
                 onFailure = { err -> encryptError = err.message ?: "KeyStore encryption failed" }
             )
         }
+        var validatedUrl = _state.value.customEndpointUrl
         if (customEndpointUrl != null) {
-            edit.putString(KEY_CUSTOM_URL, customEndpointUrl.trim())
+            val trimmed = customEndpointUrl.trim()
+            if (trimmed.isNotEmpty()) {
+                val urlCheck = EncryptedCloudCrypto.validateHttpsEndpoint(trimmed)
+                if (urlCheck.isFailure) {
+                    encryptError = "Invalid custom HTTPS endpoint: ${urlCheck.exceptionOrNull()?.message}"
+                } else {
+                    validatedUrl = trimmed
+                    edit.putString(KEY_CUSTOM_URL, trimmed)
+                }
+            } else {
+                validatedUrl = ""
+                edit.remove(KEY_CUSTOM_URL)
+            }
         }
         edit.apply()
         _state.value = _state.value.copy(
-            customEndpointUrl = customEndpointUrl?.trim() ?: _state.value.customEndpointUrl,
+            customEndpointUrl = validatedUrl,
             hasTokenConfigured = !getDecryptedToken(backend).isNullOrBlank(),
-            statusMessage = encryptError?.let { "Failed to encrypt token: $it" }
+            statusMessage = encryptError?.let { "Error: $it" }
                 ?: "Cloud sync credentials encrypted in AndroidKeyStore"
         )
     }
@@ -755,7 +770,7 @@ class EncryptedCloudSyncManager(
             onSuccess = { pushed ->
                 prefs.edit()
                     .putString(remoteIdKey(backend), pushed.remoteId)
-                    .putLong(KEY_LAST_SYNC_MS, pushed.updatedAtEpochMs)
+                    .putLong(lastSyncKey(backend), pushed.updatedAtEpochMs)
                     .apply()
                 _state.value = _state.value.copy(
                     isSyncing = false,
@@ -794,7 +809,7 @@ class EncryptedCloudSyncManager(
                 val now = System.currentTimeMillis()
                 prefs.edit()
                     .putString(remoteIdKey(backend), remoteId)
-                    .putLong(KEY_LAST_SYNC_MS, now)
+                    .putLong(lastSyncKey(backend), now)
                     .apply()
                 _state.value = _state.value.copy(
                     isSyncing = false,

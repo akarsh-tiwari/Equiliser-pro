@@ -17,7 +17,7 @@
 
 namespace equiliser::core {
 
-static constexpr const char* kVersionString = "1.1.0";
+static constexpr const char* kVersionString = "1.1.1";
 
 class EqCoreEngine {
 public:
@@ -187,13 +187,13 @@ public:
         while (offset < frames) {
             const uint32_t chunk = std::min(chunkSize_, frames - offset);
             for (uint32_t i = 0; i < chunk; ++i) {
-                const uint32_t idx = (offset + i) * 2u;
+                const size_t idx = (static_cast<size_t>(offset) + static_cast<size_t>(i)) * 2u;
                 workL_[i] = sanitizeSample(static_cast<double>(interleaved[idx]));
                 workR_[i] = sanitizeSample(static_cast<double>(interleaved[idx + 1u]));
             }
             processDoubleChunk(workL_.data(), workR_.data(), chunk);
             for (uint32_t i = 0; i < chunk; ++i) {
-                const uint32_t idx = (offset + i) * 2u;
+                const size_t idx = (static_cast<size_t>(offset) + static_cast<size_t>(i)) * 2u;
                 interleaved[idx] = static_cast<float>(sanitizeSample(workL_[i]));
                 interleaved[idx + 1u] = static_cast<float>(sanitizeSample(workR_[i]));
             }
@@ -566,7 +566,44 @@ EQ_CORE_API int32_t eq_core_set_params(EqCoreHandle* handle, const EqCoreParams*
     if (!handle || !params) {
         return EQ_CORE_ERR_INVALID_ARG;
     }
-    handle->engine.publishParams(*params);
+    EqCoreParams clean = *params;
+    auto fin = [](double v, double fallback) noexcept {
+        return std::isfinite(v) ? v : fallback;
+    };
+    // Sanitize NaN/Inf to safe finite defaults; DSP stages enforce musical range clamps internally.
+    clean.preamp_db = fin(clean.preamp_db, 0.0);
+    for (int i = 0; i < EQ_CORE_ISO_BAND_COUNT; ++i) {
+        clean.iso_gains_db[i] = fin(clean.iso_gains_db[i], 0.0);
+    }
+    clean.pro_peq_band_count = std::clamp(clean.pro_peq_band_count, 0, EQ_CORE_PRO_PEQ_MAX_BANDS);
+    for (int i = 0; i < EQ_CORE_PRO_PEQ_MAX_BANDS; ++i) {
+        clean.pro_peq_bands[i].frequency_hz = fin(clean.pro_peq_bands[i].frequency_hz, 1000.0);
+        clean.pro_peq_bands[i].gain_db = fin(clean.pro_peq_bands[i].gain_db, 0.0);
+        clean.pro_peq_bands[i].q = fin(clean.pro_peq_bands[i].q, 1.0);
+    }
+    clean.stereo_width = fin(clean.stereo_width, 1.0);
+    clean.mono_bass_cutoff_hz = fin(clean.mono_bass_cutoff_hz, 0.0);
+    clean.resonance_depth = fin(clean.resonance_depth, 0.0);
+    clean.resonance_sharpness = fin(clean.resonance_sharpness, 0.5);
+    clean.resonance_sibilance_bias = fin(clean.resonance_sibilance_bias, 0.5);
+    clean.convolver_wet = fin(clean.convolver_wet, 0.0);
+    clean.convolver_gain_db = fin(clean.convolver_gain_db, 0.0);
+    clean.virtual_bass_amount = fin(clean.virtual_bass_amount, 0.0);
+    clean.virtual_bass_drive = fin(clean.virtual_bass_drive, 2.0);
+    clean.excursion_hpf_hz = fin(clean.excursion_hpf_hz, 35.0);
+    clean.target_lufs = fin(clean.target_lufs, -14.0);
+    clean.limiter_ceiling_dbfs = fin(clean.limiter_ceiling_dbfs, -0.5);
+    clean.limiter_release_ms = fin(clean.limiter_release_ms, 80.0);
+    clean.listening_volume_pct = fin(clean.listening_volume_pct, 100.0);
+    clean.exciter_drive = fin(clean.exciter_drive, 0.0);
+    clean.exciter_mix = fin(clean.exciter_mix, 0.0);
+    clean.bs2b_cutoff_hz = fin(clean.bs2b_cutoff_hz, 700.0);
+    clean.bs2b_feed_db = fin(clean.bs2b_feed_db, 4.5);
+    clean.hrtf_azimuth_deg = fin(clean.hrtf_azimuth_deg, 0.0);
+    clean.hrtf_elevation_deg = fin(clean.hrtf_elevation_deg, 0.0);
+    clean.hrtf_wet = fin(clean.hrtf_wet, 1.0);
+    clean.silence_threshold_dbfs = fin(clean.silence_threshold_dbfs, -90.0);
+    handle->engine.publishParams(clean);
     return EQ_CORE_OK;
 }
 

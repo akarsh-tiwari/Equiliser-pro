@@ -56,7 +56,7 @@ object DolbyConflictDetector {
         }
 
         val detailMsg = if (foundPkg != null) {
-            "Detected active Motorola $foundLabel ($foundPkg). Turn off Dolby Atmos or set it to Flat/Music Off when using Equiliser to prevent double-EQ clipping."
+            "Detected active $foundLabel ($foundPkg). Turn off Dolby Atmos or set it to Flat/Music Off when using Equiliser to prevent double-EQ clipping."
         } else {
             "Detected system Dolby DAX AudioEffect module. Disable system Dolby Atmos in Sound Settings to avoid double-DSP coloration."
         }

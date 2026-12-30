@@ -301,7 +301,13 @@ public final class MacCalibrationAudioRunner: ObservableObject {
 
             let inputNode = tempEngine.inputNode
             let inputFormat = inputNode.outputFormat(forBus: 0)
-            let captureSr = inputFormat.sampleRate > 8000.0 ? inputFormat.sampleRate : 48000.0
+            guard inputFormat.channelCount > 0 && inputFormat.sampleRate > 8000.0 else {
+                self.isCalibrating = false
+                self.calibrationProgress = 0.0
+                self.calibrationStatus = "No active microphone input available for calibration"
+                return
+            }
+            let captureSr = inputFormat.sampleRate
             let captureBox = MacCalibrationPcmCaptureBox(maxSamples: Int(captureSr * 5.5))
 
             inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { buffer, _ in
@@ -360,11 +366,15 @@ public final class MacCalibrationAudioRunner: ObservableObject {
             }
 
             let captured = captureBox.drain()
-            let pcmForAnalysis = captured.count >= 1024 ? captured : sweepMono
-            let effectiveSr = captured.count >= 1024 ? captureSr : sweepSr
+            guard captured.count >= 1024 else {
+                self.isCalibrating = false
+                self.calibrationProgress = 0.0
+                self.calibrationStatus = "Insufficient microphone signal captured — please check mic input and retry"
+                return
+            }
             let result = MacAcousticSweepAnalyzer.analyzeCapturedSweep(
-                pcm: pcmForAnalysis,
-                sampleRate: effectiveSr,
+                pcm: captured,
+                sampleRate: captureSr,
                 mode: mode
             )
             self.lastCalibrationResult = result

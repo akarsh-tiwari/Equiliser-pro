@@ -45,6 +45,7 @@ import {
 } from "../shared/dsp-core.mjs";
 import { WasapiBridge } from "./wasapi-bridge.mjs";
 import {
+  isTrustedHttpsDownloadUrl,
   PERIODIC_CHECK_INTERVAL_MS,
   STARTUP_CHECK_DELAY_MS,
   WindowsAutoUpdater
@@ -438,14 +439,16 @@ function pushConfigToNative() {
     stereoWidth: 1.0 + (Math.max(0, Math.min(100, Number(config.virtualizerPercent) || 0)) / 100.0) * 0.85,
     analogExciterEnabled: Boolean(fx.analogExciterEnabled),
     analogExciterDrivePercent: Number(fx.analogExciterDrivePercent ?? 28),
-    exciterMode: fx.analogExciterEnabled ? 1 : 0,
+    exciterMode: Number.isInteger(fx.exciterMode)
+      ? Math.max(0, Math.min(3, fx.exciterMode))
+      : (fx.analogExciterEnabled ? 1 : 0),
     exciterDrive: Math.max(0, Math.min(1, Number(fx.analogExciterDrivePercent ?? 28) / 100)),
     firConvolverEnabled: Boolean(fx.firConvolverEnabled),
     firConvolverIrName: String(fx.firConvolverIrName || "Studio Mastering Room"),
     firConvolverWetPercent: Number(fx.firConvolverWetPercent ?? 30),
     firConvolverWet: Math.max(0, Math.min(1, Number(fx.firConvolverWetPercent ?? 30) / 100)),
     phaseMode: fx.phaseMode === "LINEAR_PHASE_FFT" ? "LINEAR_PHASE_FFT" : "MINIMUM_PHASE",
-    useCoreDspV2: fx.useCoreDspV2 !== false
+    useCoreDspV2: fx.useCoreDspV2 === true
   });
 }
 
@@ -956,10 +959,18 @@ function startSpectrumLoop() {
     ) {
       aiRuntimeStatus.lastInferenceMs = now;
       aiIsolationStore.setMode(config.aiControlMode);
+      const frameRmsLinear = Number.isFinite(Number(frame?.rms))
+        ? Number(frame.rms)
+        : (Number.isFinite(Number(frame?.rmsDbfs))
+            ? Math.max(0, Math.min(1, 10 ** (Number(frame.rmsDbfs) / 20)))
+            : 0.35);
+      const frameCrest = Number.isFinite(Number(frame?.crest))
+        ? Number(frame.crest)
+        : Math.max(1, Math.min(24, Number(frame?.peakDbfs ?? -6) - Number(frame?.rmsDbfs ?? -16)));
       const pred = liteRtV2Engine.predictFromSpectrum(
         Array.isArray(frame?.bins) ? frame.bins : [],
-        Number(frame?.rms ?? 0.35),
-        Number(frame?.crest ?? 10.0)
+        frameRmsLinear,
+        frameCrest
       );
       const antiMask = computeMultiInstrumentAntiMasking(pred.properties);
       const rawCandidate = pred.dspDeltas.peqBandDeltasDb.map((v, i) => v + (antiMask[i] || 0));
@@ -973,7 +984,13 @@ function startSpectrumLoop() {
     if (now - earHealthStatus.lastTickMs >= 1000) {
       const dtSec = earHealthStatus.lastTickMs > 0 ? Math.min(5, (now - earHealthStatus.lastTickMs) / 1000) : 1.0;
       earHealthStatus.lastTickMs = now;
-      const rmsFrac = active ? Math.max(0.05, Math.min(1.0, Number(frame?.rms ?? 0.35))) : 0.0;
+      const rmsFrac = active
+        ? Math.max(0.05, Math.min(1.0, Number.isFinite(Number(frame?.rms))
+            ? Number(frame.rms)
+            : (Number.isFinite(Number(frame?.rmsDbfs))
+                ? 10 ** (Number(frame.rmsDbfs) / 20)
+                : 0.35)))
+        : 0.0;
       const volBoostDb = 20 * Math.log10(Math.max(100, Number(config.volumeBoostPercent) || 100) / 100);
       const isHeadphones = automationStatus.activeEndpointType !== "SPEAKER";
       earHealthStatus.estimatedSplDbA = active
@@ -1558,7 +1575,7 @@ function registerIpcHandlers() {
         restoreBackupJson: (raw) => {
           const parsed = parseIncomingPresetOrBackup(raw);
           if (parsed?.kind === "backup") {
-            config = sanitizeWindowsConfig(mergeBackupPayload(config, parsed.payload));
+            config = sanitizeWindowsConfig(mergeBackupPayload(config, parsed.backup));
             broadcastConfig();
           }
         },
@@ -1636,8 +1653,12 @@ function registerIpcHandlers() {
     return windowsAutoUpdater.getStatus();
   });
 
-  ipcMain.handle("equiliser:install-verified-update", async (_e, { installer, silent }) => {
-    const verified = await windowsAutoUpdater.downloadAndVerifyInstaller(installer);
+  ipcMain.handle("equiliser:install-verified-update", async (_e, { silent } = {}) => {
+    const trustedInstaller = pendingUpdateInfo?.installer;
+    if (!trustedInstaller) {
+      throw new Error("No verified update installer is available. Run Check for Updates first.");
+    }
+    const verified = await windowsAutoUpdater.downloadAndVerifyInstaller(trustedInstaller);
     const launch = windowsAutoUpdater.launchVerifiedInstaller(verified, { silent: Boolean(silent) });
     return { ...verified, ...launch };
   });
@@ -1650,7 +1671,7 @@ function openPendingUpdatePrompt(updateInfo) {
     mainWindow.webContents.send("equiliser:update-available", updateInfo);
   }
   const targetUrl = updateInfo.installer?.downloadUrl || updateInfo.releaseUrl;
-  if (targetUrl) {
+  if (targetUrl && isTrustedHttpsDownloadUrl(targetUrl)) {
     shell.openExternal(targetUrl);
   }
 }

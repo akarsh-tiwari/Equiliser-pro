@@ -865,38 +865,37 @@ public final class EquiliserStore: ObservableObject {
         }
 
         // 2. Per-App EQ Auto-Profile Switching (Spotify, Apple Music, Safari, Chrome, VLC, etc.)
-        guard config.perAppAutoProfileSwitch else {
-            activePerAppProfileBanner = nil
-            return
-        }
+        if config.perAppAutoProfileSwitch {
+            let frontBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+            let playingBound = procs.filter { proc in
+                proc.isRunningOutput && config.perAppRules[proc.bundleId]?.eqPresetId != nil
+            }
+            let chosenProc = playingBound.first(where: { $0.bundleId == frontBundle }) ?? playingBound.first
 
-        let frontBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        let playingBound = procs.filter { proc in
-            proc.isRunningOutput && config.perAppRules[proc.bundleId]?.eqPresetId != nil
-        }
-        let chosenProc = playingBound.first(where: { $0.bundleId == frontBundle }) ?? playingBound.first
-
-        if let proc = chosenProc,
-           let presetId = config.perAppRules[proc.bundleId]?.eqPresetId,
-           let targetPreset = MacBuiltInPresets.findById(presetId) ?? config.customPresets.first(where: { $0.id == presetId }) {
-            activePerAppProfileBanner = "\(proc.name) • \(targetPreset.name)"
-            if currentForegroundBoundAppId != proc.bundleId {
-                if prePerAppSnapshot == nil {
-                    prePerAppSnapshot = captureCurrentSnapshot()
+            if let proc = chosenProc,
+               let presetId = config.perAppRules[proc.bundleId]?.eqPresetId,
+               let targetPreset = MacBuiltInPresets.findById(presetId) ?? config.customPresets.first(where: { $0.id == presetId }) {
+                activePerAppProfileBanner = "\(proc.name) • \(targetPreset.name)"
+                if currentForegroundBoundAppId != proc.bundleId {
+                    if prePerAppSnapshot == nil {
+                        prePerAppSnapshot = captureCurrentSnapshot()
+                    }
+                    currentForegroundBoundAppId = proc.bundleId
+                    if config.activePresetId != targetPreset.id {
+                        applyPresetCurveInternal(targetPreset, disableAutoMode: false)
+                        bannerMessage = "Per-App EQ: '\(targetPreset.name)' for \(proc.name)"
+                    }
                 }
-                currentForegroundBoundAppId = proc.bundleId
-                if config.activePresetId != targetPreset.id {
-                    applyPresetCurveInternal(targetPreset, disableAutoMode: false)
-                    bannerMessage = "Per-App EQ: '\(targetPreset.name)' for \(proc.name)"
+            } else if currentForegroundBoundAppId != nil {
+                currentForegroundBoundAppId = nil
+                activePerAppProfileBanner = nil
+                if let snap = prePerAppSnapshot {
+                    prePerAppSnapshot = nil
+                    restoreSnapshot(snap)
                 }
             }
-        } else if currentForegroundBoundAppId != nil {
-            currentForegroundBoundAppId = nil
+        } else {
             activePerAppProfileBanner = nil
-            if let snap = prePerAppSnapshot {
-                prePerAppSnapshot = nil
-                restoreSnapshot(snap)
-            }
         }
 
         // 3. E-Core QOS_CLASS_BACKGROUND AI Adaptive EQ + LiteRT v2 Multi-Head + Ear Health Dose
@@ -1266,7 +1265,10 @@ public final class EquiliserStore: ObservableObject {
     }
 
     public func requestVolumeBoost(_ percent: Double) {
-        let clamped = min(max(percent, 100.0), 200.0)
+        let maxPercent = config.earHealthMaxDbLockEnabled
+            ? 100.0 + min(max(config.earHealthMaxBoostDb, 0.0), 10.0) * 10.0
+            : 200.0
+        let clamped = min(max(percent, 100.0), maxPercent)
         if clamped > 100.5 && !config.volumeBoostWarningAccepted {
             pendingVolumeBoostPercent = clamped
             showVolumeBoostWarningAlert = true
@@ -1278,14 +1280,20 @@ public final class EquiliserStore: ObservableObject {
                 cfg.limiterEnabled = true
             }
         }
+        if config.earHealthMaxDbLockEnabled && percent > maxPercent + 0.1 {
+            bannerMessage = "Ear Health Safety Lock capped boost at \(Int(maxPercent))%"
+        }
     }
 
     public func acceptVolumeBoostWarning() {
         showVolumeBoostWarningAlert = false
-        let target = max(pendingVolumeBoostPercent, 115.0)
+        let maxPercent = config.earHealthMaxDbLockEnabled
+            ? 100.0 + min(max(config.earHealthMaxBoostDb, 0.0), 10.0) * 10.0
+            : 200.0
+        let target = min(max(pendingVolumeBoostPercent, 115.0), maxPercent)
         persistAndSync { cfg in
             cfg.volumeBoostWarningAccepted = true
-            cfg.volumeBoostPercent = min(max(target, 100.0), 200.0)
+            cfg.volumeBoostPercent = target
             cfg.limiterEnabled = true
         }
         bannerMessage = "Safe Volume Booster active (-0.5 dBFS True-Peak Volume Guard engaged)"
@@ -1877,8 +1885,9 @@ public final class EquiliserStore: ObservableObject {
                     ? "Launch at Login enabled via SMAppService.mainApp"
                     : "Launch at Login disabled"
             } catch {
-                persistAndSync { $0.launchAtLogin = enabled }
-                bannerMessage = "Launch at Login preference saved (install .app in /Applications to register)"
+                let actual = SMAppService.mainApp.status == .enabled
+                persistAndSync { $0.launchAtLogin = actual }
+                bannerMessage = "Launch at Login failed (move app to /Applications and retry): \(error.localizedDescription)"
             }
         }
     }
@@ -2258,7 +2267,7 @@ public final class EquiliserStore: ObservableObject {
         return EqPreset(
             id: "custom_live",
             name: (activePreset?.name ?? "Studio Curve") + " (Custom)",
-            subtitle: "Exported from Equiliser Pro for macOS — v1.1.0",
+            subtitle: "Exported from Equiliser Pro for macOS — v1.1.1",
             category: "Custom",
             isBuiltIn: false,
             bands: config.bands,
@@ -2386,7 +2395,7 @@ public final class EquiliserStore: ObservableObject {
 
     public func exportCrossPlatformBackupPanel() {
         let panel = NSSavePanel()
-        panel.title = "Export Full Equiliser Pro JSON Backup (v1.1.0)"
+        panel.title = "Export Full Equiliser Pro JSON Backup (v1.1.1)"
         panel.nameFieldStringValue = "equiliser_pro_v3_full_backup.json"
         panel.allowedContentTypes = [.json]
         if panel.runModal() == .OK, let url = panel.url {
@@ -2464,7 +2473,7 @@ public final class EquiliserStore: ObservableObject {
         if let url = URL(string: "https://github.com/akarsh-tiwari/Equiliser-pro/releases") {
             NSWorkspace.shared.open(url)
         }
-        bannerMessage = "Thank you for supporting Equiliser Pro v1.1.0!"
+        bannerMessage = "Thank you for supporting Equiliser Pro v1.1.1!"
     }
 
     public func snoozeRatingBanner() {

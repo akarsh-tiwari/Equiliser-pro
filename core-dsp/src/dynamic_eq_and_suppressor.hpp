@@ -72,8 +72,10 @@ public:
                 const double rel = releaseCoeff_[b];
 
                 for (uint32_t i = 0; i < chunk; ++i) {
-                    const double mono = 0.5 * (left[offset + i] + right[offset + i]);
-                    const double sc = std::fabs(detectors_[b].process(mono));
+                    const SimdDouble2 det = detectors_[b].processStereo(
+                        SimdDouble2(left[offset + i], right[offset + i])
+                    );
+                    const double sc = std::max(std::fabs(det.left()), std::fabs(det.right()));
                     if (sc > env) {
                         env = att * env + (1.0 - att) * sc;
                     } else {
@@ -94,16 +96,19 @@ public:
                     targetGainDb = -std::min(reduction, maxCut);
                 }
 
-                smoothedGainDb_[b] += 0.25 * (targetGainDb - smoothedGainDb_[b]);
+                const double smoothAlpha = 1.0 - std::exp(-static_cast<double>(chunk) / (0.0023 * sampleRate_));
+                smoothedGainDb_[b] += smoothAlpha * (targetGainDb - smoothedGainDb_[b]);
                 if (std::fabs(smoothedGainDb_[b]) > 0.02) {
                     filters_[b].setCoeffs(StereoBiquadD::makeFilter(
                         EQ_FILTER_PEAK,
                         sampleRate_,
-                        bands_[b].frequency_hz,
+                        clampDouble(bands_[b].frequency_hz, 20.0, sampleRate_ * 0.46),
                         smoothedGainDb_[b],
-                        bands_[b].q
+                        clampDouble(bands_[b].q, 0.3, 16.0)
                     ));
                     filters_[b].processBlock(left + offset, right + offset, chunk);
+                } else {
+                    filters_[b].reset();
                 }
             }
             offset += chunk;
@@ -116,7 +121,7 @@ private:
     uint32_t bandCount_ = 0u;
 
     std::array<EqCoreDynamicBandParam, EQ_CORE_DYN_EQ_MAX_BANDS> bands_{};
-    std::array<MonoBiquadD, EQ_CORE_DYN_EQ_MAX_BANDS> detectors_{};
+    std::array<StereoBiquadD, EQ_CORE_DYN_EQ_MAX_BANDS> detectors_{};
     std::array<StereoBiquadD, EQ_CORE_DYN_EQ_MAX_BANDS> filters_{};
     std::array<double, EQ_CORE_DYN_EQ_MAX_BANDS> attackCoeff_{};
     std::array<double, EQ_CORE_DYN_EQ_MAX_BANDS> releaseCoeff_{};

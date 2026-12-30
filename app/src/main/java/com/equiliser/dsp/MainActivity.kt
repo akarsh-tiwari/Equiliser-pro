@@ -41,7 +41,7 @@ class MainActivity : AppCompatActivity() {
         if (granted) {
             viewModel.showBanner("Live hardware FFT audio capture enabled")
         } else {
-            viewModel.showBanner("Using EQ-reactive visualizer pulse")
+            viewModel.showBanner("Microphone/FFT denied — live visualizer will stay idle until enabled")
         }
     }
 
@@ -255,6 +255,7 @@ class MainActivity : AppCompatActivity() {
         runCatching {
             viewModel.setUiForegroundVisible(true)
             viewModel.refreshEnvironment(this)
+            viewModel.refreshUpdateInstallPermission()
         }.onFailure {
             CrashReporter.recordNonFatal(applicationContext, "onResume", it)
         }
@@ -282,8 +283,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent?.getBooleanExtra(com.equiliser.dsp.update.UpdateNotificationHelper.EXTRA_OPEN_UPDATE_DIALOG, false) == true) {
+            val startDownload = intent.getBooleanExtra(
+                com.equiliser.dsp.update.UpdateNotificationHelper.EXTRA_START_UPDATE_DOWNLOAD,
+                false
+            )
             intent.removeExtra(com.equiliser.dsp.update.UpdateNotificationHelper.EXTRA_OPEN_UPDATE_DIALOG)
-            viewModel.requestOpenUpdateDialogFromNotification()
+            intent.removeExtra(com.equiliser.dsp.update.UpdateNotificationHelper.EXTRA_START_UPDATE_DOWNLOAD)
+            viewModel.requestOpenUpdateDialogFromNotification(autoStartDownload = startDownload)
         }
         val action = intent?.action ?: return
         when (action) {
@@ -306,14 +312,22 @@ class MainActivity : AppCompatActivity() {
                     dataUri.host.equals("action", ignoreCase = true)
                 ) {
                     val app = application as EquiliserApp
-                    val parsed = com.equiliser.dsp.automation.TaskerCommandParser.parseDeepLinkUriString(
-                        rawUri = dataUri.toString(),
-                        customPresets = app.repository.configFlow.value.customPresets
-                    )
-                    parsed.onSuccess { cmd ->
-                        viewModel.executeAutomationCommand(cmd)
-                    }.onFailure { err ->
-                        viewModel.showBanner("Shortcut action ignored: ${err.message}")
+                    lifecycleScope.launch {
+                        val cfg = runCatching { app.repository.awaitLoadedConfig() }
+                            .getOrDefault(app.repository.configFlow.value)
+                        if (!cfg.externalAutomationEnabled) {
+                            viewModel.showBanner("External automation link blocked. Enable Tasker & External Automation in Settings to allow eqpro://action links.")
+                            return@launch
+                        }
+                        val parsed = com.equiliser.dsp.automation.TaskerCommandParser.parseDeepLinkUriString(
+                            rawUri = dataUri.toString(),
+                            customPresets = cfg.customPresets
+                        )
+                        parsed.onSuccess { cmd ->
+                            viewModel.executeAutomationCommand(cmd)
+                        }.onFailure { err ->
+                            viewModel.showBanner("Shortcut action ignored: ${err.message}")
+                        }
                     }
                 } else if (dataUri.scheme.equals("eqpro", ignoreCase = true)) {
                     viewModel.importEqProOrCodeFromText(dataUri.toString(), "Shared Preset")

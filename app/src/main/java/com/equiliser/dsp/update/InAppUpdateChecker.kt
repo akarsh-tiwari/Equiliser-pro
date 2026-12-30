@@ -2,27 +2,38 @@ package com.equiliser.dsp.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import com.equiliser.dsp.BuildConfig
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.Locale
+import kotlin.coroutines.coroutineContext
 
 /**
- * Play-Policy-Compliant In-App Update Checker for Equiliser Pro.
+ * In-App Update Checker & Verified APK Downloader/Installer for Equiliser Pro.
  *
  * - Queries the official GitHub Releases JSON API over HTTPS with ETag / If-None-Match caching.
- * - Ignores `draft` and `prerelease` entries unless the user explicitly opts into beta updates.
- * - Deduplicates update alerts via `lastNotifiedVersion`.
- * - Fetches and parses `SHA256SUMS.txt` (or asset `digest` field) to expose verified checksums.
- * - Never requests `REQUEST_INSTALL_PACKAGES` and never performs Dynamic Code Loading (DCL);
- *   downloads open strictly in the user's trusted browser via `Intent.ACTION_VIEW`.
+ * - Restricts URLs strictly to HTTPS on allowlisted GitHub hosts scoped to `/akarsh-tiwari/Equiliser-pro/`.
+ * - Streams APK updates inside the app to `cacheDir/updates/` with a 250 MiB cap, timeouts, and cancellation.
+ * - Fails closed on missing/mismatched SHA-256 checksums, wrong package name, downgrade versionCode,
+ *   or mismatched signing certificates in release builds.
+ * - Invokes Android's system Package Installer via `FileProvider` (no silent/root installs).
  */
 data class ReleaseAssetInfo(
     val name: String,
@@ -125,7 +136,34 @@ sealed class UpdateCheckUiState {
     data class Error(val message: String) : UpdateCheckUiState()
 }
 
+sealed class InAppUpdateDownloadState {
+    data object Idle : InAppUpdateDownloadState()
+    data class Downloading(
+        val version: String,
+        val bytesDownloaded: Long,
+        val totalBytes: Long,
+        val percent: Int
+    ) : InAppUpdateDownloadState()
+    data class Verifying(val version: String) : InAppUpdateDownloadState()
+    data class ReadyToInstall(
+        val info: ReleaseUpdateInfo,
+        val apkFilePath: String,
+        val sha256: String
+    ) : InAppUpdateDownloadState()
+    data class PermissionRequired(
+        val info: ReleaseUpdateInfo,
+        val apkFilePath: String,
+        val sha256: String
+    ) : InAppUpdateDownloadState()
+    data class Error(val message: String, val info: ReleaseUpdateInfo? = null) : InAppUpdateDownloadState()
+}
+
 object InAppUpdateChecker {
+
+    const val REPO_OWNER = "akarsh-tiwari"
+    const val REPO_NAME = "Equiliser-pro"
+    private const val REPO_PATH_PREFIX = "/akarsh-tiwari/equiliser-pro/"
+    private const val API_REPO_PATH_PREFIX = "/repos/akarsh-tiwari/equiliser-pro/"
 
     const val DEFAULT_LATEST_RELEASE_API =
         "https://api.github.com/repos/akarsh-tiwari/Equiliser-pro/releases/latest"
@@ -136,7 +174,12 @@ object InAppUpdateChecker {
     const val APP_OPEN_THROTTLE_MS = 6L * 60L * 60L * 1000L
     const val PERIODIC_CHECK_INTERVAL_HOURS = 12L
     const val MAX_RESPONSE_BYTES = 1_048_576
-    private const val MAX_REDIRECTS = 3
+    const val MAX_APK_BYTES = 250L * 1024L * 1024L
+    const val UPDATES_CACHE_DIR = "updates"
+    private const val MAX_REDIRECTS = 5
+    private const val DOWNLOAD_CONNECT_TIMEOUT_MS = 12_000
+    private const val DOWNLOAD_READ_TIMEOUT_MS = 30_000
+    private const val PROGRESS_THROTTLE_MS = 150L
 
     private val TRUSTED_HTTPS_HOSTS = setOf(
         "github.com",
@@ -171,7 +214,7 @@ object InAppUpdateChecker {
         override fun get(url: String, headers: Map<String, String>): UpdateHttpResponse {
             var currentUrl = url
             for (hop in 0..MAX_REDIRECTS) {
-                require(isTrustedHttpsUrl(currentUrl)) { "Untrusted update host" }
+                require(isTrustedHttpsUrl(currentUrl)) { "Untrusted update host or repository path" }
                 val connection = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 8_000
@@ -218,12 +261,26 @@ object InAppUpdateChecker {
         }
     }
 
+    /**
+     * Enforces HTTPS, allowlisted GitHub hosts, no embedded userinfo, and repository scoping
+     * to `akarsh-tiwari/Equiliser-pro` on `github.com`, `api.github.com`, and `raw.githubusercontent.com`.
+     */
     fun isTrustedHttpsUrl(urlString: String?): Boolean {
         if (urlString.isNullOrBlank()) return false
         return runCatching {
             val url = URL(urlString.trim())
-            url.protocol.equals("https", ignoreCase = true) &&
-                TRUSTED_HTTPS_HOSTS.contains(url.host.lowercase(Locale.ROOT))
+            if (!url.protocol.equals("https", ignoreCase = true)) return@runCatching false
+            if (!url.userInfo.isNullOrEmpty()) return@runCatching false
+            val host = url.host.lowercase(Locale.ROOT)
+            if (!TRUSTED_HTTPS_HOSTS.contains(host)) return@runCatching false
+            val path = (url.path ?: "").lowercase(Locale.ROOT)
+            when (host) {
+                "github.com" -> path.startsWith(REPO_PATH_PREFIX) || path == "/akarsh-tiwari/equiliser-pro"
+                "api.github.com" -> path.startsWith(API_REPO_PATH_PREFIX)
+                "raw.githubusercontent.com" -> path.startsWith(REPO_PATH_PREFIX)
+                "objects.githubusercontent.com", "release-assets.githubusercontent.com" -> path.isNotEmpty()
+                else -> false
+            }
         }.getOrDefault(false)
     }
 
@@ -236,7 +293,7 @@ object InAppUpdateChecker {
     }
 
     /**
-     * Compares two semantic version strings (e.g. "1.0.5" vs "1.0.6", or "1.0.5-rc.1" vs "1.0.5").
+     * Compares two semantic version strings (e.g. "1.0.5" vs "1.0.6", "1.0.5-alpha.10" vs "1.0.5-alpha.2").
      * Returns > 0 if [candidate] > [current], 0 if equal, < 0 if [candidate] < [current].
      */
     fun compareSemver(candidate: String, current: String): Int {
@@ -260,7 +317,27 @@ object InAppUpdateChecker {
 
         if (preA.isEmpty() && preB.isNotEmpty()) return 1
         if (preA.isNotEmpty() && preB.isEmpty()) return -1
-        return preA.compareTo(preB)
+        if (preA == preB) return 0
+
+        val idA = preA.split(".")
+        val idB = preB.split(".")
+        val idMax = maxOf(idA.size, idB.size)
+        for (i in 0 until idMax) {
+            if (i >= idA.size) return -1
+            if (i >= idB.size) return 1
+            val segA = idA[i]
+            val segB = idB[i]
+            if (segA == segB) continue
+            val numA = segA.toLongOrNull()
+            val numB = segB.toLongOrNull()
+            return when {
+                numA != null && numB != null -> numA.compareTo(numB)
+                numA != null -> -1 // numeric identifiers have lower precedence than non-numeric per SemVer 2.0
+                numB != null -> 1
+                else -> segA.compareTo(segB)
+            }
+        }
+        return 0
     }
 
     /**
@@ -278,7 +355,7 @@ object InAppUpdateChecker {
             .filter { it.isNotBlank() && !it.startsWith("<!--") }
             .take(maxLines)
             .toList()
-        if (lines.isEmpty()) return "Tap to view release notes and download options."
+        if (lines.isEmpty()) return "Tap to download and install inside the app."
         val joined = lines.joinToString("\n")
         return if (joined.length <= maxChars) joined else joined.take(maxChars - 1).trimEnd() + "…"
     }
@@ -399,10 +476,6 @@ object InAppUpdateChecker {
         )
     }
 
-    /**
-     * Checks whether a user notification should be triggered for [info] with deduplication
-     * against [cacheStore.lastNotifiedVersion].
-     */
     fun shouldNotifyForRelease(info: ReleaseUpdateInfo, cacheStore: UpdateCacheStore): Boolean {
         if (!cacheStore.notifyOnNewUpdates) return false
         if (!info.isUpdateAvailable || info.isDraft) return false
@@ -435,7 +508,7 @@ object InAppUpdateChecker {
                 matched = false,
                 computedSha256 = computed,
                 expectedSha256 = null,
-                message = "Computed SHA-256 fingerprint (no published SHA256SUMS.txt entry to compare against)."
+                message = "Missing published SHA-256 checksum — refusing to install unverified APK."
             )
         }
         val matched = MessageDigest.isEqual(
@@ -449,9 +522,304 @@ object InAppUpdateChecker {
             message = if (matched) {
                 "SHA-256 verified! File matches official GitHub Release checksum."
             } else {
-                "SHA-256 mismatch! Do NOT install this file — it does not match the official release checksum."
+                "SHA-256 mismatch! File deleted — it does not match the official release checksum."
             }
         )
+    }
+
+    /**
+     * Pure helper verifying byte count against [MAX_APK_BYTES] for unit testing & download guard.
+     */
+    internal fun validateDownloadSize(contentLength: Long, maxBytes: Long = MAX_APK_BYTES): Boolean {
+        if (contentLength < 0L) return true // unknown chunked size; enforced dynamically while streaming
+        return contentLength <= maxBytes
+    }
+
+    fun updatesDirectory(context: Context): File {
+        val dir = File(context.cacheDir, UPDATES_CACHE_DIR)
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    fun sanitizeVersionForFileName(version: String): String {
+        val safe = normalizeVersion(version).replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        return safe.ifEmpty { "update" }
+    }
+
+    fun targetApkFile(context: Context, version: String): File {
+        val fileName = "Equiliser-Pro-v${sanitizeVersionForFileName(version)}.apk"
+        return File(updatesDirectory(context), fileName)
+    }
+
+    fun cleanupOldApks(context: Context, keepFilePath: String? = null) {
+        runCatching {
+            val dir = File(context.cacheDir, UPDATES_CACHE_DIR)
+            if (!dir.isDirectory) return
+            val keepCanonical = keepFilePath?.let { runCatching { File(it).canonicalPath }.getOrNull() }
+            dir.listFiles()?.forEach { file ->
+                val isKeep = keepCanonical != null &&
+                    runCatching { file.canonicalPath == keepCanonical }.getOrDefault(false)
+                if (!isKeep) {
+                    runCatching { file.delete() }
+                }
+            }
+        }
+    }
+
+    fun canInstallPackages(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+        } else {
+            true
+        }
+    }
+
+    fun openUnknownSourcesSettings(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
+        return runCatching {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun signingCertSha256Set(packageInfo: PackageInfo): Set<String> {
+        val result = LinkedHashSet<String>()
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val si = packageInfo.signingInfo ?: return emptySet()
+            if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
+        } else {
+            @Suppress("DEPRECATION")
+            packageInfo.signatures
+        }
+        signatures?.forEach { sig ->
+            val digest = MessageDigest.getInstance("SHA-256").digest(sig.toByteArray())
+            result.add(digest.joinToString("") { "%02x".format(it) })
+        }
+        return result
+    }
+
+    @Suppress("DEPRECATION")
+    private fun packageVersionCode(packageInfo: PackageInfo): Long {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            packageInfo.longVersionCode
+        } else {
+            packageInfo.versionCode.toLong()
+        }
+    }
+
+    /**
+     * Verifies downloaded APK archive metadata before launching the system installer:
+     * 1) `packageName == context.packageName`
+     * 2) `longVersionCode > currentLongVersionCode`
+     * 3) Signing certificate SHA-256 matches installed app (fail closed in release builds).
+     */
+    fun verifyDownloadedApkArchive(context: Context, apkFile: File): Result<Unit> = runCatching {
+        require(apkFile.isFile && apkFile.length() > 0L) { "Downloaded APK file is missing or empty" }
+        val pm = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_SIGNATURES
+        }
+        val archiveInfo: PackageInfo? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.PackageInfoFlags.of(flags.toLong()))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+        }
+        requireNotNull(archiveInfo) { "Downloaded file is not a valid Android APK archive" }
+        require(archiveInfo.packageName == context.packageName) {
+            "APK package mismatch (expected ${context.packageName}, got ${archiveInfo.packageName})"
+        }
+
+        val installedInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(context.packageName, flags)
+        }
+        val newCode = packageVersionCode(archiveInfo)
+        val curCode = packageVersionCode(installedInfo)
+        require(newCode > curCode) {
+            "Refusing downgrade or duplicate APK build ($newCode <= $curCode)"
+        }
+
+        val installedCerts = signingCertSha256Set(installedInfo)
+        val archiveCerts = signingCertSha256Set(archiveInfo)
+        if (!BuildConfig.DEBUG) {
+            require(installedCerts.isNotEmpty() && archiveCerts.isNotEmpty()) {
+                "Unable to read APK signing certificate for verification"
+            }
+            require(installedCerts.intersect(archiveCerts).isNotEmpty()) {
+                "APK signing certificate does not match the installed app"
+            }
+        }
+    }
+
+    /**
+     * Streams the official release APK to `cacheDir/updates/`, verifies SHA-256 (fail closed),
+     * and validates APK metadata/signature via `PackageManager.getPackageArchiveInfo`.
+     */
+    suspend fun downloadAndVerifyApk(
+        context: Context,
+        info: ReleaseUpdateInfo,
+        onProgress: (bytesDownloaded: Long, totalBytes: Long, percent: Int) -> Unit,
+        onVerifying: () -> Unit = {}
+    ): Result<File> = withContext(Dispatchers.IO) {
+        val asset = info.apkAsset
+            ?: return@withContext Result.failure(IllegalStateException("Release does not include an Android APK asset"))
+        if (!isTrustedHttpsUrl(asset.downloadUrl)) {
+            return@withContext Result.failure(IllegalArgumentException("Untrusted APK download URL"))
+        }
+        val expectedHash = asset.sha256?.trim()?.lowercase(Locale.ROOT)
+        if (expectedHash.isNullOrEmpty() || !SHA256_REGEX.matches(expectedHash)) {
+            return@withContext Result.failure(
+                IllegalStateException("Published SHA-256 checksum is missing; refusing unverified in-app install")
+            )
+        }
+        if (!validateDownloadSize(asset.sizeBytes)) {
+            return@withContext Result.failure(
+                IllegalStateException("APK exceeds maximum allowed size (${MAX_APK_BYTES / (1024 * 1024)} MiB)")
+            )
+        }
+
+        val destFile = targetApkFile(context, info.latestVersion)
+        val tempFile = File(destFile.parentFile, "${destFile.name}.part")
+        cleanupOldApks(context, keepFilePath = destFile.absolutePath)
+
+        try {
+            var currentUrl = asset.downloadUrl
+            var connection: HttpURLConnection? = null
+            var code = -1
+            for (hop in 0..MAX_REDIRECTS) {
+                coroutineContext.ensureActive()
+                require(isTrustedHttpsUrl(currentUrl)) { "Untrusted redirect URL during APK download" }
+                val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = DOWNLOAD_CONNECT_TIMEOUT_MS
+                    readTimeout = DOWNLOAD_READ_TIMEOUT_MS
+                    instanceFollowRedirects = false
+                    setRequestProperty("Accept", "application/octet-stream")
+                    setRequestProperty("User-Agent", "EquiliserPro-Android/${normalizeVersion(BuildConfig.VERSION_NAME)}")
+                }
+                code = conn.responseCode
+                if (code in setOf(301, 302, 303, 307, 308)) {
+                    val location = conn.getHeaderField("Location")?.trim()
+                    conn.disconnect()
+                    require(!location.isNullOrBlank()) { "Redirect missing Location header" }
+                    val resolved = URL(URL(currentUrl), location).toString()
+                    require(isTrustedHttpsUrl(resolved)) { "Redirected to untrusted host" }
+                    currentUrl = resolved
+                    continue
+                }
+                connection = conn
+                break
+            }
+
+            val activeConn = connection
+                ?: throw IllegalStateException("Too many redirects while downloading APK")
+            try {
+                if (code !in 200..299) {
+                    throw IllegalStateException("APK download failed with HTTP $code")
+                }
+                val finalUrl = activeConn.url?.toString() ?: currentUrl
+                require(isTrustedHttpsUrl(finalUrl)) { "Redirected to untrusted host" }
+
+                val headerLen = activeConn.contentLengthLong
+                if (!validateDownloadSize(headerLen)) {
+                    throw IllegalStateException("APK exceeds maximum allowed size (${MAX_APK_BYTES / (1024 * 1024)} MiB)")
+                }
+                val totalBytes = when {
+                    headerLen > 0L -> headerLen
+                    asset.sizeBytes > 0L -> asset.sizeBytes
+                    else -> -1L
+                }
+
+                var bytesDownloaded = 0L
+                var lastEmitMs = 0L
+                val buffer = ByteArray(32 * 1024)
+                activeConn.inputStream.use { input ->
+                    FileOutputStream(tempFile).use { output ->
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            bytesDownloaded += read
+                            if (bytesDownloaded > MAX_APK_BYTES) {
+                                throw IllegalStateException("APK exceeded maximum allowed size while downloading")
+                            }
+                            output.write(buffer, 0, read)
+                            val nowMs = System.currentTimeMillis()
+                            if (nowMs - lastEmitMs >= PROGRESS_THROTTLE_MS || (totalBytes > 0L && bytesDownloaded >= totalBytes)) {
+                                lastEmitMs = nowMs
+                                val pct = if (totalBytes > 0L) {
+                                    ((bytesDownloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                                } else {
+                                    -1
+                                }
+                                onProgress(bytesDownloaded, totalBytes, pct)
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+            } finally {
+                activeConn.disconnect()
+            }
+
+            coroutineContext.ensureActive()
+            onVerifying()
+
+            val shaResult = FileInputStream(tempFile).use { verifyStreamSha256(it, expectedHash) }
+            if (!shaResult.matched) {
+                runCatching { tempFile.delete() }
+                return@withContext Result.failure(IllegalStateException(shaResult.message))
+            }
+
+            if (destFile.exists()) destFile.delete()
+            if (!tempFile.renameTo(destFile)) {
+                tempFile.copyTo(destFile, overwrite = true)
+                tempFile.delete()
+            }
+
+            verifyDownloadedApkArchive(context, destFile).getOrElse { err ->
+                runCatching { destFile.delete() }
+                return@withContext Result.failure(err)
+            }
+
+            cleanupOldApks(context, keepFilePath = destFile.absolutePath)
+            Result.success(destFile)
+        } catch (ce: CancellationException) {
+            runCatching { tempFile.delete() }
+            throw ce
+        } catch (t: Throwable) {
+            runCatching { tempFile.delete() }
+            Result.failure(t)
+        }
+    }
+
+    /**
+     * Launches Android's system Package Installer for a verified APK under `cacheDir/updates/`.
+     */
+    fun launchApkInstaller(context: Context, apkFile: File): Result<Unit> = runCatching {
+        require(apkFile.isFile && apkFile.length() > 0L) { "Verified APK file not found" }
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            apkFile
+        )
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
     }
 
     /**
@@ -553,43 +921,6 @@ object InAppUpdateChecker {
             throttleMs = throttleMs,
             httpClient = httpClient
         )
-    }
-
-    suspend fun fetchLatestRelease(
-        currentVersion: String = BuildConfig.VERSION_NAME,
-        endpointUrl: String = DEFAULT_LATEST_RELEASE_API
-    ): Result<ReleaseUpdateInfo> = withContext(Dispatchers.IO) {
-        runCatching {
-            require(isTrustedHttpsUrl(endpointUrl)) { "Untrusted update endpoint URL" }
-            val jsonResp = defaultHttpClient.get(
-                endpointUrl,
-                mapOf(
-                    "Accept" to "application/vnd.github+json",
-                    "User-Agent" to "EquiliserPro-Android/${normalizeVersion(currentVersion)}"
-                )
-            )
-            val initial = parseReleaseJson(jsonResp.body, currentVersion = currentVersion)
-            val sumsUrl = initial.sha256SumsUrl
-            if (sumsUrl != null && isTrustedHttpsUrl(sumsUrl)) {
-                val sumsText = runCatching {
-                    defaultHttpClient.get(
-                        sumsUrl,
-                        mapOf(
-                            "Accept" to "text/plain",
-                            "User-Agent" to "EquiliserPro-Android/${normalizeVersion(currentVersion)}"
-                        )
-                    ).body
-                }.getOrNull()
-                if (!sumsText.isNullOrBlank()) {
-                    return@runCatching parseReleaseJson(
-                        jsonText = jsonResp.body,
-                        currentVersion = currentVersion,
-                        sha256Map = parseSha256Sums(sumsText)
-                    )
-                }
-            }
-            initial
-        }
     }
 
     suspend fun verifyUriSha256(

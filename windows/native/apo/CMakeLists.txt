@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(EquiliserProAPO VERSION 1.1.0 LANGUAGES CXX)
+project(EquiliserProAPO VERSION 1.1.1 LANGUAGES CXX)
 
 if(NOT WIN32)
     message(FATAL_ERROR "EquiliserProAPO.dll can only be built on Windows (WIN32).")

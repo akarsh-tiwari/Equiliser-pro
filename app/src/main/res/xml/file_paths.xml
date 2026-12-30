@@ -2,4 +2,5 @@
 <paths>
     <cache-path name="shared_presets" path="shared_presets/" />
     <cache-path name="shared_backups" path="shared_backups/" />
+    <cache-path name="apk_updates" path="updates/" />
 </paths>

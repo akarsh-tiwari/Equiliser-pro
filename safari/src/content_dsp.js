@@ -1135,7 +1135,7 @@ import { SafariCoreDspWasmBridge } from "../shared/core_dsp_wasm_bridge.mjs";
     // Keep CoreDSP WASM bridge state synchronized for C++20/WASM parity
     try {
       wasmBridge.setBasicParams({
-        iso10GainsDb: (cfg.bands || []).map((b) => Number(b.gainDb) || 0),
+        isoGainsDb: (cfg.bands || []).map((b) => Number(b.gainDb) || 0),
         exciterDrive: combinedExciter,
         bs2bEnabled: Boolean(sp.bs2bEnabled),
         hrtfEnabled: Boolean(sp.hrtfEnabled),

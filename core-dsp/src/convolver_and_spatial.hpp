@@ -610,7 +610,7 @@ private:
         const double headRadiusM = 0.0875;
         const double speedOfSound = 343.0;
         const double itdSec = (headRadiusM / speedOfSound) * (std::sin(std::min(absAz, kPi * 0.5)) + std::min(absAz, kPi * 0.5)) * std::cos(elRad);
-        const double itdSamples = clampDouble(itdSec * sampleRate_, 0.0, 42.0);
+        const double itdSamples = clampDouble(itdSec * sampleRate_, 0.0, static_cast<double>(kHrirLen - 32u));
 
         const double delayL = (sinAz > 0.0) ? (16.0 + itdSamples) : 16.0;
         const double delayR = (sinAz < 0.0) ? (16.0 + itdSamples) : 16.0;

@@ -4,6 +4,10 @@ This document locks the sequenced delivery plan across all 4 platforms (**Androi
 
 ---
 
+## Released — `v1.1.1` In-App Update Installer, Security Hardening & Core DSP / Platform Fixes
+- **Android Direct In-App Updater:** Notification with **Download & Install** action, live download progress bar + cancel, repo-scoped HTTPS allowlist (`akarsh-tiwari/Equiliser-pro`), mandatory SHA-256 + `PackageInfo` + signing-certificate verification, `FileProvider` handoff to Android's system Package Installer, and old-APK cache cleanup.
+- **Security & Parity Fixes:** Deep-link `externalAutomationEnabled` guard, 5 MiB import cap, LAN Studio IP/rate-limit/auth-timeout hardening, Windows main-process-only `pendingUpdateInfo` IPC + `RESTORE_BACKUP` + `rmsDbfs` AI/Ear Health mapping, Safari `isoGainsDb` + sender validation + URL allowlist, `core-dsp` NaN/SR/nonlinear/anti-phase fixes, and macOS Ear Health/AI/RT/HAL/calibration fixes.
+
 ## Released — `v1.0.6` Cross-Platform Wiring, `core-dsp` Parity & Asset Hardening
 - Regenerated macOS `AppIcon.appiconset` and `AppIcon.icns` from `docs/assets/logo.png`, synced `safari/extension/` prebuilt bundle, and unified all repo/release links under `akarsh-tiwari/Equiliser-pro`.
 - Completed end-to-end wiring for 16-band Pro PEQ + Phase Mode, Studio FX (Dynamic EQ, 24-band Suppressor, Mid/Side EQ, FIR Convolver, BS2B Crossfeed), LiteRT v2.0 Auto-Pilot, Part 6 Ecosystem (Gaming/Car/Metro/Bike, Ear Health, Ambient Mixer, LAN Studio, QR `.eqpro`, Watch Party NTP sync, AES-256-GCM Cloud Sync), and Studio Obsidian theme parity across Android, macOS, Windows, and Safari.
@@ -18,7 +22,7 @@ This document locks the sequenced delivery plan across all 4 platforms (**Androi
 ## Part 0 — CI/CD Stabilization, Version SSOT & Roadmap Lock (Completed)
 - Separate branch/PR CI (`.github/workflows/ci.yml`) from tagged releases (`.github/workflows/release.yml`), upgrade all GitHub Actions (`@v4`/`@v5`/`@v2`) and modern runners (`ubuntu-latest`, `macos-15`, `windows-latest`), and generate `SHA256SUMS.txt` on tagged releases.
 - Fix platform CI blockers across Android (`AndroidManifest.xml` debuggable flag, conditional signing), macOS (Swift 6 strict concurrency compliance, dynamic build scripts), Windows (MSVC C++20 `wasapi_dsp.cc` + `node-gyp`/Electron rebuild), and Safari (`build_safari.mjs` + dynamic version verification).
-- Establish root `VERSION` (`1.0.6`) + `scripts/sync_version.py` as single version source of truth and ignore binary build outputs under `releases/`.
+- Establish root `VERSION` (`1.1.1`) + `scripts/sync_version.py` as single version source of truth and ignore binary build outputs under `releases/`.
 
 ---
 

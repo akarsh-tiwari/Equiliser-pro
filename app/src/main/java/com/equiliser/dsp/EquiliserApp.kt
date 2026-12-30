@@ -72,13 +72,17 @@ import kotlin.math.max
 class EquiliserApp : Application() {
 
     internal val appScope = CoroutineScope(
-        SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, _ -> }
+        SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, err ->
+            CrashReporter.recordNonFatal(this, "appScope", err)
+        }
     )
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val adaptiveDispatcher = Dispatchers.Default.limitedParallelism(1)
     private val adaptiveScope = CoroutineScope(
-        SupervisorJob() + adaptiveDispatcher + CoroutineExceptionHandler { _, _ -> }
+        SupervisorJob() + adaptiveDispatcher + CoroutineExceptionHandler { _, err ->
+            CrashReporter.recordNonFatal(this, "adaptiveScope", err)
+        }
     )
     private val externalControlMutex = Mutex()
     private val tasteOffsetsScratch = FloatArray(10)
@@ -156,6 +160,130 @@ class EquiliserApp : Application() {
 
     private val _btAutoEqSuggestion = MutableStateFlow<AutoEqHeadphoneProfile?>(null)
     val btAutoEqSuggestion: StateFlow<AutoEqHeadphoneProfile?> = _btAutoEqSuggestion.asStateFlow()
+
+    private val _updateDownloadState = MutableStateFlow<com.equiliser.dsp.update.InAppUpdateDownloadState>(
+        com.equiliser.dsp.update.InAppUpdateDownloadState.Idle
+    )
+    val updateDownloadState: StateFlow<com.equiliser.dsp.update.InAppUpdateDownloadState> =
+        _updateDownloadState.asStateFlow()
+    private var updateDownloadJob: kotlinx.coroutines.Job? = null
+    @Volatile
+    private var pendingAutoDownloadAfterCheck = false
+
+    fun consumePendingAutoDownloadAfterCheck(): Boolean {
+        val current = pendingAutoDownloadAfterCheck
+        pendingAutoDownloadAfterCheck = false
+        return current
+    }
+
+    fun setPendingAutoDownloadAfterCheck(pending: Boolean) {
+        pendingAutoDownloadAfterCheck = pending
+    }
+
+    fun startInAppUpdateDownload(info: com.equiliser.dsp.update.ReleaseUpdateInfo) {
+        if (updateDownloadJob?.isActive == true) return
+        updateDownloadJob = appScope.launch {
+            _updateDownloadState.value = com.equiliser.dsp.update.InAppUpdateDownloadState.Downloading(
+                version = info.latestVersion,
+                bytesDownloaded = 0L,
+                totalBytes = info.apkAsset?.sizeBytes ?: -1L,
+                percent = 0
+            )
+            com.equiliser.dsp.update.UpdateNotificationHelper.showDownloadProgressNotification(
+                this@EquiliserApp,
+                info.latestVersion,
+                0L,
+                info.apkAsset?.sizeBytes ?: -1L,
+                0
+            )
+            val result = com.equiliser.dsp.update.InAppUpdateChecker.downloadAndVerifyApk(
+                context = this@EquiliserApp,
+                info = info,
+                onProgress = { done, total, pct ->
+                    _updateDownloadState.value = com.equiliser.dsp.update.InAppUpdateDownloadState.Downloading(
+                        version = info.latestVersion,
+                        bytesDownloaded = done,
+                        totalBytes = total,
+                        percent = pct
+                    )
+                    com.equiliser.dsp.update.UpdateNotificationHelper.showDownloadProgressNotification(
+                        this@EquiliserApp,
+                        info.latestVersion,
+                        done,
+                        total,
+                        pct
+                    )
+                },
+                onVerifying = {
+                    _updateDownloadState.value = com.equiliser.dsp.update.InAppUpdateDownloadState.Verifying(
+                        info.latestVersion
+                    )
+                    com.equiliser.dsp.update.UpdateNotificationHelper.showVerifyingNotification(
+                        this@EquiliserApp,
+                        info.latestVersion
+                    )
+                }
+            )
+            result.fold(
+                onSuccess = { apkFile ->
+                    val expectedSha = info.apkAsset?.sha256.orEmpty()
+                    if (com.equiliser.dsp.update.InAppUpdateChecker.canInstallPackages(this@EquiliserApp)) {
+                        _updateDownloadState.value = com.equiliser.dsp.update.InAppUpdateDownloadState.ReadyToInstall(
+                            info = info,
+                            apkFilePath = apkFile.absolutePath,
+                            sha256 = expectedSha
+                        )
+                        com.equiliser.dsp.update.UpdateNotificationHelper.showReadyToInstallNotification(
+                            this@EquiliserApp,
+                            info.latestVersion,
+                            apkFile
+                        )
+                        // Automatically open Android's system package installer once verified
+                        com.equiliser.dsp.update.InAppUpdateChecker.launchApkInstaller(this@EquiliserApp, apkFile)
+                    } else {
+                        _updateDownloadState.value = com.equiliser.dsp.update.InAppUpdateDownloadState.PermissionRequired(
+                            info = info,
+                            apkFilePath = apkFile.absolutePath,
+                            sha256 = expectedSha
+                        )
+                        com.equiliser.dsp.update.UpdateNotificationHelper.showReadyToInstallNotification(
+                            this@EquiliserApp,
+                            info.latestVersion,
+                            apkFile
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "Unable to download and verify update"
+                    _updateDownloadState.value = com.equiliser.dsp.update.InAppUpdateDownloadState.Error(msg, info)
+                    com.equiliser.dsp.update.UpdateNotificationHelper.showDownloadErrorNotification(
+                        this@EquiliserApp,
+                        msg
+                    )
+                }
+            )
+        }
+    }
+
+    fun cancelInAppUpdateDownload() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        _updateDownloadState.value = com.equiliser.dsp.update.InAppUpdateDownloadState.Idle
+        com.equiliser.dsp.update.UpdateNotificationHelper.cancelUpdateNotification(this)
+    }
+
+    fun refreshReadyUpdatePermissionState() {
+        val cur = _updateDownloadState.value
+        if (cur is com.equiliser.dsp.update.InAppUpdateDownloadState.PermissionRequired &&
+            com.equiliser.dsp.update.InAppUpdateChecker.canInstallPackages(this)
+        ) {
+            _updateDownloadState.value = com.equiliser.dsp.update.InAppUpdateDownloadState.ReadyToInstall(
+                info = cur.info,
+                apkFilePath = cur.apkFilePath,
+                sha256 = cur.sha256
+            )
+        }
+    }
 
     fun dismissBtAutoEqSuggestion() {
         _btAutoEqSuggestion.value = null
@@ -290,6 +418,7 @@ class EquiliserApp : Application() {
         }
 
         runCatching {
+            com.equiliser.dsp.update.InAppUpdateChecker.cleanupOldApks(this)
             com.equiliser.dsp.update.UpdateNotificationHelper.ensureChannel(this)
             val updateStore = com.equiliser.dsp.update.SharedPrefsUpdateCacheStore(this)
             if (updateStore.notifyOnNewUpdates) {
@@ -306,6 +435,7 @@ class EquiliserApp : Application() {
                 kotlinx.coroutines.delay(5_000L)
                 val cfg = repository.configFlow.value
                 val playing = dspEngine.isAudioPlayingFlow.value
+                if (!cfg.dspEnabled || !playing) continue
                 val rms = visualizerEngine.frameFlow.value.overallRms
                 earHealthTracker.recordPlaybackTick(
                     elapsedSeconds = 5f,
@@ -466,6 +596,7 @@ class EquiliserApp : Application() {
                     if (sleepTimerController.stateFlow.value.isActive) {
                         sleepTimerController.cancel()
                     }
+                    ambientSoundMixer.stop()
                     uiSoundController.stopPreview(dspEngine)
                     isSessionActive = false
                     visualizerEngine.setSessionSuspended(true)
@@ -851,7 +982,6 @@ class EquiliserApp : Application() {
                 repository.flushPendingWrites()
                 isSessionActive = false
                 ensureSessionActive()
-                dspEngine.resumeSession(cfg)
                 dspEngine.verifyAndReattachActiveSessions()
                 visualizerEngine.onConfigChanged(cfg)
                 visualizerEngine.setSessionSuspended(false)

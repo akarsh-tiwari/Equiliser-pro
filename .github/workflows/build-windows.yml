@@ -7,6 +7,7 @@ on:
       - "release/**"
     paths:
       - "windows/**"
+      - "core-dsp/**"
       - "VERSION"
       - ".github/workflows/build-windows.yml"
   pull_request:
@@ -15,6 +16,7 @@ on:
       - "release/**"
     paths:
       - "windows/**"
+      - "core-dsp/**"
       - "VERSION"
       - ".github/workflows/build-windows.yml"
   workflow_dispatch:
@@ -62,6 +64,9 @@ jobs:
         run: |
           npx node-gyp --version
           npm run build:native
+
+      - name: Compile & test Windows Audio Processing Object (EquiliserProAPO.dll)
+        run: npm run build:apo
 
       - name: Run Windows DSP tests
         run: npm test

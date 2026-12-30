@@ -343,10 +343,14 @@ def sync_all(version: str, *, check_only: bool) -> list[str]:
             changed=changed,
         )
 
-    # 5. Root README.md release links & badges + PRIVACY_POLICY.md version header
+    # 5. Root README.md release links, Downloads anchor & badges + PRIVACY_POLICY.md version header
+    anchor_ver = version.replace(".", "")
     update_text_file(
         "README.md",
-        [(rf"(v){ANY_SEMVER_PATTERN}", rf"\g<1>{version}")],
+        [
+            (rf"(v){ANY_SEMVER_PATTERN}", rf"\g<1>{version}"),
+            (r"(#-quick-downloads-v)\d+", rf"\g<1>{anchor_ver}"),
+        ],
         check_only=check_only,
         changed=changed,
     )

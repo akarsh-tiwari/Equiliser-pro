@@ -1177,9 +1177,10 @@ public final class AccelerateDspKernel: @unchecked Sendable {
                 binauralDelayL[binauralWriteIdx] = l
                 binauralDelayR[binauralWriteIdx] = r
 
+                let safeRoomTap = min(roomTapSamples, (Self.binauralDelayCapacity * 3) / 5)
                 let crossIdx = (binauralWriteIdx - crossfeedTapSamples + Self.binauralDelayCapacity) & Self.binauralDelayMask
-                let roomIdxL = (binauralWriteIdx - roomTapSamples + Self.binauralDelayCapacity) & Self.binauralDelayMask
-                let roomIdxR = (binauralWriteIdx - ((roomTapSamples * 5) / 4) + Self.binauralDelayCapacity) & Self.binauralDelayMask
+                let roomIdxL = (binauralWriteIdx - safeRoomTap + Self.binauralDelayCapacity) & Self.binauralDelayMask
+                let roomIdxR = (binauralWriteIdx - ((safeRoomTap * 5) / 4) + Self.binauralDelayCapacity) & Self.binauralDelayMask
 
                 crossfeedLpL += crossfeedLpAlpha * (binauralDelayR[crossIdx] - crossfeedLpL)
                 crossfeedLpR += crossfeedLpAlpha * (binauralDelayL[crossIdx] - crossfeedLpR)
@@ -1200,8 +1201,11 @@ public final class AccelerateDspKernel: @unchecked Sendable {
                 }
                 let pan = min(max((orbitEnabled ? sin(orbitPhaseRad) * orbitDepth : 0.0) + staticBalance, -1.0), 1.0)
                 let angle = (pan + 1.0) * (Double.pi * 0.25)
-                l *= cos(angle) * 1.18
-                r *= sin(angle) * 1.18
+                // Unity gain at center (pan == 0 -> cos(pi/4) * sqrt(2) == 1.0)
+                let gainL = cos(angle) * 1.4142135623730951
+                let gainR = sin(angle) * 1.4142135623730951
+                l *= gainL
+                r *= gainR
             }
 
             currentSleepFadeMultiplier += sleepSmoothAlpha * (sleepTarget - currentSleepFadeMultiplier)

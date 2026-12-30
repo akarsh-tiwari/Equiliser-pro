@@ -10,12 +10,12 @@ This document preserves the verified CI/CD configuration, SDK compatibility rule
 | `core-dsp` | `ubuntu-latest` | CMake, C++20 GCC/Clang | Builds `libequiliser_core` shared/static + runs all 19 CTest unit tests |
 | `android` | `ubuntu-latest` | JDK 17 (Temurin), Gradle 8.13 | `./gradlew --no-daemon testDebugUnitTest assembleDebug` |
 | `macos` | `macos-15` (arm64) | CMake + Accelerate, SwiftPM 5.9+, Python 3.12 | `build_core_dsp_mac.sh`, `verify_macos_sources.py`, `swift build`, `swift test` |
-| `windows` | `windows-latest` | Node 22, Python 3.12, MSVC C++20 | `npm install`, `npm run build:native` (`node-gyp`), `npm test` (12 tests) |
-| `safari` | `ubuntu-latest` | Node 22 | `node --test` (18 tests), `node safari/scripts/build_safari.mjs` |
+| `windows` | `windows-latest` | Node 22, Python 3.12, MSVC C++20 | `npm install`, `npm run build:native` (`node-gyp`), `npm run build:apo`, `npm test` (32 tests) |
+| `safari` | `ubuntu-latest` | Node 22 | `node --test` (34 tests), `node safari/scripts/build_safari.mjs` |
 
 ## 2. Single-Source-of-Truth Versioning
 
-- Root `VERSION` file (currently `1.0.6`) controls all 4 platforms, `core-dsp/CMakeLists.txt`, and `core-dsp/include/equiliser_core.h`.
+- Root `VERSION` file (currently `1.1.1`) controls all 4 platforms, `core-dsp/CMakeLists.txt`, and `core-dsp/include/equiliser_core.h`.
 - Run `python3 scripts/sync_version.py --check` before every commit/push.
 - Never hardcode stale version strings (`1.0.2`, etc.) in manifests, plists, or test fixtures.
 

@@ -8,6 +8,33 @@ export const UPDATE_CACHE_STORAGE_KEY = "equiliser_safari_update_cache_v1";
 export const UPDATE_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000;
 export const UPDATE_ALARM_NAME = "equiliser_safari_update_check";
 
+const TRUSTED_SAFARI_HOSTS = new Set([
+  "github.com",
+  "api.github.com",
+  "objects.githubusercontent.com",
+  "release-assets.githubusercontent.com"
+]);
+
+export function isTrustedSafariUpdateUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || ""));
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase();
+    if (!TRUSTED_SAFARI_HOSTS.has(host)) return false;
+    const pathname = (parsed.pathname || "").toLowerCase();
+    if (host === "github.com") {
+      return pathname === "/akarsh-tiwari/equiliser-pro" || pathname.startsWith("/akarsh-tiwari/equiliser-pro/");
+    }
+    if (host === "api.github.com") {
+      return pathname.startsWith("/repos/akarsh-tiwari/equiliser-pro/");
+    }
+    return pathname.length > 1;
+  } catch {
+    return false;
+  }
+}
+
 export function normalizeVersion(raw) {
   const cleaned = String(raw || "0.0.0")
     .trim()
@@ -78,10 +105,10 @@ export function parseSafariReleaseJson(
   const assets = Array.isArray(release.assets) ? release.assets : [];
   const safariAsset = assets.find((a) => /safari.*\.zip$/i.test(String(a?.name || "")))
     || assets.find((a) => /\.zip$/i.test(String(a?.name || "")));
-  const releaseUrl = String(release.html_url || GITHUB_RELEASES_PAGE_URL);
-  const downloadUrl = safariAsset?.browser_download_url
-    ? String(safariAsset.browser_download_url)
-    : releaseUrl;
+  const rawReleaseUrl = String(release.html_url || GITHUB_RELEASES_PAGE_URL);
+  const releaseUrl = isTrustedSafariUpdateUrl(rawReleaseUrl) ? rawReleaseUrl : GITHUB_RELEASES_PAGE_URL;
+  const rawDownloadUrl = safariAsset?.browser_download_url ? String(safariAsset.browser_download_url) : releaseUrl;
+  const downloadUrl = isTrustedSafariUpdateUrl(rawDownloadUrl) ? rawDownloadUrl : releaseUrl;
 
   return {
     skipped: false,
@@ -172,7 +199,10 @@ export async function checkLatestSafariRelease({
     headers["If-None-Match"] = nextCache.etag;
   }
 
-  const res = await fetchImpl(GITHUB_RELEASES_LATEST_URL, { headers });
+  const res = await fetchImpl(GITHUB_RELEASES_LATEST_URL, {
+    headers,
+    signal: AbortSignal.timeout(12000)
+  });
   if (res.status === 304 && nextCache.cachedRelease) {
     const newEtag = getHeader(res, "etag");
     if (newEtag) nextCache.etag = newEtag;

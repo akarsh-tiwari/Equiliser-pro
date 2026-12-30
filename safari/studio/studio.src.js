@@ -679,9 +679,11 @@ document.getElementById("autoEqFile").onchange = async (e) => {
 document.getElementById("exportJson").onclick = () => {
   const blob = new Blob([JSON.stringify(createBackupPayload(cfg), null, 2)], { type: "application/json" });
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
+  const url = URL.createObjectURL(blob);
+  a.href = url;
   a.download = "equiliser_studio_backup.json";
   a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 document.getElementById("themeSelect").onchange = (e) => {
   cfg.backgroundTheme = e.target.value;

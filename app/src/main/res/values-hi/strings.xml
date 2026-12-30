@@ -105,9 +105,25 @@
     <string name="label_version_format">v%1$s (बिल्ड %2$d)</string>
     <string name="label_compat_badge">Android 9 – 17+ समर्थित • 16 KB पेज अलाइन्ड</string>
     <string name="label_wear_bridge">Wear OS वॉच कंट्रोल ब्रिज सक्रिय (/eq/toggle, /eq/preset)</string>
-    <string name="btn_whats_new">नया क्या है (v1.1.0)</string>
+    <string name="btn_whats_new">नया क्या है (v1.1.1)</string>
+    <string name="btn_check_updates">अपडेट जाँचें</string>
     <string name="btn_rate_app">ऐप रेट करें</string>
     <string name="btn_replay_onboarding">सेटअप गाइड</string>
+    <string name="title_update_checker">Equiliser Pro अपडेट्स</string>
+    <string name="status_checking_updates">GitHub रिलीज़ और SHA-256 चेकसम जाँचा जा रहा है…</string>
+    <string name="btn_verify_apk_sha256">APK सत्यापित करें</string>
+    <string name="btn_download_verified_release">रिलीज़ खोलें</string>
+    <string name="btn_view_release_notes">रिलीज़ नोट्स</string>
+    <string name="btn_check_again">फिर से जाँचें</string>
+    <string name="btn_download_and_install">डाउनलोड और इंस्टॉल</string>
+    <string name="btn_install_now">अभी इंस्टॉल करें</string>
+    <string name="btn_retry_update">पुनः प्रयास</string>
+    <string name="btn_allow_unknown_sources">इंस्टॉल अनुमति दें</string>
+    <string name="title_allow_unknown_sources">अपडेट इंस्टॉल करने के लिए अनुमति ज़रूरी</string>
+    <string name="desc_allow_unknown_sources">सत्यापित ऐप अपडेट इंस्टॉल करने की अनुमति दें, फिर वापस आकर इंस्टॉलेशन पूरा करें।</string>
+    <string name="status_downloading_update">v%1$s डाउनलोड हो रहा है…</string>
+    <string name="status_verifying_update">SHA-256 चेकसम और साइनिंग सर्टिफ़िकेट जाँचा जा रहा है…</string>
+    <string name="status_update_ready">v%1$s सत्यापित और इंस्टॉल के लिए तैयार</string>
 
     <!-- Preset Manager & Community Hub -->
     <string name="title_preset_manager">प्रीसेट, शैलियाँ, कम्युनिटी और AutoEQ</string>
@@ -156,9 +172,9 @@
     <string name="btn_grant">अनुमति दें</string>
     <string name="btn_granted">स्वीकृत ✓</string>
 
-    <!-- What's New (v1.1.0) -->
-    <string name="whats_new_badge">v1.1.0 • नया क्या है</string>
-    <string name="whats_new_title">Equiliser Pro v1.1.0 में नया क्या है</string>
+    <!-- What's New (v1.1.1) -->
+    <string name="whats_new_badge">v1.1.1 • नया क्या है</string>
+    <string name="whats_new_title">Equiliser Pro v1.1.1 में नया क्या है</string>
     <string name="whats_new_subtitle">इस रिलीज़ की मुख्य विशेषताएँ:</string>
     <string name="whats_new_cta">समझ गया</string>
     <string name="wn_item1_title">स्टूडियो कैटेगरी टैब और इंटरैक्टिव ग्राफ़</string>
@@ -167,8 +183,8 @@
     <string name="wn_item2_desc">तेज़ Auto-Pilot, Hybrid AI और Manual मोड — स्मूद कर्व मॉर्फ़िंग के साथ।</string>
     <string name="wn_item3_title">500+ AutoEq और कैलिब्रेशन सूट</string>
     <string name="wn_item3_desc">टारगेट कर्व मॉर्फ़, L/R ऑडियोग्राम विज़ार्ड, माइक स्वीप और हेडफ़ोन डायग्नोस्टिक्स।</string>
-    <string name="wn_item4_title">गेमिंग एज ग्लो और सीन मोड</string>
-    <string name="wn_item4_desc">नए थीम, रिएक्टिव एज ग्लो स्टाइल, बैटल रॉयल FPS प्रीसेट और कार HUD मोड।</string>
+    <string name="wn_item4_title">स्टूडियो ऑब्सिडियन और नए एज ग्लो</string>
+    <string name="wn_item4_desc">स्टूडियो ऑब्सिडियन थीम, Studio Pulse और Obsidian Halo एज ग्लो, FPS प्रीसेट और कार HUD मोड।</string>
     <string name="wn_item5_title">स्पॉटलाइट गाइड और रिलीज़ अलर्ट</string>
     <string name="wn_item5_desc">VLC-स्टाइल इंटरैक्टिव क्विक गाइड और बैटरी-फ्रेंडली GitHub रिलीज़ अपडेट सूचनाएँ।</string>
     <string name="notif_updates_channel_name">ऐप अपडेट</string>
@@ -190,7 +206,7 @@
     <string name="btn_got_it">समझ गया</string>
     <string name="btn_cancel">रद्द करें</string>
 
-    <!-- Simple / Pro Mode & Standby Labels (v1.1.0) -->
+    <!-- Simple / Pro Mode & Standby Labels (v1.1.1) -->
     <string name="mode_simple">सरल</string>
     <string name="mode_pro">प्रो</string>
     <string name="status_standby">स्टैंडबाय</string>

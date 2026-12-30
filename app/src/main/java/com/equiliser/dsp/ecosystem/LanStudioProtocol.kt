@@ -660,6 +660,10 @@ class LanStudioRemoteController(
 
     private suspend fun handleClientSocket(socket: Socket, pin: String) {
         val remoteIp = socket.inetAddress?.hostAddress ?: "unknown"
+        if (!LanStudioProtocol.isLocalLanAddress(remoteIp)) {
+            runCatching { socket.close() }
+            return
+        }
         activeClientSockets.add(socket)
         var out: OutputStream? = null
         try {

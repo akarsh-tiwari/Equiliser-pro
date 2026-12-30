@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Equiliser Pro for Safari (Apple Silicon)",
   "short_name": "Equiliser Pro",
-  "version": "1.1.0",
-  "description": "Equiliser Pro v1.1.0: 10-band Parametric EQ, 825+ AutoEq Headphone Profiles, Target Morph, Reference Match EQ, L/R Audiogram, Spatial HRTF/BS2B, Per-Website EQ, Auto Call Clarity, Karaoke & Sleep Timer.",
+  "version": "1.1.1",
+  "description": "Equiliser Pro v1.1.1: 10-band Parametric EQ, 825+ AutoEq Headphone Profiles, Target Morph, Reference Match EQ, L/R Audiogram, Spatial HRTF/BS2B, Per-Website EQ, Auto Call Clarity, Karaoke & Sleep Timer.",
   "permissions": [
     "storage",
     "activeTab",
@@ -28,7 +28,7 @@
     "512": "icons/icon-512.png"
   },
   "action": {
-    "default_title": "Equiliser Pro v1.1.0",
+    "default_title": "Equiliser Pro v1.1.1",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon-16.png",
@@ -55,5 +55,8 @@
     "safari": {
       "strict_min_version": "17.0"
     }
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none';"
   }
 }

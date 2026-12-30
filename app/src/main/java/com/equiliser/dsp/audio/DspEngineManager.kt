@@ -81,7 +81,6 @@ class DspEngineManager(context: Context) {
         private const val TAG = "EquiliserDspEngine"
         private const val GLOBAL_SESSION_ID = 0
         private const val EFFECT_PRIORITY = Int.MAX_VALUE
-        private const val LOOKAHEAD_FRAME_MS = 5.0f
         private val MBC_CUTOFFS_HZ = DynamicsStageProcessor.DEFAULT_MBC_CUTOFFS_HZ
 
         /**
@@ -321,7 +320,9 @@ class DspEngineManager(context: Context) {
     @OptIn(ExperimentalCoroutinesApi::class)
     private val dspDispatcher = Dispatchers.Default.limitedParallelism(1)
     private val dspScope = CoroutineScope(
-        SupervisorJob() + dspDispatcher + CoroutineExceptionHandler { _, _ -> }
+        SupervisorJob() + dspDispatcher + CoroutineExceptionHandler { _, err ->
+            com.equiliser.dsp.crash.CrashReporter.recordNonFatal(appContext, "DspEngineManager", err)
+        }
     )
 
     private val preGrid = BiquadMath.dynamicsCutoffFrequencies(DspConstants.PRE_EQ_BAND_COUNT)
@@ -674,8 +675,11 @@ class DspEngineManager(context: Context) {
                         val saved = preCallMusicSnapshot
                         preCallMusicSnapshot = null
                         val current = latestConfig
-                        val restored = if (saved != null) {
-                            saved.copy(
+                        // Preserve user EQ/mode changes made during the call instead of overwriting blindly
+                        val restored = if (saved != null && current == saved) {
+                            saved
+                        } else if (saved != null) {
+                            current.copy(
                                 dspEnabled = current.dspEnabled,
                                 permanentBackgroundMode = current.permanentBackgroundMode,
                                 callClarityEnabled = current.callClarityEnabled
@@ -906,9 +910,10 @@ class DspEngineManager(context: Context) {
 
     fun startCallbacks() {
         if (!playbackCallbackRegistered) {
-            playbackCallbackRegistered = true
             runCatching {
                 audioManager.registerAudioPlaybackCallback(playbackCallback, mainHandler)
+            }.onSuccess {
+                playbackCallbackRegistered = true
             }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !modeListenerRegistered) {
@@ -960,6 +965,7 @@ class DspEngineManager(context: Context) {
         sessionSuspended = false
         _isIdleAutoSuspendedFlow.value = false
         isRecovering.set(false)
+        coreDspBridge.ensureInitialized()
         startCallbacks()
         val inCallNow = detectVoiceCallActive(null)
         val playingNow = isPlaybackLikelyActive() || (inCallNow && config.callClarityEnabled)
@@ -1181,11 +1187,16 @@ class DspEngineManager(context: Context) {
         dspScope.launch {
             if (sessionSuspended || !latestConfig.dspEnabled || _isIdleAutoSuspendedFlow.value) return@launch
             val isCallVoice = latestConfig.callClarityEnabled && _isCallActiveFlow.value
-            val runtimeCfg = resolveEffectiveRuntimeConfig(latestConfig)
+            val (runtimeCfg, powerModifier, morphUnityTrimDb) = resolveModulatedRuntimeConfig(latestConfig, isCallVoice)
+            val maxAllowedBoost = if (runtimeCfg.earHealthMaxDbLockEnabled) {
+                runtimeCfg.earHealthMaxBoostDb.coerceIn(0f, DspConstants.SAFE_VOLUME_BOOST_THRESHOLD_DB)
+            } else {
+                DspConstants.MAX_VOLUME_BOOST_DB
+            }
             val safeBoostDb = if (isCallVoice) {
                 0f
             } else {
-                runtimeCfg.volumeBoostDb.coerceIn(0f, DspConstants.MAX_VOLUME_BOOST_DB)
+                runtimeCfg.volumeBoostDb.coerceIn(0f, maxAllowedBoost)
             }
             val mbcActiveForBoost = runtimeCfg.mbcEnabled ||
                 (runtimeCfg.nightModeEnabled && !isCallVoice) ||
@@ -1203,7 +1214,7 @@ class DspEngineManager(context: Context) {
                 fidelityEnhancerPercent = runtimeCfg.fidelityEnhancerPercent,
                 nightModeEnabled = runtimeCfg.nightModeEnabled,
                 highPassHz = runtimeCfg.speakerHighPassHz
-            ) + boostInputDb + sleepFadeAttenuationDb
+            ) + boostInputDb + morphUnityTrimDb + powerModifier.preampTrimDb + sleepFadeAttenuationDb
             val (leftOffDb, rightOffDb, _) = computeChannelSpatialOffsets(runtimeCfg, orbitPhaseRad, isCallVoice)
             for (bundle in activeBundles.values) {
                 runCatching {
@@ -1291,10 +1302,16 @@ class DspEngineManager(context: Context) {
                 val speedHz = curCfg.orbit3dSpeedHz.coerceIn(0.05f, 0.50f).toDouble()
                 orbitPhaseRad = (orbitPhaseRad + 2.0 * PI * speedHz * dtSec) % (2.0 * PI)
 
-                val runtimeCfg = resolveEffectiveRuntimeConfig(curCfg)
-                val safeBoostDb = runtimeCfg.volumeBoostDb.coerceIn(0f, DspConstants.MAX_VOLUME_BOOST_DB)
+                val (runtimeCfg, powerModifier, morphUnityTrimDb) = resolveModulatedRuntimeConfig(curCfg, isCallVoice = false)
+                val maxAllowedBoost = if (runtimeCfg.earHealthMaxDbLockEnabled) {
+                    runtimeCfg.earHealthMaxBoostDb.coerceIn(0f, DspConstants.SAFE_VOLUME_BOOST_THRESHOLD_DB)
+                } else {
+                    DspConstants.MAX_VOLUME_BOOST_DB
+                }
+                val safeBoostDb = runtimeCfg.volumeBoostDb.coerceIn(0f, maxAllowedBoost)
                 val mbcOnForBoost = runtimeCfg.mbcEnabled || runtimeCfg.nightModeEnabled ||
-                    runtimeCfg.subBassPunchPercent > 0.01f || runtimeCfg.fidelityEnhancerPercent > 0.01f
+                    runtimeCfg.subBassPunchPercent > 0.01f || runtimeCfg.fidelityEnhancerPercent > 0.01f ||
+                    safeBoostDb > 0.05f
                 val boostInputDb = if (mbcOnForBoost) safeBoostDb * 0.65f else safeBoostDb
                 val effPreamp = BiquadMath.effectivePreampDb(
                     manualPreampDb = runtimeCfg.preampDb,
@@ -1306,7 +1323,7 @@ class DspEngineManager(context: Context) {
                     fidelityEnhancerPercent = runtimeCfg.fidelityEnhancerPercent,
                     nightModeEnabled = runtimeCfg.nightModeEnabled,
                     highPassHz = runtimeCfg.speakerHighPassHz
-                ) + boostInputDb + sleepFadeAttenuationDb
+                ) + boostInputDb + morphUnityTrimDb + powerModifier.preampTrimDb + sleepFadeAttenuationDb
                 val (leftOffDb, rightOffDb, pan) = computeChannelSpatialOffsets(runtimeCfg, orbitPhaseRad, false)
                 val frontBack = cos(orbitPhaseRad).toFloat()
                 val (_, basePostGains) = BiquadMath.synthesizeStageGains(
@@ -1688,8 +1705,10 @@ class DspEngineManager(context: Context) {
         )
     }
 
-    private fun computeBundleTarget(bundle: SessionDspBundle, rawConfig: PersistedDspConfig): ComputedBundleTarget {
-        val isCallVoice = rawConfig.callClarityEnabled && _isCallActiveFlow.value
+    private fun resolveModulatedRuntimeConfig(
+        rawConfig: PersistedDspConfig,
+        isCallVoice: Boolean
+    ): Triple<PersistedDspConfig, com.equiliser.dsp.audio.power.PowerModeDspModifier, Float> {
         val baseRuntimeConfig = resolveEffectiveRuntimeConfig(rawConfig)
         val powerModifier = if (!isCallVoice) {
             com.equiliser.dsp.audio.power.DailyPowerModesEngine.computeModifier(
@@ -1707,7 +1726,7 @@ class DspEngineManager(context: Context) {
                 (if (!isCallVoice && baseRuntimeConfig.cinemaNightDialogueBoostEnabled) stemCinemaOffsetsDb[idx] else 0f)
         }
         val hasAuxBandOffset = combinedAuxOffsets.any { abs(it) > 0.01f } || powerModifier.overrideHighPassHz > 0f
-        val config = if (!isCallVoice && hasAuxBandOffset) {
+        val modulated = if (!isCallVoice && hasAuxBandOffset) {
             val modulatedBands = baseRuntimeConfig.bands.mapIndexed { idx, band ->
                 val delta = combinedAuxOffsets.getOrElse(idx) { 0f }
                 band.copy(gainDb = (band.gainDb + delta).coerceIn(DspConstants.MIN_BAND_GAIN_DB, DspConstants.MAX_BAND_GAIN_DB))
@@ -1732,6 +1751,17 @@ class DspEngineManager(context: Context) {
         } else {
             baseRuntimeConfig
         }
+        val morphUnityTrimDb = if (!isCallVoice && targetCurveMorphState.enabled) {
+            com.equiliser.dsp.audio.calibration.TargetCurveMorphEngine
+                .computeOffsets(targetCurveMorphState)
+                .unityPreampTrimDb
+        } else 0f
+        return Triple(modulated, powerModifier, morphUnityTrimDb)
+    }
+
+    private fun computeBundleTarget(bundle: SessionDspBundle, rawConfig: PersistedDspConfig): ComputedBundleTarget {
+        val isCallVoice = rawConfig.callClarityEnabled && _isCallActiveFlow.value
+        val (config, powerModifier, morphUnityTrimDb) = resolveModulatedRuntimeConfig(rawConfig, isCallVoice)
 
         val maxAllowedBoost = if (config.earHealthMaxDbLockEnabled) {
             config.earHealthMaxBoostDb.coerceIn(0f, DspConstants.SAFE_VOLUME_BOOST_THRESHOLD_DB)
@@ -1763,11 +1793,6 @@ class DspEngineManager(context: Context) {
         )
         val preGains = stageResult.preGains
         val postGains = stageResult.postGains
-        val morphUnityTrimDb = if (!isCallVoice && targetCurveMorphState.enabled) {
-            com.equiliser.dsp.audio.calibration.TargetCurveMorphEngine
-                .computeOffsets(targetCurveMorphState)
-                .unityPreampTrimDb
-        } else 0f
         val effectivePreamp = stageResult.effectivePreampDb + morphUnityTrimDb + powerModifier.preampTrimDb
 
         val mbc = buildStudioMbc(config, isCallVoice, boostMbcDb)

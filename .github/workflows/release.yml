@@ -127,6 +127,8 @@ jobs:
           python-version: "3.12"
       - name: Verify macOS sources
         run: python3 macos/scripts/verify_macos_sources.py
+      - name: Build and test libequiliser_core (Apple Silicon + Accelerate)
+        run: bash macos/scripts/build_core_dsp_mac.sh
       - name: Build CoreAudio HAL AudioServerPlugIn virtual driver
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}

@@ -105,7 +105,7 @@ public struct MacUpdateCheckResult: Equatable, Sendable {
 /// Pure, Sendable version comparison, conditional ETag parsing, Sparkle appcast XML generation,
 /// notification deduplication, and SHA256 verification utilities.
 public enum MacSparkleReleaseVerifier: Sendable {
-    public static let periodicIntervalSeconds: TimeInterval = 12 * 3600
+    public static let periodicIntervalSeconds: TimeInterval = 24 * 3600
     public static let defaultAppcastUrlString =
         "https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest/download/appcast.xml"
     public static let defaultGithubReleasesApiUrlString =
@@ -470,6 +470,22 @@ public enum MacSparkleReleaseVerifier: Sendable {
         }
     }
 
+    private static func xmlEscape(_ raw: String) -> String {
+        raw.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&apos;")
+    }
+
+    private static func currentRfc2822UtcDate() -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
+        return formatter.string(from: Date())
+    }
+
     /// Generates a Sparkle 2 compatible `appcast.xml` feed entry for automated macOS updates.
     public static func generateSparkleAppcastXml(
         version: String,
@@ -478,9 +494,10 @@ public enum MacSparkleReleaseVerifier: Sendable {
         dmgByteLength: Int,
         edSignature: String? = nil,
         sha256Hex: String? = nil,
-        pubDateRfc2822: String = "Sun, 27 Dec 2026 12:00:00 +0000"
+        pubDateRfc2822: String? = nil
     ) -> String {
-        let edAttr = edSignature.map { " sparkle:edSignature=\"\($0)\"" } ?? ""
+        let effectiveDate = pubDateRfc2822 ?? currentRfc2822UtcDate()
+        let edAttr = edSignature.map { " sparkle:edSignature=\"\(xmlEscape($0))\"" } ?? ""
         var lines: [String] = [
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>",
             "<rss version=\"2.0\" xmlns:sparkle=\"http://www.andymatuschak.org/xml-namespaces/sparkle\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\">",
@@ -490,16 +507,16 @@ public enum MacSparkleReleaseVerifier: Sendable {
             "    <description>Equiliser Pro macOS Apple Silicon updates</description>",
             "    <language>en</language>",
             "    <item>",
-            "      <title>Equiliser Pro v\(version)</title>",
-            "      <pubDate>\(pubDateRfc2822)</pubDate>",
-            "      <sparkle:version>\(buildNumber)</sparkle:version>",
-            "      <sparkle:shortVersionString>\(version)</sparkle:shortVersionString>",
-            "      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>"
+            "      <title>Equiliser Pro v\(xmlEscape(version))</title>",
+            "      <pubDate>\(xmlEscape(effectiveDate))</pubDate>",
+            "      <sparkle:version>\(xmlEscape(buildNumber))</sparkle:version>",
+            "      <sparkle:shortVersionString>\(xmlEscape(version))</sparkle:shortVersionString>",
+            "      <sparkle:minimumSystemVersion>14.2</sparkle:minimumSystemVersion>"
         ]
         if let sha = sha256Hex {
-            lines.append("      <!-- SHA256: \(sha) -->")
+            lines.append("      <!-- SHA256: \(xmlEscape(sha)) -->")
         }
-        lines.append("      <enclosure url=\"\(dmgDownloadUrl)\" length=\"\(dmgByteLength)\" type=\"application/octet-stream\"\(edAttr) />")
+        lines.append("      <enclosure url=\"\(xmlEscape(dmgDownloadUrl))\" length=\"\(dmgByteLength)\" type=\"application/octet-stream\"\(edAttr) />")
         lines.append("    </item>")
         lines.append("  </channel>")
         lines.append("</rss>")

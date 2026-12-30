@@ -788,6 +788,8 @@ public enum MacEncryptedCloudCrypto {
     public static func decryptEnvelopeJson(_ envelopeJson: String, passphrase: String) throws -> String {
         let env = try JSONDecoder().decode(MacEncryptedCloudEnvelope.self, from: Data(envelopeJson.utf8))
         guard env.schema == schema,
+              env.iterations >= 10_000,
+              env.iterations <= 1_000_000,
               let salt = Data(base64Encoded: env.saltB64),
               let iv = Data(base64Encoded: env.ivB64),
               let cipherAndTag = Data(base64Encoded: env.cipherB64),

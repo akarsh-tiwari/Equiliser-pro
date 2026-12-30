@@ -1848,7 +1848,11 @@ function renderSafariUpdateBanner(status) {
       els.updateBannerSub.textContent = res.releaseSummary || "A new Safari build is ready on GitHub.";
     }
     if (els.updateReleaseLink) {
-      els.updateReleaseLink.href = res.downloadUrl || res.releaseUrl || "https://github.com/akarsh-tiwari/Equiliser-pro/releases";
+      const candidate = String(res.downloadUrl || res.releaseUrl || "");
+      const safeHref = /^https:\/\/(github\.com\/akarsh-tiwari\/Equiliser-pro\/|release-assets\.githubusercontent\.com\/|objects\.githubusercontent\.com\/)/i.test(candidate)
+        ? candidate
+        : "https://github.com/akarsh-tiwari/Equiliser-pro/releases";
+      els.updateReleaseLink.href = safeHref;
       els.updateReleaseLink.hidden = false;
     }
   } else {

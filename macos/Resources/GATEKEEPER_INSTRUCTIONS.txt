@@ -1,7 +1,7 @@
-Equiliser Pro for macOS — v1.1.0
+Equiliser Pro for macOS — v1.1.1
 ===================================
 Apple Silicon (M1 / M2 / M3 / M4) • macOS 14.2+ CoreAudio Process Tap • Zero Virtual Drivers
-Download: releases/Equiliser-Pro-v1.1.0-macOS.dmg
+Download: releases/Equiliser-Pro-v1.1.1-macOS.dmg
 
 1. INSTALL
 ----------
@@ -17,10 +17,11 @@ Because Equiliser Pro is distributed directly as an independent ad-hoc signed re
 - Option B (Terminal One-Liner — Instant Quarantine Clear):
   xattr -cr "/Applications/Equiliser DSP.app"
 
-3. ENABLE DRIVERLESS SYSTEM AUDIO DSP (Zero Microphone)
--------------------------------------------------------
+3. ENABLE DRIVERLESS SYSTEM AUDIO DSP (Opt-In Mic Calibration Only)
+------------------------------------------------------------------
 1. Launch Equiliser Pro and click "Start System DSP".
 2. Click "Allow" when macOS asks for "System Audio Recording Only" access
    (System Settings -> Privacy & Security -> Screen & System Audio Recording -> System Audio Recording Only).
-3. Privacy Guarantee: NSMicrophoneUsageDescription is completely omitted. Equiliser Pro NEVER accesses your
-   microphone, NEVER writes audio to disk, and suspends automatically after 15 minutes of silence (0.0% CPU).
+3. Privacy Guarantee: Core DSP processes system playback in RAM only, NEVER writes audio to disk, and
+   suspends automatically after 15 minutes of silence (0.0% CPU). Optional Microphone permission
+   (NSMicrophoneUsageDescription) is used strictly for user-initiated 5-second acoustic calibration sweeps.

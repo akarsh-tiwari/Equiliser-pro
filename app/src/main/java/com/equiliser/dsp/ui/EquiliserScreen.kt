@@ -240,6 +240,7 @@ fun EquiliserScreen(
     var showBatteryOptimizationRationale by remember { mutableStateOf(false) }
     var showUpdateCheckerDialog by remember { mutableStateOf(false) }
     val updateCheckState by viewModel.updateCheckState.collectAsStateWithLifecycle()
+    val updateDownloadState by viewModel.updateDownloadState.collectAsStateWithLifecycle()
     val apkVerificationResult by viewModel.apkVerificationResult.collectAsStateWithLifecycle()
     val pendingBannerUpdate by viewModel.pendingBannerUpdate.collectAsStateWithLifecycle()
     val openUpdateDialogEvent by viewModel.openUpdateDialogEvent.collectAsStateWithLifecycle()
@@ -1158,8 +1159,13 @@ fun EquiliserScreen(
     if (showUpdateCheckerDialog) {
         UpdateCheckerDialog(
             updateState = updateCheckState,
+            downloadState = updateDownloadState,
             verificationResult = apkVerificationResult,
             onCheckAgain = { viewModel.checkForAppUpdates() },
+            onStartDownload = { info -> viewModel.startInAppUpdateDownload(info) },
+            onCancelDownload = { viewModel.cancelInAppUpdateDownload() },
+            onInstallReadyUpdate = { viewModel.installReadyUpdate(context) },
+            onOpenUnknownSourcesSettings = { viewModel.openUnknownSourcesSettings(context) },
             onOpenReleasePage = { url -> viewModel.openTrustedReleaseInBrowser(context, url) },
             onPickApkToVerify = {
                 pickApkForShaLauncher.launch(arrayOf("application/vnd.android.package-archive", "*/*"))

@@ -66,7 +66,7 @@ public:
             return EQ_CORE_ERR_INVALID_ARG;
         }
 
-        const double limitDb = clampDouble(maxGainDb, 1.0, 15.0);
+        const double limitDb = clampDouble(std::isfinite(maxGainDb) ? maxGainDb : 9.0, 1.0, 15.0);
         std::array<double, kBands> refDb{};
         std::array<double, kBands> tgtDb{};
         double refMean = 0.0;

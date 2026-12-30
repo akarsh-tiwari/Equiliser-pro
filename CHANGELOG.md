@@ -2,6 +2,21 @@
 
 All notable changes to **Equiliser Pro** are documented in this file. The root `VERSION` file is the single source of truth across Android, macOS, Windows, and Safari.
 
+## [1.1.1] - 2026-12-30
+
+### In-App Update Download, Verify & Install (Android)
+- Added direct in-app APK updater (`InAppUpdateChecker.kt`, `UpdateNotificationHelper.kt`, `UpdateActionReceiver.kt`, `UpdateCheckerDialog.kt`) with `REQUEST_INSTALL_PACKAGES` and `FileProvider` `updates/` cache path.
+- Enforces HTTPS + repository-scoped allowlist (`akarsh-tiwari/Equiliser-pro`), 250 MiB max size, live download progress notification & dialog bar with Cancel, mandatory SHA-256 verification (fail closed), `PackageManager.getPackageArchiveInfo` checks (package name, anti-downgrade, signing certificate match in release), unknown-sources settings prompt with auto-resume on `onResume()`, and startup cache cleanup.
+- Fixed SemVer 2.0 numeric pre-release ordering (`alpha.10` > `alpha.2`) and stopped `EquiliserDspService.clearAllNotifications()` from wiping update notification `4105`.
+
+### Security, Core DSP & Cross-Platform Fixes
+- **Android:** Guarded `eqpro://action/...` deep links with `externalAutomationEnabled`, capped document imports at 5 MiB, fixed `orbitJob` & `setSleepFadeAttenuationDb` to honor Ear Health Lock + Daily Modes + Morph trim, recreated `coreDspBridge` on `resumeSession()`, fixed `clearEndedCallNotification` FGS re-promotion, stopped `ambientSoundMixer` on DSP off, fixed JNI `frameCount * 2` overflow & null arrays in `nativeSetProPeq`, synchronized `CommunityPresetRepository` queue, fixed `WearableControlListenerService` cold-start & JSON escaping, fixed Cloud Sync & Community backend false success banners, added mutual exclusion for Gaming/Car/Bike modes, fixed Simple Mode & `.eqpro` import with `proPeqEnabled`, and added the 7 missing Hindi update strings + new updater strings.
+- **Shared `core-dsp`:** Made `clampDouble` & `makeFilter` reject `NaN`/`Inf`, sanitized all float fields in `eq_core_set_params()`, skipped unnecessary `rebuildLinearPhaseKernel()` rebuilds in `EQ_PHASE_LINEAR_FFT`, fixed 8 kHz `MultibandCompressorLR4` inverted clamp, bounded `CONSOLE_PUNCH` & `SubHarmonicVirtualBass` nonlinear terms, sample-rate compensated DC blockers & Dynamic EQ smoothing, switched `DynamicEqProcessor` detector to `StereoBiquadD` `max(|L|, |R|)` (no anti-phase cancellation), scaled `itdSamples` cap with `kHrirLen`, reset `lastTruePeakDbfs_`/`lastGrDb_` in `resetTail()`, and used `size_t` for interleaved indices.
+- **macOS:** Hardened `CEquiliserCoreBridge.c` (`pthread_mutex_t`, removed untrusted relative `dlopen` paths in release, allowed mono IRs), fixed `MacCalibrationAudioRunner` mic validation & fake fallback, fixed `EquiliserHALDriver` hog-mode TOCTOU & null/selector checks, fixed `AccelerateDspKernel` room-tap wrap overflow & stereo balance center unity gain, fixed `CoreAudioSystemEngine` adaptive offsets & `rebindProcessTapIfNeeded`, enforced Ear Health Lock in `EquiliserStore`, stopped skipping Ear Health/AI when per-app switch is off, fixed `MacSparkleUpdater` interval/XML escaping/real date, capped PBKDF2 iterations in `MacPowerModesAndEcosystem`, and aligned `GATEKEEPER_INSTRUCTIONS.txt` + `Version.xcconfig` (`14.2+`).
+- **Windows:** `equiliser:install-verified-update` now uses main-process `pendingUpdateInfo.installer` only; restricted URL allowlist to `akarsh-tiwari/Equiliser-pro`; added 300 MiB download cap; validated `shell.openExternal`; fixed LAN `RESTORE_BACKUP` (`parsed.backup`), added `LanStudioServer` auth timeout / connection cap / `rxBuf` cap / PIN lockout; mapped `rmsDbfs`/`peakDbfs` to AI AutoPilot & Ear Health; passed full `exciterMode` (`0..3`); defaulted `useCoreDspV2` to `false`.
+- **Safari:** Fixed `iso10GainsDb` → `isoGainsDb` in `content_dsp.js`, validated `sender` on privileged `background.js` messages, added repo-scoped URL allowlist & fetch timeout in `update_checker.mjs` and popup `href` sanitization, added explicit MV3 `content_security_policy` in `manifest.json`, and revoked object URLs in `studio.src.js`.
+- **CI & Docs:** Added `core-dsp/**` trigger and `build:apo` to `build-windows.yml`, added `build_core_dsp_mac.sh` before `swift test` in `release.yml`, auto-synced README Downloads anchor in `sync_version.py`, and deduplicated CHANGELOG.
+
 ## [1.1.0] - 2026-12-30
 
 ### Batch 1 — Android Crash Safety, Security & Asset Cleanup
@@ -33,7 +48,7 @@ All notable changes to **Equiliser Pro** are documented in this file. The root `
 
 ## [1.0.6] - 2026-12-28
 
-### Batch 4 — Cross-Platform Parity, Packaging, Security Accuracy & CI Fixes
+### Batch 4 — Cross-Platform Parity, Packaging & CI Fixes (1.0.6 baseline)
 - **Windows (`windows/`):** Aligned JS ↔ C++ parameter keys/ranges in `wasapi_dsp.cc` and `main.mjs` (`phaseMode` string/numeric handling, `suppressor24BandDepthPercent` → `resonanceDepth`, `firConvolverWetPercent` → `firConvolverWet`, `analogExciterEnabled`/`analogExciterDrivePercent` → `exciterMode`/`exciterDrive`, `useCoreDspV2`, and `preampDb` clamp parity). Exposed `core-dsp` bridge methods on `WasapiBridge`. Updated APO shared memory to `Global\EquiliserProApoShmV1` (with `Local\` fallback when non-elevated), hardened `register_apo.ps1` with elevation and `regsvr32` exit-code checks, and clarified WASAPI loopback (endpoint mix) behavior.
 - **macOS & CI (`macos/`, `.github/workflows/release.yml`):** Updated `install_m4_mac.sh` and `build_dmg.sh` to bundle/verify `libequiliser_core.dylib` under `Contents/Frameworks/` with `@rpath` install name and inside-out signing; fixed `release.yml` notarization secret mismatch (`APPLE_NOTARY_KEY_BASE64`) and validated base64 decoding in `notarize_mac.sh`; aligned AUv3 version metadata (`0x00010006` / `65542`) and documented `.appex` and HAL `coreaudiod` IPC signing requirements honestly.
 - **Safari (`safari/`):** Added strict CSP to `safari/studio/index.html`, tightened `form-action 'none'` in popup CSP, corrected stale preset/AutoEQ/privacy copy, and clearly documented JS/WebAudio fallback mode (no `.wasm` binary bundled).

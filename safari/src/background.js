@@ -25,7 +25,7 @@ function getInstalledVersion() {
     if (manifest?.version) return String(manifest.version);
   } catch {
   }
-  return "1.1.0";
+  return "1.1.1";
 }
 
 async function readUpdateCache() {
@@ -197,8 +197,19 @@ if (api.storage?.onChanged) {
 
 hydratePendingUpdateFromCache().catch(() => {});
 
-api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+function isTrustedExtensionSender(sender) {
+  if (!sender || !api.runtime?.id) return false;
+  if (sender.id && sender.id !== api.runtime.id) return false;
+  // Content scripts from web pages include sender.tab; privileged messages must come from extension UI/popup only.
+  return !sender.tab;
+}
+
+api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg && msg.type === "EQUILISER_BADGE_SYNC") {
+    if (!isTrustedExtensionSender(sender)) {
+      sendResponse({ ok: false, error: "unauthorized_sender" });
+      return false;
+    }
     latestConfigSnapshot = msg;
     syncBadge(msg);
     sendResponse({ ok: true });
@@ -224,12 +235,20 @@ api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
   if (msg && msg.type === "EQUILISER_CHECK_UPDATES") {
+    if (!isTrustedExtensionSender(sender)) {
+      sendResponse({ ok: false, error: "unauthorized_sender" });
+      return false;
+    }
     runUpdateCheck({ force: Boolean(msg.force) })
       .then((res) => sendResponse({ ok: true, ...res }))
       .catch(() => sendResponse({ ok: false }));
     return true;
   }
   if (msg && msg.type === "EQUILISER_SET_UPDATE_NOTIFY") {
+    if (!isTrustedExtensionSender(sender)) {
+      sendResponse({ ok: false, error: "unauthorized_sender" });
+      return false;
+    }
     readUpdateCache().then(async (cache) => {
       const updated = { ...cache, notifyOnNewUpdates: Boolean(msg.enabled) };
       await writeUpdateCache(updated);
@@ -241,6 +260,10 @@ api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
   if (msg && msg.type === "EQUILISER_SLEEP_TIMER_EXPIRED") {
+    if (!isTrustedExtensionSender(sender)) {
+      sendResponse({ ok: false, error: "unauthorized_sender" });
+      return false;
+    }
     ensureMigratedConfig().then(async (cfg) => {
       const updated = sanitizeConfig({
         ...cfg,

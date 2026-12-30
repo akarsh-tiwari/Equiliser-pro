@@ -262,6 +262,13 @@ class CoreDspNativeBridge(
         }
     }
 
+    fun ensureInitialized() {
+        if (libraryLoaded && nativeHandle == 0L) {
+            nativeHandle = runCatching { nativeCreate(sampleRate, maxBlockSize) }.getOrDefault(0L)
+            lastLoadedIrName = null
+        }
+    }
+
     override fun close() {
         if (libraryLoaded && nativeHandle != 0L) {
             nativeDestroy(nativeHandle)
