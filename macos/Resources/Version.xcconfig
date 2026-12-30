@@ -1,4 +1,4 @@
-// Equiliser Pro macOS v1.1.4 Build Configuration
-MARKETING_VERSION = 1.1.4
+// Equiliser Pro macOS v1.1.5 Build Configuration
+MARKETING_VERSION = 1.1.5
 CURRENT_PROJECT_VERSION = 10
 MACOSX_DEPLOYMENT_TARGET = 14.2
