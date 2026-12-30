@@ -311,7 +311,9 @@ class LiveMicAiAdaptiveEngine(
 
         // Scratch / click / cloth-rub detector: sharp high-frequency (6..11 kHz) energy without vocal harmonics
         val scratchRatio = highAvg / max(bodyAvg + mudAvg, 1e-5f)
-        val abruptClickJump = inputRms > prevHopRms * 4.2f && vocalHarmonicityNorm < 0.24f
+        val abruptClickJump = prevHopRms > 0.002f &&
+            inputRms > prevHopRms * 5.0f &&
+            vocalHarmonicityNorm < 0.20f
         isScratchImpulseNow = (scratchRatio > 1.25f && vocalHarmonicityNorm < 0.30f) || abruptClickJump
         isNonVoiceTransient = isScratchImpulseNow
 

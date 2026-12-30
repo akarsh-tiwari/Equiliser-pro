@@ -967,11 +967,6 @@ class LiveMicDspProcessor(
 
             if (gateEnabled) {
                 val rejectClicks = !aiAdaptive.isFlatCalibrationConfig(cfg)
-                val isSharpClick = rejectClicks &&
-                    !gateWasOpen &&
-                    clickSlowEnv > 1e-5f &&
-                    (absS > clickSlowEnv * 4.2f) &&
-                    !aiAdaptive.isSpeechDetected
                 val isScratchBlocked = rejectClicks &&
                     !gateWasOpen &&
                     aiAdaptive.isNonVoiceTransient &&
@@ -1007,9 +1002,10 @@ class LiveMicDspProcessor(
                     gateWasOpen = true
                     targetGateGain = 1f
                     blockGateOpen = true
-                } else if (aboveThreshold && !isSharpClick) {
+                } else if (aboveThreshold) {
                     // Require ~16 ms of sustained voice energy before opening from closed state
-                    // so tiny clicks, fingernail taps, and desk knocks never open the mic or trigger echo.
+                    // so tiny clicks, fingernail taps, and desk knocks never open the mic or trigger echo,
+                    // while real human speech (including far-field speech after silence) opens cleanly.
                     gateConfirmCounter++
                     if (gateConfirmCounter >= gateConfirmSamples) {
                         gateHoldSamplesRemaining = gateHoldSamples
