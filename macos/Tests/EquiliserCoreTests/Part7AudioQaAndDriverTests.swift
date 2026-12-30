@@ -297,7 +297,7 @@ final class Part7AudioQaAndDriverTests: XCTestCase {
         let outcome2 = await MacSparkleReleaseVerifier.checkLatestReleaseWithCache(
             currentVersion: "1.0.5",
             cache: outcome1.updatedCache,
-            nowTimestamp: 1000 + 50_000,
+            nowTimestamp: 1000 + MacSparkleReleaseVerifier.periodicIntervalSeconds + 60,
             throttleInterval: MacSparkleReleaseVerifier.periodicIntervalSeconds
         ) { _, headers in
             sentIfNoneMatch = headers["If-None-Match"]
