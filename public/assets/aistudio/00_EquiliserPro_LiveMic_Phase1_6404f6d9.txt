@@ -1,0 +1,109 @@
+You are a Staff Android Audio DSP & Kotlin Engineer working strictly inside the Android module (`app/`) of my `Equiliser-pro` repository (`compileSdk = 36`, `targetSdk = 36`, `minSdk = 28`, Kotlin 2.x, Jetpack Compose Material 3).
+
+GOAL OVERVIEW (3-PHASE IMPLEMENTATION — EXECUTE PHASE 1 NOW):
+We are adding an industry-grade **Professional Live Mic Mode** alongside the existing **Music / EQ Mode** so the app works cleanly in two modes:
+1. `MUSIC_EQ`: Existing system-wide Music/Media EQ & DSP mode — 100% unchanged, zero regressions.
+2. `PRO_LIVE_MIC`: Turns the phone's built-in microphone into a professional live stage/broadcast microphone outputting live in real time to a connected Bluetooth A2DP speaker, PartyBox, Home Theatre (HDMI/ARC/AUX), or USB-C/3.5mm speaker with deep voice bass boost, crystal-clear vocal presence, automatic anti-howling feedback suppression, noise gate/denoiser, compressor, de-esser, stereo hall reverb, stage echo, and sub-10ms internal DSP latency.
+
+STRICT REPOSITORY & CI INVARIANTS (NEVER VIOLATE):
+1. ANDROID ONLY: Touch ONLY files inside `app/`. NEVER modify `VERSION`, `core-dsp/`, `macos/`, `windows/`, `safari/`, `scripts/`, `README.md`, `PRIVACY_POLICY.md`, or `.github/workflows/`.
+2. DO NOT ADD DEPENDENCIES: Keep `app/build.gradle.kts` dependencies untouched. Note that `material-icons-extended`, Hilt, Robolectric, and Mockito are NOT installed.
+3. PURE-KOTLIN ZERO-ALLOCATION REAL-TIME DSP: In `app/build.gradle.kts`, `ENABLE_CORE_DSP_NDK` is disabled in standard builds (`CoreDspNativeBridge.libraryLoaded == false`). The Live Mic DSP pipeline MUST run 100% natively in pure zero-allocation Kotlin float/double math on a high-priority audio thread (`Process.THREAD_PRIORITY_URGENT_AUDIO`), with zero heap allocations inside the real-time audio loop.
+4. PRESERVE ALL `scripts/verify_all.py` CONTRACTS:
+   - Keep `GAIN_RAMP_DURATION_MS = 450L`, `LIMITER_THRESHOLD_DBFS = -0.5f`, and `externalAutomationEnabled: Boolean = false` in `DspModels.kt`.
+   - Keep `perceptualMidbandGainDb` in `BiquadMath.kt`.
+   - Never write `prefs[Keys.SHADOW_BACKUP_JSON] =` in `EquiliserRepository.kt`.
+   - Never add `READ_EXTERNAL_STORAGE` or `android:debuggable="false"` to `AndroidManifest.xml`.
+5. GSON + R8 FULL MODE SAFETY:
+   - Annotate every persisted data class property and enum entry with `@SerializedName("...")`.
+   - In `EquiliserRepository.sanitizeConfig(...)`, remember Gson uses `Unsafe` reflection and can inject `null` into newly added non-null Kotlin fields when hydrating older encrypted v5 JSON! Always cast `(cfg.liveMicConfig as LiveMicConfig?)?.sanitized() ?: LiveMicConfig()` and default `(cfg.appOperatingMode as AppOperatingMode?) ?: AppOperatingMode.MUSIC_EQ`. On cold hydration, always reset `appOperatingMode = AppOperatingMode.MUSIC_EQ` (or keep mode if desired, EXCEPT `liveMicArmedOnAir` MUST always start `false` on cold boot so the microphone never transmits unexpectedly without user tap).
+   - Add explicit `-keep` rules in `app/proguard-rules.pro` for any new model/DSP state classes outside `com.equiliser.dsp.model.**`.
+
+=====================================================================
+PHASE 1 DELIVERABLES — CREATE / UPDATE THESE EXACT FILES COMPLETELY:
+=====================================================================
+
+1. `app/src/main/AndroidManifest.xml`:
+   - Add `<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />` next to the existing foreground service permissions.
+   - Update `.service.EquiliserDspService` `android:foregroundServiceType` from `"mediaPlayback|mediaProjection"` to `"mediaPlayback|mediaProjection|microphone"`.
+   - Keep every other permission, query, activity, receiver, service, and provider 100% intact.
+
+2. `app/src/main/java/com/equiliser/dsp/model/DspModels.kt` (and `app/proguard-rules.pro`):
+   - Add `@SerializedName`-annotated enums and models in `com.equiliser.dsp.model`:
+     - `enum class AppOperatingMode`: `MUSIC_EQ` ("Music / EQ"), `PRO_LIVE_MIC` ("Pro Live Mic").
+     - `enum class LiveMicInputSource`: `VOICE_PERFORMANCE_LOW_LATENCY` (API 29+ `VOICE_PERFORMANCE` fallback `MIC`), `RAW_UNPROCESSED_STUDIO` (`UNPROCESSED` fallback `VOICE_RECOGNITION`), `CLEAN_SPEECH_MIC` (`VOICE_RECOGNITION`).
+     - `enum class LiveMicCapsulePreference`: `AUTO_BUILTIN_PRIMARY` (pins phone `TYPE_BUILTIN_MIC` bottom/primary capsule even when Bluetooth speaker is connected!), `BUILTIN_BOTTOM_MIC`, `BUILTIN_SECONDARY_MIC`, `WIRED_EXTERNAL_MIC` (uses wired 3.5mm/USB headset mic if plugged in while outputting to speaker/BT).
+     - `enum class LiveMicBufferProfile`: `ULTRA_LOW_LATENCY` (1x min frame block), `BALANCED_STAGE` (1.5x block), `BLUETOOTH_STABLE_GUARD` (2.5x glitch-free A2DP buffer).
+     - `enum class LiveMicReverbRoom`: `OFF`, `STUDIO_BOOTH`, `CONCERT_HALL`, `STADIUM_PA`, `VELVET_MEHFIL`.
+     - `enum class LiveMicPresetId` (8 built-in industry-grade vocal presets with complete tuned parameter snapshots):
+       1. `STAGE_DYNAMIC_PA` ("Stage Dynamic PA" — authoritative chest warmth, +3.5 dB 3.5 kHz vocal cut-through, tight FET compressor, Auto Feedback Destroyer ON, subtle stage air)
+       2. `DEEP_BASS_FM_RADIO` ("Deep Bass FM Radio (SM7B)" — heavy sub-harmonic voice bass + proximity chest boost, de-mud 230 Hz cut, silky 10 kHz treble, dry broadcast punch)
+       3. `DJ_PARTY_MEGAPHONE` ("DJ PartyBox Hype" — punchy sub-bass + high vocal exciter drive + energetic slapback echo + loud +9 dB master boost)
+       4. `KARAOKE_CONCERT_HALL` ("Live Singing / Karaoke Hall" — lush stereo Concert Hall reverb + smooth vocal delay + de-esser + warm vocal body + background music mix friendly)
+       5. `SHAYARI_MEHFIL_STAGE` ("Shayari / Mehfil Stage" — deep warm chest bass + Velvet Mehfil hall reverb + 210 ms soft damped echo + smooth silk highs)
+       6. `CLEAR_ANNOUNCEMENT_PA` ("Clear Announcement / Lecture" — 105 Hz rumble HPF, +4.5 dB intelligibility presence, strong Auto-Gain Leveler, max Anti-Howling + 5 Hz pitch anti-feedback shift, zero echo)
+       7. `HOME_THEATRE_VOICE` ("Home Theatre Subwoofer Voice" — tuned crossover bass punch for soundbars/5.1 subwoofers + wide stereo room + anti-boom dynamic EQ)
+       8. `STUDIO_DRY_REFERENCE` ("Pure Studio Dry" — ultra-clean transparent low-latency vocal monitor with protective noise gate & -0.5 dBFS brickwall limiter)
+     - `data class LiveMicBandConfig(index: Int, frequencyHz: Float, gainDb: Float, qFactor: Float, filterType: EqFilterType)` for a dedicated 5-band Vocal Parametric EQ (`85 Hz Low-Shelf Chest`, `230 Hz Peak Anti-Mud`, `1200 Hz Peak Vocal Body`, `3500 Hz Peak Presence Clarity`, `10000 Hz High-Shelf Silk Air`) so tweaking Mic EQ NEVER overwrites the user's Music Mode EQ curve!
+     - `data class LiveMicConfig(...)` containing all persisted settings with `.sanitized()` bounds clamping:
+       - `activePresetId: String = LiveMicPresetId.STAGE_DYNAMIC_PA.id`
+       - `masterGainDb: Float = 4.5f` (`-12f..+18f`)
+       - `voiceBassBoostPercent: Float = 45f` (`0f..100f` — deep chest shelf + proximity warmth)
+       - `subHarmonicVoiceBassPercent: Float = 30f` (`0f..100f` — psychoacoustic 55–95 Hz vocal fundamental bass synthesizer)
+       - `vocalClarityPresencePercent: Float = 45f` (`0f..100f` — 2.8–5 kHz harmonic exciter + presence lift)
+       - `trebleAirPercent: Float = 35f` (`0f..100f` — 9–14 kHz crisp condenser air)
+       - `lowCutHpfHz: Float = 75f` (`40f..160f` — plosive & hand-thump rumble filter)
+       - `deMudCutPercent: Float = 40f` (`0f..100f` — dynamic 220 Hz boxy mud remover)
+       - `vocalBands: List<LiveMicBandConfig>` (the 5-band Vocal PEQ)
+       - `noiseGateEnabled: Boolean = true`, `noiseGateThresholdDbfs: Float = -46f` (`-68f..-20f`), `neuralDenoiseStrengthPercent: Float = 55f` (`0f..100f`)
+       - `feedbackDestroyerEnabled: Boolean = true`, `feedbackSensitivityPercent: Float = 70f` (`0f..100f`), `antiHowlFreqShiftEnabled: Boolean = false` (5 Hz professional PA anti-howling frequency shifter), `phaseInvert180: Boolean = false`
+       - `compressorPunchPercent: Float = 55f` (`0f..100f`), `autoGainLevelerEnabled: Boolean = true`, `deEsserPercent: Float = 45f` (`0f..100f`)
+       - `reverbRoom: LiveMicReverbRoom = LiveMicReverbRoom.STUDIO_BOOTH`, `reverbMixPercent: Float = 18f` (`0f..100f`), `reverbDecayPercent: Float = 45f` (`0f..100f`)
+       - `echoEnabled: Boolean = false`, `echoDelayMs: Float = 185f` (`50f..480f`), `echoFeedbackPercent: Float = 28f` (`0f..75f`), `echoMixPercent: Float = 20f` (`0f..100f`)
+       - `stereoWidenerPercent: Float = 25f` (`0f..100f` — subtle Haas/micro-chorus stereo vocal spread for stereo BT speakers & home theatres)
+       - `pushToTalkMode: Boolean = false` (`false` = hands-free Latch ON-AIR toggle, `true` = Hold-to-Speak PTT)
+       - `allowPhoneSpeakerOverride: Boolean = false` (safety lock preventing accidental feedback screech when no BT/AUX/USB/HDMI speaker is connected)
+       - `mixWithBackgroundMusic: Boolean = false` (when `true`, allows YouTube/Spotify karaoke backing tracks to play simultaneously under live mic vocals; when `false`, requests exclusive audio focus & suspends Music EQ Session 0)
+       - `autoDuckBackingMusic: Boolean = false`
+       - `inputSource: LiveMicInputSource = LiveMicInputSource.VOICE_PERFORMANCE_LOW_LATENCY`
+       - `capsulePreference: LiveMicCapsulePreference = LiveMicCapsulePreference.AUTO_BUILTIN_PRIMARY`
+       - `bufferProfile: LiveMicBufferProfile = LiveMicBufferProfile.BALANCED_STAGE`
+   - Add `appOperatingMode: AppOperatingMode = AppOperatingMode.MUSIC_EQ` and `liveMicConfig: LiveMicConfig = LiveMicConfig()` to `PersistedDspConfig` in `DspModels.kt`, and sanitize both in `EquiliserRepository.sanitizeConfig(...)` + add repository helper methods `setAppOperatingMode(...)`, `updateLiveMicConfig(...)`, and `applyLiveMicPreset(...)`.
+
+3. `app/src/main/java/com/equiliser/dsp/audio/mic/LiveMicDspProcessor.kt` (NEW FILE):
+   - Implement a rock-solid, unit-testable, **zero-heap-allocation** real-time 12-stage stereo float DSP processor (`processMonoToStereoBlock(inMono: FloatArray, outInterleavedStereo: FloatArray, frameCount: Int)`):
+     - **Stage 1:** Input trim, 180° Phase Invert (`phaseInvert180`), and 4th-order (two cascaded 2nd-order Butterworth RBJ biquads) Sub-Sonic Rumble & Plosive High-Pass Filter (`lowCutHpfHz`).
+     - **Stage 2:** Smooth Soft-Knee Downward Expander Noise Gate (1.5 ms attack, 65 ms hold, 140 ms release) + stationary noise-floor tracker / spectral denoiser (reusing or inspired by `CallVoipNeuralDenoiser` with zero allocations) so speaker idle hiss is 0.0 when silent.
+     - **Stage 3:** **Automatic Feedback Destroyer (AFD) + Optional 5 Hz Hilbert/Quadrature Frequency Shifter**:
+       - Maintain a fast 256/512-sample sliding ring buffer analyzed periodically (pre-allocated arrays only!) using Goertzel/radix-2 in-place FFT to detect narrowband howling peaks (high peak-to-neighborhood ratio + low spectral flatness + sustained sinusoid persistence across consecutive frames).
+       - Automatically deploy up to **6 ultra-narrow dynamic notch biquad filters** (`Q = 22..35`, depth ramping smoothly down to `-15 dB`) locked onto detected howling frequencies (`180 Hz..12 kHz`), plus `resetFeedbackNotches()` and live telemetry of locked notch frequencies (`FloatArray(6)`).
+       - When `antiHowlFreqShiftEnabled` is true, apply a clean ~4.5 Hz single-sideband all-pass Hilbert frequency micro-shift (classic PA conference anti-feedback stabilizer that breaks room standing-wave phase lock without sounding robotic).
+     - **Stage 4:** Dynamic 220 Hz Plosive & Boxy Mud Suppressor (`deMudCutPercent`) — attenuates 220 Hz only when low-mid boom spikes, keeping normal speech warm.
+     - **Stage 5:** **Voice Bass Boost & Psychoacoustic Sub-Harmonic Vocal Bass Synthesizer**:
+       - RBJ Low-Shelf (`110 Hz`) + Chest Punch Peak (`92 Hz`, `Q = 1.15`) driven by `voiceBassBoostPercent`.
+       - Envelope-tracked sub-harmonic octave divider / fundamental bass synthesizer (`55–90 Hz` band-passed flip-flop sub-octave blended cleanly via `subHarmonicVoiceBassPercent`, followed by a tight `38 Hz` speaker excursion safety guard) so the user's voice produces rich, deep subwoofer/PartyBox bass without muddying midrange clarity!
+     - **Stage 6:** 5-Band Dedicated Vocal Parametric EQ (`vocalBands`) + `trebleAirPercent` (`10.5 kHz` high-shelf).
+     - **Stage 7:** Split-Band Dynamic De-Esser (`5.8–8.5 kHz` sidechain detector dynamically ducking harsh `"S"/"Sh"` sibilance up to `-8 dB` based on `deEsserPercent`).
+     - **Stage 8:** Auto-Gain Leveler (slow smooth riding for consistent distance-to-mic loudness) + Fast Broadcast FET/Optical Vocal Compressor (`compressorPunchPercent`, soft knee, auto makeup gain, exposing live `gainReductionDb`).
+     - **Stage 9:** Warm Tube / Harmonic Presence Exciter (`2.8–6 kHz` asymmetric soft-saturation harmonic enhancer driven by `vocalClarityPresencePercent`).
+     - **Stage 10:** Stereo Velvet Hall Reverb (pre-allocated stereo Freeverb/FDN comb + all-pass delay network tuned per `LiveMicReverbRoom`) + Stereo Damped Slapback/Stage Echo Delay (`echoDelayMs`, `echoFeedbackPercent`, `echoMixPercent`, low-pass damped repeats at `3.8 kHz`) + subtle Stereo Vocal Widener (`stereoWidenerPercent`).
+     - **Stage 11 & 12:** Click-free 25 ms cosine Mute / ON-AIR / PTT gain envelope ramp + Master Gain (`masterGainDb`) + `-0.5 dBFS` True-Peak Lookahead Brickwall Limiter (zero NaN/Inf guard, hard safety clamp `[-0.98f, +0.98f]`).
+   - Also expose lock-free pre-allocated telemetry & `VisualizerFrame` builder (32-bin log spectrum + 64-point waveform + `subBassLevel`, `vocalMidLevel`, `highShimmerLevel`, `overallRms`, `inputDbfs`, `outputPeakDbfs`, `gainReductionDb`, `noiseGateOpen`, `activeFeedbackNotchesHz`, `feedbackDetectedCount`).
+
+4. `app/src/main/java/com/equiliser/dsp/audio/mic/LiveMicEngine.kt` (NEW FILE):
+   - Manages the low-latency `AudioRecord` → `LiveMicDspProcessor` → `AudioTrack` real-time pipeline and device routing:
+     - **Bluetooth A2DP & Built-in Mic Routing Fix (CRITICAL):**
+       - NEVER set `AudioManager.MODE_IN_COMMUNICATION` and NEVER start Bluetooth SCO (`stopBluetoothSco()` if needed). Keep `AudioManager.MODE_NORMAL` so connected Bluetooth speakers remain in full-bandwidth 48 kHz Stereo A2DP / LDAC / aptX!
+       - Query `audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)` and explicitly call `audioRecord.setPreferredDevice(preferredInputDevice)` to pin `AudioDeviceInfo.TYPE_BUILTIN_MIC` (matching `LiveMicCapsulePreference`, or wired external mic when `WIRED_EXTERNAL_MIC` is chosen) so Android NEVER switches input to a muffled Bluetooth headset mic.
+       - Query native output sample rate via `audioManager.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)` (default `48000`, fallback `44100`).
+       - Build `AudioRecord` with the selected `LiveMicInputSource` (gracefully falling back to `MediaRecorder.AudioSource.MIC` if OEM rejects `VOICE_PERFORMANCE` or `UNPROCESSED`), `CHANNEL_IN_MONO`, `ENCODING_PCM_FLOAT` (with `ENCODING_PCM_16BIT` fallback).
+       - Disable conflicting hardware `AcousticEchoCanceler` / `AutomaticGainControl` on the `audioRecord.audioSessionId` if they pump/chop live PA vocals, or wrap safely in `runCatching`.
+       - Build `AudioTrack` with `AudioAttributes.USAGE_MEDIA` + `AudioAttributes.CONTENT_TYPE_MUSIC`, `CHANNEL_OUT_STEREO`, `ENCODING_PCM_FLOAT`, `TRANSFER_MODE_STREAM`, and `AudioTrack.PERFORMANCE_MODE_LOW_LATENCY` (with safe standard-mode fallback if an OEM A2DP hal rejects low-latency).
+     - **Built-in Phone Speaker Feedback Loop Safety Guard:**
+       - Check `ConnectedAudioOutput` (`rawDeviceType == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER || rawDeviceType == 24`). If outputting to the phone's own built-in speaker AND `allowPhoneSpeakerOverride == false`, refuse to unmute live output and expose a clear `LiveMicSafetyStatus.BLOCKED_BUILTIN_SPEAKER_FEEDBACK_GUARD` state telling the user to connect a Bluetooth/AUX/USB/HDMI speaker (or tap override for low-volume test). When override is active on phone speaker, cap max gain safely and force Feedback Destroyer ON.
+     - **AudioFocus & Smooth Transitions:**
+       - When `mixWithBackgroundMusic == false`, request `AUDIOFOCUS_GAIN`; when `mixWithBackgroundMusic == true` and `autoDuckBackingMusic == true`, request `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`; otherwise allow full-volume backing music mix.
+       - Clean start/stop with generation counters (`AtomicLong`), 25 ms fade-out before `AudioTrack.pause()/flush()/stop()/release()`, and instant hot-update when `LiveMicConfig` or connected output changes.
+     - Expose `StateFlow<LiveMicRuntimeSnapshot>` (ON-AIR state, muted/cough state, PTT held state, active input capsule name, active output route name, sample rate Hz, estimated buffer latency ms, active feedback notches list, safety warning state, input/output dBFS, GR dB) and `StateFlow<VisualizerFrame>` throttled cleanly to ~60 Hz UI / 4 Hz background.
+
+Output COMPLETE, full-file code for every new and modified file in Phase 1 with zero placeholders or `// ... rest unchanged` omissions.

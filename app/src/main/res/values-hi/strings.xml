@@ -105,7 +105,7 @@
     <string name="label_version_format">v%1$s (बिल्ड %2$d)</string>
     <string name="label_compat_badge">Android 9 – 17+ समर्थित • 16 KB पेज अलाइन्ड</string>
     <string name="label_wear_bridge">Wear OS वॉच कंट्रोल ब्रिज सक्रिय (/eq/toggle, /eq/preset)</string>
-    <string name="btn_whats_new">नया क्या है (v1.1.1)</string>
+    <string name="btn_whats_new">नया क्या है (v1.1.2)</string>
     <string name="btn_check_updates">अपडेट जाँचें</string>
     <string name="btn_rate_app">ऐप रेट करें</string>
     <string name="btn_replay_onboarding">सेटअप गाइड</string>
@@ -172,9 +172,9 @@
     <string name="btn_grant">अनुमति दें</string>
     <string name="btn_granted">स्वीकृत ✓</string>
 
-    <!-- What's New (v1.1.1) -->
-    <string name="whats_new_badge">v1.1.1 • नया क्या है</string>
-    <string name="whats_new_title">Equiliser Pro v1.1.1 में नया क्या है</string>
+    <!-- What's New (v1.1.2) -->
+    <string name="whats_new_badge">v1.1.2 • नया क्या है</string>
+    <string name="whats_new_title">Equiliser Pro v1.1.2 में नया क्या है</string>
     <string name="whats_new_subtitle">इस रिलीज़ की मुख्य विशेषताएँ:</string>
     <string name="whats_new_cta">समझ गया</string>
     <string name="wn_item1_title">स्टूडियो कैटेगरी टैब और इंटरैक्टिव ग्राफ़</string>
@@ -206,7 +206,7 @@
     <string name="btn_got_it">समझ गया</string>
     <string name="btn_cancel">रद्द करें</string>
 
-    <!-- Simple / Pro Mode & Standby Labels (v1.1.1) -->
+    <!-- Simple / Pro Mode & Standby Labels (v1.1.2) -->
     <string name="mode_simple">सरल</string>
     <string name="mode_pro">प्रो</string>
     <string name="status_standby">स्टैंडबाय</string>

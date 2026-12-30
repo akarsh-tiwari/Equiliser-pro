@@ -1,0 +1,256 @@
+package com.equiliser.dsp.audio.mic
+
+import com.equiliser.dsp.audio.OutputRoutePresetResolver
+import com.equiliser.dsp.data.EquiliserRepository
+import com.equiliser.dsp.data.InMemoryEquiliserConfigStorage
+import com.equiliser.dsp.data.StoredConfigSnapshot
+import com.equiliser.dsp.model.AppOperatingMode
+import com.equiliser.dsp.model.ConnectedAudioOutput
+import com.equiliser.dsp.model.DspConstants
+import com.equiliser.dsp.model.LiveMicConfig
+import com.equiliser.dsp.model.LiveMicPresetId
+import com.equiliser.dsp.model.LiveMicReverbRoom
+import com.equiliser.dsp.model.OutputDeviceProfile
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+class LiveMicPhase1Test {
+
+    @Test
+    fun allEightBuiltInPresets_produceDistinctSanitizedConfigs() {
+        assertEquals(8, LiveMicPresetId.entries.size)
+        val ids = LiveMicPresetId.entries.map { it.id }.toSet()
+        assertEquals(8, ids.size)
+
+        for (preset in LiveMicPresetId.entries) {
+            val cfg = preset.toLiveMicConfig()
+            assertEquals(preset.id, cfg.activePresetId)
+            assertEquals(5, cfg.vocalBands.size)
+            assertTrue(cfg.masterGainDb in -12f..18f)
+            assertTrue(cfg.lowCutHpfHz in 40f..160f)
+        }
+
+        val karaoke = LiveMicPresetId.KARAOKE_CONCERT_HALL.toLiveMicConfig()
+        assertTrue(karaoke.mixWithBackgroundMusic)
+        assertEquals(LiveMicReverbRoom.CONCERT_HALL, karaoke.reverbRoom)
+
+        val announce = LiveMicPresetId.CLEAR_ANNOUNCEMENT_PA.toLiveMicConfig()
+        assertEquals(105f, announce.lowCutHpfHz, 0.01f)
+        assertTrue(announce.antiHowlFreqShiftEnabled)
+        assertFalse(announce.echoEnabled)
+
+        val party = LiveMicPresetId.DJ_PARTY_MEGAPHONE.toLiveMicConfig()
+        assertEquals(9.0f, party.masterGainDb, 0.01f)
+        assertTrue(party.echoEnabled)
+
+        val dry = LiveMicPresetId.STUDIO_DRY_REFERENCE.toLiveMicConfig()
+        assertEquals(LiveMicReverbRoom.OFF, dry.reverbRoom)
+        assertFalse(dry.echoEnabled)
+    }
+
+    @Test
+    fun legacyGsonHydration_handlesMissingFieldsAndResetsModeToMusicEqOnColdBoot() = runBlocking {
+        // Legacy JSON missing appOperatingMode and liveMicConfig (Gson Unsafe null injection path)
+        val legacyJson = """{"dspEnabled":true,"activePresetId":"harman_over_ear_2018","schemaVersion":9}"""
+        val storage = InMemoryEquiliserConfigStorage(
+            StoredConfigSnapshot(encryptedV5 = "enc:$legacyJson")
+        )
+        val repo = EquiliserRepository(
+            storage = storage,
+            encryptFn = { "enc:$it" },
+            decryptFn = { it?.removePrefix("enc:") },
+            autoHydrate = false
+        )
+        val hydrated = repo.awaitLoadedConfig()
+        assertEquals(AppOperatingMode.MUSIC_EQ, hydrated.appOperatingMode)
+        assertEquals(LiveMicPresetId.STAGE_DYNAMIC_PA.id, hydrated.liveMicConfig.activePresetId)
+        assertEquals(5, hydrated.liveMicConfig.vocalBands.size)
+
+        // Switch to PRO_LIVE_MIC and customize liveMicConfig
+        repo.setAppOperatingMode(AppOperatingMode.PRO_LIVE_MIC)
+        repo.applyLiveMicPreset(LiveMicPresetId.DEEP_BASS_FM_RADIO)
+        repo.updateLiveMicConfig { it.copy(masterGainDb = 7.5f, voiceBassBoostPercent = 88f) }
+        repo.flushPendingWrites()
+
+        assertEquals(AppOperatingMode.PRO_LIVE_MIC, repo.configFlow.value.appOperatingMode)
+        assertEquals(7.5f, repo.configFlow.value.liveMicConfig.masterGainDb, 0.01f)
+
+        // Cold restart must reset operating mode safely back to MUSIC_EQ while keeping tuned liveMicConfig
+        val coldRepo = EquiliserRepository(
+            storage = storage,
+            encryptFn = { "enc:$it" },
+            decryptFn = { it?.removePrefix("enc:") },
+            autoHydrate = false
+        )
+        val afterRestart = coldRepo.awaitLoadedConfig()
+        assertEquals(AppOperatingMode.MUSIC_EQ, afterRestart.appOperatingMode)
+        assertEquals(LiveMicPresetId.DEEP_BASS_FM_RADIO.id, afterRestart.liveMicConfig.activePresetId)
+        assertEquals(7.5f, afterRestart.liveMicConfig.masterGainDb, 0.01f)
+        assertEquals(88f, afterRestart.liveMicConfig.voiceBassBoostPercent, 0.01f)
+    }
+
+    @Test
+    fun dspProcessor_noiseGateSilencesIdleHiss_andLimiterPreventsClipping() {
+        val sr = 48_000
+        val processor = LiveMicDspProcessor(sampleRateHz = sr)
+        processor.updateConfig(
+            LiveMicPresetId.DJ_PARTY_MEGAPHONE.toLiveMicConfig().copy(
+                masterGainDb = 18f,
+                noiseGateEnabled = true,
+                noiseGateThresholdDbfs = -40f,
+                antiHowlFreqShiftEnabled = true
+            )
+        )
+        processor.setOutputActive(true)
+
+        val blockSize = 256
+        val inMono = FloatArray(blockSize)
+        val outStereo = FloatArray(blockSize * 2)
+
+        // 1. Feed tiny idle hiss (-66 dBFS) -> noise gate must silence output
+        for (b in 0 until 40) {
+            for (i in 0 until blockSize) {
+                inMono[i] = 0.0005f * sin(2.0 * PI * 440.0 * (b * blockSize + i) / sr).toFloat()
+            }
+            processor.processMonoToStereoBlock(inMono, outStereo, blockSize)
+        }
+        val idlePeak = outStereo.maxOf { abs(it) }
+        assertTrue("Expected noise gate to silence -66 dBFS hiss (peak=$idlePeak)", idlePeak < 0.01f)
+
+        // 2. Feed loud overdriven vocal + sub-bass signal -> limiter must clamp cleanly <= 0.98f with zero NaNs
+        for (b in 0 until 40) {
+            for (i in 0 until blockSize) {
+                val t = (b * blockSize + i).toDouble() / sr
+                inMono[i] = (0.75 * sin(2.0 * PI * 150.0 * t) + 0.35 * sin(2.0 * PI * 1200.0 * t)).toFloat()
+            }
+            processor.processMonoToStereoBlock(inMono, outStereo, blockSize)
+            for (sample in outStereo) {
+                assertTrue("Output sample must be finite", sample.isFinite())
+                assertTrue("Output sample must stay within hard clamp [-0.98, 0.98] (got $sample)", abs(sample) <= 0.9801f)
+            }
+        }
+
+        val viz = processor.buildVisualizerFrame(isOnAir = true)
+        assertEquals(DspConstants.VISUALIZER_BIN_COUNT, viz.spectrum.size)
+        assertEquals(DspConstants.VISUALIZER_WAVE_POINTS, viz.waveform.size)
+        assertTrue("Expected active visualizer frame while singing", viz.isAudioActive)
+
+        // 3. Click-free 25 ms fade-out reaches complete mute
+        processor.setOutputActive(false)
+        for (b in 0 until 12) {
+            inMono.fill(0f)
+            processor.processMonoToStereoBlock(inMono, outStereo, blockSize)
+        }
+        assertTrue("Expected processor to reach full silence after 25ms cosine mute ramp", processor.isOutputFullyMuted())
+    }
+
+    @Test
+    fun dspProcessor_automaticFeedbackDestroyer_detectsAndNotchesHowlFrequency() {
+        val sr = 48_000
+        val processor = LiveMicDspProcessor(sampleRateHz = sr)
+        processor.updateConfig(
+            LiveMicPresetId.STAGE_DYNAMIC_PA.toLiveMicConfig().copy(
+                feedbackDestroyerEnabled = true,
+                feedbackSensitivityPercent = 90f,
+                noiseGateEnabled = false,
+                reverbRoom = LiveMicReverbRoom.OFF,
+                reverbMixPercent = 0f,
+                echoEnabled = false,
+                masterGainDb = 0f,
+                autoGainLevelerEnabled = false,
+                compressorPunchPercent = 0f,
+                voiceBassBoostPercent = 0f,
+                subHarmonicVoiceBassPercent = 0f,
+                vocalClarityPresencePercent = 0f,
+                trebleAirPercent = 0f
+            )
+        )
+        processor.setOutputActive(true)
+
+        val blockSize = 256
+        val inMono = FloatArray(blockSize)
+        val outStereo = FloatArray(blockSize * 2)
+        val howlHz = 2500.0
+
+        var initialRms = 0f
+        var postNotchRms = 0f
+
+        for (b in 0 until 60) {
+            for (i in 0 until blockSize) {
+                val sampleIndex = b * blockSize + i
+                inMono[i] = (0.35 * sin(2.0 * PI * howlHz * sampleIndex / sr)).toFloat()
+            }
+            processor.processMonoToStereoBlock(inMono, outStereo, blockSize)
+            if (b == 8) {
+                var sumSq = 0f
+                for (i in 0 until blockSize) {
+                    val v = outStereo[i * 2]
+                    sumSq += v * v
+                }
+                initialRms = sqrt(sumSq / blockSize)
+            }
+            if (b == 59) {
+                var sumSq = 0f
+                for (i in 0 until blockSize) {
+                    val v = outStereo[i * 2]
+                    sumSq += v * v
+                }
+                postNotchRms = sqrt(sumSq / blockSize)
+            }
+        }
+
+        val tel = processor.readTelemetrySnapshot()
+        assertTrue(
+            "Expected AFD to lock onto 2500 Hz feedback howl (notches=${tel.activeFeedbackNotchesHz})",
+            tel.activeFeedbackNotchesHz.any { abs(it - 2500f) < 120f }
+        )
+        assertTrue(
+            "Expected locked feedback notch to attenuate howling tone (before=$initialRms, after=$postNotchRms)",
+            postNotchRms < initialRms * 0.60f
+        )
+
+        // Reset notches clears active list on next block
+        processor.resetFeedbackNotches()
+        inMono.fill(0f)
+        processor.processMonoToStereoBlock(inMono, outStereo, blockSize)
+        assertTrue(processor.readTelemetrySnapshot().activeFeedbackNotchesHz.isEmpty())
+    }
+
+    @Test
+    fun liveMicEngine_safetyGuard_blocksBuiltInSpeakerUnlessOverridden() {
+        val phoneSpeaker = ConnectedAudioOutput(
+            profile = OutputDeviceProfile.SPEAKER,
+            deviceName = "Built-in Stereo Speaker",
+            rawDeviceType = OutputRoutePresetResolver.TYPE_BUILTIN_SPEAKER
+        )
+        val btSpeaker = ConnectedAudioOutput(
+            profile = OutputDeviceProfile.BLUETOOTH,
+            deviceName = "Bluetooth • JBL PartyBox",
+            rawDeviceType = OutputRoutePresetResolver.TYPE_BLUETOOTH_A2DP
+        )
+
+        assertTrue(LiveMicEngine.isBuiltInPhoneSpeaker(phoneSpeaker))
+        assertFalse(LiveMicEngine.isBuiltInPhoneSpeaker(btSpeaker))
+
+        val defaultCfg = LiveMicConfig()
+        val (blockedStatus, _) = LiveMicEngine.evaluateSafetyStatus(phoneSpeaker, defaultCfg, hasRecordPermission = true)
+        assertEquals(LiveMicSafetyStatus.BLOCKED_BUILTIN_SPEAKER_FEEDBACK_GUARD, blockedStatus)
+
+        val overrideCfg = defaultCfg.copy(allowPhoneSpeakerOverride = true)
+        val (overrideStatus, _) = LiveMicEngine.evaluateSafetyStatus(phoneSpeaker, overrideCfg, hasRecordPermission = true)
+        assertEquals(LiveMicSafetyStatus.PHONE_SPEAKER_OVERRIDE_ACTIVE, overrideStatus)
+
+        val (readyStatus, _) = LiveMicEngine.evaluateSafetyStatus(btSpeaker, defaultCfg, hasRecordPermission = true)
+        assertEquals(LiveMicSafetyStatus.READY_EXTERNAL_SPEAKER, readyStatus)
+
+        val (permStatus, _) = LiveMicEngine.evaluateSafetyStatus(btSpeaker, defaultCfg, hasRecordPermission = false)
+        assertEquals(LiveMicSafetyStatus.MISSING_RECORD_AUDIO_PERMISSION, permStatus)
+    }
+}

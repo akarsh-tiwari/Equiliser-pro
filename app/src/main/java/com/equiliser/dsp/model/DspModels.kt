@@ -597,6 +597,590 @@ enum class AiControlMode(val title: String, val subtitle: String) {
     )
 }
 
+enum class AppOperatingMode(val title: String, val subtitle: String) {
+    @SerializedName("MUSIC_EQ")
+    MUSIC_EQ(
+        title = "Music / EQ",
+        subtitle = "System-wide Music, Movie & Game EQ + Studio DSP"
+    ),
+
+    @SerializedName("PRO_LIVE_MIC")
+    PRO_LIVE_MIC(
+        title = "Pro Live Mic",
+        subtitle = "Real-time low-latency stage & broadcast vocal microphone"
+    )
+}
+
+enum class LiveMicInputSource(val title: String, val subtitle: String) {
+    @SerializedName("VOICE_PERFORMANCE_LOW_LATENCY")
+    VOICE_PERFORMANCE_LOW_LATENCY(
+        title = "Voice Performance (Low-Latency)",
+        subtitle = "Android API 29+ live singing/PA path with automatic MIC fallback"
+    ),
+
+    @SerializedName("RAW_UNPROCESSED_STUDIO")
+    RAW_UNPROCESSED_STUDIO(
+        title = "Raw Unprocessed Studio",
+        subtitle = "Flat raw capsule capture without OEM AGC/NR coloring"
+    ),
+
+    @SerializedName("CLEAN_SPEECH_MIC")
+    CLEAN_SPEECH_MIC(
+        title = "Clean Speech Mic",
+        subtitle = "Speech-optimized capsule input for noisy announcements"
+    )
+}
+
+enum class LiveMicCapsulePreference(val title: String, val subtitle: String) {
+    @SerializedName("AUTO_BUILTIN_PRIMARY")
+    AUTO_BUILTIN_PRIMARY(
+        title = "Auto Phone Primary Mic",
+        subtitle = "Pins built-in phone mic even while outputting to Bluetooth A2DP speakers"
+    ),
+
+    @SerializedName("BUILTIN_BOTTOM_MIC")
+    BUILTIN_BOTTOM_MIC(
+        title = "Phone Bottom Capsule",
+        subtitle = "Forces primary bottom mouthpiece capsule for handheld stage use"
+    ),
+
+    @SerializedName("BUILTIN_SECONDARY_MIC")
+    BUILTIN_SECONDARY_MIC(
+        title = "Phone Top / Secondary Mic",
+        subtitle = "Selects top/rear secondary phone capsule for ambient or alternate grip"
+    ),
+
+    @SerializedName("WIRED_EXTERNAL_MIC")
+    WIRED_EXTERNAL_MIC(
+        title = "Wired / USB External Mic",
+        subtitle = "Uses plugged-in 3.5mm or USB-C mic while routing output to speaker/BT"
+    )
+}
+
+enum class LiveMicBufferProfile(
+    val title: String,
+    val blockMultiplier: Float,
+    val subtitle: String
+) {
+    @SerializedName("ULTRA_LOW_LATENCY")
+    ULTRA_LOW_LATENCY(
+        title = "Ultra-Low Latency",
+        blockMultiplier = 1.0f,
+        subtitle = "1.0x minimum block — best for AUX, USB-C DAC & HDMI speakers"
+    ),
+
+    @SerializedName("BALANCED_STAGE")
+    BALANCED_STAGE(
+        title = "Balanced Stage",
+        blockMultiplier = 1.5f,
+        subtitle = "1.5x block — crisp stage timing with glitch protection"
+    ),
+
+    @SerializedName("BLUETOOTH_STABLE_GUARD")
+    BLUETOOTH_STABLE_GUARD(
+        title = "Bluetooth Stable Guard",
+        blockMultiplier = 2.5f,
+        subtitle = "2.5x glitch-free buffer tuned for Bluetooth A2DP speakers & PartyBoxes"
+    )
+}
+
+enum class LiveMicReverbRoom(
+    val title: String,
+    val roomSize: Float,
+    val damping: Float,
+    val preDelayMs: Float
+) {
+    @SerializedName("OFF")
+    OFF("Off (Dry)", 0.0f, 0.50f, 0f),
+
+    @SerializedName("STUDIO_BOOTH")
+    STUDIO_BOOTH("Studio Booth", 0.42f, 0.58f, 10f),
+
+    @SerializedName("CONCERT_HALL")
+    CONCERT_HALL("Concert Hall", 0.78f, 0.34f, 24f),
+
+    @SerializedName("STADIUM_PA")
+    STADIUM_PA("Stadium PA", 0.88f, 0.28f, 36f),
+
+    @SerializedName("VELVET_MEHFIL")
+    VELVET_MEHFIL("Velvet Mehfil", 0.72f, 0.46f, 20f)
+}
+
+data class LiveMicBandConfig(
+    @SerializedName("index") val index: Int,
+    @SerializedName("frequencyHz") val frequencyHz: Float,
+    @SerializedName("gainDb") val gainDb: Float = 0.0f,
+    @SerializedName("qFactor") val qFactor: Float = 1.2f,
+    @SerializedName("filterType") val filterType: EqFilterType = EqFilterType.PEAK
+) {
+    @Suppress("SENSELESS_COMPARISON")
+    fun clamped(): LiveMicBandConfig {
+        val safeFreq = if (frequencyHz.isFinite()) frequencyHz.coerceIn(40f, 16000f) else 1000f
+        val safeGain = if (gainDb.isFinite()) gainDb.coerceIn(-12f, 12f) else 0.0f
+        val safeQ = if (qFactor.isFinite()) qFactor.coerceIn(0.4f, 6.0f) else 1.2f
+        val safeType = (filterType as EqFilterType?) ?: EqFilterType.PEAK
+        return copy(
+            frequencyHz = safeFreq,
+            gainDb = ((safeGain * 10f).roundToInt()) / 10f,
+            qFactor = ((safeQ * 100f).roundToInt()) / 100f,
+            filterType = safeType
+        )
+    }
+}
+
+enum class LiveMicPresetId(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val badge: String
+) {
+    @SerializedName("STAGE_DYNAMIC_PA")
+    STAGE_DYNAMIC_PA(
+        id = "stage_dynamic_pa",
+        title = "Stage Dynamic PA",
+        subtitle = "Authoritative chest warmth, +3.5 dB 3.5 kHz vocal cut-through, tight FET compressor & Auto Feedback Destroyer",
+        badge = "STAGE PA"
+    ),
+
+    @SerializedName("DEEP_BASS_FM_RADIO")
+    DEEP_BASS_FM_RADIO(
+        id = "deep_bass_fm_radio",
+        title = "Deep Bass FM Radio (SM7B)",
+        subtitle = "Heavy sub-harmonic voice bass + proximity chest boost, 230 Hz anti-mud carve, silky 10 kHz air & dry broadcast punch",
+        badge = "FM RADIO"
+    ),
+
+    @SerializedName("DJ_PARTY_MEGAPHONE")
+    DJ_PARTY_MEGAPHONE(
+        id = "dj_party_megaphone",
+        title = "DJ PartyBox Hype",
+        subtitle = "Punchy sub-bass, high vocal exciter drive, energetic slapback echo & loud +9 dB master stage boost",
+        badge = "PARTYBOX"
+    ),
+
+    @SerializedName("KARAOKE_CONCERT_HALL")
+    KARAOKE_CONCERT_HALL(
+        id = "karaoke_concert_hall",
+        title = "Live Singing / Karaoke Hall",
+        subtitle = "Lush stereo Concert Hall reverb, smooth vocal delay, de-esser, warm body & background music mix ready",
+        badge = "KARAOKE"
+    ),
+
+    @SerializedName("SHAYARI_MEHFIL_STAGE")
+    SHAYARI_MEHFIL_STAGE(
+        id = "shayari_mehfil_stage",
+        title = "Shayari / Mehfil Stage",
+        subtitle = "Deep warm chest bass, Velvet Mehfil hall reverb, 210 ms soft damped echo & smooth silk highs",
+        badge = "MEHFIL"
+    ),
+
+    @SerializedName("CLEAR_ANNOUNCEMENT_PA")
+    CLEAR_ANNOUNCEMENT_PA(
+        id = "clear_announcement_pa",
+        title = "Clear Announcement / Lecture",
+        subtitle = "105 Hz rumble HPF, +4.5 dB intelligibility presence, Auto-Gain Leveler, max Anti-Howling + 5 Hz frequency shift",
+        badge = "SPEECH PA"
+    ),
+
+    @SerializedName("HOME_THEATRE_VOICE")
+    HOME_THEATRE_VOICE(
+        id = "home_theatre_voice",
+        title = "Home Theatre Subwoofer Voice",
+        subtitle = "Tuned crossover bass punch for soundbars & 5.1 subwoofers, wide stereo room & anti-boom dynamic EQ",
+        badge = "HOME 5.1"
+    ),
+
+    @SerializedName("STUDIO_DRY_REFERENCE")
+    STUDIO_DRY_REFERENCE(
+        id = "studio_dry_reference",
+        title = "Pure Studio Dry",
+        subtitle = "Ultra-clean transparent low-latency vocal monitor with protective noise gate & -0.5 dBFS brickwall limiter",
+        badge = "STUDIO DRY"
+    );
+
+    fun toLiveMicConfig(base: LiveMicConfig = LiveMicConfig()): LiveMicConfig {
+        val cleanBase = base.sanitized()
+        val tuned = when (this) {
+            STAGE_DYNAMIC_PA -> cleanBase.copy(
+                activePresetId = id,
+                masterGainDb = 4.5f,
+                voiceBassBoostPercent = 45f,
+                subHarmonicVoiceBassPercent = 30f,
+                vocalClarityPresencePercent = 45f,
+                trebleAirPercent = 35f,
+                lowCutHpfHz = 75f,
+                deMudCutPercent = 40f,
+                vocalBands = LiveMicConfig.vocalBandsWithGains(2.2f, -2.0f, 1.0f, 3.5f, 2.0f),
+                noiseGateEnabled = true,
+                noiseGateThresholdDbfs = -46f,
+                neuralDenoiseStrengthPercent = 55f,
+                feedbackDestroyerEnabled = true,
+                feedbackSensitivityPercent = 72f,
+                antiHowlFreqShiftEnabled = false,
+                phaseInvert180 = false,
+                compressorPunchPercent = 60f,
+                autoGainLevelerEnabled = true,
+                deEsserPercent = 45f,
+                reverbRoom = LiveMicReverbRoom.STUDIO_BOOTH,
+                reverbMixPercent = 18f,
+                reverbDecayPercent = 45f,
+                echoEnabled = false,
+                echoDelayMs = 185f,
+                echoFeedbackPercent = 24f,
+                echoMixPercent = 15f,
+                stereoWidenerPercent = 25f,
+                mixWithBackgroundMusic = false,
+                autoDuckBackingMusic = false
+            )
+
+            DEEP_BASS_FM_RADIO -> cleanBase.copy(
+                activePresetId = id,
+                masterGainDb = 6.0f,
+                voiceBassBoostPercent = 82f,
+                subHarmonicVoiceBassPercent = 72f,
+                vocalClarityPresencePercent = 52f,
+                trebleAirPercent = 48f,
+                lowCutHpfHz = 55f,
+                deMudCutPercent = 62f,
+                vocalBands = LiveMicConfig.vocalBandsWithGains(4.8f, -3.6f, 0.8f, 2.6f, 3.2f),
+                noiseGateEnabled = true,
+                noiseGateThresholdDbfs = -45f,
+                neuralDenoiseStrengthPercent = 68f,
+                feedbackDestroyerEnabled = true,
+                feedbackSensitivityPercent = 70f,
+                antiHowlFreqShiftEnabled = false,
+                phaseInvert180 = false,
+                compressorPunchPercent = 76f,
+                autoGainLevelerEnabled = true,
+                deEsserPercent = 55f,
+                reverbRoom = LiveMicReverbRoom.OFF,
+                reverbMixPercent = 0f,
+                reverbDecayPercent = 30f,
+                echoEnabled = false,
+                echoDelayMs = 150f,
+                echoFeedbackPercent = 18f,
+                echoMixPercent = 0f,
+                stereoWidenerPercent = 18f,
+                mixWithBackgroundMusic = false,
+                autoDuckBackingMusic = false
+            )
+
+            DJ_PARTY_MEGAPHONE -> cleanBase.copy(
+                activePresetId = id,
+                masterGainDb = 9.0f,
+                voiceBassBoostPercent = 68f,
+                subHarmonicVoiceBassPercent = 58f,
+                vocalClarityPresencePercent = 78f,
+                trebleAirPercent = 56f,
+                lowCutHpfHz = 70f,
+                deMudCutPercent = 55f,
+                vocalBands = LiveMicConfig.vocalBandsWithGains(3.6f, -3.0f, 1.8f, 4.6f, 3.5f),
+                noiseGateEnabled = true,
+                noiseGateThresholdDbfs = -42f,
+                neuralDenoiseStrengthPercent = 50f,
+                feedbackDestroyerEnabled = true,
+                feedbackSensitivityPercent = 82f,
+                antiHowlFreqShiftEnabled = false,
+                phaseInvert180 = false,
+                compressorPunchPercent = 82f,
+                autoGainLevelerEnabled = true,
+                deEsserPercent = 50f,
+                reverbRoom = LiveMicReverbRoom.STADIUM_PA,
+                reverbMixPercent = 24f,
+                reverbDecayPercent = 55f,
+                echoEnabled = true,
+                echoDelayMs = 135f,
+                echoFeedbackPercent = 34f,
+                echoMixPercent = 26f,
+                stereoWidenerPercent = 45f,
+                mixWithBackgroundMusic = true,
+                autoDuckBackingMusic = true
+            )
+
+            KARAOKE_CONCERT_HALL -> cleanBase.copy(
+                activePresetId = id,
+                masterGainDb = 5.5f,
+                voiceBassBoostPercent = 48f,
+                subHarmonicVoiceBassPercent = 28f,
+                vocalClarityPresencePercent = 54f,
+                trebleAirPercent = 44f,
+                lowCutHpfHz = 72f,
+                deMudCutPercent = 45f,
+                vocalBands = LiveMicConfig.vocalBandsWithGains(2.0f, -2.2f, 1.8f, 3.2f, 2.8f),
+                noiseGateEnabled = true,
+                noiseGateThresholdDbfs = -50f,
+                neuralDenoiseStrengthPercent = 45f,
+                feedbackDestroyerEnabled = true,
+                feedbackSensitivityPercent = 72f,
+                antiHowlFreqShiftEnabled = false,
+                phaseInvert180 = false,
+                compressorPunchPercent = 58f,
+                autoGainLevelerEnabled = true,
+                deEsserPercent = 60f,
+                reverbRoom = LiveMicReverbRoom.CONCERT_HALL,
+                reverbMixPercent = 38f,
+                reverbDecayPercent = 66f,
+                echoEnabled = true,
+                echoDelayMs = 235f,
+                echoFeedbackPercent = 30f,
+                echoMixPercent = 22f,
+                stereoWidenerPercent = 42f,
+                mixWithBackgroundMusic = true,
+                autoDuckBackingMusic = false
+            )
+
+            SHAYARI_MEHFIL_STAGE -> cleanBase.copy(
+                activePresetId = id,
+                masterGainDb = 5.0f,
+                voiceBassBoostPercent = 64f,
+                subHarmonicVoiceBassPercent = 46f,
+                vocalClarityPresencePercent = 38f,
+                trebleAirPercent = 42f,
+                lowCutHpfHz = 62f,
+                deMudCutPercent = 48f,
+                vocalBands = LiveMicConfig.vocalBandsWithGains(3.4f, -2.4f, 1.4f, 2.0f, 2.6f),
+                noiseGateEnabled = true,
+                noiseGateThresholdDbfs = -49f,
+                neuralDenoiseStrengthPercent = 55f,
+                feedbackDestroyerEnabled = true,
+                feedbackSensitivityPercent = 74f,
+                antiHowlFreqShiftEnabled = false,
+                phaseInvert180 = false,
+                compressorPunchPercent = 52f,
+                autoGainLevelerEnabled = true,
+                deEsserPercent = 58f,
+                reverbRoom = LiveMicReverbRoom.VELVET_MEHFIL,
+                reverbMixPercent = 34f,
+                reverbDecayPercent = 62f,
+                echoEnabled = true,
+                echoDelayMs = 210f,
+                echoFeedbackPercent = 28f,
+                echoMixPercent = 20f,
+                stereoWidenerPercent = 36f,
+                mixWithBackgroundMusic = false,
+                autoDuckBackingMusic = false
+            )
+
+            CLEAR_ANNOUNCEMENT_PA -> cleanBase.copy(
+                activePresetId = id,
+                masterGainDb = 6.5f,
+                voiceBassBoostPercent = 20f,
+                subHarmonicVoiceBassPercent = 0f,
+                vocalClarityPresencePercent = 68f,
+                trebleAirPercent = 32f,
+                lowCutHpfHz = 105f,
+                deMudCutPercent = 65f,
+                vocalBands = LiveMicConfig.vocalBandsWithGains(-1.2f, -3.5f, 1.5f, 4.5f, 1.5f),
+                noiseGateEnabled = true,
+                noiseGateThresholdDbfs = -44f,
+                neuralDenoiseStrengthPercent = 72f,
+                feedbackDestroyerEnabled = true,
+                feedbackSensitivityPercent = 92f,
+                antiHowlFreqShiftEnabled = true,
+                phaseInvert180 = false,
+                compressorPunchPercent = 68f,
+                autoGainLevelerEnabled = true,
+                deEsserPercent = 52f,
+                reverbRoom = LiveMicReverbRoom.OFF,
+                reverbMixPercent = 0f,
+                reverbDecayPercent = 25f,
+                echoEnabled = false,
+                echoDelayMs = 160f,
+                echoFeedbackPercent = 15f,
+                echoMixPercent = 0f,
+                stereoWidenerPercent = 10f,
+                mixWithBackgroundMusic = false,
+                autoDuckBackingMusic = false
+            )
+
+            HOME_THEATRE_VOICE -> cleanBase.copy(
+                activePresetId = id,
+                masterGainDb = 5.5f,
+                voiceBassBoostPercent = 62f,
+                subHarmonicVoiceBassPercent = 52f,
+                vocalClarityPresencePercent = 48f,
+                trebleAirPercent = 40f,
+                lowCutHpfHz = 58f,
+                deMudCutPercent = 68f,
+                vocalBands = LiveMicConfig.vocalBandsWithGains(3.2f, -3.2f, 1.2f, 3.0f, 2.4f),
+                noiseGateEnabled = true,
+                noiseGateThresholdDbfs = -47f,
+                neuralDenoiseStrengthPercent = 58f,
+                feedbackDestroyerEnabled = true,
+                feedbackSensitivityPercent = 76f,
+                antiHowlFreqShiftEnabled = false,
+                phaseInvert180 = false,
+                compressorPunchPercent = 62f,
+                autoGainLevelerEnabled = true,
+                deEsserPercent = 48f,
+                reverbRoom = LiveMicReverbRoom.CONCERT_HALL,
+                reverbMixPercent = 24f,
+                reverbDecayPercent = 52f,
+                echoEnabled = false,
+                echoDelayMs = 185f,
+                echoFeedbackPercent = 22f,
+                echoMixPercent = 14f,
+                stereoWidenerPercent = 55f,
+                mixWithBackgroundMusic = false,
+                autoDuckBackingMusic = false
+            )
+
+            STUDIO_DRY_REFERENCE -> cleanBase.copy(
+                activePresetId = id,
+                masterGainDb = 2.0f,
+                voiceBassBoostPercent = 0f,
+                subHarmonicVoiceBassPercent = 0f,
+                vocalClarityPresencePercent = 0f,
+                trebleAirPercent = 0f,
+                lowCutHpfHz = 65f,
+                deMudCutPercent = 0f,
+                vocalBands = LiveMicConfig.defaultVocalBands(),
+                noiseGateEnabled = true,
+                noiseGateThresholdDbfs = -52f,
+                neuralDenoiseStrengthPercent = 25f,
+                feedbackDestroyerEnabled = true,
+                feedbackSensitivityPercent = 65f,
+                antiHowlFreqShiftEnabled = false,
+                phaseInvert180 = false,
+                compressorPunchPercent = 22f,
+                autoGainLevelerEnabled = false,
+                deEsserPercent = 25f,
+                reverbRoom = LiveMicReverbRoom.OFF,
+                reverbMixPercent = 0f,
+                reverbDecayPercent = 30f,
+                echoEnabled = false,
+                echoDelayMs = 180f,
+                echoFeedbackPercent = 20f,
+                echoMixPercent = 0f,
+                stereoWidenerPercent = 0f,
+                mixWithBackgroundMusic = false,
+                autoDuckBackingMusic = false
+            )
+        }
+        return tuned.sanitized()
+    }
+
+    companion object {
+        fun fromId(id: String?): LiveMicPresetId {
+            if (id.isNullOrBlank()) return STAGE_DYNAMIC_PA
+            return entries.firstOrNull {
+                it.id.equals(id, ignoreCase = true) || it.name.equals(id, ignoreCase = true)
+            } ?: STAGE_DYNAMIC_PA
+        }
+    }
+}
+
+data class LiveMicConfig(
+    @SerializedName("activePresetId") val activePresetId: String = LiveMicPresetId.STAGE_DYNAMIC_PA.id,
+    @SerializedName("masterGainDb") val masterGainDb: Float = 4.5f,
+    @SerializedName("voiceBassBoostPercent") val voiceBassBoostPercent: Float = 45f,
+    @SerializedName("subHarmonicVoiceBassPercent") val subHarmonicVoiceBassPercent: Float = 30f,
+    @SerializedName("vocalClarityPresencePercent") val vocalClarityPresencePercent: Float = 45f,
+    @SerializedName("trebleAirPercent") val trebleAirPercent: Float = 35f,
+    @SerializedName("lowCutHpfHz") val lowCutHpfHz: Float = 75f,
+    @SerializedName("deMudCutPercent") val deMudCutPercent: Float = 40f,
+    @SerializedName("vocalBands") val vocalBands: List<LiveMicBandConfig> = defaultVocalBands(),
+    @SerializedName("noiseGateEnabled") val noiseGateEnabled: Boolean = true,
+    @SerializedName("noiseGateThresholdDbfs") val noiseGateThresholdDbfs: Float = -46f,
+    @SerializedName("neuralDenoiseStrengthPercent") val neuralDenoiseStrengthPercent: Float = 55f,
+    @SerializedName("feedbackDestroyerEnabled") val feedbackDestroyerEnabled: Boolean = true,
+    @SerializedName("feedbackSensitivityPercent") val feedbackSensitivityPercent: Float = 70f,
+    @SerializedName("antiHowlFreqShiftEnabled") val antiHowlFreqShiftEnabled: Boolean = false,
+    @SerializedName("phaseInvert180") val phaseInvert180: Boolean = false,
+    @SerializedName("compressorPunchPercent") val compressorPunchPercent: Float = 55f,
+    @SerializedName("autoGainLevelerEnabled") val autoGainLevelerEnabled: Boolean = true,
+    @SerializedName("deEsserPercent") val deEsserPercent: Float = 45f,
+    @SerializedName("reverbRoom") val reverbRoom: LiveMicReverbRoom = LiveMicReverbRoom.STUDIO_BOOTH,
+    @SerializedName("reverbMixPercent") val reverbMixPercent: Float = 18f,
+    @SerializedName("reverbDecayPercent") val reverbDecayPercent: Float = 45f,
+    @SerializedName("echoEnabled") val echoEnabled: Boolean = false,
+    @SerializedName("echoDelayMs") val echoDelayMs: Float = 185f,
+    @SerializedName("echoFeedbackPercent") val echoFeedbackPercent: Float = 28f,
+    @SerializedName("echoMixPercent") val echoMixPercent: Float = 20f,
+    @SerializedName("stereoWidenerPercent") val stereoWidenerPercent: Float = 25f,
+    @SerializedName("pushToTalkMode") val pushToTalkMode: Boolean = false,
+    @SerializedName("allowPhoneSpeakerOverride") val allowPhoneSpeakerOverride: Boolean = false,
+    @SerializedName("mixWithBackgroundMusic") val mixWithBackgroundMusic: Boolean = false,
+    @SerializedName("autoDuckBackingMusic") val autoDuckBackingMusic: Boolean = false,
+    @SerializedName("inputSource") val inputSource: LiveMicInputSource = LiveMicInputSource.VOICE_PERFORMANCE_LOW_LATENCY,
+    @SerializedName("capsulePreference") val capsulePreference: LiveMicCapsulePreference = LiveMicCapsulePreference.AUTO_BUILTIN_PRIMARY,
+    @SerializedName("bufferProfile") val bufferProfile: LiveMicBufferProfile = LiveMicBufferProfile.BALANCED_STAGE
+) {
+    @Suppress("SENSELESS_COMPARISON", "UNCHECKED_CAST")
+    fun sanitized(): LiveMicConfig {
+        fun Float.safeRange(minVal: Float, maxVal: Float, fallback: Float): Float =
+            (if (isFinite()) this else fallback).coerceIn(minVal, maxVal)
+
+        val cleanPresetId = (activePresetId as String?)?.takeIf { it.isNotBlank() }
+            ?: LiveMicPresetId.STAGE_DYNAMIC_PA.id
+        val rawBands = (vocalBands as List<LiveMicBandConfig?>?)
+        val defaults = defaultVocalBands()
+        val cleanBands = if (rawBands != null && rawBands.size == defaults.size && rawBands.none { it == null }) {
+            rawBands.mapIndexed { idx, band ->
+                val b = band!!
+                val def = defaults[idx]
+                b.copy(
+                    index = idx,
+                    frequencyHz = if (b.frequencyHz.isFinite() && b.frequencyHz > 0f) b.frequencyHz else def.frequencyHz,
+                    gainDb = if (b.gainDb.isFinite()) b.gainDb else 0f,
+                    qFactor = if (b.qFactor.isFinite() && b.qFactor > 0f) b.qFactor else def.qFactor,
+                    filterType = (b.filterType as EqFilterType?) ?: def.filterType
+                ).clamped()
+            }
+        } else {
+            defaults
+        }
+
+        return copy(
+            activePresetId = cleanPresetId,
+            masterGainDb = masterGainDb.safeRange(-12f, 18f, 4.5f),
+            voiceBassBoostPercent = voiceBassBoostPercent.safeRange(0f, 100f, 45f),
+            subHarmonicVoiceBassPercent = subHarmonicVoiceBassPercent.safeRange(0f, 100f, 30f),
+            vocalClarityPresencePercent = vocalClarityPresencePercent.safeRange(0f, 100f, 45f),
+            trebleAirPercent = trebleAirPercent.safeRange(0f, 100f, 35f),
+            lowCutHpfHz = lowCutHpfHz.safeRange(40f, 160f, 75f),
+            deMudCutPercent = deMudCutPercent.safeRange(0f, 100f, 40f),
+            vocalBands = cleanBands,
+            noiseGateThresholdDbfs = noiseGateThresholdDbfs.safeRange(-68f, -20f, -46f),
+            neuralDenoiseStrengthPercent = neuralDenoiseStrengthPercent.safeRange(0f, 100f, 55f),
+            feedbackSensitivityPercent = feedbackSensitivityPercent.safeRange(0f, 100f, 70f),
+            compressorPunchPercent = compressorPunchPercent.safeRange(0f, 100f, 55f),
+            deEsserPercent = deEsserPercent.safeRange(0f, 100f, 45f),
+            reverbRoom = (reverbRoom as LiveMicReverbRoom?) ?: LiveMicReverbRoom.STUDIO_BOOTH,
+            reverbMixPercent = reverbMixPercent.safeRange(0f, 100f, 18f),
+            reverbDecayPercent = reverbDecayPercent.safeRange(0f, 100f, 45f),
+            echoDelayMs = echoDelayMs.safeRange(50f, 480f, 185f),
+            echoFeedbackPercent = echoFeedbackPercent.safeRange(0f, 75f, 28f),
+            echoMixPercent = echoMixPercent.safeRange(0f, 100f, 20f),
+            stereoWidenerPercent = stereoWidenerPercent.safeRange(0f, 100f, 25f),
+            inputSource = (inputSource as LiveMicInputSource?) ?: LiveMicInputSource.VOICE_PERFORMANCE_LOW_LATENCY,
+            capsulePreference = (capsulePreference as LiveMicCapsulePreference?) ?: LiveMicCapsulePreference.AUTO_BUILTIN_PRIMARY,
+            bufferProfile = (bufferProfile as LiveMicBufferProfile?) ?: LiveMicBufferProfile.BALANCED_STAGE
+        )
+    }
+
+    companion object {
+        val VOCAL_BAND_FREQUENCIES = floatArrayOf(85f, 230f, 1200f, 3500f, 10000f)
+        val VOCAL_BAND_LABELS = listOf("85 Hz Chest", "230 Hz Anti-Mud", "1.2 kHz Body", "3.5 kHz Presence", "10 kHz Silk Air")
+
+        fun defaultVocalBands(): List<LiveMicBandConfig> = vocalBandsWithGains(0f, 0f, 0f, 0f, 0f)
+
+        fun vocalBandsWithGains(
+            chest85Db: Float,
+            mud230Db: Float,
+            body1200Db: Float,
+            presence3500Db: Float,
+            air10000Db: Float
+        ): List<LiveMicBandConfig> = listOf(
+            LiveMicBandConfig(0, 85f, chest85Db, 0.85f, EqFilterType.LOW_SHELF).clamped(),
+            LiveMicBandConfig(1, 230f, mud230Db, 1.35f, EqFilterType.PEAK).clamped(),
+            LiveMicBandConfig(2, 1200f, body1200Db, 1.15f, EqFilterType.PEAK).clamped(),
+            LiveMicBandConfig(3, 3500f, presence3500Db, 1.25f, EqFilterType.PEAK).clamped(),
+            LiveMicBandConfig(4, 10000f, air10000Db, 0.85f, EqFilterType.HIGH_SHELF).clamped()
+        )
+    }
+}
+
 data class PersistedDspConfig(
     @SerializedName("dspEnabled") val dspEnabled: Boolean = true,
     @SerializedName("attachGlobalMix") val attachGlobalMix: Boolean = true,
@@ -700,7 +1284,9 @@ data class PersistedDspConfig(
     @SerializedName("studioSpatialFx") val studioSpatialFx: com.equiliser.dsp.audio.dsp.spatial.StudioSpatialFxState = com.equiliser.dsp.audio.dsp.spatial.StudioSpatialFxState(),
     @SerializedName("bikeMode") val bikeMode: com.equiliser.dsp.audio.power.BikeModeState = com.equiliser.dsp.audio.power.BikeModeState(),
     @SerializedName("coreDspV2Enabled") val coreDspV2Enabled: Boolean = false,
-    @SerializedName("isSimpleMode") val isSimpleMode: Boolean = true
+    @SerializedName("isSimpleMode") val isSimpleMode: Boolean = true,
+    @SerializedName("appOperatingMode") val appOperatingMode: AppOperatingMode = AppOperatingMode.MUSIC_EQ,
+    @SerializedName("liveMicConfig") val liveMicConfig: LiveMicConfig = LiveMicConfig()
 ) {
     val isAutoOrAiActive: Boolean
         get() = autoGenrePresetMode || aiAdaptivePresetMode ||

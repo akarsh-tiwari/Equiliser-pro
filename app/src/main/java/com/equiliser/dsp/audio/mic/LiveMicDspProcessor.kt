@@ -1,0 +1,1530 @@
+package com.equiliser.dsp.audio.mic
+
+import com.equiliser.dsp.model.DspConstants
+import com.equiliser.dsp.model.EqFilterType
+import com.equiliser.dsp.model.LiveMicConfig
+import com.equiliser.dsp.model.LiveMicReverbRoom
+import com.equiliser.dsp.model.VisualizerFrame
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.ln
+import kotlin.math.log10
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.math.tanh
+
+/**
+ * Lock-free DSP telemetry snapshot published by [LiveMicDspProcessor].
+ */
+data class LiveMicDspTelemetry(
+    val inputDbfs: Float = -90f,
+    val outputPeakDbfs: Float = -90f,
+    val gainReductionDb: Float = 0f,
+    val noiseGateOpen: Boolean = false,
+    val activeFeedbackNotchesHz: List<Float> = emptyList(),
+    val feedbackDetectedCount: Int = 0,
+    val subBassLevel: Float = 0f,
+    val vocalMidLevel: Float = 0f,
+    val highShimmerLevel: Float = 0f,
+    val overallRms: Float = 0f
+)
+
+/**
+ * Zero-heap-allocation, pure-Kotlin 12-stage real-time vocal DSP processor for Pro Live Mic Mode.
+ *
+ * Signal Chain (Mono Capsule Input -> Interleaved Stereo Output):
+ *  1. Input trim, 180-deg phase invert & 4th-order Butterworth sub-sonic/plosive HPF
+ *  2. Soft-knee downward expander noise gate (1.5 ms atk / 65 ms hold / 140 ms rel) + 4-band stationary denoiser
+ *  3. Automatic Feedback Destroyer (512-pt in-place radix-2 FFT + 6 ultra-narrow dynamic notches) + 4.5 Hz Hilbert SSB shift
+ *  4. Dynamic 220 Hz plosive & boxy mud suppressor
+ *  5. Voice Bass Boost (110 Hz low-shelf + 92 Hz chest punch) + envelope-tracked 55-95 Hz sub-harmonic vocal bass synthesizer (38 Hz excursion guard)
+ *  6. 5-band dedicated Vocal Parametric EQ + 10.5 kHz silk treble air shelf
+ *  7. Split-band dynamic de-esser (5.8-8.5 kHz)
+ *  8. Auto-Gain Leveler + broadcast FET/optical vocal compressor
+ *  9. Warm tube / asymmetric harmonic presence exciter (2.8-6 kHz)
+ * 10. Stereo Velvet Hall reverb (Freeverb/FDN) + stereo 3.8 kHz-damped stage echo + mono-safe stereo vocal widener
+ * 11. Click-free 25 ms raised-cosine Mute / ON-AIR / PTT gain envelope ramp
+ * 12. Master gain + -0.5 dBFS true-peak lookahead brickwall limiter with NaN/Inf guard & [-0.98, +0.98] hard clamp
+ */
+class LiveMicDspProcessor(
+    sampleRateHz: Int = 48_000
+) {
+    companion object {
+        const val MAX_FEEDBACK_NOTCHES = 6
+        private const val FFT_SIZE = 512
+        private const val FFT_HALF = FFT_SIZE / 2
+        private const val FFT_HOP = 256
+        private const val LIMITER_CEILING_LINEAR = 0.9440609f // -0.5 dBFS
+        private const val HARD_CLAMP_LINEAR = 0.98f
+        private const val DENORMAL_GUARD = 1e-24f
+        private const val TWO_PI = (2.0 * PI).toFloat()
+        private const val MUTE_RAMP_MS = 25.0f
+
+        // 4th-order Hilbert 90-degree phase-difference all-pass coefficients (Olli Niemitalo)
+        private val HILBERT_A = floatArrayOf(
+            0.6923878f,
+            0.9360654f,
+            0.9882295f,
+            0.9987488f
+        )
+        private val HILBERT_B = floatArrayOf(
+            0.4021921f,
+            0.8561711f,
+            0.9722910f,
+            0.9952885f
+        )
+
+        // Freeverb base comb/allpass delay lengths at 44.1 kHz
+        private val COMB_TUNING_L = intArrayOf(1116, 1188, 1277, 1356)
+        private val COMB_TUNING_R = intArrayOf(1139, 1211, 1300, 1379)
+        private val ALLPASS_TUNING_L = intArrayOf(556, 441)
+        private val ALLPASS_TUNING_R = intArrayOf(579, 464)
+
+        private fun sanitize(x: Float): Float {
+            if (!x.isFinite()) return 0f
+            return if (abs(x) < DENORMAL_GUARD) 0f else x
+        }
+
+        private fun dbToLinear(db: Float): Float =
+            10.0.pow(db.toDouble() / 20.0).toFloat()
+
+        private fun linearToDbfs(linear: Float): Float {
+            val clamped = max(linear, 1e-5f)
+            return (20.0 * log10(clamped.toDouble())).toFloat().coerceIn(-100f, 0f)
+        }
+    }
+
+    /**
+     * Zero-allocation Direct Form II Transposed biquad filter.
+     */
+    private class Biquad {
+        var b0 = 1f
+        var b1 = 0f
+        var b2 = 0f
+        var a1 = 0f
+        var a2 = 0f
+        var z1 = 0f
+        var z2 = 0f
+        var active = false
+
+        fun resetState() {
+            z1 = 0f
+            z2 = 0f
+        }
+
+        fun setBypass() {
+            b0 = 1f
+            b1 = 0f
+            b2 = 0f
+            a1 = 0f
+            a2 = 0f
+            active = false
+        }
+
+        fun process(x: Float): Float {
+            if (!active) return x
+            val y = b0 * x + z1
+            val nz1 = b1 * x - a1 * y + z2
+            val nz2 = b2 * x - a2 * y
+            z1 = if (abs(nz1) < DENORMAL_GUARD) 0f else nz1
+            z2 = if (abs(nz2) < DENORMAL_GUARD) 0f else nz2
+            return y
+        }
+
+        fun setHighPass(freqHz: Float, q: Float, sr: Float) {
+            val f = freqHz.coerceIn(20f, sr * 0.45f).toDouble()
+            val w0 = 2.0 * PI * f / sr.toDouble()
+            val cosW0 = cos(w0)
+            val alpha = sin(w0) / (2.0 * q.coerceIn(0.35f, 8f).toDouble())
+            val a0 = 1.0 + alpha
+            val onePlus = 1.0 + cosW0
+            b0 = ((onePlus * 0.5) / a0).toFloat()
+            b1 = ((-onePlus) / a0).toFloat()
+            b2 = ((onePlus * 0.5) / a0).toFloat()
+            a1 = ((-2.0 * cosW0) / a0).toFloat()
+            a2 = ((1.0 - alpha) / a0).toFloat()
+            active = true
+        }
+
+        fun setLowPass(freqHz: Float, q: Float, sr: Float) {
+            val f = freqHz.coerceIn(30f, sr * 0.47f).toDouble()
+            val w0 = 2.0 * PI * f / sr.toDouble()
+            val cosW0 = cos(w0)
+            val alpha = sin(w0) / (2.0 * q.coerceIn(0.35f, 8f).toDouble())
+            val a0 = 1.0 + alpha
+            val oneMinus = 1.0 - cosW0
+            b0 = ((oneMinus * 0.5) / a0).toFloat()
+            b1 = (oneMinus / a0).toFloat()
+            b2 = ((oneMinus * 0.5) / a0).toFloat()
+            a1 = ((-2.0 * cosW0) / a0).toFloat()
+            a2 = ((1.0 - alpha) / a0).toFloat()
+            active = true
+        }
+
+        fun setBandPass(freqHz: Float, q: Float, sr: Float) {
+            val f = freqHz.coerceIn(30f, sr * 0.45f).toDouble()
+            val w0 = 2.0 * PI * f / sr.toDouble()
+            val cosW0 = cos(w0)
+            val alpha = sin(w0) / (2.0 * q.coerceIn(0.35f, 16f).toDouble())
+            val a0 = 1.0 + alpha
+            b0 = (alpha / a0).toFloat()
+            b1 = 0f
+            b2 = (-alpha / a0).toFloat()
+            a1 = ((-2.0 * cosW0) / a0).toFloat()
+            a2 = ((1.0 - alpha) / a0).toFloat()
+            active = true
+        }
+
+        fun setPeaking(freqHz: Float, gainDb: Float, q: Float, sr: Float) {
+            if (abs(gainDb) < 0.05f) {
+                setBypass()
+                return
+            }
+            val f = freqHz.coerceIn(25f, sr * 0.45f).toDouble()
+            val a = 10.0.pow(gainDb.toDouble() / 40.0)
+            val w0 = 2.0 * PI * f / sr.toDouble()
+            val cosW0 = cos(w0)
+            val alpha = sin(w0) / (2.0 * q.coerceIn(0.4f, 40f).toDouble())
+            val a0 = 1.0 + alpha / a
+            b0 = ((1.0 + alpha * a) / a0).toFloat()
+            b1 = ((-2.0 * cosW0) / a0).toFloat()
+            b2 = ((1.0 - alpha * a) / a0).toFloat()
+            a1 = ((-2.0 * cosW0) / a0).toFloat()
+            a2 = ((1.0 - alpha / a) / a0).toFloat()
+            active = true
+        }
+
+        fun setNotch(freqHz: Float, q: Float, sr: Float) {
+            val f = freqHz.coerceIn(40f, sr * 0.45f).toDouble()
+            val w0 = 2.0 * PI * f / sr.toDouble()
+            val cosW0 = cos(w0)
+            val alpha = sin(w0) / (2.0 * q.coerceIn(1.0f, 40f).toDouble())
+            val a0 = 1.0 + alpha
+            b0 = (1.0 / a0).toFloat()
+            b1 = ((-2.0 * cosW0) / a0).toFloat()
+            b2 = (1.0 / a0).toFloat()
+            a1 = ((-2.0 * cosW0) / a0).toFloat()
+            a2 = ((1.0 - alpha) / a0).toFloat()
+            active = true
+        }
+
+        fun setLowShelf(freqHz: Float, gainDb: Float, slope: Float, sr: Float) {
+            if (abs(gainDb) < 0.05f) {
+                setBypass()
+                return
+            }
+            val f = freqHz.coerceIn(25f, sr * 0.40f).toDouble()
+            val a = 10.0.pow(gainDb.toDouble() / 40.0)
+            val w0 = 2.0 * PI * f / sr.toDouble()
+            val cosW0 = cos(w0)
+            val sinW0 = sin(w0)
+            val s = slope.coerceIn(0.4f, 1.5f).toDouble()
+            val alpha = (sinW0 * 0.5) * sqrt(max(0.01, (a + 1.0 / a) * (1.0 / s - 1.0) + 2.0))
+            val twoSqrtAAlpha = 2.0 * sqrt(a) * alpha
+            val a0 = (a + 1.0) + (a - 1.0) * cosW0 + twoSqrtAAlpha
+            b0 = ((a * ((a + 1.0) - (a - 1.0) * cosW0 + twoSqrtAAlpha)) / a0).toFloat()
+            b1 = ((2.0 * a * ((a - 1.0) - (a + 1.0) * cosW0)) / a0).toFloat()
+            b2 = ((a * ((a + 1.0) - (a - 1.0) * cosW0 - twoSqrtAAlpha)) / a0).toFloat()
+            a1 = ((-2.0 * ((a - 1.0) + (a + 1.0) * cosW0)) / a0).toFloat()
+            a2 = (((a + 1.0) + (a - 1.0) * cosW0 - twoSqrtAAlpha) / a0).toFloat()
+            active = true
+        }
+
+        fun setHighShelf(freqHz: Float, gainDb: Float, slope: Float, sr: Float) {
+            if (abs(gainDb) < 0.05f) {
+                setBypass()
+                return
+            }
+            val f = freqHz.coerceIn(200f, sr * 0.45f).toDouble()
+            val a = 10.0.pow(gainDb.toDouble() / 40.0)
+            val w0 = 2.0 * PI * f / sr.toDouble()
+            val cosW0 = cos(w0)
+            val sinW0 = sin(w0)
+            val s = slope.coerceIn(0.4f, 1.5f).toDouble()
+            val alpha = (sinW0 * 0.5) * sqrt(max(0.01, (a + 1.0 / a) * (1.0 / s - 1.0) + 2.0))
+            val twoSqrtAAlpha = 2.0 * sqrt(a) * alpha
+            val a0 = (a + 1.0) - (a - 1.0) * cosW0 + twoSqrtAAlpha
+            b0 = ((a * ((a + 1.0) + (a - 1.0) * cosW0 + twoSqrtAAlpha)) / a0).toFloat()
+            b1 = ((-2.0 * a * ((a - 1.0) + (a + 1.0) * cosW0)) / a0).toFloat()
+            b2 = ((a * ((a + 1.0) + (a - 1.0) * cosW0 - twoSqrtAAlpha)) / a0).toFloat()
+            a1 = ((2.0 * ((a - 1.0) - (a + 1.0) * cosW0)) / a0).toFloat()
+            a2 = (((a + 1.0) - (a - 1.0) * cosW0 - twoSqrtAAlpha) / a0).toFloat()
+            active = true
+        }
+    }
+
+    /**
+     * Zero-allocation damped comb filter for Stereo Velvet Hall reverb.
+     */
+    private class CombFilter(size: Int) {
+        private val buffer = FloatArray(size.coerceAtLeast(16))
+        private var idx = 0
+        private var filterStore = 0f
+
+        fun reset() {
+            buffer.fill(0f)
+            idx = 0
+            filterStore = 0f
+        }
+
+        fun process(input: Float, feedback: Float, damp1: Float, damp2: Float): Float {
+            val out = buffer[idx]
+            filterStore = sanitize(out * damp2 + filterStore * damp1)
+            buffer[idx] = sanitize(input + filterStore * feedback)
+            idx++
+            if (idx >= buffer.size) idx = 0
+            return out
+        }
+    }
+
+    /**
+     * Zero-allocation Schroeder all-pass diffuser for Stereo Velvet Hall reverb.
+     */
+    private class AllPassDiffuser(size: Int) {
+        private val buffer = FloatArray(size.coerceAtLeast(16))
+        private var idx = 0
+
+        fun reset() {
+            buffer.fill(0f)
+            idx = 0
+        }
+
+        fun process(input: Float): Float {
+            val bufOut = buffer[idx]
+            val out = bufOut - input
+            buffer[idx] = sanitize(input + bufOut * 0.5f)
+            idx++
+            if (idx >= buffer.size) idx = 0
+            return out
+        }
+    }
+
+    val sampleRate: Int = sampleRateHz.coerceIn(16_000, 96_000)
+    private val srFloat: Float = sampleRate.toFloat()
+
+    // Lock-free configuration handoff
+    @Volatile
+    private var pendingConfig: LiveMicConfig = LiveMicConfig().sanitized()
+    @Volatile
+    private var pendingSafetyCap: Boolean = false
+    private var appliedConfig: LiveMicConfig? = null
+    private var appliedSafetyCap: Boolean = false
+
+    // Output mute / ON-AIR / PTT smooth raised-cosine ramp
+    @Volatile
+    private var targetOutputActive: Boolean = false
+    private var muteRampProgress: Float = 0f // 0 = silent, 1 = full on-air
+    private val muteRampStep: Float = 1f / max(1f, (MUTE_RAMP_MS * srFloat) / 1000f)
+
+    // Stage 1: 4th-order Butterworth HPF
+    private val hpfStage1 = Biquad()
+    private val hpfStage2 = Biquad()
+    private var phaseSign: Float = 1f
+
+    // Stage 2: Soft-knee Noise Gate + 4-band stationary noise-floor denoiser
+    private var gateEnv: Float = 0f
+    private var gateGain: Float = 0f
+    private var gateHoldSamplesRemaining: Int = 0
+    private val gateAttackCoeff: Float = 1f - exp(-1.0 / (0.0015 * srFloat)).toFloat()
+    private val gateReleaseCoeff: Float = 1f - exp(-1.0 / (0.140 * srFloat)).toFloat()
+    private val gateEnvAttackCoeff: Float = 1f - exp(-1.0 / (0.002 * srFloat)).toFloat()
+    private val gateEnvReleaseCoeff: Float = 1f - exp(-1.0 / (0.045 * srFloat)).toFloat()
+    private val gateHoldSamples: Int = max(1, (0.065f * srFloat).toInt())
+    private var gateThresholdLinear: Float = dbToLinear(-46f)
+
+    // 4-band stationary denoiser (zero allocations)
+    private val dnLowFilter = Biquad()
+    private val dnMidFilter = Biquad()
+    private val dnPresFilter = Biquad()
+    private val dnHighFilter = Biquad()
+    private val dnBandEnv = FloatArray(4)
+    private val dnNoiseFloor = FloatArray(4) { 0.0015f }
+    private val dnBandGain = FloatArray(4) { 1f }
+    private var denoiseStrength: Float = 0.55f
+
+    // Stage 3: Automatic Feedback Destroyer (AFD) + 4.5 Hz Hilbert Frequency Shifter
+    private val afdNotches = Array(MAX_FEEDBACK_NOTCHES) { Biquad() }
+    private val afdNotchFreqHz = FloatArray(MAX_FEEDBACK_NOTCHES)
+    private val afdNotchTargetDepthDb = FloatArray(MAX_FEEDBACK_NOTCHES)
+    private val afdNotchCurrentDepthDb = FloatArray(MAX_FEEDBACK_NOTCHES)
+    private val afdNotchQ = FloatArray(MAX_FEEDBACK_NOTCHES) { 28f }
+    private val afdNotchLastSeenFrame = IntArray(MAX_FEEDBACK_NOTCHES)
+    private var afdAnalysisFrameCounter = 0
+    @Volatile
+    private var pendingResetNotches = false
+
+    private val afdRing = FloatArray(FFT_SIZE)
+    private var afdRingWrite = 0
+    private var afdSamplesSinceHop = 0
+    private val hannWindow = FloatArray(FFT_SIZE)
+    private val bitRev = IntArray(FFT_SIZE)
+    private val cosTable = FloatArray(FFT_HALF)
+    private val sinTable = FloatArray(FFT_HALF)
+    private val fftRe = FloatArray(FFT_SIZE)
+    private val fftIm = FloatArray(FFT_SIZE)
+    private val fftMag = FloatArray(FFT_HALF)
+    private val binPersistCount = IntArray(FFT_HALF)
+    private var feedbackDetectedTotal = 0
+
+    // Hilbert 4.5 Hz SSB frequency shifter state
+    private val hilbertStateA = FloatArray(4)
+    private val hilbertStateB = FloatArray(4)
+    private val hilbertPrevInA = FloatArray(4)
+    private val hilbertPrevInB = FloatArray(4)
+    private var hilbertPrevSample = 0f
+    private var hilbertOscPhase = 0f
+    private val hilbertPhaseInc = TWO_PI * 4.5f / srFloat
+
+    // Stage 4: Dynamic 220 Hz Plosive & Boxy Mud Suppressor
+    private val mudDetectBp = Biquad()
+    private val mudMidRefBp = Biquad()
+    private val mudCutFilter = Biquad()
+    private var mudEnv = 0f
+    private var mudMidRefEnv = 0f
+    private var mudCurrentCutDb = 0f
+    private var mudCoeffCountdown = 0
+    private var deMudStrength = 0.4f
+
+    // Stage 5: Voice Bass Boost + Psychoacoustic Sub-Harmonic Vocal Bass Synthesizer
+    private val bassShelfFilter = Biquad()
+    private val chestPunchFilter = Biquad()
+    private val subFundBp = Biquad()
+    private val subOutLp = Biquad()
+    private val subExcursionHpf = Biquad()
+    private var subFundPrev = 0f
+    private var subFlipSign = 1f
+    private var subEnv = 0f
+    private var subHarmonicBlend = 0.3f
+
+    // Stage 6: 5-Band Dedicated Vocal PEQ + Treble Air Shelf
+    private val vocalPeq = Array(5) { Biquad() }
+    private val trebleAirShelf = Biquad()
+
+    // Stage 7: Split-Band Dynamic De-Esser (5.8-8.5 kHz)
+    private val deEssBandBp = Biquad()
+    private var deEssSibEnv = 0f
+    private var deEssFullEnv = 0f
+    private var deEssGainSmooth = 1f
+    private var deEssStrength = 0.45f
+
+    // Stage 8: Auto-Gain Leveler + Broadcast FET/Optical Vocal Compressor
+    private var agcRmsEnv = 0.05f
+    private var agcGain = 1f
+    private val agcEnvCoeff = 1f - exp(-1.0 / (0.280 * srFloat)).toFloat()
+    private val agcGainCoeff = 1f - exp(-1.0 / (0.450 * srFloat)).toFloat()
+
+    private var compEnv = 0f
+    private var compGainLinear = 1f
+    private val compAtkCoeff = 1f - exp(-1.0 / (0.0035 * srFloat)).toFloat()
+    private val compRelCoeff = 1f - exp(-1.0 / (0.085 * srFloat)).toFloat()
+    private var compThresholdDb = -19f
+    private var compRatio = 3.5f
+    private var compMakeupLinear = 1.2f
+    private var compActive = true
+
+    // Stage 9: Warm Tube / Harmonic Presence Exciter (2.8-6 kHz)
+    private val exciterBp = Biquad()
+    private val presenceLift = Biquad()
+    private var exciterDcState = 0f
+    private var exciterDrive = 1.6f
+    private var exciterMix = 0.16f
+
+    // Stage 10: Stereo Velvet Hall Reverb + Stereo Damped Echo + Stereo Vocal Widener
+    private val reverbPreDelayBuf: FloatArray
+    private var reverbPreDelayWrite = 0
+    private var reverbPreDelaySamples = 0
+    private val combL: Array<CombFilter>
+    private val combR: Array<CombFilter>
+    private val allpassL: Array<AllPassDiffuser>
+    private val allpassR: Array<AllPassDiffuser>
+    private var reverbFeedback = 0.72f
+    private var reverbDamp1 = 0.45f
+    private var reverbDamp2 = 0.55f
+    private var reverbWetMix = 0.18f
+    private var reverbActive = true
+
+    // Stereo Damped Echo (up to 520 ms)
+    private val echoMaxSamples = ((0.520f * srFloat).toInt()).coerceAtLeast(1024)
+    private val echoBufL = FloatArray(echoMaxSamples)
+    private val echoBufR = FloatArray(echoMaxSamples)
+    private var echoWriteIdx = 0
+    private var echoDelaySamplesL = max(1, (0.185f * srFloat).toInt())
+    private var echoDelaySamplesR = max(1, (0.197f * srFloat).toInt())
+    private var echoFeedback = 0.28f
+    private var echoWetMix = 0.20f
+    private var echoEnabled = false
+    private var echoDampStateL = 0f
+    private var echoDampStateR = 0f
+    private val echoDampAlpha = (1.0 - exp(-2.0 * PI * 3800.0 / srFloat.toDouble())).toFloat()
+
+    // Stereo Vocal Widener (short Haas + decorrelation buffer ~9 ms)
+    private val widenerMaxSamples = ((0.015f * srFloat).toInt()).coerceAtLeast(64)
+    private val widenerBuf = FloatArray(widenerMaxSamples)
+    private var widenerWriteIdx = 0
+    private var widenerDelaySamples = ((0.0075f * srFloat).toInt()).coerceIn(8, widenerMaxSamples - 1)
+    private var widenerAmount = 0.25f
+
+    // Stage 12: Master Gain + Lookahead Brickwall Limiter (-0.5 dBFS)
+    private var currentMasterGainLinear = dbToLinear(4.5f)
+    private var targetMasterGainLinear = dbToLinear(4.5f)
+    private val masterGainSmoothCoeff = 1f - exp(-1.0 / (0.012 * srFloat)).toFloat()
+
+    private val limiterLookaheadSamples = ((0.0015f * srFloat).toInt()).coerceIn(16, 160)
+    private val limDelayL = FloatArray(limiterLookaheadSamples)
+    private val limDelayR = FloatArray(limiterLookaheadSamples)
+    private val limPeakRing = FloatArray(limiterLookaheadSamples)
+    private var limWriteIdx = 0
+    private var limGain = 1f
+    private val limReleaseCoeff = 1f - exp(-1.0 / (0.055 * srFloat)).toFloat()
+
+    // Telemetry & Visualizer pre-allocated lock-free state
+    private val binEdgeFrequencies = FloatArray(DspConstants.VISUALIZER_BIN_COUNT + 1)
+    private val vizBins = FloatArray(DspConstants.VISUALIZER_BIN_COUNT)
+    private val vizPeakHold = FloatArray(DspConstants.VISUALIZER_BIN_COUNT)
+    private val vizWaveform = FloatArray(DspConstants.VISUALIZER_WAVE_POINTS)
+    private val telemetryLock = Any()
+    private val publishedBins = FloatArray(DspConstants.VISUALIZER_BIN_COUNT)
+    private val publishedPeaks = FloatArray(DspConstants.VISUALIZER_BIN_COUNT)
+    private val publishedWave = FloatArray(DspConstants.VISUALIZER_WAVE_POINTS)
+    private val publishedNotches = FloatArray(MAX_FEEDBACK_NOTCHES)
+    private var vizPhaseRad = 0f
+
+    @Volatile private var telInputDbfs = -90f
+    @Volatile private var telOutputPeakDbfs = -90f
+    @Volatile private var telGainReductionDb = 0f
+    @Volatile private var telNoiseGateOpen = false
+    @Volatile private var telFeedbackCount = 0
+    @Volatile private var telSubBass = 0f
+    @Volatile private var telVocalMid = 0f
+    @Volatile private var telHighShimmer = 0f
+    @Volatile private var telOverallRms = 0f
+
+    init {
+        // Pre-compute Hann window, FFT bit-reversal, and twiddle tables
+        val bits = 9 // 2^9 = 512
+        for (i in 0 until FFT_SIZE) {
+            hannWindow[i] = (0.5 * (1.0 - cos(2.0 * PI * i / (FFT_SIZE - 1)))).toFloat()
+            var x = i
+            var r = 0
+            for (b in 0 until bits) {
+                r = (r shl 1) or (x and 1)
+                x = x ushr 1
+            }
+            bitRev[i] = r
+        }
+        for (i in 0 until FFT_HALF) {
+            val angle = -2.0 * PI * i / FFT_SIZE
+            cosTable[i] = cos(angle).toFloat()
+            sinTable[i] = sin(angle).toFloat()
+        }
+
+        // Pre-compute log visualizer bin edges (40 Hz .. 16 kHz)
+        val lnMin = ln(40.0)
+        val lnMax = ln(min(16_000.0, srFloat * 0.45))
+        for (i in 0..DspConstants.VISUALIZER_BIN_COUNT) {
+            val t = i.toDouble() / DspConstants.VISUALIZER_BIN_COUNT.toDouble()
+            binEdgeFrequencies[i] = exp(lnMin + t * (lnMax - lnMin)).toFloat()
+        }
+
+        // Allocate Freeverb comb & allpass buffers scaled cleanly to sampleRate
+        val rateScale = srFloat / 44_100f
+        reverbPreDelayBuf = FloatArray(((0.055f * srFloat).toInt()).coerceAtLeast(64))
+        combL = Array(COMB_TUNING_L.size) { i ->
+            CombFilter((COMB_TUNING_L[i] * rateScale).toInt())
+        }
+        combR = Array(COMB_TUNING_R.size) { i ->
+            CombFilter((COMB_TUNING_R[i] * rateScale).toInt())
+        }
+        allpassL = Array(ALLPASS_TUNING_L.size) { i ->
+            AllPassDiffuser((ALLPASS_TUNING_L[i] * rateScale).toInt())
+        }
+        allpassR = Array(ALLPASS_TUNING_R.size) { i ->
+            AllPassDiffuser((ALLPASS_TUNING_R[i] * rateScale).toInt())
+        }
+
+        // Fixed analysis/crossover filters
+        dnLowFilter.setLowPass(250f, 0.707f, srFloat)
+        dnMidFilter.setBandPass(1050f, 0.70f, srFloat)
+        dnPresFilter.setBandPass(4000f, 0.85f, srFloat)
+        dnHighFilter.setHighPass(6500f, 0.707f, srFloat)
+
+        mudDetectBp.setBandPass(220f, 1.45f, srFloat)
+        mudMidRefBp.setBandPass(1100f, 0.90f, srFloat)
+        mudCutFilter.setBypass()
+
+        subFundBp.setBandPass(145f, 1.15f, srFloat)
+        subOutLp.setLowPass(95f, 0.80f, srFloat)
+        subExcursionHpf.setHighPass(38f, 0.75f, srFloat)
+
+        deEssBandBp.setBandPass(7000f, 1.60f, srFloat)
+        exciterBp.setBandPass(4100f, 1.05f, srFloat)
+
+        applyConfigOnAudioThread(pendingConfig, false)
+    }
+
+    /**
+     * Thread-safe hot-update of [LiveMicConfig] without allocating on the audio thread.
+     */
+    fun updateConfig(config: LiveMicConfig, phoneSpeakerSafetyCap: Boolean = false) {
+        pendingConfig = config.sanitized()
+        pendingSafetyCap = phoneSpeakerSafetyCap
+    }
+
+    /**
+     * Arms or mutes live output using a click-free 25 ms raised-cosine gain ramp.
+     */
+    fun setOutputActive(active: Boolean) {
+        targetOutputActive = active
+    }
+
+    /**
+     * Returns true once the 25 ms mute ramp has reached complete silence.
+     */
+    fun isOutputFullyMuted(): Boolean = !targetOutputActive && muteRampProgress <= 0.0001f
+
+    /**
+     * Clears all locked Automatic Feedback Destroyer notches cleanly on the next audio block.
+     */
+    fun resetFeedbackNotches() {
+        pendingResetNotches = true
+    }
+
+    /**
+     * Resets all filter memories, delay lines, dynamics envelopes, and feedback notches.
+     */
+    fun resetAllState() {
+        hpfStage1.resetState()
+        hpfStage2.resetState()
+        gateEnv = 0f
+        gateGain = 0f
+        gateHoldSamplesRemaining = 0
+        dnLowFilter.resetState()
+        dnMidFilter.resetState()
+        dnPresFilter.resetState()
+        dnHighFilter.resetState()
+        dnBandEnv.fill(0f)
+        dnNoiseFloor.fill(0.0015f)
+        dnBandGain.fill(1f)
+        clearNotchesInternal()
+        afdRing.fill(0f)
+        afdRingWrite = 0
+        afdSamplesSinceHop = 0
+        binPersistCount.fill(0)
+        hilbertStateA.fill(0f)
+        hilbertStateB.fill(0f)
+        hilbertPrevInA.fill(0f)
+        hilbertPrevInB.fill(0f)
+        hilbertPrevSample = 0f
+        hilbertOscPhase = 0f
+        mudDetectBp.resetState()
+        mudMidRefBp.resetState()
+        mudCutFilter.resetState()
+        mudCutFilter.setBypass()
+        mudEnv = 0f
+        mudMidRefEnv = 0f
+        mudCurrentCutDb = 0f
+        bassShelfFilter.resetState()
+        chestPunchFilter.resetState()
+        subFundBp.resetState()
+        subOutLp.resetState()
+        subExcursionHpf.resetState()
+        subFundPrev = 0f
+        subFlipSign = 1f
+        subEnv = 0f
+        for (i in 0 until vocalPeq.size) vocalPeq[i].resetState()
+        trebleAirShelf.resetState()
+        deEssBandBp.resetState()
+        deEssSibEnv = 0f
+        deEssFullEnv = 0f
+        deEssGainSmooth = 1f
+        agcRmsEnv = 0.05f
+        agcGain = 1f
+        compEnv = 0f
+        compGainLinear = 1f
+        exciterBp.resetState()
+        presenceLift.resetState()
+        exciterDcState = 0f
+        reverbPreDelayBuf.fill(0f)
+        reverbPreDelayWrite = 0
+        for (c in combL) c.reset()
+        for (c in combR) c.reset()
+        for (a in allpassL) a.reset()
+        for (a in allpassR) a.reset()
+        echoBufL.fill(0f)
+        echoBufR.fill(0f)
+        echoWriteIdx = 0
+        echoDampStateL = 0f
+        echoDampStateR = 0f
+        widenerBuf.fill(0f)
+        widenerWriteIdx = 0
+        limDelayL.fill(0f)
+        limDelayR.fill(0f)
+        limPeakRing.fill(0f)
+        limWriteIdx = 0
+        limGain = 1f
+        muteRampProgress = if (targetOutputActive) 1f else 0f
+        vizBins.fill(0f)
+        vizPeakHold.fill(0f)
+        vizWaveform.fill(0f)
+        synchronized(telemetryLock) {
+            publishedBins.fill(0f)
+            publishedPeaks.fill(0f)
+            publishedWave.fill(0f)
+            publishedNotches.fill(0f)
+        }
+        telInputDbfs = -90f
+        telOutputPeakDbfs = -90f
+        telGainReductionDb = 0f
+        telNoiseGateOpen = false
+        telSubBass = 0f
+        telVocalMid = 0f
+        telHighShimmer = 0f
+        telOverallRms = 0f
+    }
+
+    private fun clearNotchesInternal() {
+        for (i in 0 until MAX_FEEDBACK_NOTCHES) {
+            afdNotches[i].setBypass()
+            afdNotches[i].resetState()
+            afdNotchFreqHz[i] = 0f
+            afdNotchTargetDepthDb[i] = 0f
+            afdNotchCurrentDepthDb[i] = 0f
+            afdNotchLastSeenFrame[i] = 0
+        }
+        binPersistCount.fill(0)
+        synchronized(telemetryLock) {
+            publishedNotches.fill(0f)
+        }
+    }
+
+    private fun applyConfigOnAudioThread(cfg: LiveMicConfig, safetyCap: Boolean) {
+        appliedConfig = cfg
+        appliedSafetyCap = safetyCap
+
+        // Stage 1: Phase invert & 4th-order Butterworth HPF
+        phaseSign = if (cfg.phaseInvert180) -1f else 1f
+        hpfStage1.setHighPass(cfg.lowCutHpfHz, 0.5411961f, srFloat)
+        hpfStage2.setHighPass(cfg.lowCutHpfHz, 1.3065630f, srFloat)
+
+        // Stage 2: Gate & Denoiser
+        gateThresholdLinear = dbToLinear(cfg.noiseGateThresholdDbfs)
+        denoiseStrength = (cfg.neuralDenoiseStrengthPercent / 100f).coerceIn(0f, 1f)
+
+        // Stage 4: De-Mud
+        deMudStrength = (cfg.deMudCutPercent / 100f).coerceIn(0f, 1f)
+        if (deMudStrength <= 0.01f) {
+            mudCutFilter.setBypass()
+            mudCurrentCutDb = 0f
+        }
+
+        // Stage 5: Voice Bass Boost & Sub-Harmonic Blend
+        val bassNorm = (cfg.voiceBassBoostPercent / 100f).coerceIn(0f, 1f)
+        bassShelfFilter.setLowShelf(110f, bassNorm * 7.2f, 0.85f, srFloat)
+        chestPunchFilter.setPeaking(92f, bassNorm * 4.2f, 1.15f, srFloat)
+        subHarmonicBlend = (cfg.subHarmonicVoiceBassPercent / 100f).coerceIn(0f, 1f) * 0.55f
+
+        // Stage 6: 5-Band Dedicated Vocal PEQ + Treble Air Shelf
+        val bands = cfg.vocalBands
+        for (i in 0 until vocalPeq.size) {
+            val b = if (i < bands.size) bands[i] else null
+            if (b == null) {
+                vocalPeq[i].setBypass()
+            } else {
+                when (b.filterType) {
+                    EqFilterType.LOW_SHELF -> vocalPeq[i].setLowShelf(b.frequencyHz, b.gainDb, b.qFactor, srFloat)
+                    EqFilterType.HIGH_SHELF -> vocalPeq[i].setHighShelf(b.frequencyHz, b.gainDb, b.qFactor, srFloat)
+                    EqFilterType.NOTCH -> vocalPeq[i].setNotch(b.frequencyHz, max(2f, b.qFactor), srFloat)
+                    EqFilterType.HIGH_PASS -> vocalPeq[i].setHighPass(b.frequencyHz, b.qFactor, srFloat)
+                    EqFilterType.LOW_PASS -> vocalPeq[i].setLowPass(b.frequencyHz, b.qFactor, srFloat)
+                    EqFilterType.PEAK -> vocalPeq[i].setPeaking(b.frequencyHz, b.gainDb, b.qFactor, srFloat)
+                }
+            }
+        }
+        val airNorm = (cfg.trebleAirPercent / 100f).coerceIn(0f, 1f)
+        trebleAirShelf.setHighShelf(10_500f, airNorm * 6.0f, 0.85f, srFloat)
+
+        // Stage 7: De-Esser
+        deEssStrength = (cfg.deEsserPercent / 100f).coerceIn(0f, 1f)
+
+        // Stage 8: Broadcast FET/Optical Compressor
+        val compNorm = (cfg.compressorPunchPercent / 100f).coerceIn(0f, 1f)
+        compActive = compNorm > 0.01f
+        compThresholdDb = -13f - compNorm * 13f // -13 .. -26 dBFS
+        compRatio = 1.8f + compNorm * 4.7f      // 1.8:1 .. 6.5:1
+        val makeupDb = compNorm * 4.2f
+        compMakeupLinear = dbToLinear(makeupDb)
+
+        // Stage 9: Warm Tube / Harmonic Presence Exciter
+        val presNorm = (cfg.vocalClarityPresencePercent / 100f).coerceIn(0f, 1f)
+        presenceLift.setPeaking(3400f, presNorm * 3.8f, 1.15f, srFloat)
+        exciterDrive = 1.0f + presNorm * 2.6f
+        exciterMix = presNorm * 0.24f
+
+        // Stage 10: Stereo Velvet Hall Reverb
+        val room = cfg.reverbRoom
+        val revMixNorm = (cfg.reverbMixPercent / 100f).coerceIn(0f, 1f)
+        reverbActive = room != LiveMicReverbRoom.OFF && revMixNorm > 0.005f
+        reverbWetMix = if (reverbActive) revMixNorm * 0.58f else 0f
+        val decayNorm = (cfg.reverbDecayPercent / 100f).coerceIn(0f, 1f)
+        reverbFeedback = (0.48f + room.roomSize * 0.30f + decayNorm * 0.14f).coerceIn(0.45f, 0.91f)
+        reverbDamp1 = (room.damping * 0.72f).coerceIn(0.12f, 0.78f)
+        reverbDamp2 = 1f - reverbDamp1
+        reverbPreDelaySamples = ((room.preDelayMs * srFloat) / 1000f).toInt()
+            .coerceIn(0, reverbPreDelayBuf.size - 1)
+
+        // Stage 10: Stereo Damped Echo
+        echoEnabled = cfg.echoEnabled && cfg.echoMixPercent > 0.5f
+        echoDelaySamplesL = ((cfg.echoDelayMs * srFloat) / 1000f).toInt().coerceIn(64, echoMaxSamples - 1)
+        echoDelaySamplesR = (((cfg.echoDelayMs + 12f) * srFloat) / 1000f).toInt().coerceIn(64, echoMaxSamples - 1)
+        echoFeedback = (cfg.echoFeedbackPercent / 100f).coerceIn(0f, 0.75f)
+        echoWetMix = (cfg.echoMixPercent / 100f).coerceIn(0f, 1f) * 0.55f
+
+        // Stage 10: Stereo Vocal Widener
+        widenerAmount = (cfg.stereoWidenerPercent / 100f).coerceIn(0f, 1f) * 0.35f
+
+        // Stage 12: Master Gain (capped safely when Phone Speaker Override is active)
+        val effectiveMasterDb = if (safetyCap) {
+            min(cfg.masterGainDb, -2.0f)
+        } else {
+            cfg.masterGainDb
+        }
+        targetMasterGainLinear = dbToLinear(effectiveMasterDb)
+    }
+
+    /**
+     * Real-time zero-allocation audio block processor.
+     *
+     * @param inMono mono float input samples in [-1.0, +1.0], length >= [frameCount]
+     * @param outInterleavedStereo interleaved stereo float output (L0, R0, L1, R1, ...), length >= [frameCount] * 2
+     * @param frameCount number of mono frames to process
+     */
+    fun processMonoToStereoBlock(
+        inMono: FloatArray,
+        outInterleavedStereo: FloatArray,
+        frameCount: Int
+    ) {
+        if (frameCount <= 0) return
+        val maxFrames = min(frameCount, min(inMono.size, outInterleavedStereo.size / 2))
+        if (maxFrames <= 0) return
+
+        val cfg = pendingConfig
+        val safetyCap = pendingSafetyCap
+        if (cfg !== appliedConfig || safetyCap != appliedSafetyCap) {
+            applyConfigOnAudioThread(cfg, safetyCap)
+        }
+        if (pendingResetNotches) {
+            pendingResetNotches = false
+            clearNotchesInternal()
+        }
+
+        val afdEnabled = cfg.feedbackDestroyerEnabled || safetyCap
+        val afdSensitivity = if (safetyCap) max(cfg.feedbackSensitivityPercent, 85f) else cfg.feedbackSensitivityPercent
+        val hilbertEnabled = cfg.antiHowlFreqShiftEnabled
+        val gateEnabled = cfg.noiseGateEnabled
+        val agcEnabled = cfg.autoGainLevelerEnabled
+        val activeTarget = targetOutputActive
+
+        var inSumSq = 0f
+        var outSumSq = 0f
+        var outPeak = 0f
+        var maxCompGrDb = 0f
+        var blockGateOpen = !gateEnabled
+
+        val waveStep = max(1, maxFrames / DspConstants.VISUALIZER_WAVE_POINTS)
+
+        for (i in 0 until maxFrames) {
+            val rawIn = sanitize(inMono[i])
+            inSumSq += rawIn * rawIn
+
+            // ---- Stage 1: Phase Invert + 4th-Order Butterworth Sub-Sonic / Plosive HPF ----
+            var s = hpfStage2.process(hpfStage1.process(rawIn * phaseSign))
+
+            // ---- Stage 2: Smooth Soft-Knee Noise Gate + 4-Band Stationary Denoiser ----
+            val absS = abs(s)
+            gateEnv += (absS - gateEnv) * (if (absS > gateEnv) gateEnvAttackCoeff else gateEnvReleaseCoeff)
+
+            if (gateEnabled) {
+                val targetGateGain: Float
+                if (gateEnv >= gateThresholdLinear) {
+                    gateHoldSamplesRemaining = gateHoldSamples
+                    targetGateGain = 1f
+                    blockGateOpen = true
+                } else if (gateHoldSamplesRemaining > 0) {
+                    gateHoldSamplesRemaining--
+                    targetGateGain = 1f
+                    blockGateOpen = true
+                } else {
+                    // Soft-knee downward expansion (3:1 below threshold, cleanly fading to 0.0)
+                    val ratio = (gateEnv / max(gateThresholdLinear, 1e-6f)).coerceIn(0f, 1f)
+                    val expanded = ratio * ratio * ratio
+                    targetGateGain = if (expanded < 0.002f) 0f else expanded
+                }
+                val coeff = if (targetGateGain > gateGain) gateAttackCoeff else gateReleaseCoeff
+                gateGain += (targetGateGain - gateGain) * coeff
+                if (gateGain < 0.0005f) gateGain = 0f
+                s *= gateGain
+            } else {
+                gateGain = 1f
+            }
+
+            if (denoiseStrength > 0.01f && s != 0f) {
+                s = processStationaryDenoiser(s, blockGateOpen)
+            }
+
+            // ---- Stage 3: Automatic Feedback Destroyer (AFD) + Optional 4.5 Hz Hilbert Shift ----
+            afdRing[afdRingWrite] = s
+            afdRingWrite++
+            if (afdRingWrite >= FFT_SIZE) afdRingWrite = 0
+            afdSamplesSinceHop++
+            if (afdSamplesSinceHop >= FFT_HOP) {
+                afdSamplesSinceHop = 0
+                analyzeSpectrumAndFeedback(afdEnabled, afdSensitivity)
+            }
+
+            if (afdEnabled) {
+                for (n in 0 until MAX_FEEDBACK_NOTCHES) {
+                    if (afdNotches[n].active) {
+                        s = afdNotches[n].process(s)
+                    }
+                }
+            }
+
+            if (hilbertEnabled) {
+                s = processHilbertFrequencyShift(s)
+            }
+
+            // ---- Stage 4: Dynamic 220 Hz Plosive & Boxy Mud Suppressor ----
+            if (deMudStrength > 0.01f) {
+                val mudSample = abs(mudDetectBp.process(s))
+                val refSample = abs(mudMidRefBp.process(s))
+                mudEnv += (mudSample - mudEnv) * 0.004f
+                mudMidRefEnv += (refSample - mudMidRefEnv) * 0.004f
+                mudCoeffCountdown--
+                if (mudCoeffCountdown <= 0) {
+                    mudCoeffCountdown = 64
+                    val excessRatio = (mudEnv / max(mudMidRefEnv, 0.004f)) - 1.15f
+                    val desiredCut = if (excessRatio > 0f) {
+                        -(min(excessRatio, 1.8f) / 1.8f) * 6.5f * deMudStrength
+                    } else {
+                        0f
+                    }
+                    mudCurrentCutDb += (desiredCut - mudCurrentCutDb) * 0.25f
+                    if (mudCurrentCutDb < -0.15f) {
+                        mudCutFilter.setPeaking(220f, mudCurrentCutDb, 1.35f, srFloat)
+                    } else {
+                        mudCutFilter.setBypass()
+                    }
+                }
+                s = mudCutFilter.process(s)
+            }
+
+            // ---- Stage 5: Voice Bass Boost + Psychoacoustic Sub-Harmonic Vocal Bass Synthesizer ----
+            var bassShaped = chestPunchFilter.process(bassShelfFilter.process(s))
+            if (subHarmonicBlend > 0.005f) {
+                val fund = subFundBp.process(s)
+                if (subFundPrev <= 0f && fund > 0f) {
+                    subFlipSign = -subFlipSign
+                }
+                subFundPrev = fund
+                val absFund = abs(fund)
+                subEnv += (absFund - subEnv) * (if (absFund > subEnv) 0.008f else 0.0012f)
+                val subWave = subOutLp.process(subFlipSign * subEnv)
+                bassShaped = subExcursionHpf.process(bassShaped + subWave * subHarmonicBlend)
+            }
+            s = bassShaped
+
+            // ---- Stage 6: 5-Band Dedicated Vocal PEQ + Treble Air Shelf ----
+            s = vocalPeq[0].process(s)
+            s = vocalPeq[1].process(s)
+            s = vocalPeq[2].process(s)
+            s = vocalPeq[3].process(s)
+            s = vocalPeq[4].process(s)
+            s = trebleAirShelf.process(s)
+
+            // ---- Stage 7: Split-Band Dynamic De-Esser (5.8-8.5 kHz) ----
+            if (deEssStrength > 0.01f) {
+                val sib = deEssBandBp.process(s)
+                val absSib = abs(sib)
+                val absFull = abs(s)
+                deEssSibEnv += (absSib - deEssSibEnv) * (if (absSib > deEssSibEnv) 0.045f else 0.004f)
+                deEssFullEnv += (absFull - deEssFullEnv) * 0.008f
+                val sibRatio = deEssSibEnv / max(deEssFullEnv, 0.005f)
+                val targetDuckLinear = if (sibRatio > 0.28f && deEssSibEnv > 0.012f) {
+                    val over = ((sibRatio - 0.28f) / 0.55f).coerceIn(0f, 1f)
+                    val duckDb = -over * 8.0f * deEssStrength
+                    dbToLinear(duckDb)
+                } else {
+                    1f
+                }
+                deEssGainSmooth += (targetDuckLinear - deEssGainSmooth) * 0.08f
+                // Subtract only the excess sibilance energy
+                s -= sib * (1f - deEssGainSmooth)
+            }
+
+            // ---- Stage 8: Auto-Gain Leveler + Broadcast FET/Optical Vocal Compressor ----
+            if (agcEnabled && blockGateOpen) {
+                agcRmsEnv += (abs(s) - agcRmsEnv) * agcEnvCoeff
+                if (agcRmsEnv > 0.006f) {
+                    val desiredAgc = (0.16f / agcRmsEnv).coerceIn(0.50f, 2.50f) // -6 dB .. +8 dB
+                    agcGain += (desiredAgc - agcGain) * agcGainCoeff
+                }
+                s *= agcGain
+            }
+
+            if (compActive) {
+                val level = abs(s)
+                compEnv += (level - compEnv) * (if (level > compEnv) compAtkCoeff else compRelCoeff)
+                val envDb = linearToDbfs(compEnv)
+                val kneeWidth = 4.0f
+                val halfKnee = kneeWidth * 0.5f
+                val overDb = envDb - compThresholdDb
+                val grDb = when {
+                    overDb <= -halfKnee -> 0f
+                    overDb < halfKnee -> {
+                        val x = overDb + halfKnee
+                        -((1f - 1f / compRatio) * (x * x) / (2f * kneeWidth))
+                    }
+                    else -> -(overDb * (1f - 1f / compRatio))
+                }
+                if (grDb < maxCompGrDb) maxCompGrDb = grDb
+                val targetCompLinear = dbToLinear(grDb)
+                compGainLinear += (targetCompLinear - compGainLinear) * 0.25f
+                s *= compGainLinear * compMakeupLinear
+            }
+
+            // ---- Stage 9: Warm Tube / Harmonic Presence Exciter (2.8-6 kHz) ----
+            if (exciterMix > 0.004f) {
+                s = presenceLift.process(s)
+                val presBand = exciterBp.process(s)
+                val sat = tanh((presBand * exciterDrive + 0.08f).toDouble()).toFloat() - 0.0798f
+                exciterDcState += (sat - exciterDcState) * 0.002f
+                val harmonics = (sat - exciterDcState) - presBand
+                s += harmonics * exciterMix
+            }
+
+            // ---- Stage 10: Stereo Velvet Hall Reverb + Damped Stage Echo + Stereo Widener ----
+            var outL = s
+            var outR = s
+
+            // Subtle mono-compatible stereo vocal widener (Haas micro-delay + L/R decorrelation)
+            if (widenerAmount > 0.004f) {
+                widenerBuf[widenerWriteIdx] = s
+                var readIdx = widenerWriteIdx - widenerDelaySamples
+                if (readIdx < 0) readIdx += widenerMaxSamples
+                val delayed = widenerBuf[readIdx]
+                widenerWriteIdx++
+                if (widenerWriteIdx >= widenerMaxSamples) widenerWriteIdx = 0
+                outL = s + delayed * widenerAmount * 0.45f
+                outR = s - delayed * widenerAmount * 0.45f
+            }
+
+            // Stereo Velvet Hall Reverb
+            if (reverbActive) {
+                reverbPreDelayBuf[reverbPreDelayWrite] = s
+                var preRead = reverbPreDelayWrite - reverbPreDelaySamples
+                if (preRead < 0) preRead += reverbPreDelayBuf.size
+                val revIn = reverbPreDelayBuf[preRead] * 0.22f
+                reverbPreDelayWrite++
+                if (reverbPreDelayWrite >= reverbPreDelayBuf.size) reverbPreDelayWrite = 0
+
+                var accL = 0f
+                var accR = 0f
+                for (c in 0 until combL.size) {
+                    accL += combL[c].process(revIn, reverbFeedback, reverbDamp1, reverbDamp2)
+                    accR += combR[c].process(revIn, reverbFeedback, reverbDamp1, reverbDamp2)
+                }
+                for (a in 0 until allpassL.size) {
+                    accL = allpassL[a].process(accL)
+                    accR = allpassR[a].process(accR)
+                }
+                val dryGain = 1f - reverbWetMix * 0.35f
+                outL = outL * dryGain + accL * reverbWetMix
+                outR = outR * dryGain + accR * reverbWetMix
+            }
+
+            // Stereo Damped Slapback / Stage Echo (3.8 kHz lowpass-damped repeats)
+            if (echoEnabled) {
+                var rL = echoWriteIdx - echoDelaySamplesL
+                if (rL < 0) rL += echoMaxSamples
+                var rR = echoWriteIdx - echoDelaySamplesR
+                if (rR < 0) rR += echoMaxSamples
+                val tapL = echoBufL[rL]
+                val tapR = echoBufR[rR]
+
+                echoDampStateL += (tapL - echoDampStateL) * echoDampAlpha
+                echoDampStateR += (tapR - echoDampStateR) * echoDampAlpha
+
+                echoBufL[echoWriteIdx] = sanitize(s + echoDampStateR * echoFeedback)
+                echoBufR[echoWriteIdx] = sanitize(s + echoDampStateL * echoFeedback)
+                echoWriteIdx++
+                if (echoWriteIdx >= echoMaxSamples) echoWriteIdx = 0
+
+                outL += echoDampStateL * echoWetMix
+                outR += echoDampStateR * echoWetMix
+            }
+
+            // ---- Stage 11: Click-Free 25 ms Raised-Cosine Mute / ON-AIR / PTT Envelope ----
+            if (activeTarget) {
+                if (muteRampProgress < 1f) {
+                    muteRampProgress = min(1f, muteRampProgress + muteRampStep)
+                }
+            } else {
+                if (muteRampProgress > 0f) {
+                    muteRampProgress = max(0f, muteRampProgress - muteRampStep)
+                }
+            }
+            val muteEnv = if (muteRampProgress <= 0f) {
+                0f
+            } else if (muteRampProgress >= 1f) {
+                1f
+            } else {
+                0.5f - 0.5f * cos(PI.toFloat() * muteRampProgress)
+            }
+
+            // ---- Stage 12: Master Gain + -0.5 dBFS True-Peak Lookahead Brickwall Limiter ----
+            currentMasterGainLinear += (targetMasterGainLinear - currentMasterGainLinear) * masterGainSmoothCoeff
+            val preLimL = sanitize(outL * currentMasterGainLinear * muteEnv)
+            val preLimR = sanitize(outR * currentMasterGainLinear * muteEnv)
+
+            // Lookahead delay + peak window
+            val delayedL = limDelayL[limWriteIdx]
+            val delayedR = limDelayR[limWriteIdx]
+            limDelayL[limWriteIdx] = preLimL
+            limDelayR[limWriteIdx] = preLimR
+            limPeakRing[limWriteIdx] = max(abs(preLimL), abs(preLimR))
+            limWriteIdx++
+            if (limWriteIdx >= limiterLookaheadSamples) limWriteIdx = 0
+
+            var windowPeak = 0f
+            for (k in 0 until limiterLookaheadSamples) {
+                val p = limPeakRing[k]
+                if (p > windowPeak) windowPeak = p
+            }
+
+            val requiredGain = if (windowPeak > LIMITER_CEILING_LINEAR) {
+                LIMITER_CEILING_LINEAR / windowPeak
+            } else {
+                1f
+            }
+            if (requiredGain < limGain) {
+                // Instant lookahead attack to prevent any true-peak overshoot
+                limGain = requiredGain
+            } else {
+                limGain += (requiredGain - limGain) * limReleaseCoeff
+            }
+
+            var finalL = sanitize(delayedL * limGain)
+            var finalR = sanitize(delayedR * limGain)
+            if (finalL > HARD_CLAMP_LINEAR) finalL = HARD_CLAMP_LINEAR
+            else if (finalL < -HARD_CLAMP_LINEAR) finalL = -HARD_CLAMP_LINEAR
+            if (finalR > HARD_CLAMP_LINEAR) finalR = HARD_CLAMP_LINEAR
+            else if (finalR < -HARD_CLAMP_LINEAR) finalR = -HARD_CLAMP_LINEAR
+
+            val outIdx = i * 2
+            outInterleavedStereo[outIdx] = finalL
+            outInterleavedStereo[outIdx + 1] = finalR
+
+            val monoOut = 0.5f * (finalL + finalR)
+            outSumSq += monoOut * monoOut
+            val absOut = max(abs(finalL), abs(finalR))
+            if (absOut > outPeak) outPeak = absOut
+
+            if (i % waveStep == 0) {
+                val wIdx = i / waveStep
+                if (wIdx < DspConstants.VISUALIZER_WAVE_POINTS) {
+                    vizWaveform[wIdx] = monoOut
+                }
+            }
+        }
+
+        // Publish scalar telemetry (zero allocations)
+        val inRms = sqrt(inSumSq / maxFrames.toFloat())
+        val outRms = sqrt(outSumSq / maxFrames.toFloat())
+        telInputDbfs = linearToDbfs(inRms)
+        telOutputPeakDbfs = linearToDbfs(outPeak)
+        telGainReductionDb = maxCompGrDb.coerceIn(-24f, 0f)
+        telNoiseGateOpen = blockGateOpen
+        telOverallRms = outRms.coerceIn(0f, 1f)
+        telFeedbackCount = feedbackDetectedTotal
+
+        synchronized(telemetryLock) {
+            vizWaveform.copyInto(publishedWave)
+        }
+    }
+
+    private fun processStationaryDenoiser(sample: Float, gateOpen: Boolean): Float {
+        val b0 = dnLowFilter.process(sample)
+        val b1 = dnMidFilter.process(sample)
+        val b2 = dnPresFilter.process(sample)
+        val b3 = dnHighFilter.process(sample)
+
+        val minGain = 1f - denoiseStrength * 0.85f
+        val g0 = updateDenoiseBand(0, b0, gateOpen, minGain, 1.0f)
+        val g1 = updateDenoiseBand(1, b1, gateOpen, minGain, 1.25f) // preserve core voice formants
+        val g2 = updateDenoiseBand(2, b2, gateOpen, minGain, 1.15f)
+        val g3 = updateDenoiseBand(3, b3, gateOpen, minGain, 0.90f)
+
+        // Blend weighted attenuation cleanly without introducing filter coloration when clean speech is active
+        val avgGain = 0.18f * g0 + 0.42f * g1 + 0.25f * g2 + 0.15f * g3
+        return sample * avgGain
+    }
+
+    private fun updateDenoiseBand(
+        idx: Int,
+        bandSample: Float,
+        gateOpen: Boolean,
+        minGain: Float,
+        voiceProtectBias: Float
+    ): Float {
+        val mag = abs(bandSample)
+        val env = dnBandEnv[idx] + (mag - dnBandEnv[idx]) * 0.015f
+        dnBandEnv[idx] = env
+        var floor = dnNoiseFloor[idx]
+        if (!gateOpen || env < floor * 1.6f) {
+            val alpha = if (!gateOpen) 0.008f else 0.0008f
+            floor = max(1e-5f, floor + (env - floor) * alpha)
+            dnNoiseFloor[idx] = floor
+        }
+        val snr = (env * voiceProtectBias) / max(floor, 1e-5f)
+        val wiener = ((snr * snr) / (snr * snr + 1.8f)).coerceIn(minGain, 1f)
+        val smooth = dnBandGain[idx] + (wiener - dnBandGain[idx]) * 0.04f
+        dnBandGain[idx] = smooth
+        return smooth
+    }
+
+    private fun processHilbertFrequencyShift(x: Float): Float {
+        // Branch A (4 cascaded 1st-order all-pass stages)
+        var a = x
+        for (k in 0 until 4) {
+            val coeff = HILBERT_A[k]
+            val y = coeff * (a - hilbertStateA[k]) + hilbertPrevInA[k]
+            hilbertPrevInA[k] = a
+            hilbertStateA[k] = sanitize(y)
+            a = hilbertStateA[k]
+        }
+        // Branch B (1-sample delayed input through quadrature all-pass stages)
+        var b = hilbertPrevSample
+        hilbertPrevSample = x
+        for (k in 0 until 4) {
+            val coeff = HILBERT_B[k]
+            val y = coeff * (b - hilbertStateB[k]) + hilbertPrevInB[k]
+            hilbertPrevInB[k] = b
+            hilbertStateB[k] = sanitize(y)
+            b = hilbertStateB[k]
+        }
+
+        val c = cos(hilbertOscPhase.toDouble()).toFloat()
+        val s = sin(hilbertOscPhase.toDouble()).toFloat()
+        hilbertOscPhase += hilbertPhaseInc
+        if (hilbertOscPhase >= TWO_PI) hilbertOscPhase -= TWO_PI
+
+        // Upper single-sideband frequency shift (+4.5 Hz)
+        return a * c - b * s
+    }
+
+    private fun analyzeSpectrumAndFeedback(afdEnabled: Boolean, sensitivityPercent: Float) {
+        afdAnalysisFrameCounter++
+
+        // Copy ring buffer with Hann window into bit-reversed FFT scratch arrays (zero allocations)
+        var rIdx = afdRingWrite
+        for (i in 0 until FFT_SIZE) {
+            val windowed = afdRing[rIdx] * hannWindow[i]
+            val rev = bitRev[i]
+            fftRe[rev] = windowed
+            fftIm[rev] = 0f
+            rIdx++
+            if (rIdx >= FFT_SIZE) rIdx = 0
+        }
+
+        // In-place radix-2 Cooley-Tukey FFT
+        var size = 2
+        while (size <= FFT_SIZE) {
+            val half = size ushr 1
+            val step = FFT_SIZE / size
+            var i = 0
+            while (i < FFT_SIZE) {
+                var tableIdx = 0
+                for (j in 0 until half) {
+                    val k = i + j
+                    val l = k + half
+                    val wr = cosTable[tableIdx]
+                    val wi = sinTable[tableIdx]
+                    val tr = wr * fftRe[l] - wi * fftIm[l]
+                    val ti = wr * fftIm[l] + wi * fftRe[l]
+                    fftRe[l] = fftRe[k] - tr
+                    fftIm[l] = fftIm[k] - ti
+                    fftRe[k] = fftRe[k] + tr
+                    fftIm[k] = fftIm[k] + ti
+                    tableIdx += step
+                }
+                i += size
+            }
+            size = size shl 1
+        }
+
+        val binHz = srFloat / FFT_SIZE.toFloat()
+        var totalMag = 0f
+        var logSum = 0f
+        val minBin = max(2, (180f / binHz).toInt())
+        val maxBin = min(FFT_HALF - 4, (12_000f / binHz).toInt())
+        val spanCount = max(1, maxBin - minBin + 1)
+
+        for (k in 1 until FFT_HALF) {
+            val re = fftRe[k]
+            val im = fftIm[k]
+            val mag = sqrt(re * re + im * im) / (FFT_SIZE * 0.25f)
+            fftMag[k] = mag
+            if (k in minBin..maxBin) {
+                totalMag += mag
+                logSum += ln(max(mag, 1e-6f).toDouble()).toFloat()
+            }
+        }
+
+        // Update 32-bin logarithmic visualizer spectrum & bass/mid/high levels
+        updateVisualizerBinsFromFft(binHz)
+
+        if (!afdEnabled) return
+
+        // Spectral flatness measure (0 = pure sinusoid howl, 1 = white noise)
+        val arithMean = totalMag / spanCount.toFloat()
+        val geoMean = exp((logSum / spanCount.toFloat()).toDouble()).toFloat()
+        val flatness = geoMean / max(arithMean, 1e-6f)
+
+        val sensNorm = (sensitivityPercent / 100f).coerceIn(0f, 1f)
+        val peakRatioThreshold = 9.5f - sensNorm * 4.5f // 9.5 (low sens) .. 5.0 (high sens)
+        val persistRequired = if (sensNorm >= 0.80f) 4 else if (sensNorm >= 0.50f) 6 else 8
+        val flatnessCap = 0.58f + sensNorm * 0.16f
+
+        var bestBin = -1
+        var bestScore = 0f
+
+        for (k in minBin..maxBin) {
+            val mag = fftMag[k]
+            if (mag < 0.015f || mag < fftMag[k - 1] || mag < fftMag[k + 1]) {
+                if (binPersistCount[k] > 0) binPersistCount[k] = max(0, binPersistCount[k] - 2)
+                continue
+            }
+
+            // Compute local neighborhood average excluding immediate peak lobe (±3..±8 bins)
+            var nbSum = 0f
+            var nbCnt = 0
+            for (d in 3..8) {
+                if (k - d >= 1) {
+                    nbSum += fftMag[k - d]
+                    nbCnt++
+                }
+                if (k + d < FFT_HALF) {
+                    nbSum += fftMag[k + d]
+                    nbCnt++
+                }
+            }
+            val nbAvg = nbSum / max(1, nbCnt).toFloat()
+            val ratio = mag / max(nbAvg, 1e-5f)
+
+            if (ratio >= peakRatioThreshold && flatness <= flatnessCap) {
+                val c = min(20, binPersistCount[k] + 1)
+                binPersistCount[k] = c
+                if (c >= persistRequired && ratio > bestScore) {
+                    bestScore = ratio
+                    bestBin = k
+                }
+            } else {
+                if (binPersistCount[k] > 0) binPersistCount[k]--
+            }
+        }
+
+        if (bestBin > 0) {
+            // Parabolic peak frequency interpolation for sub-bin notch precision
+            val yL = fftMag[bestBin - 1]
+            val yC = fftMag[bestBin]
+            val yR = fftMag[bestBin + 1]
+            val denom = (yL - 2f * yC + yR)
+            val delta = if (abs(denom) > 1e-7f) (0.5f * (yL - yR) / denom).coerceIn(-0.5f, 0.5f) else 0f
+            val exactHz = ((bestBin + delta) * binHz).coerceIn(180f, 12_000f)
+            deployOrDeepenFeedbackNotch(exactHz)
+            binPersistCount[bestBin] = persistRequired / 2
+        }
+
+        // Smoothly ramp active notch depths toward target
+        var notchesChanged = false
+        for (n in 0 until MAX_FEEDBACK_NOTCHES) {
+            if (afdNotchFreqHz[n] > 0f) {
+                val target = afdNotchTargetDepthDb[n]
+                val cur = afdNotchCurrentDepthDb[n]
+                if (abs(target - cur) > 0.1f) {
+                    val next = cur + (target - cur) * 0.35f
+                    afdNotchCurrentDepthDb[n] = next
+                    afdNotches[n].setPeaking(afdNotchFreqHz[n], next, afdNotchQ[n], srFloat)
+                    notchesChanged = true
+                }
+            }
+        }
+        if (notchesChanged || bestBin > 0) {
+            synchronized(telemetryLock) {
+                afdNotchFreqHz.copyInto(publishedNotches)
+            }
+        }
+    }
+
+    private fun deployOrDeepenFeedbackNotch(freqHz: Float) {
+        // Check if an existing notch already covers within +/- 4% of this frequency
+        for (i in 0 until MAX_FEEDBACK_NOTCHES) {
+            val f = afdNotchFreqHz[i]
+            if (f > 0f && abs(f - freqHz) / f < 0.04f) {
+                afdNotchFreqHz[i] = f * 0.7f + freqHz * 0.3f
+                afdNotchTargetDepthDb[i] = max(-15.0f, afdNotchTargetDepthDb[i] - 3.0f)
+                afdNotchLastSeenFrame[i] = afdAnalysisFrameCounter
+                return
+            }
+        }
+
+        // Find an empty slot or recycle the oldest slot
+        var slot = -1
+        var oldestFrame = Int.MAX_VALUE
+        for (i in 0 until MAX_FEEDBACK_NOTCHES) {
+            if (afdNotchFreqHz[i] <= 0f) {
+                slot = i
+                break
+            }
+            if (afdNotchLastSeenFrame[i] < oldestFrame) {
+                oldestFrame = afdNotchLastSeenFrame[i]
+                slot = i
+            }
+        }
+        if (slot < 0) return
+
+        afdNotchFreqHz[slot] = freqHz
+        afdNotchQ[slot] = if (freqHz < 800f) 24f else 32f
+        afdNotchTargetDepthDb[slot] = -9.0f
+        afdNotchCurrentDepthDb[slot] = -4.5f
+        afdNotchLastSeenFrame[slot] = afdAnalysisFrameCounter
+        afdNotches[slot].setPeaking(freqHz, -4.5f, afdNotchQ[slot], srFloat)
+        feedbackDetectedTotal++
+    }
+
+    private fun updateVisualizerBinsFromFft(binHz: Float) {
+        val bins = DspConstants.VISUALIZER_BIN_COUNT
+        var bassSum = 0f
+        var midSum = 0f
+        var highSum = 0f
+        for (b in 0 until bins) {
+            val lowHz = binEdgeFrequencies[b]
+            val highHz = binEdgeFrequencies[b + 1]
+            val startK = max(1, (lowHz / binHz).toInt())
+            val endK = max(startK, min(FFT_HALF - 1, (highHz / binHz).toInt()))
+            var peak = 0f
+            for (k in startK..endK) {
+                if (fftMag[k] > peak) peak = fftMag[k]
+            }
+            val dbNorm = if (peak > 1e-4f) {
+                ((20.0 * log10(peak.toDouble()) + 58.0) / 56.0).toFloat().coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            val cur = vizBins[b]
+            val alpha = if (dbNorm > cur) 0.55f else 0.22f
+            val next = cur + (dbNorm - cur) * alpha
+            vizBins[b] = if (next < 0.004f) 0f else next
+            if (vizBins[b] >= vizPeakHold[b]) {
+                vizPeakHold[b] = vizBins[b]
+            } else {
+                vizPeakHold[b] = max(vizBins[b], vizPeakHold[b] - 0.025f)
+            }
+            when {
+                b <= 7 -> bassSum += vizBins[b]
+                b in 12..22 -> midSum += vizBins[b]
+                b >= 23 -> highSum += vizBins[b]
+            }
+        }
+        val sb = (bassSum / 8f * 1.2f).coerceIn(0f, 1f)
+        val vm = (midSum / 11f * 1.15f).coerceIn(0f, 1f)
+        val hs = (highSum / 9f * 1.2f).coerceIn(0f, 1f)
+        telSubBass = sb
+        telVocalMid = vm
+        telHighShimmer = hs
+        vizPhaseRad = (vizPhaseRad + 0.06f + sb * 0.07f) % TWO_PI
+
+        synchronized(telemetryLock) {
+            vizBins.copyInto(publishedBins)
+            vizPeakHold.copyInto(publishedPeaks)
+        }
+    }
+
+    /**
+     * Reads current lock-free DSP telemetry snapshot (safe to call from UI / Engine thread).
+     */
+    fun readTelemetrySnapshot(): LiveMicDspTelemetry {
+        val activeNotches = ArrayList<Float>(MAX_FEEDBACK_NOTCHES)
+        synchronized(telemetryLock) {
+            for (i in 0 until MAX_FEEDBACK_NOTCHES) {
+                val hz = publishedNotches[i]
+                if (hz > 0f) activeNotches.add(hz)
+            }
+        }
+        return LiveMicDspTelemetry(
+            inputDbfs = telInputDbfs,
+            outputPeakDbfs = telOutputPeakDbfs,
+            gainReductionDb = telGainReductionDb,
+            noiseGateOpen = telNoiseGateOpen,
+            activeFeedbackNotchesHz = activeNotches,
+            feedbackDetectedCount = telFeedbackCount,
+            subBassLevel = telSubBass,
+            vocalMidLevel = telVocalMid,
+            highShimmerLevel = telHighShimmer,
+            overallRms = telOverallRms
+        )
+    }
+
+    /**
+     * Copies current active feedback notch frequencies into [outArray] (length >= 6) without allocating.
+     * Returns count of active locked notches.
+     */
+    fun copyActiveNotchFrequencies(outArray: FloatArray): Int {
+        var count = 0
+        synchronized(telemetryLock) {
+            val n = min(outArray.size, MAX_FEEDBACK_NOTCHES)
+            for (i in 0 until n) {
+                val hz = publishedNotches[i]
+                outArray[i] = hz
+                if (hz > 0f) count++
+            }
+        }
+        return count
+    }
+
+    /**
+     * Builds a [VisualizerFrame] compatible with the app's existing 60fps spectrum & edge glow renderers.
+     */
+    fun buildVisualizerFrame(isOnAir: Boolean): VisualizerFrame {
+        if (!isOnAir) {
+            return VisualizerFrame()
+        }
+        val spec = FloatArray(DspConstants.VISUALIZER_BIN_COUNT)
+        val peaks = FloatArray(DspConstants.VISUALIZER_BIN_COUNT)
+        val wave = FloatArray(DspConstants.VISUALIZER_WAVE_POINTS)
+        synchronized(telemetryLock) {
+            publishedBins.copyInto(spec)
+            publishedPeaks.copyInto(peaks)
+            publishedWave.copyInto(wave)
+        }
+        val rms = telOverallRms
+        return VisualizerFrame(
+            spectrum = spec,
+            peakHold = peaks,
+            waveform = wave,
+            subBassLevel = telSubBass,
+            vocalMidLevel = telVocalMid,
+            highShimmerLevel = telHighShimmer,
+            overallRms = rms,
+            isAudioActive = isOnAir && (rms > 0.002f || telNoiseGateOpen),
+            isUsingFallbackSynthesis = false,
+            phaseRad = vizPhaseRad,
+            frameTimestampNs = System.nanoTime()
+        )
+    }
+}

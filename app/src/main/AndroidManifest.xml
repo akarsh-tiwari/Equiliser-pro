@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- Strictly optional: only requested after user rationale dialog for Outside-App Edge Glow / Floating Mini Pill; gracefully degrades to in-app UI when denied -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Strictly optional: only requested after user rationale dialog for Permanent Background Mode; gracefully degrades to standard mediaPlayback foreground service when denied -->
@@ -110,7 +111,7 @@
             android:name=".service.EquiliserDspService"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="mediaPlayback|mediaProjection"
+            android:foregroundServiceType="mediaPlayback|mediaProjection|microphone"
             android:stopWithTask="false" />
 
         <receiver

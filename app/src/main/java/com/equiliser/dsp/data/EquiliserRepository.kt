@@ -16,6 +16,7 @@ import com.equiliser.dsp.audio.nameMemoryKey
 import com.equiliser.dsp.model.AiControlMode
 import com.equiliser.dsp.model.AppBackgroundTheme
 import com.equiliser.dsp.model.AppEqProfile
+import com.equiliser.dsp.model.AppOperatingMode
 import com.equiliser.dsp.model.BackupRestoreSummary
 import com.equiliser.dsp.model.BluetoothDeviceBinding
 import com.equiliser.dsp.model.ConnectedAudioOutput
@@ -29,6 +30,8 @@ import com.equiliser.dsp.model.EqPhaseMode
 import com.equiliser.dsp.model.EqPreset
 import com.equiliser.dsp.model.EqStageMode
 import com.equiliser.dsp.model.EquiliserBackupPayload
+import com.equiliser.dsp.model.LiveMicConfig
+import com.equiliser.dsp.model.LiveMicPresetId
 import com.equiliser.dsp.model.OutputDeviceProfile
 import com.equiliser.dsp.model.PersistedDspConfig
 import com.equiliser.dsp.model.QuickTileTapMode
@@ -208,6 +211,7 @@ class EquiliserRepository internal constructor(
         } else {
             runCatching {
                 val parsed = sanitizeConfig(gson.fromJson(raw, PersistedDspConfig::class.java))
+                    .copy(appOperatingMode = AppOperatingMode.MUSIC_EQ)
                 when {
                     v5Decrypted != null -> parsed
                     v4Decrypted != null || v3Raw != null -> parsed.copy(autoPreviewOnPresetTap = false)
@@ -522,6 +526,8 @@ class EquiliserRepository internal constructor(
                 helmetVocalBoostDb = bike.helmetVocalBoostDb.finiteOr(3.5f).coerceIn(0f, 6f)
             )
         } ?: com.equiliser.dsp.audio.power.BikeModeState()
+        val cleanAppOperatingMode = (cfg.appOperatingMode as AppOperatingMode?) ?: AppOperatingMode.MUSIC_EQ
+        val cleanLiveMicConfig = (cfg.liveMicConfig as LiveMicConfig?)?.sanitized() ?: LiveMicConfig()
 
         return cfg.copy(
             schemaVersion = 9,
@@ -587,7 +593,9 @@ class EquiliserRepository internal constructor(
             phaseMode = cleanPhaseMode,
             studioSpatialFx = cleanStudioFx,
             bikeMode = cleanBikeMode,
-            isSimpleMode = cfg.isSimpleMode
+            isSimpleMode = cfg.isSimpleMode,
+            appOperatingMode = cleanAppOperatingMode,
+            liveMicConfig = cleanLiveMicConfig
         )
     }
 
@@ -702,6 +710,26 @@ class EquiliserRepository internal constructor(
 
     suspend fun setSimpleMode(enabled: Boolean) {
         updateConfig { it.copy(isSimpleMode = enabled) }
+    }
+
+    suspend fun setAppOperatingMode(mode: AppOperatingMode) {
+        updateConfig { it.copy(appOperatingMode = mode) }
+    }
+
+    suspend fun updateLiveMicConfig(transform: (LiveMicConfig) -> LiveMicConfig) {
+        updateConfig { current ->
+            current.copy(liveMicConfig = transform(current.liveMicConfig.sanitized()).sanitized())
+        }
+    }
+
+    suspend fun applyLiveMicPreset(presetId: LiveMicPresetId) {
+        updateConfig { current ->
+            current.copy(liveMicConfig = presetId.toLiveMicConfig(current.liveMicConfig))
+        }
+    }
+
+    suspend fun applyLiveMicPreset(presetId: String) {
+        applyLiveMicPreset(LiveMicPresetId.fromId(presetId))
     }
 
     suspend fun applyPreset(presetId: String, currentOutput: ConnectedAudioOutput?) {

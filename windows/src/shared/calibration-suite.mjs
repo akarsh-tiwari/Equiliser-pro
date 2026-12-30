@@ -1,4 +1,4 @@
-// Equiliser Pro v1.1.1 — Part 5 Cross-Platform Calibration, Spatial HRTF & Hardware Lock Suite (Windows / WASAPI)
+// Equiliser Pro v1.1.2 — Part 5 Cross-Platform Calibration, Spatial HRTF & Hardware Lock Suite (Windows / WASAPI)
 
 export const CALIBRATION_ISO_FREQUENCIES_HZ = [31.25, 62.5, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 export const AUDIOGRAM_TEST_FREQUENCIES_HZ = [250, 500, 1000, 2000, 4000, 8000];

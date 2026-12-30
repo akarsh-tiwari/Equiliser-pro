@@ -21,14 +21,14 @@
 
 ## Downloads
 
-Current release: **`v1.1.1`**. Every build is compiled in GitHub Actions and published alongside `SHA256SUMS.txt`.
+Current release: **`v1.1.2`**. Every build is compiled in GitHub Actions and published alongside `SHA256SUMS.txt`.
 
 | Platform | Artifact | Requirements | Link |
 | --- | --- | --- | --- |
-| Android | `Equiliser-Pro-v1.1.1-release.apk` | Android 9+ (phones, foldables, tablets) | [Releases](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
-| macOS | `Equiliser-Pro-v1.1.1-macOS.dmg` | macOS 14.2+ (Apple Silicon M1–M4) | [Releases](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
-| Windows | `Equiliser-Setup-v1.1.1.exe` · `Equiliser.exe` · `Equiliser-v1.1.1.msi` | Windows 10 / 11 (x64) | [Releases](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
-| Safari | `Equiliser-Pro-v1.1.1-Safari-Extension.zip` | Safari 17+ (Web Extension MV3 + Studio) | [Releases](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
+| Android | `Equiliser-Pro-v1.1.2-release.apk` | Android 9+ (phones, foldables, tablets) | [Releases](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
+| macOS | `Equiliser-Pro-v1.1.2-macOS.dmg` | macOS 14.2+ (Apple Silicon M1–M4) | [Releases](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
+| Windows | `Equiliser-Setup-v1.1.2.exe` · `Equiliser.exe` · `Equiliser-v1.1.2.msi` | Windows 10 / 11 (x64) | [Releases](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
+| Safari | `Equiliser-Pro-v1.1.2-Safari-Extension.zip` | Safari 17+ (Web Extension MV3 + Studio) | [Releases](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest) |
 
 Verify downloaded installers locally before running them:
 
@@ -38,7 +38,7 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
 
 ---
 
-## What's New in `v1.1.1`
+## What's New in `v1.1.2`
 
 - **Direct in-app updates (Android):** When a new release is out, you get a notification with a **Download & Install** action. The APK downloads inside the app with a live progress bar, checks SHA-256 against `SHA256SUMS.txt`, validates package name, version code, and signing certificate, then hands off to Android's system package installer via `FileProvider`.
 - **Security and safety hardening:** Guarded `eqpro://action/...` deep links behind the opt-in automation toggle, capped document imports at 5 MiB, restricted updater URLs strictly to `akarsh-tiwari/Equiliser-pro` across Android, macOS, Windows, and Safari, hardened LAN Studio remote endpoints (PIN lockout, auth timeout, IP validation), and locked Windows' update IPC to main-process-verified metadata.
@@ -98,7 +98,7 @@ Full release history lives in [CHANGELOG.md](CHANGELOG.md).
 <details>
 <summary><b>Android (9+)</b></summary>
 
-1. Install `Equiliser-Pro-v1.1.1-release.apk` from [Releases](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest). Future releases can be downloaded and installed directly inside the app.
+1. Install `Equiliser-Pro-v1.1.2-release.apk` from [Releases](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest). Future releases can be downloaded and installed directly inside the app.
 2. **Permissions (only what you use):**
    - **Notifications & Foreground Service (`mediaPlayback|mediaProjection`):** Keeps DSP active during background playback, calls, and Watch Party host capture. No passive microphone foreground service is used on Android 15/16.
    - **Install Unknown Apps (`REQUEST_INSTALL_PACKAGES`):** Used solely for user-initiated in-app updates fetched over HTTPS from `akarsh-tiwari/Equiliser-pro`, verified by SHA-256 and signing certificate before opening Android's package installer.
@@ -112,7 +112,7 @@ Full release history lives in [CHANGELOG.md](CHANGELOG.md).
 <details>
 <summary><b>macOS (14.2+ Apple Silicon)</b></summary>
 
-1. Open `Equiliser-Pro-v1.1.1-macOS.dmg` and drag **Equiliser DSP.app** to `/Applications`.
+1. Open `Equiliser-Pro-v1.1.2-macOS.dmg` and drag **Equiliser DSP.app** to `/Applications`.
 2. On first launch of ad-hoc signed builds, right-click the app → **Open** → **Open**, or run:
    ```bash
    xattr -cr "/Applications/Equiliser DSP.app"
@@ -125,7 +125,7 @@ Full release history lives in [CHANGELOG.md](CHANGELOG.md).
 <details>
 <summary><b>Windows (10 / 11 x64)</b></summary>
 
-1. Run `Equiliser-Setup-v1.1.1.exe`, `Equiliser-v1.1.1.msi`, or the portable `Equiliser.exe`.
+1. Run `Equiliser-Setup-v1.1.2.exe`, `Equiliser-v1.1.2.msi`, or the portable `Equiliser.exe`.
 2. Equiliser captures the shared **WASAPI loopback endpoint mix** locally in RAM, paired with a System Tray controller, per-app session volume controls, and executable-triggered preset switching.
 3. Optional `EquiliserProAPO.dll` uses `Global\EquiliserProApoShmV1` shared memory (with `Local\` fallback when non-elevated). `register_apo.ps1` registers the COM class; binding to an endpoint's `FxProperties` requires a signed APO driver/INF package.
 
@@ -134,7 +134,7 @@ Full release history lives in [CHANGELOG.md](CHANGELOG.md).
 <details>
 <summary><b>Safari (17+)</b></summary>
 
-1. Unzip `Equiliser-Pro-v1.1.1-Safari-Extension.zip`.
+1. Unzip `Equiliser-Pro-v1.1.2-Safari-Extension.zip`.
 2. Open **Safari → Settings → Advanced** and enable **Show features for web developers**, then load the extension or open the bundled offline Web Studio (`studio/index.html`).
 3. No precompiled `.wasm` binary is bundled in the release archive; the extension runs the verified local JavaScript / Web Audio DSP fallback engine (`dsp_core.mjs`).
 
