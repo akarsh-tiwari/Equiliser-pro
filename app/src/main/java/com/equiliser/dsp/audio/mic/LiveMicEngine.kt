@@ -20,7 +20,10 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.equiliser.dsp.audio.OutputRoutePresetResolver
+import com.equiliser.dsp.audio.dsp.telemetry.BroadcastMeterSnapshot
+import com.equiliser.dsp.audio.dsp.telemetry.SignalChainTelemetry
 import com.equiliser.dsp.model.ConnectedAudioOutput
+import com.equiliser.dsp.model.DspConstants
 import com.equiliser.dsp.model.LiveMicBufferProfile
 import com.equiliser.dsp.model.LiveMicCapsulePreference
 import com.equiliser.dsp.model.LiveMicConfig
@@ -128,6 +131,73 @@ class LiveMicEngine(
             return LiveMicSafetyStatus.READY_EXTERNAL_SPEAKER to
                 "Full-bandwidth Stereo PA route ready on ${output.deviceName}."
         }
+
+        /**
+         * Pure builder mapping [LiveMicRuntimeSnapshot] + live mic [VisualizerFrame] into the
+         * studio's [BroadcastMeterSnapshot] and [SignalChainTelemetry] cards.
+         */
+        fun buildLiveMicBroadcastTelemetry(
+            runtime: LiveMicRuntimeSnapshot,
+            frame: VisualizerFrame,
+            config: LiveMicConfig,
+            output: ConnectedAudioOutput
+        ): Pair<BroadcastMeterSnapshot, SignalChainTelemetry> {
+            val active = runtime.isOnAir && runtime.isTransmittingAudio
+            val clampedPeak = if (active) runtime.outputPeakDbfs.coerceIn(-60f, 0.5f) else -60f
+            val clampedIn = if (active) runtime.inputDbfs.coerceIn(-60f, 0.0f) else -60f
+            val momentaryLufs = if (active) {
+                (clampedIn * 0.45f + clampedPeak * 0.55f - 2.2f).coerceIn(-60f, -3f)
+            } else {
+                -60f
+            }
+            val dynamicRange = if (active) {
+                (clampedPeak - momentaryLufs).coerceIn(1.5f, 22f)
+            } else {
+                0f
+            }
+            val grDb = if (active) (-kotlin.math.abs(runtime.gainReductionDb)).coerceIn(-24f, 0f) else 0f
+            val widenerDecorr = if (active) (config.stereoWidenerPercent / 100f) * 0.25f else 0f
+            val phaseCorr = (1.0f - widenerDecorr).coerceIn(-1f, 1f)
+
+            val meters = BroadcastMeterSnapshot(
+                momentaryLufs = momentaryLufs,
+                shortTermLufs = momentaryLufs,
+                truePeakDbtp = clampedPeak,
+                gainReductionDb = grDb,
+                peakDbfs = clampedPeak,
+                isClipping = active && clampedPeak > -0.15f,
+                dynamicRangeDb = dynamicRange,
+                phaseCorrelation = phaseCorr,
+                isActive = active && (frame.isAudioActive || runtime.noiseGateOpen)
+            )
+
+            val srKhz = runtime.sampleRateHz.coerceAtLeast(16_000) / 1000f
+            val srLabel = if (runtime.sampleRateHz % 1000 == 0) {
+                "${runtime.sampleRateHz / 1000}"
+            } else {
+                String.format(java.util.Locale.US, "%.1f", srKhz)
+            }
+            val stageLabel = when {
+                !runtime.isOnAir -> "12-Stage Vocal DSP (Standby)"
+                runtime.isMuted -> "12-Stage Vocal DSP (Muted)"
+                runtime.isPushToTalkMode && !runtime.isPushToTalkHeld -> "12-Stage Vocal DSP (PTT Ready)"
+                else -> "12-Stage Vocal DSP"
+            }
+            val outputLabel = runtime.activeOutputRouteName.ifBlank { output.deviceName }
+            val signalChain = SignalChainTelemetry(
+                sourceAppName = runtime.activeInputCapsuleName.ifBlank { "Built-in Mic" },
+                formatBadge = "$srLabel kHz / 32-bit Float",
+                sampleRateKhz = srKhz,
+                bitDepth = 32,
+                losslessTag = "32-bit Float",
+                dspStageLabel = stageLabel,
+                latencyMs = if (runtime.isOnAir) runtime.estimatedLatencyMs else 0f,
+                limiterHeadroomDbtp = DspConstants.LIMITER_THRESHOLD_DBFS,
+                outputCodecLabel = outputLabel,
+                isBitPerfectLossless = runtime.isOnAir && !isBuiltInPhoneSpeaker(output)
+            )
+            return meters to signalChain
+        }
     }
 
     private val appContext = context.applicationContext
@@ -158,12 +228,27 @@ class LiveMicEngine(
     @Volatile
     private var activeProcessor: LiveMicDspProcessor? = null
 
+    @Volatile
+    var activeAudioTrackSessionId: Int = 0
+        private set
+
     private var audioThread: Thread? = null
     private var currentAudioFocusRequest: AudioFocusRequest? = null
     private var currentFocusMode: Int = AudioManager.AUDIOFOCUS_NONE
 
+    private val _isOnAirFlow = MutableStateFlow(false)
+    val isOnAirFlow: StateFlow<Boolean> = _isOnAirFlow.asStateFlow()
+
+    val isOnAirActive: Boolean
+        get() = isOnAirDesired || _isOnAirFlow.value
+
+    val isMuted: Boolean
+        get() = isMutedFlag
+
     private val _runtimeStateFlow = MutableStateFlow(buildIdleSnapshot())
     val runtimeStateFlow: StateFlow<LiveMicRuntimeSnapshot> = _runtimeStateFlow.asStateFlow()
+    val runtimeFlow: StateFlow<LiveMicRuntimeSnapshot>
+        get() = runtimeStateFlow
 
     private val _visualizerFrameFlow = MutableStateFlow(VisualizerFrame())
     val visualizerFrameFlow: StateFlow<VisualizerFrame> = _visualizerFrameFlow.asStateFlow()
@@ -246,11 +331,18 @@ class LiveMicEngine(
         }
     }
 
+    fun onOutputRouteChanged(output: ConnectedAudioOutput) {
+        updateConnectedOutput(output)
+    }
+
     fun updateConnectedOutput(output: ConnectedAudioOutput) {
         val prevOutput = currentOutput
         currentOutput = output
         val cfg = currentConfig
         val (safety, safetyMsg) = evaluateSafetyStatus(output, cfg, hasRecordAudioPermission())
+
+        val droppedFromExternalToPhoneSpeaker =
+            !isBuiltInPhoneSpeaker(prevOutput) && isBuiltInPhoneSpeaker(output)
 
         if (safety == LiveMicSafetyStatus.BLOCKED_BUILTIN_SPEAKER_FEEDBACK_GUARD) {
             if (isOnAirDesired) {
@@ -258,6 +350,18 @@ class LiveMicEngine(
                 stopOnAirInternal(safetyOverride = safety, messageOverride = safetyMsg)
                 return
             }
+        } else if (droppedFromExternalToPhoneSpeaker && isOnAirDesired) {
+            // Sudden external speaker disconnect while ON AIR: auto-mute immediately so the
+            // built-in phone speaker never blasts feedback unexpectedly.
+            isMutedFlag = true
+            syncOutputTransmissionFlag()
+            _runtimeStateFlow.value = _runtimeStateFlow.value.copy(
+                isMuted = true,
+                isTransmittingAudio = false,
+                activeOutputRouteName = output.deviceName,
+                safetyStatus = safety,
+                safetyMessage = "External speaker disconnected — Live Mic auto-muted for safety."
+            )
         }
 
         val safetyCap = safety == LiveMicSafetyStatus.PHONE_SPEAKER_OVERRIDE_ACTIVE
@@ -278,6 +382,7 @@ class LiveMicEngine(
             safety == LiveMicSafetyStatus.MISSING_RECORD_AUDIO_PERMISSION
         ) {
             isOnAirDesired = false
+            _isOnAirFlow.value = false
             _runtimeStateFlow.value = buildIdleSnapshot(safetyOverride = safety, messageOverride = safetyMsg)
             _visualizerFrameFlow.value = VisualizerFrame()
             return false
@@ -285,11 +390,13 @@ class LiveMicEngine(
 
         synchronized(stateLock) {
             if (isOnAirDesired && audioThread?.isAlive == true) {
+                _isOnAirFlow.value = true
                 syncOutputTransmissionFlag()
                 return true
             }
             isOnAirDesired = true
             isMutedFlag = false
+            _isOnAirFlow.value = true
             startPipelineLocked()
         }
         return true
@@ -297,6 +404,10 @@ class LiveMicEngine(
 
     fun stopOnAir() {
         stopOnAirInternal(safetyOverride = null, messageOverride = null)
+    }
+
+    fun stopLiveMic() {
+        stopOnAir()
     }
 
     fun toggleOnAir(): Boolean {
@@ -308,11 +419,22 @@ class LiveMicEngine(
         }
     }
 
+    fun toggleMuted(): Boolean {
+        val next = !isMutedFlag
+        setMuted(next)
+        return next
+    }
+
     fun setMuted(muted: Boolean) {
         isMutedFlag = muted
         syncOutputTransmissionFlag()
         if (!isOnAirDesired) {
             _runtimeStateFlow.value = buildIdleSnapshot()
+        } else {
+            _runtimeStateFlow.value = _runtimeStateFlow.value.copy(
+                isMuted = muted,
+                isTransmittingAudio = isTransmissionUnmutedNow()
+            )
         }
     }
 
@@ -324,6 +446,11 @@ class LiveMicEngine(
         syncOutputTransmissionFlag()
         if (!isOnAirDesired) {
             _runtimeStateFlow.value = buildIdleSnapshot()
+        } else {
+            _runtimeStateFlow.value = _runtimeStateFlow.value.copy(
+                isPushToTalkHeld = held,
+                isTransmittingAudio = isTransmissionUnmutedNow()
+            )
         }
     }
 
@@ -359,6 +486,7 @@ class LiveMicEngine(
         synchronized(stateLock) {
             isOnAirDesired = false
             isPttHeldFlag = false
+            _isOnAirFlow.value = false
             stopPipelineLocked(waitForJoin = true)
             abandonAudioFocusLocked()
         }
@@ -645,6 +773,10 @@ class LiveMicEngine(
             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
             .build()
 
+        val dedicatedSessionId = runCatching { audioManager.generateAudioSessionId() }
+            .getOrDefault(AudioManager.ERROR)
+            .takeIf { it > 0 }
+
         for (encoding in encodings) {
             val bytesPerFrame = (if (encoding == AudioFormat.ENCODING_PCM_FLOAT) 4 else 2) * 2 // stereo
             val minBytes = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_STEREO, encoding)
@@ -663,13 +795,16 @@ class LiveMicEngine(
                         .setSampleRate(sampleRate)
                         .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                         .build()
-                    val track = AudioTrack.Builder()
+                    val builder = AudioTrack.Builder()
                         .setAudioAttributes(attrs)
                         .setAudioFormat(format)
                         .setTransferMode(AudioTrack.MODE_STREAM)
                         .setBufferSizeInBytes(alignedBytes)
                         .setPerformanceMode(perfMode)
-                        .build()
+                    if (dedicatedSessionId != null) {
+                        builder.setSessionId(dedicatedSessionId)
+                    }
+                    val track = builder.build()
                     if (track.state == AudioTrack.STATE_INITIALIZED) {
                         track
                     } else {
@@ -699,6 +834,8 @@ class LiveMicEngine(
         if (initialSafety == LiveMicSafetyStatus.BLOCKED_BUILTIN_SPEAKER_FEEDBACK_GUARD ||
             initialSafety == LiveMicSafetyStatus.MISSING_RECORD_AUDIO_PERMISSION
         ) {
+            isOnAirDesired = false
+            _isOnAirFlow.value = false
             _runtimeStateFlow.value = buildIdleSnapshot(initialSafety, initialSafetyMsg)
             return
         }
@@ -724,6 +861,7 @@ class LiveMicEngine(
             recHandle?.record?.let { runCatching { it.release() } }
             trackHandle?.track?.let { runCatching { it.release() } }
             isOnAirDesired = false
+            _isOnAirFlow.value = false
             _runtimeStateFlow.value = buildIdleSnapshot(
                 safetyOverride = LiveMicSafetyStatus.AUDIO_HARDWARE_ERROR,
                 messageOverride = "Unable to initialize low-latency microphone audio hardware. Close other mic apps and retry."
@@ -734,6 +872,7 @@ class LiveMicEngine(
 
         val record = recHandle.record
         val track = trackHandle.track
+        activeAudioTrackSessionId = runCatching { track.audioSessionId }.getOrDefault(0)
 
         // Disable conflicting hardware AEC / AGC that chop or pump live stage vocals
         var disabledAec: AcousticEchoCanceler? = null
@@ -840,6 +979,9 @@ class LiveMicEngine(
             if (activeProcessor === processor) {
                 activeProcessor = null
             }
+            if (activeAudioTrackSessionId == runCatching { track.audioSessionId }.getOrDefault(-1)) {
+                activeAudioTrackSessionId = 0
+            }
             runCatching { record.stop() }
             runCatching { record.release() }
             runCatching {
@@ -852,6 +994,7 @@ class LiveMicEngine(
             runCatching { disabledAgc?.release() }
 
             if (generationCounter.get() == expectedGen && !isOnAirDesired) {
+                _isOnAirFlow.value = false
                 _runtimeStateFlow.value = buildIdleSnapshot()
                 _visualizerFrameFlow.value = VisualizerFrame()
             }

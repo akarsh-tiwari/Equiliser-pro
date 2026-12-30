@@ -45,6 +45,8 @@ import com.equiliser.dsp.audio.dsp.eq.StudioEqConsoleState
 import com.equiliser.dsp.audio.dsp.spatial.StudioSpatialFxState
 import com.equiliser.dsp.audio.dsp.telemetry.BroadcastMeterSnapshot
 import com.equiliser.dsp.audio.dsp.telemetry.SignalChainTelemetry
+import com.equiliser.dsp.audio.mic.LiveMicEngine
+import com.equiliser.dsp.audio.mic.LiveMicRuntimeSnapshot
 import com.equiliser.dsp.audio.power.AmbientMixerState
 import com.equiliser.dsp.audio.power.CarModeState
 import com.equiliser.dsp.audio.power.CarRoadNoiseLevel
@@ -63,6 +65,7 @@ import com.equiliser.dsp.model.ActiveSessionInfo
 import com.equiliser.dsp.model.AiControlMode
 import com.equiliser.dsp.model.AppBackgroundTheme
 import com.equiliser.dsp.model.AppEqProfile
+import com.equiliser.dsp.model.AppOperatingMode
 import com.equiliser.dsp.model.AutoEqHeadphoneProfile
 import com.equiliser.dsp.model.BluetoothDeviceBinding
 import com.equiliser.dsp.model.ConnectedAudioOutput
@@ -76,6 +79,12 @@ import com.equiliser.dsp.model.EqPhaseMode
 import com.equiliser.dsp.model.EqPreset
 import com.equiliser.dsp.model.EqStageMode
 import com.equiliser.dsp.model.InstalledAppItem
+import com.equiliser.dsp.model.LiveMicBufferProfile
+import com.equiliser.dsp.model.LiveMicCapsulePreference
+import com.equiliser.dsp.model.LiveMicConfig
+import com.equiliser.dsp.model.LiveMicInputSource
+import com.equiliser.dsp.model.LiveMicPresetId
+import com.equiliser.dsp.model.LiveMicReverbRoom
 import com.equiliser.dsp.model.PairedBluetoothDeviceItem
 import com.equiliser.dsp.model.PersistedDspConfig
 import com.equiliser.dsp.model.QuickTileTapMode
@@ -96,6 +105,7 @@ import com.equiliser.dsp.update.SharedPrefsUpdateCacheStore
 import com.equiliser.dsp.update.UpdateCheckUiState
 import com.equiliser.dsp.update.UpdateNotificationHelper
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -103,6 +113,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
@@ -206,7 +218,24 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
     private val _communityIsOnline = MutableStateFlow(false)
     val communityIsOnline: StateFlow<Boolean> = _communityIsOnline.asStateFlow()
 
-    val visualizerFrame: StateFlow<VisualizerFrame> = app.visualizerEngine.frameFlow
+    val liveMicRuntime: StateFlow<LiveMicRuntimeSnapshot> = app.liveMicEngine.runtimeFlow
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val visualizerFrame: StateFlow<VisualizerFrame> = repo.configFlow
+        .map { it.appOperatingMode }
+        .distinctUntilChanged()
+        .flatMapLatest { mode ->
+            if (mode == AppOperatingMode.PRO_LIVE_MIC) {
+                app.liveMicEngine.visualizerFrameFlow
+            } else {
+                app.visualizerEngine.frameFlow
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = VisualizerFrame()
+        )
 
     private val studioConsoleController = StudioEqConsoleController()
     val studioConsoleState: StateFlow<StudioEqConsoleState> = studioConsoleController.state
@@ -255,8 +284,23 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
     private var referenceCaptureJob: Job? = null
 
     val broadcastTelemetry: StateFlow<Pair<BroadcastMeterSnapshot, SignalChainTelemetry>> =
-        combine(visualizerFrame, repo.configFlow, hardwareAudioLockState) { frame, cfg, _ ->
-            app.dspEngine.computeBroadcastTelemetry(frame, cfg)
+        combine(
+            visualizerFrame,
+            repo.configFlow,
+            hardwareAudioLockState,
+            liveMicRuntime,
+            app.deviceMonitor.currentOutput
+        ) { frame, cfg, _, micRuntime, output ->
+            if (cfg.appOperatingMode == AppOperatingMode.PRO_LIVE_MIC) {
+                LiveMicEngine.buildLiveMicBroadcastTelemetry(
+                    runtime = micRuntime,
+                    frame = frame,
+                    config = cfg.liveMicConfig,
+                    output = output
+                )
+            } else {
+                app.dspEngine.computeBroadcastTelemetry(frame, cfg)
+            }
         }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
@@ -453,6 +497,10 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
             .getOrDefault(_permissions.value)
         runCatching { refreshPairedBluetoothDevices(context) }
             .onFailure { CrashReporter.recordNonFatal(app, "refreshEnvironment.bluetooth", it) }
+        runCatching {
+            app.liveMicEngine.onOutputRouteChanged(app.deviceMonitor.currentOutput.value)
+            app.liveMicEngine.updateConfig(cfg.liveMicConfig)
+        }.onFailure { CrashReporter.recordNonFatal(app, "refreshEnvironment.liveMic", it) }
         if (cfg.dspEnabled) {
             runCatching { app.ensureSessionActive() }
                 .onFailure { CrashReporter.recordNonFatal(app, "refreshEnvironment.ensureSession", it) }
@@ -460,7 +508,7 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
                 .onFailure { CrashReporter.recordNonFatal(app, "refreshEnvironment.startCallbacks", it) }
             runCatching { app.visualizerEngine.refreshCaptureSession() }
                 .onFailure { CrashReporter.recordNonFatal(app, "refreshEnvironment.visualizer", it) }
-            if (!cfg.permanentBackgroundMode) {
+            if (!cfg.permanentBackgroundMode && !app.liveMicEngine.isOnAirActive) {
                 EquiliserDspService.clearAllNotifications(context)
             }
             runCatching { EquiliserDspService.ensureRunning(context, cfg.permanentBackgroundMode) }
@@ -472,13 +520,16 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
                 .onFailure { CrashReporter.recordNonFatal(app, "refreshEnvironment.bypass", it) }
             runCatching { app.visualizerEngine.onConfigChanged(cfg) }
                 .onFailure { CrashReporter.recordNonFatal(app, "refreshEnvironment.visualizerOff", it) }
-            runCatching { EquiliserDspService.requestStop(context) }
-                .onFailure { CrashReporter.recordNonFatal(app, "refreshEnvironment.requestStop", it) }
+            if (!app.liveMicEngine.isOnAirActive) {
+                runCatching { EquiliserDspService.requestStop(context) }
+                    .onFailure { CrashReporter.recordNonFatal(app, "refreshEnvironment.requestStop", it) }
+            }
         }
     }
 
     fun setUiForegroundVisible(visible: Boolean) {
         app.visualizerEngine.setUiVisible(visible)
+        app.liveMicEngine.setUiVisible(visible)
     }
 
     fun clearBannerMessage() {
@@ -3049,5 +3100,272 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
         val crashFile = java.io.File(context.filesDir, CrashReporter.CRASH_FILE_NAME)
         runCatching { if (crashFile.exists()) crashFile.delete() }
         _bannerMessage.value = "Crash logs cleared"
+    }
+
+    // =========================================================================
+    // Pro Live Mic Mode Actions
+    // =========================================================================
+
+    fun setAppOperatingMode(mode: AppOperatingMode) {
+        viewModelScope.launch {
+            if (mode == AppOperatingMode.MUSIC_EQ) {
+                app.liveMicEngine.stopLiveMic()
+                EquiliserDspService.syncLiveMicState(app)
+            } else {
+                app.uiSoundController.stopPreview(app.dspEngine)
+                app.liveMicEngine.onOutputRouteChanged(app.deviceMonitor.currentOutput.value)
+                app.liveMicEngine.updateConfig(repo.configFlow.value.liveMicConfig)
+            }
+            repo.setAppOperatingMode(mode)
+            _bannerMessage.value = if (mode == AppOperatingMode.PRO_LIVE_MIC) {
+                "Switched to Pro Live Mic Mode"
+            } else {
+                "Switched to Music / EQ Mode"
+            }
+        }
+    }
+
+    fun toggleLiveMicOnAir() {
+        setLiveMicOnAir(!app.liveMicEngine.isOnAirActive)
+    }
+
+    fun setLiveMicOnAir(active: Boolean) {
+        viewModelScope.launch {
+            if (active) {
+                if (app.dspEngine.isCallActiveFlow.value) {
+                    _bannerMessage.value = "Cannot start Live Mic while a phone or VoIP call is active"
+                    return@launch
+                }
+                val cfg = repo.configFlow.value
+                if (cfg.appOperatingMode != AppOperatingMode.PRO_LIVE_MIC) {
+                    repo.setAppOperatingMode(AppOperatingMode.PRO_LIVE_MIC)
+                }
+                app.uiSoundController.stopPreview(app.dspEngine)
+                app.liveMicEngine.onOutputRouteChanged(app.deviceMonitor.currentOutput.value)
+                app.liveMicEngine.updateConfig(repo.configFlow.value.liveMicConfig)
+                val started = app.liveMicEngine.startOnAir()
+                EquiliserDspService.syncLiveMicState(app)
+                if (!started) {
+                    _bannerMessage.value = app.liveMicEngine.runtimeFlow.value.safetyMessage
+                } else {
+                    val presetName = LiveMicPresetId.fromId(repo.configFlow.value.liveMicConfig.activePresetId).title
+                    _bannerMessage.value = "ON AIR • $presetName"
+                }
+            } else {
+                app.liveMicEngine.stopLiveMic()
+                EquiliserDspService.syncLiveMicState(app)
+                _bannerMessage.value = "Live Mic OFF AIR"
+            }
+        }
+    }
+
+    fun toggleLiveMicMute() {
+        val muted = app.liveMicEngine.toggleMuted()
+        if (app.liveMicEngine.isOnAirActive) {
+            EquiliserDspService.syncLiveMicState(app)
+        }
+        _bannerMessage.value = if (muted) "Live Mic Muted" else "Live Mic Live"
+    }
+
+    fun setLiveMicMuted(muted: Boolean) {
+        app.liveMicEngine.setMuted(muted)
+        if (app.liveMicEngine.isOnAirActive) {
+            EquiliserDspService.syncLiveMicState(app)
+        }
+    }
+
+    fun setLiveMicPushToTalkPressed(pressed: Boolean) {
+        if (pressed && app.dspEngine.isCallActiveFlow.value) {
+            _bannerMessage.value = "Cannot transmit Live Mic during an active call"
+            return
+        }
+        app.liveMicEngine.setPushToTalkHeld(pressed)
+        if (app.liveMicEngine.isOnAirActive) {
+            EquiliserDspService.syncLiveMicState(app)
+        }
+    }
+
+    fun selectLiveMicPreset(presetId: String) {
+        selectLiveMicPreset(LiveMicPresetId.fromId(presetId))
+    }
+
+    fun selectLiveMicPreset(preset: LiveMicPresetId) {
+        viewModelScope.launch {
+            repo.applyLiveMicPreset(preset)
+            if (app.liveMicEngine.isOnAirActive) {
+                EquiliserDspService.syncLiveMicState(app)
+            }
+            _bannerMessage.value = "Mic Preset • ${preset.title}"
+        }
+    }
+
+    fun resetLiveMicFeedbackNotches() {
+        app.liveMicEngine.resetFeedbackNotches()
+        _bannerMessage.value = "Anti-Feedback notches cleared & re-armed"
+    }
+
+    fun setLiveMicMasterGainDb(gainDb: Float) {
+        updateLiveMicField { it.copy(masterGainDb = gainDb.coerceIn(-12f, 18f)) }
+    }
+
+    fun setLiveMicVoiceBassBoost(percent: Float) {
+        updateLiveMicField { it.copy(voiceBassBoostPercent = percent.coerceIn(0f, 100f)) }
+    }
+
+    fun setLiveMicSubHarmonicVoiceBass(percent: Float) {
+        updateLiveMicField { it.copy(subHarmonicVoiceBassPercent = percent.coerceIn(0f, 100f)) }
+    }
+
+    fun setLiveMicVocalClarityPresence(percent: Float) {
+        updateLiveMicField { it.copy(vocalClarityPresencePercent = percent.coerceIn(0f, 100f)) }
+    }
+
+    fun setLiveMicTrebleAir(percent: Float) {
+        updateLiveMicField { it.copy(trebleAirPercent = percent.coerceIn(0f, 100f)) }
+    }
+
+    fun setLiveMicLowCutHpfHz(hz: Float) {
+        updateLiveMicField { it.copy(lowCutHpfHz = hz.coerceIn(40f, 160f)) }
+    }
+
+    fun setLiveMicDeMudCut(percent: Float) {
+        updateLiveMicField { it.copy(deMudCutPercent = percent.coerceIn(0f, 100f)) }
+    }
+
+    fun updateLiveMicVocalBand(
+        index: Int,
+        gainDb: Float? = null,
+        frequencyHz: Float? = null,
+        qFactor: Float? = null,
+        filterType: EqFilterType? = null
+    ) {
+        updateLiveMicField { cur ->
+            val bands = cur.vocalBands.toMutableList()
+            if (index !in bands.indices) return@updateLiveMicField cur
+            val existing = bands[index]
+            bands[index] = existing.copy(
+                gainDb = (gainDb ?: existing.gainDb).coerceIn(-12f, 12f),
+                frequencyHz = (frequencyHz ?: existing.frequencyHz).coerceIn(40f, 16_000f),
+                qFactor = (qFactor ?: existing.qFactor).coerceIn(0.4f, 8.0f),
+                filterType = filterType ?: existing.filterType
+            ).clamped()
+            cur.copy(vocalBands = bands)
+        }
+    }
+
+    fun resetLiveMicVocalBands() {
+        updateLiveMicField { it.copy(vocalBands = LiveMicConfig.defaultVocalBands()) }
+        _bannerMessage.value = "5-Band Vocal PEQ reset to flat"
+    }
+
+    fun setLiveMicNoiseGateEnabled(enabled: Boolean) {
+        updateLiveMicField { it.copy(noiseGateEnabled = enabled) }
+    }
+
+    fun setLiveMicNoiseGateThresholdDbfs(thresholdDbfs: Float) {
+        updateLiveMicField { it.copy(noiseGateThresholdDbfs = thresholdDbfs.coerceIn(-68f, -20f)) }
+    }
+
+    fun setLiveMicNeuralDenoiseStrength(percent: Float) {
+        updateLiveMicField { it.copy(neuralDenoiseStrengthPercent = percent.coerceIn(0f, 100f)) }
+    }
+
+    fun setLiveMicFeedbackDestroyerEnabled(enabled: Boolean) {
+        updateLiveMicField { it.copy(feedbackDestroyerEnabled = enabled) }
+    }
+
+    fun setLiveMicFeedbackSensitivity(percent: Float) {
+        updateLiveMicField { it.copy(feedbackSensitivityPercent = percent.coerceIn(0f, 100f)) }
+    }
+
+    fun setLiveMicAntiHowlFreqShiftEnabled(enabled: Boolean) {
+        updateLiveMicField { it.copy(antiHowlFreqShiftEnabled = enabled) }
+    }
+
+    fun setLiveMicPhaseInvert180(enabled: Boolean) {
+        updateLiveMicField { it.copy(phaseInvert180 = enabled) }
+    }
+
+    fun setLiveMicCompressorPunch(percent: Float) {
+        updateLiveMicField { it.copy(compressorPunchPercent = percent.coerceIn(0f, 100f)) }
+    }
+
+    fun setLiveMicAutoGainLevelerEnabled(enabled: Boolean) {
+        updateLiveMicField { it.copy(autoGainLevelerEnabled = enabled) }
+    }
+
+    fun setLiveMicDeEsser(percent: Float) {
+        updateLiveMicField { it.copy(deEsserPercent = percent.coerceIn(0f, 100f)) }
+    }
+
+    fun setLiveMicReverbRoom(room: LiveMicReverbRoom) {
+        updateLiveMicField { it.copy(reverbRoom = room) }
+    }
+
+    fun setLiveMicReverbMix(percent: Float) {
+        updateLiveMicField { it.copy(reverbMixPercent = percent.coerceIn(0f, 100f)) }
+    }
+
+    fun setLiveMicReverbDecay(percent: Float) {
+        updateLiveMicField { it.copy(reverbDecayPercent = percent.coerceIn(0f, 100f)) }
+    }
+
+    fun setLiveMicEchoEnabled(enabled: Boolean) {
+        updateLiveMicField { it.copy(echoEnabled = enabled) }
+    }
+
+    fun setLiveMicEchoDelayMs(delayMs: Float) {
+        updateLiveMicField { it.copy(echoDelayMs = delayMs.coerceIn(50f, 480f)) }
+    }
+
+    fun setLiveMicEchoFeedback(percent: Float) {
+        updateLiveMicField { it.copy(echoFeedbackPercent = percent.coerceIn(0f, 75f)) }
+    }
+
+    fun setLiveMicEchoMix(percent: Float) {
+        updateLiveMicField { it.copy(echoMixPercent = percent.coerceIn(0f, 100f)) }
+    }
+
+    fun setLiveMicStereoWidener(percent: Float) {
+        updateLiveMicField { it.copy(stereoWidenerPercent = percent.coerceIn(0f, 100f)) }
+    }
+
+    fun setLiveMicPushToTalkMode(enabled: Boolean) {
+        updateLiveMicField { it.copy(pushToTalkMode = enabled) }
+    }
+
+    fun setLiveMicMixWithBackgroundMusic(enabled: Boolean) {
+        updateLiveMicField { it.copy(mixWithBackgroundMusic = enabled) }
+    }
+
+    fun setLiveMicAutoDuckBackingMusic(enabled: Boolean) {
+        updateLiveMicField { it.copy(autoDuckBackingMusic = enabled) }
+    }
+
+    fun setLiveMicInputSource(source: LiveMicInputSource) {
+        updateLiveMicField { it.copy(inputSource = source) }
+    }
+
+    fun setLiveMicCapsulePreference(preference: LiveMicCapsulePreference) {
+        updateLiveMicField { it.copy(capsulePreference = preference) }
+    }
+
+    fun setLiveMicBufferProfile(profile: LiveMicBufferProfile) {
+        updateLiveMicField { it.copy(bufferProfile = profile) }
+    }
+
+    fun setLiveMicAllowPhoneSpeakerOverride(allowed: Boolean) {
+        updateLiveMicField { it.copy(allowPhoneSpeakerOverride = allowed) }
+        _bannerMessage.value = if (allowed) {
+            "Phone speaker low-volume test override ON (gain capped + Feedback Destroyer locked ON)"
+        } else {
+            "Built-in phone speaker feedback guard restored"
+        }
+    }
+
+    private fun updateLiveMicField(transform: (LiveMicConfig) -> LiveMicConfig) {
+        viewModelScope.launch {
+            repo.updateLiveMicConfig(transform)
+        }
     }
 }
