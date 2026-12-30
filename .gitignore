@@ -31,4 +31,5 @@ releases/*.exe
 releases/*.msi
 releases/*.sha256
 releases/SHA256SUMS.txt
+public/assets/aistudio/
 
