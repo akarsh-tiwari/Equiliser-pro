@@ -169,7 +169,10 @@ class LiveMicPhase1Test {
                 voiceBassBoostPercent = 0f,
                 subHarmonicVoiceBassPercent = 0f,
                 vocalClarityPresencePercent = 0f,
-                trebleAirPercent = 0f
+                trebleAirPercent = 0f,
+                concertAntiEchoEnabled = false,
+                aiAdaptiveVocalEnabled = false,
+                whisperSensitivePickupEnabled = false
             )
         )
         processor.setOutputActive(true)

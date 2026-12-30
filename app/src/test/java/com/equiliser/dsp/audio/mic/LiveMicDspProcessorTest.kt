@@ -53,7 +53,10 @@ class LiveMicDspProcessorTest {
                 reverbRoom = LiveMicReverbRoom.OFF,
                 reverbMixPercent = 0f,
                 echoEnabled = false,
-                stereoWidenerPercent = 0f
+                stereoWidenerPercent = 0f,
+                concertAntiEchoEnabled = false,
+                aiAdaptiveVocalEnabled = false,
+                whisperSensitivePickupEnabled = false
             )
         )
         processor.setOutputActive(true)
@@ -243,7 +246,10 @@ class LiveMicDspProcessorTest {
                 reverbRoom = LiveMicReverbRoom.OFF,
                 reverbMixPercent = 0f,
                 echoEnabled = false,
-                stereoWidenerPercent = 0f
+                stereoWidenerPercent = 0f,
+                concertAntiEchoEnabled = false,
+                aiAdaptiveVocalEnabled = false,
+                whisperSensitivePickupEnabled = false
             )
         )
         processor.setOutputActive(true)
@@ -497,7 +503,10 @@ class LiveMicDspProcessorTest {
             antiHowlFreqShiftEnabled = false,
             neuralDenoiseStrengthPercent = 0f,
             compressorPunchPercent = 0f,
-            masterGainDb = 0f
+            masterGainDb = 0f,
+            concertAntiEchoEnabled = false,
+            aiAdaptiveVocalEnabled = false,
+            whisperSensitivePickupEnabled = false
         )
 
         fun measureSteadyToneRms(freqHz: Double): Double {
