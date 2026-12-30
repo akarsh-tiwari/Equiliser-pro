@@ -257,7 +257,7 @@ static OSStatus Equiliser_AddDeviceClient(
     AudioServerPlugInDriverRef /*inDriver*/,
     AudioObjectID inDeviceObjectID,
     const AudioServerPlugInClientInfo* /*inClientInfo*/) {
-    if (inDeviceObjectID != kObjectID_Device || outSampleTime == nullptr || outHostTime == nullptr || outSeed == nullptr) {
+    if (inDeviceObjectID != kObjectID_Device) {
         return kAudioHardwareBadObjectError;
     }
     return kAudioHardwareNoError;
@@ -267,7 +267,7 @@ static OSStatus Equiliser_RemoveDeviceClient(
     AudioServerPlugInDriverRef /*inDriver*/,
     AudioObjectID inDeviceObjectID,
     const AudioServerPlugInClientInfo* inClientInfo) {
-    if (inDeviceObjectID != kObjectID_Device || outSampleTime == nullptr || outHostTime == nullptr || outSeed == nullptr) {
+    if (inDeviceObjectID != kObjectID_Device) {
         return kAudioHardwareBadObjectError;
     }
     if (inClientInfo != nullptr) {
@@ -282,7 +282,7 @@ static OSStatus Equiliser_PerformDeviceConfigurationChange(
     AudioObjectID inDeviceObjectID,
     UInt64 inChangeAction,
     void* /*inChangeInfo*/) {
-    if (inDeviceObjectID != kObjectID_Device || outSampleTime == nullptr || outHostTime == nullptr || outSeed == nullptr) {
+    if (inDeviceObjectID != kObjectID_Device) {
         return kAudioHardwareBadObjectError;
     }
     const double nextSr = static_cast<double>(inChangeAction);
@@ -895,7 +895,7 @@ static OSStatus Equiliser_StartIO(
     AudioServerPlugInDriverRef /*inDriver*/,
     AudioObjectID inDeviceObjectID,
     UInt32 /*inClientID*/) {
-    if (inDeviceObjectID != kObjectID_Device || outSampleTime == nullptr || outHostTime == nullptr || outSeed == nullptr) {
+    if (inDeviceObjectID != kObjectID_Device) {
         return kAudioHardwareBadObjectError;
     }
     const uint32_t prev = gState.ioClientCount.fetch_add(1u, std::memory_order_acq_rel);
@@ -911,7 +911,7 @@ static OSStatus Equiliser_StopIO(
     AudioServerPlugInDriverRef /*inDriver*/,
     AudioObjectID inDeviceObjectID,
     UInt32 /*inClientID*/) {
-    if (inDeviceObjectID != kObjectID_Device || outSampleTime == nullptr || outHostTime == nullptr || outSeed == nullptr) {
+    if (inDeviceObjectID != kObjectID_Device) {
         return kAudioHardwareBadObjectError;
     }
     uint32_t current = gState.ioClientCount.load(std::memory_order_acquire);
