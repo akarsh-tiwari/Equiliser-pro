@@ -121,6 +121,71 @@ object OutputRoutePresetResolver {
         """\b(headphone(s)?|over-?ear|wh-\d+|hd\s?\d{3}|m\d0x|qc\s?\d+|studio\s?pro|monitor)\b""",
         RegexOption.IGNORE_CASE
     )
+    private val EARPHONE_TWS_NAME_REGEX = Regex(
+        """\b(tws|earbud(s)?|buds?\d*|airpods?|pods?|airdopes?|earphone(s)?|in-?ear|neckband|rockerz|bullets?|nord\s?buds|enco|freebuds?|galaxy\s?buds|pixel\s?buds|headset|headphone(s)?|wf-\d+|wh-\d+|hands-?free)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val SPEAKER_EXPLICIT_NAME_REGEX = Regex(
+        """\b(speaker|sound\s?bar|party\s?box|boom\s?box|woofer|subwoofer|home\s?theat(er|re)|cinema|tv|pa\s?system|jbl\s?(flip|charge|xtreme|boombox|partybox|go|clip|pulse)|marshall|sonos|bose\s?soundlink|stone\s?\d+|zeb-?county|tribit|anker\s?soundcore|megaphone|car\s?audio|my\s?car|car\s?bt)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * Accurately distinguishes TWS earbuds / earphones / headsets from external loudspeakers so
+     * TWS earbuds are never misclassified as a Bluetooth speaker.
+     */
+    fun isLikelyEarphoneOrHeadset(
+        rawDeviceType: Int,
+        deviceName: String?,
+        bluetoothDeviceClass: Int? = null
+    ): Boolean {
+        val cleanName = deviceName
+            ?.removePrefix("Bluetooth • ")
+            ?.removePrefix("USB-C • ")
+            ?.removePrefix("Wired • ")
+            ?.trim()
+            .orEmpty()
+
+        if (cleanName.isNotEmpty()) {
+            if (SPEAKER_EXPLICIT_NAME_REGEX.containsMatchIn(cleanName) ||
+                HOME_THEATER_NAME_REGEX.containsMatchIn(cleanName) ||
+                PARTY_SPEAKER_NAME_REGEX.containsMatchIn(cleanName)
+            ) {
+                return false
+            }
+            if (EARPHONE_TWS_NAME_REGEX.containsMatchIn(cleanName) ||
+                OVER_EAR_NAME_REGEX.containsMatchIn(cleanName)
+            ) {
+                return true
+            }
+        }
+
+        if (bluetoothDeviceClass != null) {
+            when (bluetoothDeviceClass) {
+                BT_CLASS_WEARABLE_HEADSET, BT_CLASS_HEADPHONES -> return true
+                BT_CLASS_LOUDSPEAKER, BT_CLASS_HIFI_AUDIO, BT_CLASS_PORTABLE_AUDIO, BT_CLASS_CAR_AUDIO -> return false
+            }
+        }
+
+        return when (rawDeviceType) {
+            TYPE_BLE_HEADSET, TYPE_WIRED_HEADSET -> true
+            TYPE_BLE_SPEAKER, TYPE_HDMI, TYPE_HDMI_ARC, TYPE_HDMI_EARC, TYPE_LINE_ANALOG, TYPE_LINE_DIGITAL -> false
+            else -> false
+        }
+    }
+
+    /**
+     * Returns true if the output device is likely an external speaker/PA/soundbar/AUX speaker
+     * rather than an earphone/TWS or internal phone speaker.
+     */
+    fun isLikelyExternalSpeaker(
+        rawDeviceType: Int,
+        deviceName: String?,
+        bluetoothDeviceClass: Int? = null
+    ): Boolean {
+        if (!isExternalMediaOutputType(rawDeviceType)) return false
+        return !isLikelyEarphoneOrHeadset(rawDeviceType, deviceName, bluetoothDeviceClass)
+    }
 
     fun resolvePresetId(output: ConnectedAudioOutput): String {
         val candidateName = output.rawProductName.ifBlank { output.deviceName }

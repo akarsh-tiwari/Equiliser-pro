@@ -165,12 +165,14 @@ class LiveMicAiAdaptiveEngine(
         val aiEnabled = config.aiAdaptiveVocalEnabled && !flatBypass
         val whisperEnabled = config.whisperSensitivePickupEnabled && !flatBypass && !safetyCap
 
-        // 1. Track ambient noise floor when gate is closed, input is near floor,
-        // or steady unharmonic diffuse crowd babble is present
+        // 1. Track ambient noise floor ONLY on quiet floor, non-harmonic room hiss while gate is closed,
+        // or steady unharmonic diffuse crowd babble — NEVER absorb harmonic far-field/whisper speech!
         val steadyDiffuseNoise = vocalHarmonicityNorm < 0.18f && rmsModulationSmooth < 0.14f && inputRms < 0.09f
-        if (!gateOpen || inputRms < ambientFloorRms * 1.45f || steadyDiffuseNoise) {
+        val closedGateNonHarmonic = !gateOpen && vocalHarmonicityNorm < 0.24f && inputRms < 0.025f
+        if (closedGateNonHarmonic || inputRms < ambientFloorRms * 1.25f || steadyDiffuseNoise) {
             val alpha = when {
-                !gateOpen -> 0.030f
+                inputRms < ambientFloorRms -> 0.045f
+                closedGateNonHarmonic -> 0.025f
                 steadyDiffuseNoise -> 0.022f
                 else -> 0.006f
             }
@@ -299,18 +301,18 @@ class LiveMicAiAdaptiveEngine(
         targetSpeakerConfidence += (rawSpeakerConf - targetSpeakerConfidence) * speakerConfAlpha
 
         // Speech activity detection (drives Whisper Pickup + Background Music Auto-Pause/Resume!)
-        val voiceFloorGate = if (whisperEnabled) -56f else -42f
-        val minSnr = if (whisperEnabled) 1.48f else 1.85f
-        val harmonicPass = vocalHarmonicityNorm >= 0.24f || snrOverFloor >= 2.6f
-        val speechCandidate = (gateOpen || (whisperEnabled && snrOverFloor >= 1.65f && vocalHarmonicityNorm >= 0.30f)) &&
+        val voiceFloorGate = if (whisperEnabled) -56f else -44f
+        val minSnr = if (whisperEnabled) 1.38f else 1.75f
+        val harmonicPass = vocalHarmonicityNorm >= 0.20f || snrOverFloor >= 2.2f
+        val speechCandidate = (gateOpen || (whisperEnabled && snrOverFloor >= 1.45f && (vocalHarmonicityNorm >= 0.22f || vocalBandShare >= 0.42f))) &&
             rawInDbfs >= voiceFloorGate &&
             snrOverFloor >= minSnr &&
-            vocalBandShare >= 0.36f &&
+            vocalBandShare >= 0.34f &&
             harmonicPass &&
             echoRiskNorm < 0.58f
 
         if (speechCandidate) {
-            speechActiveHoldHops = 22 // ~117 ms vocal syllable bridge
+            speechActiveHoldHops = 26 // ~138 ms vocal syllable bridge
         } else if (speechActiveHoldHops > 0) {
             speechActiveHoldHops--
         }
@@ -426,31 +428,31 @@ class LiveMicAiAdaptiveEngine(
         // Strictly harmonic-voice-verified & echo-locked so soft whispering or far-field speaking
         // sounds loud, full & crisp on speakers while ambient hiss, crowd babble & echo stay muted.
         if (whisperEnabled) {
-            val safeEchoHeadroom = (1f - echoRiskNorm * 1.95f).coerceIn(0f, 1f)
-            val voiceVerified = vocalHarmonicityNorm >= 0.26f || vocalBandShare >= 0.44f
-            val targetSofteningDb = if (snrOverFloor > 1.42f && safeEchoHeadroom > 0.45f && voiceVerified) {
-                val maxSoft = min(14.5f, config.whisperBoostDb * 0.78f)
-                val harmonicWeight = (0.45f + vocalHarmonicityNorm * 0.55f).coerceIn(0.45f, 1f)
+            val safeEchoHeadroom = (1f - echoRiskNorm * 1.85f).coerceIn(0f, 1f)
+            val voiceVerified = vocalHarmonicityNorm >= 0.20f || (vocalBandShare >= 0.42f && snrOverFloor >= 1.85f)
+            val targetSofteningDb = if (rawInDbfs >= -54f && snrOverFloor > 1.38f && safeEchoHeadroom > 0.35f && voiceVerified) {
+                val maxSoft = min(15.5f, config.whisperBoostDb * 0.85f)
+                val harmonicWeight = (0.55f + vocalHarmonicityNorm * 0.45f).coerceIn(0.55f, 1f)
                 maxSoft * safeEchoHeadroom * harmonicWeight
             } else {
                 0f
             }
-            val softAlpha = if (targetSofteningDb > whisperGateSofteningDb) 0.34f else 0.12f
+            val softAlpha = if (targetSofteningDb > whisperGateSofteningDb) 0.42f else 0.10f
             whisperGateSofteningDb += (targetSofteningDb - whisperGateSofteningDb) * softAlpha
 
-            val targetBoostDb = if (speechActive && safeEchoHeadroom > 0.35f) {
-                // Target strong broadcast stage loudness around -14 dBFS for whispers/far-field (-54 .. -14 dBFS)
-                val deficitDb = (-14.0f - rawInDbfs).coerceIn(0f, config.whisperBoostDb)
-                val snrConfidence = ((snrOverFloor - 1.45f) / 2.0f).coerceIn(0f, 1f)
-                val harmonicConfidence = (0.40f + vocalHarmonicityNorm * 0.60f).coerceIn(0.40f, 1f)
+            val targetBoostDb = if (speechActive && safeEchoHeadroom > 0.30f) {
+                // Target strong broadcast stage loudness around -13 dBFS for whispers/far-field (-54 .. -13 dBFS)
+                val deficitDb = (-13.0f - rawInDbfs).coerceIn(0f, config.whisperBoostDb)
+                val snrConfidence = ((snrOverFloor - 1.35f) / 1.8f).coerceIn(0f, 1f)
+                val harmonicConfidence = (0.48f + vocalHarmonicityNorm * 0.52f).coerceIn(0.48f, 1f)
                 (deficitDb * snrConfidence * harmonicConfidence * safeEchoHeadroom)
                     .coerceIn(0f, config.whisperBoostDb)
             } else {
                 0f
             }
 
-            // Fast attack to catch whisper first syllables, gentle release so soft speech never pumps
-            val boostAlpha = if (targetBoostDb > whisperBoostActiveDb) 0.32f else 0.06f
+            // Fast attack to catch whisper & far-field first syllables, gentle release so speech never pumps
+            val boostAlpha = if (targetBoostDb > whisperBoostActiveDb) 0.36f else 0.05f
             val nextDb = whisperBoostActiveDb + (targetBoostDb - whisperBoostActiveDb) * boostAlpha
             whisperBoostActiveDb = if (abs(nextDb) < 0.08f) 0f else nextDb
             whisperGainLinear = dbToLinear(whisperBoostActiveDb)

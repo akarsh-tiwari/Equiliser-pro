@@ -1,6 +1,8 @@
 package com.equiliser.dsp.audio.mic
 
+import android.media.AudioDeviceInfo
 import android.view.KeyEvent
+import com.equiliser.dsp.audio.OutputRoutePresetResolver
 import com.equiliser.dsp.model.LiveMicConfig
 import com.equiliser.dsp.model.LiveMicMusicDuckMode
 import com.equiliser.dsp.model.LiveMicPresetId
@@ -319,4 +321,154 @@ class LiveMicProV3Test {
             }
         }
     }
+
+    @Test
+    fun continuousSpeechAndFarFieldVoice_stayClearAndUninterruptedWithDefaultStagePa() {
+        val sr = 48_000
+        val processor = LiveMicDspProcessor(sr)
+        // Exact default STAGE_DYNAMIC_PA config (Concert AEC ON, Gate ON, AFD ON, AI ON, Crowd ON, Whisper ON)
+        val cfg = LiveMicPresetId.STAGE_DYNAMIC_PA.toLiveMicConfig()
+        processor.updateConfig(cfg)
+        processor.setOutputActive(true)
+
+        val block = 256
+        val inBuf = FloatArray(block)
+        val outBuf = FloatArray(block * 2)
+
+        // 1. Feed 1.8 seconds of continuous normal speech (~-26 dBFS, modulated vocal harmonics)
+        var earlySq = 0.0
+        var earlyCount = 0
+        var lateSq = 0.0
+        var lateCount = 0
+        var sampleIdx = 0
+        val totalNormalBlocks = (1.8 * sr / block).toInt()
+        for (b in 0 until totalNormalBlocks) {
+            for (i in 0 until block) {
+                val t = sampleIdx.toDouble() / sr
+                sampleIdx++
+                // Natural syllabic modulation (3.2 Hz) + rich vocal harmonic formant structure
+                val env = (0.72 + 0.28 * sin(2.0 * PI * 3.2 * t)).toFloat()
+                val f0 = 185.0 + 25.0 * sin(2.0 * PI * 1.1 * t)
+                inBuf[i] = env * (
+                    0.040f * sin(2.0 * PI * f0 * t).toFloat() +
+                        0.032f * sin(2.0 * PI * f0 * 2.0 * t).toFloat() +
+                        0.022f * sin(2.0 * PI * f0 * 3.0 * t).toFloat() +
+                        0.014f * sin(2.0 * PI * f0 * 5.0 * t).toFloat()
+                    )
+            }
+            processor.processMonoToStereoBlock(inBuf, outBuf, block)
+            val timeSec = (b * block).toDouble() / sr
+            for (i in 0 until block) {
+                val out = outBuf[i * 2].toDouble()
+                assertTrue("Continuous speech sample must be finite", out.isFinite())
+                if (timeSec in 0.30..0.70) {
+                    earlySq += out * out
+                    earlyCount++
+                } else if (timeSec in 1.10..1.70) {
+                    lateSq += out * out
+                    lateCount++
+                }
+            }
+        }
+
+        val earlyRms = sqrt(earlySq / earlyCount)
+        val lateRms = sqrt(lateSq / lateCount)
+        assertTrue("Early speech (0.3-0.7s) must project clearly, got $earlyRms", earlyRms > 0.08)
+        assertTrue(
+            "Late speech (1.1-1.7s) must NOT cut off after 1 second (early=$earlyRms, late=$lateRms)",
+            lateRms > earlyRms * 0.55 && lateRms > 0.07
+        )
+
+        // 2. Feed 1.2 seconds of far-field speech (~-40 dBFS) after a brief 150 ms pause
+        val pauseBlocks = (0.15 * sr / block).toInt()
+        inBuf.fill(0f)
+        repeat(pauseBlocks) {
+            processor.processMonoToStereoBlock(inBuf, outBuf, block)
+        }
+
+        var farInSq = 0.0
+        var farOutSq = 0.0
+        var farCount = 0
+        val totalFarBlocks = (1.2 * sr / block).toInt()
+        for (b in 0 until totalFarBlocks) {
+            for (i in 0 until block) {
+                val t = sampleIdx.toDouble() / sr
+                sampleIdx++
+                val v = (
+                    0.0095f * sin(2.0 * PI * 210.0 * t).toFloat() +
+                        0.0075f * sin(2.0 * PI * 420.0 * t).toFloat() +
+                        0.0050f * sin(2.0 * PI * 840.0 * t).toFloat()
+                    )
+                inBuf[i] = v
+                if (b >= totalFarBlocks / 3) {
+                    farInSq += v.toDouble() * v.toDouble()
+                }
+            }
+            processor.processMonoToStereoBlock(inBuf, outBuf, block)
+            if (b >= totalFarBlocks / 3) {
+                for (i in 0 until block) {
+                    val out = outBuf[i * 2].toDouble()
+                    farOutSq += out * out
+                    farCount++
+                }
+            }
+        }
+
+        val farInRms = sqrt(farInSq / farCount)
+        val farOutRms = sqrt(farOutSq / farCount)
+        assertTrue(
+            "Far-field speech (~-40 dBFS) must stay audible and boosted with default STAGE_DYNAMIC_PA (in=$farInRms, out=$farOutRms)",
+            farOutRms > farInRms * 2.5
+        )
+    }
+
+    @Test
+    fun deviceClassifier_distinguishesBluetoothTwsEarphonesFromExternalSpeakers() {
+        val twsNames = listOf("TWS", "boAt Airdopes 141", "OnePlus Buds Pro", "AirPods Pro", "Realme Buds Air 5", "Neckband Pro")
+        for (name in twsNames) {
+            assertTrue(
+                "Expected '$name' to be detected as earphone/TWS",
+                OutputRoutePresetResolver.isLikelyEarphoneOrHeadset(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, name)
+            )
+            assertFalse(
+                "Expected '$name' NOT to be misclassified as external speaker",
+                OutputRoutePresetResolver.isLikelyExternalSpeaker(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, name)
+            )
+        }
+
+        val speakerNames = listOf("JBL PartyBox 110", "Sony SRS-XB43", "boAt Stone 1200", "Bluetooth Speaker", "Marshall Emberton")
+        for (name in speakerNames) {
+            assertFalse(
+                "Expected '$name' NOT to be detected as earphone/TWS",
+                OutputRoutePresetResolver.isLikelyEarphoneOrHeadset(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, name)
+            )
+            assertTrue(
+                "Expected '$name' to be detected as external speaker",
+                OutputRoutePresetResolver.isLikelyExternalSpeaker(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, name)
+            )
+        }
+
+        // Line-out AUX and HDMI are always external speakers
+        assertTrue(OutputRoutePresetResolver.isLikelyExternalSpeaker(AudioDeviceInfo.TYPE_LINE_ANALOG, "AUX Output"))
+        assertTrue(OutputRoutePresetResolver.isLikelyExternalSpeaker(AudioDeviceInfo.TYPE_HDMI, "HDMI Speaker"))
+    }
+
+    @Test
+    fun liveMicConfig_preservesAndSanitizesManualDeviceSelectionKeys() {
+        val raw = LiveMicConfig(
+            preferredInputDeviceKey = "  bt_mic:TWS  ",
+            preferredOutputDeviceKey = "  bt_a2dp:JBL PartyBox  "
+        )
+        val sanitized = raw.sanitized()
+        assertEquals("bt_mic:TWS", sanitized.preferredInputDeviceKey)
+        assertEquals("bt_a2dp:JBL PartyBox", sanitized.preferredOutputDeviceKey)
+
+        val auto = LiveMicConfig(
+            preferredInputDeviceKey = "   ",
+            preferredOutputDeviceKey = ""
+        ).sanitized()
+        assertEquals("", auto.preferredInputDeviceKey)
+        assertEquals("", auto.preferredOutputDeviceKey)
+    }
 }
+

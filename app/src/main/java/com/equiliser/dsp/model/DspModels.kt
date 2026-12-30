@@ -1170,6 +1170,8 @@ data class LiveMicConfig(
     @SerializedName("musicDuckMode") val musicDuckMode: LiveMicMusicDuckMode = LiveMicMusicDuckMode.VOICE_PAUSE_RESUME,
     @SerializedName("musicResumeDelayMs") val musicResumeDelayMs: Float = 1500f,
     @SerializedName("ultraBatterySaverEnabled") val ultraBatterySaverEnabled: Boolean = true,
+    @SerializedName("preferredInputDeviceKey") val preferredInputDeviceKey: String = "",
+    @SerializedName("preferredOutputDeviceKey") val preferredOutputDeviceKey: String = "",
     @SerializedName("proV2DefaultsApplied") val proV2DefaultsApplied: Boolean = true,
     @SerializedName("proV3DefaultsApplied") val proV3DefaultsApplied: Boolean = true
 ) {
@@ -1204,6 +1206,8 @@ data class LiveMicConfig(
         val isDryRef = cleanPresetId == LiveMicPresetId.STUDIO_DRY_REFERENCE.id
         val cleanMusicDuckMode = (musicDuckMode as LiveMicMusicDuckMode?) ?: LiveMicMusicDuckMode.VOICE_PAUSE_RESUME
         val cleanBufferProfile = (bufferProfile as LiveMicBufferProfile?) ?: LiveMicBufferProfile.ULTRA_LOW_LATENCY
+        val cleanInputKey = (preferredInputDeviceKey as String?)?.trim().orEmpty()
+        val cleanOutputKey = (preferredOutputDeviceKey as String?)?.trim().orEmpty()
 
         return copy(
             activePresetId = cleanPresetId,
@@ -1241,6 +1245,8 @@ data class LiveMicConfig(
             musicDuckMode = cleanMusicDuckMode,
             musicResumeDelayMs = if (upgradeLegacyProV2) 1500f else musicResumeDelayMs.safeRange(800f, 3000f, 1500f),
             ultraBatterySaverEnabled = if (upgradeLegacyProV2) true else ultraBatterySaverEnabled,
+            preferredInputDeviceKey = cleanInputKey,
+            preferredOutputDeviceKey = cleanOutputKey,
             proV2DefaultsApplied = true,
             proV3DefaultsApplied = true
         )

@@ -352,15 +352,16 @@ class LiveMicDspProcessor(
     @Volatile
     private var visualizerComputationEnabled: Boolean = true
 
-    // Stage 2: Soft-knee Noise Gate + Dynamic Speaker-Bleed Echo Guard + 4-band denoiser
+    // Stage 2: Soft-knee Noise Gate + Dynamic Speaker-Bleed Echo Guard + 8-band voice isolator
     private var gateEnv: Float = 0f
     private var gateGain: Float = 0f
     private var gateHoldSamplesRemaining: Int = 0
+    private var gateWasOpen: Boolean = false
     private val gateAttackCoeff: Float = 1f - exp(-1.0 / (0.0015 * srFloat)).toFloat()
-    private val gateReleaseCoeff: Float = 1f - exp(-1.0 / (0.065 * srFloat)).toFloat()
+    private val gateReleaseCoeff: Float = 1f - exp(-1.0 / (0.055 * srFloat)).toFloat()
     private val gateEnvAttackCoeff: Float = 1f - exp(-1.0 / (0.002 * srFloat)).toFloat()
-    private val gateEnvReleaseCoeff: Float = 1f - exp(-1.0 / (0.045 * srFloat)).toFloat()
-    private val gateHoldSamples: Int = max(1, (0.032f * srFloat).toInt())
+    private val gateEnvReleaseCoeff: Float = 1f - exp(-1.0 / (0.042 * srFloat)).toFloat()
+    private val gateHoldSamples: Int = max(1, (0.072f * srFloat).toInt())
     private var gateThresholdLinear: Float = dbToLinear(-37f)
 
     // Zero-allocation speaker-bleed peak ring (~341 ms at 48 kHz = 64 hops x 256 samples)
@@ -671,6 +672,7 @@ class LiveMicDspProcessor(
         gateEnv = 0f
         gateGain = 0f
         gateHoldSamplesRemaining = 0
+        gateWasOpen = false
         speakerBleedRing.fill(0f)
         speakerBleedRingWrite = 0
         speakerBleedHopCounter = 0
@@ -924,8 +926,8 @@ class LiveMicDspProcessor(
         val agcEnabled = cfg.autoGainLevelerEnabled && !safetyCap
         val activeTarget = targetOutputActive
         val vizEnabled = visualizerComputationEnabled
-        val bleedScale = if (safetyCap) 0.44f else if (aecEnabled) 0.24f else 0.16f
-        val bleedCap = if (safetyCap) 0.20f else if (aecEnabled) 0.14f else 0.11f
+        val bleedScale = if (safetyCap) 0.40f else 0.15f
+        val bleedCap = if (safetyCap) 0.19f else 0.095f
 
         var inSumSq = 0f
         var outSumSq = 0f
@@ -948,14 +950,31 @@ class LiveMicDspProcessor(
                 s = aec.processMicSample(s, enabled = true, aggressiveConcertMode = aecAggressive)
             }
 
-            // ---- Stage 2: Smooth Soft-Knee Noise Gate + 650 ms Speaker-Bleed Echo Guard + Denoiser ----
+            // Capture pre-gate post-AEC signal for AI/Whisper/AFD FFT analysis so soft/far-field voices
+            // are ALWAYS seen by the AI engine even while the noise gate is currently closed.
+            val preGateSample = s
+
+            // ---- Stage 2: Smooth Soft-Knee Noise Gate + Smart Post-Pause Bleed Guard + Voice Isolator ----
             val absS = abs(s)
             gateEnv += (absS - gateEnv) * (if (absS > gateEnv) gateEnvAttackCoeff else gateEnvReleaseCoeff)
 
             if (gateEnabled) {
-                val combinedSpeakerPeak = max(recentSpeakerPeak, aec.recentSpeakerPeak)
-                val bleedThreshold = min(combinedSpeakerPeak * bleedScale, bleedCap)
-                val whisperSoftenedThreshold = if (aiAdaptive.whisperGateSofteningDb > 0.2f && aec.echoRiskNorm < 0.25f) {
+                val echoActive = aec.echoRiskNorm >= 0.45f
+                val guardSpeakerPeak = if (safetyCap || echoActive) {
+                    max(recentSpeakerPeak, aec.recentSpeakerPeak)
+                } else {
+                    recentSpeakerPeak
+                }
+                // CRITICAL: Only engage the bleed-threshold lift when the gate has ALREADY closed after a pause
+                // (e.g., returning speaker echo after "Hello") OR when safetyCap / verified echo risk is high.
+                // Never choke the user's own continuous speech while the gate is already open!
+                val applyBleedGuard = safetyCap || echoActive || (!gateWasOpen && guardSpeakerPeak > 0.08f)
+                val bleedThreshold = if (applyBleedGuard) {
+                    min(guardSpeakerPeak * bleedScale, bleedCap)
+                } else {
+                    0f
+                }
+                val whisperSoftenedThreshold = if (aiAdaptive.whisperGateSofteningDb > 0.2f && aec.echoRiskNorm < 0.35f) {
                     gateThresholdLinear / dbToLinear(aiAdaptive.whisperGateSofteningDb)
                 } else {
                     gateThresholdLinear
@@ -964,10 +983,12 @@ class LiveMicDspProcessor(
                 val targetGateGain: Float
                 if (gateEnv >= effectiveGateThreshold) {
                     gateHoldSamplesRemaining = gateHoldSamples
+                    gateWasOpen = true
                     targetGateGain = 1f
                     blockGateOpen = true
                 } else if (gateHoldSamplesRemaining > 0) {
                     gateHoldSamplesRemaining--
+                    gateWasOpen = true
                     targetGateGain = 1f
                     blockGateOpen = true
                 } else {
@@ -982,9 +1003,13 @@ class LiveMicDspProcessor(
                 val coeff = if (targetGateGain > gateGain) gateAttackCoeff else gateReleaseCoeff
                 gateGain += (targetGateGain - gateGain) * coeff
                 if (gateGain < 0.0005f) gateGain = 0f
+                if (gateHoldSamplesRemaining == 0 && gateGain < 0.15f) {
+                    gateWasOpen = false
+                }
                 s *= gateGain
             } else {
                 gateGain = 1f
+                gateWasOpen = true
             }
 
             val runVoiceIsolator = denoiseStrength > 0.01f || (crowdIsolationEnabled && gateEnabled)
@@ -993,7 +1018,7 @@ class LiveMicDspProcessor(
             }
 
             // ---- Stage 3: Automatic Feedback Destroyer (12 Rapid Notches) + 4.5 Hz Hilbert Shift ----
-            afdRing[afdRingWrite] = s
+            afdRing[afdRingWrite] = preGateSample
             afdRingWrite++
             if (afdRingWrite >= FFT_SIZE) afdRingWrite = 0
             afdSamplesSinceHop++
@@ -1002,10 +1027,11 @@ class LiveMicDspProcessor(
                 val hopInRms = sqrt(hopInputSumSq / FFT_HOP.toFloat())
                 hopInputSumSq = 0f
                 analyzeSpectrumAndFeedback(
-                    afdEnabled = afdEnabled,
+                    afdEnabled = afdEnabled && gateGain > 0.20f,
                     sensitivityPercent = afdSensitivity,
                     hopInputRms = hopInRms,
                     gateOpen = blockGateOpen,
+                    gateGainForViz = if (activeTarget) gateGain else 0f,
                     cfg = cfg,
                     safetyCap = safetyCap,
                     computeVisualizer = vizEnabled
@@ -1350,22 +1376,23 @@ class LiveMicDspProcessor(
         }
         val combinedStrength = max(denoiseStrength, effectiveCrowdStrength)
 
-        // When primary speaker confidence is low (crowd chatter / distant voices leaking in),
-        // allow noise floor to track diffuse babble faster and deepen non-vocal suppression.
-        val isPrimarySpeakerLocked = gateOpen && speakerConf >= 0.42f
-        val crowdFloorGain = if (crowdIsolationEnabled) {
+        // Protect primary speaker's vowels AND consonants ("h", "s", "t", "k") from being learned
+        // into the noise floor; only aggressively adapt noise floor when diffuse unmodulated crowd babble dominates.
+        val diffuseCrowdPresent = crowdIsolationEnabled && aiAdaptive.crowdNoiseNorm >= 0.22f && speakerConf < 0.30f
+        val isPrimarySpeakerLocked = gateOpen && !diffuseCrowdPresent && (speakerConf >= 0.26f || aiAdaptive.crowdNoiseNorm < 0.22f)
+        val crowdFloorGain = if (crowdIsolationEnabled && !isPrimarySpeakerLocked) {
             // Up to -26 dB suppression on diffuse crowd/babble bands when primary speaker isn't dominant
             (1f - combinedStrength * (0.86f + (1f - speakerConf) * 0.09f)).coerceIn(0.05f, 1f)
         } else {
-            (1f - denoiseStrength * 0.85f).coerceIn(0.15f, 1f)
+            (1f - denoiseStrength * 0.55f).coerceIn(0.42f, 1f)
         }
 
-        // Extra crowd-babble suppression multiplier applied when crowd/other-voices dominate over target speaker
-        val crowdExtraKnee = if (crowdIsolationEnabled) {
+        // Extra crowd-babble suppression multiplier applied ONLY when crowd/other-voices dominate over target speaker
+        val crowdExtraKnee = if (crowdIsolationEnabled && !isPrimarySpeakerLocked) {
             val nonTarget = (1f - speakerConf).coerceIn(0f, 1f)
             1.65f + effectiveCrowdStrength * (1.2f + nonTarget * 2.4f)
         } else {
-            1.80f
+            0.90f
         }
 
         var reconstructed = 0f
@@ -1379,12 +1406,12 @@ class LiveMicDspProcessor(
             dnBandEnv[b] = env
 
             var floor = dnNoiseFloor[b]
-            val trackNoise = (!gateOpen || !isPrimarySpeakerLocked || env < floor * 1.45f) && env < 0.12f
+            val trackNoise = (!gateOpen || diffuseCrowdPresent || env < floor * 1.25f) && env < 0.10f
             if (trackNoise) {
                 val floorAlpha = when {
                     !gateOpen -> 0.0008f
-                    !isPrimarySpeakerLocked && crowdIsolationEnabled -> 0.00075f
-                    else -> 0.00004f
+                    diffuseCrowdPresent -> 0.00085f
+                    else -> 0.00003f
                 }
                 floor = max(1e-5f, floor + (env - floor) * floorAlpha)
                 dnNoiseFloor[b] = floor
@@ -1393,15 +1420,16 @@ class LiveMicDspProcessor(
             val bias = dnVoiceProtectBias[b]
             val snr = (env * bias) / max(floor, 1e-5f)
             val snrSq = snr * snr
-            var wiener = (snrSq / (snrSq + crowdExtraKnee)).coerceIn(crowdFloorGain, 1f)
+            val bandMinGain = if (isPrimarySpeakerLocked && b in 1..5) max(crowdFloorGain, 0.72f) else crowdFloorGain
+            var wiener = (snrSq / (snrSq + crowdExtraKnee)).coerceIn(bandMinGain, 1f)
 
             // Non-primary bands (rumble <180 Hz and high chatter/clatter >4.2 kHz) get stricter suppression
-            // when speaker confidence is low so distant voices and room noise vanish cleanly.
-            if (crowdIsolationEnabled && !isPrimarySpeakerLocked && (b == 0 || b >= 6)) {
+            // ONLY when diffuse crowd dominates so live consonants stay crisp and never scratchy.
+            if (diffuseCrowdPresent && (b == 0 || b >= 6)) {
                 wiener = min(wiener, (0.35f + speakerConf * 0.65f).coerceIn(crowdFloorGain, 1f))
             }
 
-            val smoothAlpha = if (wiener > dnBandGain[b]) 0.09f else 0.035f
+            val smoothAlpha = if (wiener > dnBandGain[b]) 0.14f else 0.035f
             val g = dnBandGain[b] + (wiener - dnBandGain[b]) * smoothAlpha
             dnBandGain[b] = g
 
@@ -1453,6 +1481,7 @@ class LiveMicDspProcessor(
         sensitivityPercent: Float,
         hopInputRms: Float,
         gateOpen: Boolean,
+        gateGainForViz: Float,
         cfg: LiveMicConfig,
         safetyCap: Boolean,
         computeVisualizer: Boolean
@@ -1556,7 +1585,7 @@ class LiveMicDspProcessor(
 
         // Update 32-bin logarithmic visualizer spectrum only when UI/screen is active (5-hour battery saver)
         if (computeVisualizer) {
-            updateVisualizerBinsFromFft(binHz)
+            updateVisualizerBinsFromFft(binHz, gateGainForViz)
         }
 
         if (!afdEnabled) return
@@ -1567,16 +1596,16 @@ class LiveMicDspProcessor(
         val flatness = geoMean / max(arithMean, 1e-6f)
 
         val sensNorm = (sensitivityPercent / 100f).coerceIn(0f, 1f)
-        val peakRatioThreshold = 9.0f - sensNorm * 4.4f // 9.0 (low sens) .. 4.6 (high sens)
-        val persistRequired = if (sensNorm >= 0.80f) 3 else if (sensNorm >= 0.50f) 5 else 7
-        val flatnessCap = 0.60f + sensNorm * 0.16f
+        val peakRatioThreshold = 9.5f - sensNorm * 4.1f // 9.5 (low sens) .. 5.4 (high sens)
+        val persistRequired = if (sensNorm >= 0.85f) 8 else if (sensNorm >= 0.55f) 11 else 15
+        val flatnessCap = 0.55f + sensNorm * 0.14f
 
         var bestBin = -1
         var bestScore = 0f
 
         for (k in minBin..maxBin) {
             val mag = fftMag[k]
-            if (mag < 0.015f || mag < fftMag[k - 1] || mag < fftMag[k + 1]) {
+            if (mag < 0.018f || mag < fftMag[k - 1] || mag < fftMag[k + 1]) {
                 if (binPersistCount[k] > 0) binPersistCount[k] = max(0, binPersistCount[k] - 2)
                 continue
             }
@@ -1597,10 +1626,17 @@ class LiveMicDspProcessor(
             val nbAvg = nbSum / max(1, nbCnt).toFloat()
             val ratio = mag / max(nbAvg, 1e-5f)
 
-            if (ratio >= peakRatioThreshold && flatness <= flatnessCap) {
-                val c = min(20, binPersistCount[k] + 1)
+            // Guard human vocal fundamental zone (<480 Hz) against false notches on sustained vowels
+            val binFreqHz = k * binHz
+            val isVocalFundZone = binFreqHz < 480f
+            val reqRatio = if (isVocalFundZone) peakRatioThreshold * 1.45f else peakRatioThreshold
+            val reqPersist = if (isVocalFundZone) persistRequired * 2 else persistRequired
+            val reqFlatness = if (isVocalFundZone) min(flatnessCap, 0.36f) else flatnessCap
+
+            if (ratio >= reqRatio && flatness <= reqFlatness) {
+                val c = min(32, binPersistCount[k] + 1)
                 binPersistCount[k] = c
-                if (c >= persistRequired && ratio > bestScore) {
+                if (c >= reqPersist && ratio > bestScore) {
                     bestScore = ratio
                     bestBin = k
                 }
@@ -1678,7 +1714,7 @@ class LiveMicDspProcessor(
         feedbackDetectedTotal++
     }
 
-    private fun updateVisualizerBinsFromFft(binHz: Float) {
+    private fun updateVisualizerBinsFromFft(binHz: Float, gateGainForViz: Float) {
         val bins = DspConstants.VISUALIZER_BIN_COUNT
         var bassSum = 0f
         var midSum = 0f
@@ -1692,8 +1728,9 @@ class LiveMicDspProcessor(
             for (k in startK..endK) {
                 if (fftMag[k] > peak) peak = fftMag[k]
             }
-            val dbNorm = if (peak > 1e-4f) {
-                ((20.0 * log10(peak.toDouble()) + 58.0) / 56.0).toFloat().coerceIn(0f, 1f)
+            val gatedPeak = peak * gateGainForViz
+            val dbNorm = if (gatedPeak > 1e-4f) {
+                ((20.0 * log10(gatedPeak.toDouble()) + 58.0) / 56.0).toFloat().coerceIn(0f, 1f)
             } else {
                 0f
             }

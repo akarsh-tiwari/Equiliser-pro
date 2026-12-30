@@ -92,8 +92,8 @@ class LiveMicAcousticEchoCanceler(
     private var latestZeroLagCorrelation: Float = 0f
     private var delayedEchoLocked: Boolean = false
 
-    // Dynamic speaker-to-mic acoustic coupling ratio (adapts from 0.25x up to 3.5x for loud concert PAs)
-    private var couplingGainEst: Float = 0.95f
+    // Dynamic speaker-to-mic acoustic coupling ratio (starts conservative; adapts up to 3.5x ONLY on verified delayed echo)
+    private var couplingGainEst: Float = 0.08f
 
     // Hop-decimated envelope history for coarse delay lock (27 ms .. 757 ms)
     private val refEnvHistory = FloatArray(ENV_HISTORY_HOPS)
@@ -179,7 +179,7 @@ class LiveMicAcousticEchoCanceler(
         latestPeakCorrelation = 0f
         latestZeroLagCorrelation = 0f
         delayedEchoLocked = false
-        couplingGainEst = 0.95f
+        couplingGainEst = 0.08f
         refEnvHistory.fill(0f)
         micEnvHistory.fill(0f)
         envWriteIdx = 0
@@ -296,7 +296,7 @@ class LiveMicAcousticEchoCanceler(
             resGainSmooth += (1f - resGainSmooth) * resRelCoeff
             echoRiskNorm = 0f
             echoSuppressionDb = 0f
-            isDoubleTalkActive = absMic > 0.008f
+            isDoubleTalkActive = absMic > 0.0025f
             return cleanMic * resGainSmooth
         }
 
@@ -348,7 +348,14 @@ class LiveMicAcousticEchoCanceler(
         tailPredictedSmooth += (tailPredictedTarget - tailPredictedSmooth) * 0.45f
 
         val totalPredictedEcho = sanitize(predictedFast + tailPredictedSmooth)
-        val linearErr = sanitize(cleanMic - totalPredictedEcho)
+        val rawLinearErr = sanitize(cleanMic - totalPredictedEcho)
+        // Guard against NLMS transient divergence/crackling: only apply linear subtraction when
+        // a genuine delayed echo is locked and the filter does not amplify the mic signal.
+        val linearErr = if (delayedEchoLocked && abs(rawLinearErr) <= absMic * 1.12f) {
+            rawLinearErr
+        } else {
+            cleanMic
+        }
 
         // Track aligned speaker reference envelope & short-term envelope correlation
         val alignedRefSample = refBuf[fastBaseIdx]
@@ -366,41 +373,57 @@ class LiveMicAcousticEchoCanceler(
         val instEnvCoherence = (instDotSmooth / sqrt(max(instMicSqSmooth * instRefSqSmooth, 1e-10f)))
             .coerceIn(0f, 1f)
 
-        // 2. Zero-Lag-Protected, Coupling-Aware Double-Talk Detector (DTD)
-        val effectiveCoupling = couplingGainEst.coerceIn(0.45f, 3.2f)
-        val expectedDirectEcho = refAlignedEnv * effectiveCoupling * (if (aggressiveConcertMode) 1.05f else 0.78f)
-        val expectedTailEcho = max(
-            decayedEchoTailEnv * effectiveCoupling * (if (aggressiveConcertMode) 0.58f else 0.38f),
-            recentSpeakerTailPeak * (if (aggressiveConcertMode) 0.26f else 0.16f)
-        )
+        // 2. Zero-Lag-Protected, Verified-Echo-Only Double-Talk Detector (DTD)
+        // CRITICAL: Never fabricate a giant phantom echo floor when no time-shifted acoustic echo
+        // has been locked — otherwise the user's own amplified speaker output mutes their live mic!
+        val effectiveCoupling = if (delayedEchoLocked) {
+            couplingGainEst.coerceIn(0.14f, 3.2f)
+        } else {
+            couplingGainEst.coerceIn(0.02f, 0.25f)
+        }
+        val expectedDirectEcho = if (delayedEchoLocked) {
+            refAlignedEnv * effectiveCoupling * (if (aggressiveConcertMode) 1.05f else 0.78f)
+        } else {
+            0f
+        }
+        val expectedTailEcho = if (delayedEchoLocked) {
+            max(
+                decayedEchoTailEnv * effectiveCoupling * (if (aggressiveConcertMode) 0.58f else 0.38f),
+                recentSpeakerTailPeak * min(effectiveCoupling * 0.22f, if (aggressiveConcertMode) 0.24f else 0.14f)
+            )
+        } else {
+            0f
+        }
         val expectedEchoFloor = max(expectedDirectEcho, expectedTailEcho)
 
-        // Distinguish active near-end vocal throughput (mic directly driving live speaker output right now
-        // with NO distinct time-shifted echo peak) from returning acoustic speaker echo after a pause or delay.
-        val speakerPausedWithEchoTail = currentSpkEnv < max(refAlignedEnv, decayedEchoTailEnv) * 0.38f &&
-            expectedEchoFloor > 0.008f
-        val activeNearEndThroughput = !delayedEchoLocked &&
-            !speakerPausedWithEchoTail &&
-            micFastEnv > 0.022f &&
-            currentSpkEnv >= max(refAlignedEnv, decayedEchoTailEnv) * 0.52f
+        // Returning acoustic echo after speaker stopped driving live speech
+        val speakerPausedWithEchoTail = delayedEchoLocked &&
+            currentSpkEnv < max(refAlignedEnv, decayedEchoTailEnv) * 0.36f &&
+            expectedEchoFloor > 0.005f
 
-        // Returning repeat echo: either a verified time-shifted delay peak (bestCorr > zeroLagCorr + 0.05)
-        // with high envelope coherence, OR speaker paused while delayed acoustic tail returns, OR NLMS cancelled it.
-        val echoLoopSuspected = !activeNearEndThroughput && (
-            (delayedEchoLocked && latestPeakCorrelation >= 0.54f && instEnvCoherence >= 0.68f) ||
-                (speakerPausedWithEchoTail && delayedEchoLocked) ||
-                (errFastEnv < micFastEnv * 0.62f && expectedEchoFloor > 0.008f)
+        // Active near-end vocal throughput (supports both close speech and soft/far-field down to -52 dBFS)
+        val activeNearEndThroughput = !delayedEchoLocked || (
+            !speakerPausedWithEchoTail &&
+                micFastEnv > 0.0025f &&
+                latestZeroLagCorrelation >= latestPeakCorrelation - 0.04f
+            )
+
+        // Returning repeat echo: requires a verified time-shifted delay peak (lag >= 27 ms)
+        val echoLoopSuspected = delayedEchoLocked && !activeNearEndThroughput && (
+            (latestPeakCorrelation >= 0.54f && instEnvCoherence >= 0.64f) ||
+                speakerPausedWithEchoTail ||
+                (errFastEnv < micFastEnv * 0.62f && expectedEchoFloor > 0.006f)
             )
 
         val nearEndStrong = activeNearEndThroughput || (
             !echoLoopSuspected &&
-                micFastEnv > max(expectedEchoFloor * (if (aggressiveConcertMode) 1.55f else 1.35f), 0.024f) &&
-                (!delayedEchoLocked || errFastEnv > micFastEnv * 0.68f)
+                micFastEnv > max(expectedEchoFloor * (if (aggressiveConcertMode) 1.35f else 1.20f), 0.0035f) &&
+                (!delayedEchoLocked || errFastEnv > micFastEnv * 0.65f)
             )
 
         if (nearEndStrong) {
             doubleTalkHoldSamples = dtdHoldLengthSamples
-        } else if (speakerPausedWithEchoTail && delayedEchoLocked) {
+        } else if (speakerPausedWithEchoTail) {
             // Drop double-talk hold immediately when live speech ends and concert echo arrives
             doubleTalkHoldSamples = 0
         } else if (doubleTalkHoldSamples > 0) {
@@ -409,14 +432,14 @@ class LiveMicAcousticEchoCanceler(
         val doubleTalk = doubleTalkHoldSamples > 0
         isDoubleTalkActive = doubleTalk
 
-        // 3A. Update Full-Rate 128-tap NLMS weights (fast convergence on echo, frozen during near-end speech)
-        if (fastNormSq > 0.0004f && !activeNearEndThroughput) {
+        // 3A. Update Full-Rate 128-tap NLMS weights ONLY when a delayed echo path is locked
+        if (delayedEchoLocked && fastNormSq > 0.0004f && !activeNearEndThroughput) {
             val muFast = when {
-                doubleTalk -> 0.004f
+                doubleTalk -> 0.003f
                 aggressiveConcertMode -> 0.44f
                 else -> 0.30f
             }
-            val step = ((muFast * linearErr) / fastNormSq).coerceIn(-0.55f, 0.55f)
+            val step = ((muFast * rawLinearErr) / fastNormSq).coerceIn(-0.50f, 0.50f)
             rIdx = fastBaseIdx
             for (k in 0 until FAST_NLMS_TAPS) {
                 var w = fastWeights[k] * NLMS_LEAK + step * refBuf[rIdx]
@@ -427,15 +450,15 @@ class LiveMicAcousticEchoCanceler(
             }
         }
 
-        // 3B. Update Decimated 256-tap Room-Tail NLMS weights (every 4 samples)
-        if (isDecimTick && tailNormSq > 0.0004f && !activeNearEndThroughput) {
+        // 3B. Update Decimated 256-tap Room-Tail NLMS weights ONLY when a delayed echo path is locked
+        if (delayedEchoLocked && isDecimTick && tailNormSq > 0.0004f && !activeNearEndThroughput) {
             val tailErr = sanitize(decimMicAvg - tailPredictedTarget)
             val muTail = when {
-                doubleTalk -> 0.003f
+                doubleTalk -> 0.002f
                 aggressiveConcertMode -> 0.38f
                 else -> 0.26f
             }
-            val stepTail = ((muTail * tailErr) / tailNormSq).coerceIn(-0.45f, 0.45f)
+            val stepTail = ((muTail * tailErr) / tailNormSq).coerceIn(-0.42f, 0.42f)
             var tIdx = tailBaseIdx
             for (k in 0 until TAIL_NLMS_TAPS) {
                 var w = tailWeights[k] * NLMS_LEAK + stepTail * tailRefBuf[tIdx]
@@ -446,9 +469,9 @@ class LiveMicAcousticEchoCanceler(
             }
         }
 
-        // 4. Aggressive Concert Residual Echo Suppressor (RES) + Permanent Repeat-Loop Breaker
+        // 4. Verified-Echo Residual Echo Suppressor (RES) + Repeat-Loop Breaker
         val speakerEchoProxy = max(expectedDirectEcho, expectedTailEcho)
-        val riskRaw = if (activeNearEndThroughput) {
+        val riskRaw = if (!delayedEchoLocked || activeNearEndThroughput) {
             0f
         } else {
             (speakerEchoProxy / max(micFastEnv + 0.003f, 0.003f)).coerceIn(0f, 1.8f)
@@ -457,8 +480,8 @@ class LiveMicAcousticEchoCanceler(
         echoRiskNorm = clampedRisk
 
         val targetResGain = when {
-            doubleTalk -> 1f
-            echoLoopSuspected && speakerEchoProxy > 0.004f -> {
+            !delayedEchoLocked || doubleTalk -> 1f
+            echoLoopSuspected && speakerEchoProxy > 0.0035f -> {
                 // Hard repeat-loop crush (-46 dB in concert mode, -34 dB standard)
                 if (aggressiveConcertMode) 0.005f else 0.020f
             }
@@ -472,8 +495,8 @@ class LiveMicAcousticEchoCanceler(
             else -> {
                 // Residual Wiener attenuation for partial hall reflections
                 val e2 = errFastEnv * errFastEnv
-                val echo2 = (speakerEchoProxy * 0.68f) * (speakerEchoProxy * 0.68f)
-                (e2 / max(e2 + echo2, 1e-8f)).coerceIn(0.10f, 1f)
+                val echo2 = (speakerEchoProxy * 0.65f) * (speakerEchoProxy * 0.65f)
+                (e2 / max(e2 + echo2, 1e-8f)).coerceIn(0.18f, 1f)
             }
         }
 
@@ -484,7 +507,7 @@ class LiveMicAcousticEchoCanceler(
         val out = sanitize(linearErr * resGainSmooth)
 
         // Update live suppression dB telemetry (total Dual-Rate NLMS + RES attenuation)
-        val totalAttenRatio = if (micFastEnv > 0.003f) {
+        val totalAttenRatio = if (delayedEchoLocked && micFastEnv > 0.003f) {
             (abs(out) / max(micFastEnv, 1e-5f)).coerceIn(0.005f, 1f)
         } else {
             resGainSmooth.coerceIn(0.005f, 1f)
@@ -525,10 +548,14 @@ class LiveMicAcousticEchoCanceler(
 
         if (!enabled) return
 
-        // Run zero-allocation 2-stage acoustic delay + coupling estimator every 4 hops (~21 ms)
+        // Run zero-allocation 2-stage acoustic delay + coupling estimator every 2 hops (~10.7 ms)
+        // so genuine returning echo locks rapidly without falsely latching during silence.
         delaySearchCooldownHops--
-        if (delaySearchCooldownHops <= 0 && maxPeak > 0.010f && micRms > 0.003f) {
-            delaySearchCooldownHops = 4
+        if (maxPeak <= 0.008f || micRms <= 0.002f) {
+            delayedEchoLocked = false
+            estimatedDelayConfidence *= 0.85f
+        } else if (delaySearchCooldownHops <= 0) {
+            delaySearchCooldownHops = 2
             estimateAcousticDelayAndCoupling()
         }
     }
@@ -585,11 +612,13 @@ class LiveMicAcousticEchoCanceler(
 
         latestPeakCorrelation = bestCorr
         // A true acoustic echo produces a distinctly higher correlation at physical delay lag >= 27 ms
-        // than at zero lag (unlike a steady near-end voice or test tone driving the DSP directly).
-        val speakerMostlySilentNow = bestRefEnergy > 1e-6f && zeroRefEnergy < bestRefEnergy * 0.20f
+        // than at zero lag AND a physically plausible coupling ratio (at least -24 dB relative to speaker).
+        val measuredRatio = if (bestRefEnergy > 1e-6f) sqrt(micEnergy / bestRefEnergy) else 0f
+        val speakerMostlySilentNow = bestRefEnergy > 1e-6f && zeroRefEnergy < bestRefEnergy * 0.16f
         val hasDistinctDelayedPeak = bestLag >= MIN_DELAY_HOPS &&
-            bestCorr >= 0.50f &&
-            (bestCorr > zeroLagCorr + 0.055f || speakerMostlySilentNow)
+            bestCorr >= 0.54f &&
+            measuredRatio >= 0.06f &&
+            (bestCorr > zeroLagCorr + 0.08f || speakerMostlySilentNow)
 
         delayedEchoLocked = hasDistinctDelayedPeak
 
@@ -612,9 +641,9 @@ class LiveMicAcousticEchoCanceler(
             }
 
             // Update dynamic acoustic coupling gain ONLY on verified time-shifted echo peaks
-            if (bestCorr >= 0.54f && bestRefEnergy > 1e-5f) {
-                val measuredCoupling = sqrt(micEnergy / bestRefEnergy).coerceIn(0.25f, 3.5f)
-                val alpha = if (measuredCoupling > couplingGainEst) 0.35f else 0.10f
+            if (bestCorr >= 0.56f && bestRefEnergy > 1e-5f) {
+                val measuredCoupling = sqrt(micEnergy / bestRefEnergy).coerceIn(0.08f, 3.5f)
+                val alpha = if (measuredCoupling > couplingGainEst) 0.42f else 0.12f
                 couplingGainEst += (measuredCoupling - couplingGainEst) * alpha
             }
 

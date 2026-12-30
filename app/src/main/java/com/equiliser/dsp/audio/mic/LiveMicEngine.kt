@@ -112,11 +112,38 @@ data class LiveMicRuntimeSnapshot(
     val crowdSuppressionDb: Float = 0f
 )
 
+enum class LiveMicDeviceRoleBadge {
+    SPEAKER,
+    EARPHONE_TWS,
+    HEADPHONES,
+    PHONE_MIC,
+    PHONE_SPEAKER,
+    AUX_WIRED,
+    USB_AUDIO,
+    HDMI_AUDIO
+}
+
+data class LiveMicAudioDeviceOption(
+    val deviceKey: String,
+    val deviceId: Int,
+    val displayName: String,
+    val subtitle: String,
+    val rawType: Int,
+    val badge: LiveMicDeviceRoleBadge,
+    val isInternal: Boolean,
+    val isBluetooth: Boolean,
+    val isSelected: Boolean,
+    val isActiveRouted: Boolean
+)
+
 data class PocketRoutingStatus(
     val inputDeviceLabel: String = "Built-in Phone Mic",
     val btSpeakerLabel: String? = null,
     val hasExternalMic: Boolean = false,
-    val isReady: Boolean = false
+    val isReady: Boolean = false,
+    val hasBluetoothTwsEarphone: Boolean = false,
+    val detectedEarphoneLabel: String? = null,
+    val outputSpeakerLabel: String? = null
 )
 
 /**
@@ -378,12 +405,17 @@ class LiveMicEngine(
         if (devices.isNullOrEmpty()) return
         val relevant = devices.any { dev ->
             dev.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                dev.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
                 dev.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
                 dev.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
                 dev.type == AudioDeviceInfo.TYPE_LINE_ANALOG ||
+                dev.type == AudioDeviceInfo.TYPE_LINE_DIGITAL ||
+                dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET) ||
                 OutputRoutePresetResolver.isBluetoothMediaOutputType(dev.type)
         }
         if (!relevant) return
+        refreshConnectedAudioDevices()
         if (!isOnAirDesired) {
             _runtimeStateFlow.value = buildIdleSnapshot()
             return
@@ -391,7 +423,7 @@ class LiveMicEngine(
         val now = SystemClock.elapsedRealtime()
         if (now - lastDeviceHotplugRestartMs < 500L) return
         lastDeviceHotplugRestartMs = now
-        // Re-pin earphone mic + Bluetooth speaker dynamically without killing the live session
+        // Re-pin earphone mic + speaker dynamically without killing the live session
         val restartThread = Thread(
             {
                 runCatching { Thread.sleep(220L) }
@@ -421,25 +453,295 @@ class LiveMicEngine(
         deviceCallbackRegistered = false
     }
 
+    private fun safeDeviceAddressLower(device: AudioDeviceInfo): String =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching { device.address?.trim()?.lowercase().orEmpty() }.getOrDefault("")
+        } else {
+            ""
+        }
+
+    private fun cleanDeviceProductName(device: AudioDeviceInfo): String {
+        val raw = runCatching { device.productName?.toString()?.trim().orEmpty() }.getOrDefault("")
+        return if (raw.isNotBlank() && !raw.equals(Build.MODEL, ignoreCase = true)) raw else ""
+    }
+
+    private fun buildDeviceKey(device: AudioDeviceInfo): String {
+        val addr = safeDeviceAddressLower(device)
+        val prod = cleanDeviceProductName(device).lowercase()
+        val idPart = when {
+            addr.isNotBlank() -> addr
+            prod.isNotBlank() -> prod
+            else -> "id${device.id}"
+        }
+        return "${device.type}:$idPart"
+    }
+
+    private fun isBluetoothInputType(type: Int): Boolean {
+        return type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+    }
+
+    private fun classifyInputBadge(device: AudioDeviceInfo): LiveMicDeviceRoleBadge {
+        return when {
+            device.type == AudioDeviceInfo.TYPE_BUILTIN_MIC -> LiveMicDeviceRoleBadge.PHONE_MIC
+            isBluetoothInputType(device.type) -> LiveMicDeviceRoleBadge.EARPHONE_TWS
+            device.type == AudioDeviceInfo.TYPE_USB_HEADSET || device.type == AudioDeviceInfo.TYPE_USB_DEVICE ->
+                LiveMicDeviceRoleBadge.USB_AUDIO
+            else -> LiveMicDeviceRoleBadge.AUX_WIRED
+        }
+    }
+
+    private fun classifyOutputBadge(device: AudioDeviceInfo): LiveMicDeviceRoleBadge {
+        val prod = cleanDeviceProductName(device)
+        return when {
+            isInternalPhoneAudioSink(device.type) -> LiveMicDeviceRoleBadge.PHONE_SPEAKER
+            device.type == OutputRoutePresetResolver.TYPE_HDMI ||
+                device.type == OutputRoutePresetResolver.TYPE_HDMI_ARC ||
+                device.type == OutputRoutePresetResolver.TYPE_HDMI_EARC -> LiveMicDeviceRoleBadge.HDMI_AUDIO
+            OutputRoutePresetResolver.isLikelyEarphoneOrHeadset(device.type, prod) -> {
+                if (device.type == OutputRoutePresetResolver.TYPE_WIRED_HEADPHONES) {
+                    LiveMicDeviceRoleBadge.HEADPHONES
+                } else {
+                    LiveMicDeviceRoleBadge.EARPHONE_TWS
+                }
+            }
+            OutputRoutePresetResolver.isBluetoothMediaOutputType(device.type) -> LiveMicDeviceRoleBadge.SPEAKER
+            device.type == OutputRoutePresetResolver.TYPE_USB_DEVICE ||
+                device.type == OutputRoutePresetResolver.TYPE_USB_ACCESSORY ||
+                device.type == OutputRoutePresetResolver.TYPE_USB_HEADSET -> LiveMicDeviceRoleBadge.USB_AUDIO
+            device.type == OutputRoutePresetResolver.TYPE_LINE_ANALOG ||
+                device.type == OutputRoutePresetResolver.TYPE_LINE_DIGITAL -> LiveMicDeviceRoleBadge.AUX_WIRED
+            else -> LiveMicDeviceRoleBadge.SPEAKER
+        }
+    }
+
+    private fun formatInputOptionNameAndSubtitle(device: AudioDeviceInfo): Pair<String, String> {
+        val addr = safeDeviceAddressLower(device)
+        val prod = cleanDeviceProductName(device)
+        return when (device.type) {
+            AudioDeviceInfo.TYPE_BUILTIN_MIC -> when {
+                addr.contains("bottom") -> "Phone Bottom Mic" to "Built-in Primary Capsule"
+                addr.contains("top") -> "Phone Top Mic" to "Built-in Secondary Capsule"
+                addr.contains("back") || addr.contains("rear") -> "Phone Rear Mic" to "Built-in Rear Capsule"
+                else -> "Built-in Phone Mic" to "Phone Internal Microphone"
+            }
+            AudioDeviceInfo.TYPE_WIRED_HEADSET -> {
+                val title = if (prod.isNotBlank()) prod else "Wired Earphone Mic"
+                title to "3.5mm Earphone / Headset Mic"
+            }
+            AudioDeviceInfo.TYPE_LINE_ANALOG -> {
+                val title = if (prod.isNotBlank()) prod else "AUX / Line-In Mic"
+                title to "3.5mm External Line Mic"
+            }
+            AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE -> {
+                val title = if (prod.isNotBlank()) prod else "USB-C Earphone / Mic"
+                title to "USB Digital Microphone"
+            }
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> {
+                val title = if (prod.isNotBlank()) prod else "Bluetooth Earphone / TWS Mic"
+                title to "Bluetooth Earphone / TWS Mic (best with Wired/AUX speaker)"
+            }
+            else -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && device.type == AudioDeviceInfo.TYPE_BLE_HEADSET) {
+                    val title = if (prod.isNotBlank()) prod else "BLE Earphone / TWS Mic"
+                    title to "LE Audio Bluetooth Earphone Mic"
+                } else {
+                    (prod.ifBlank { "External Mic" }) to "External Audio Input"
+                }
+            }
+        }
+    }
+
+    private fun formatOutputOptionNameAndSubtitle(device: AudioDeviceInfo): Pair<String, String> {
+        val prod = cleanDeviceProductName(device)
+        val isEarphone = OutputRoutePresetResolver.isLikelyEarphoneOrHeadset(device.type, prod)
+        val isBt = OutputRoutePresetResolver.isBluetoothMediaOutputType(device.type)
+        return when {
+            isInternalPhoneAudioSink(device.type) ->
+                "Built-in Phone Speaker" to "Internal Speaker (Guarded against feedback)"
+            isBt && isEarphone -> {
+                val title = if (prod.isNotBlank()) prod else "Bluetooth Earphone / TWS"
+                title to "Detected as Bluetooth Earphone / TWS (tap to use as output)"
+            }
+            isBt -> {
+                val title = if (prod.isNotBlank()) prod else "Bluetooth Speaker"
+                title to "Bluetooth A2DP Stereo Speaker"
+            }
+            device.type == OutputRoutePresetResolver.TYPE_HDMI ||
+                device.type == OutputRoutePresetResolver.TYPE_HDMI_ARC ||
+                device.type == OutputRoutePresetResolver.TYPE_HDMI_EARC -> {
+                val title = if (prod.isNotBlank()) prod else "HDMI / TV Speaker"
+                title to "HDMI / eARC External Speaker"
+            }
+            device.type == OutputRoutePresetResolver.TYPE_USB_DEVICE ||
+                device.type == OutputRoutePresetResolver.TYPE_USB_ACCESSORY -> {
+                val title = if (prod.isNotBlank()) prod else "USB-C DAC / Speaker"
+                title to "USB External Audio Output"
+            }
+            device.type == OutputRoutePresetResolver.TYPE_USB_HEADSET -> {
+                val title = if (prod.isNotBlank()) prod else "USB-C Earphone / Headset"
+                title to "USB-C Audio Output"
+            }
+            device.type == OutputRoutePresetResolver.TYPE_LINE_ANALOG ||
+                device.type == OutputRoutePresetResolver.TYPE_LINE_DIGITAL -> {
+                val title = if (prod.isNotBlank()) prod else "AUX / Line-Out Speaker"
+                title to "3.5mm / Line-Out External Speaker"
+            }
+            device.type == OutputRoutePresetResolver.TYPE_WIRED_HEADSET -> {
+                val title = if (prod.isNotBlank()) prod else "Wired Earphone / AUX"
+                title to "3.5mm Headset / AUX Output"
+            }
+            device.type == OutputRoutePresetResolver.TYPE_WIRED_HEADPHONES -> {
+                val title = if (prod.isNotBlank()) prod else "Wired Headphones / AUX Speaker"
+                title to "3.5mm AUX / Headphone Output"
+            }
+            else -> (prod.ifBlank { "External Speaker" }) to "External Audio Output"
+        }
+    }
+
+    private fun isSelectableInputDevice(device: AudioDeviceInfo): Boolean {
+        return device.type == AudioDeviceInfo.TYPE_BUILTIN_MIC ||
+            device.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+            device.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+            device.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+            device.type == AudioDeviceInfo.TYPE_LINE_ANALOG ||
+            isBluetoothInputType(device.type)
+    }
+
+    fun refreshConnectedAudioDevices() {
+        val cfg = currentConfig
+        val selectedInKey = cfg.preferredInputDeviceKey
+        val selectedOutKey = cfg.preferredOutputDeviceKey
+
+        val rawInputs = runCatching { audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS) }.getOrNull().orEmpty()
+        val (resolvedIn, _) = resolvePreferredInputDevice(
+            preference = cfg.capsulePreference,
+            pocketMode = cfg.pocketEarphoneToBtSpeakerEnabled,
+            preferredInputDeviceKey = selectedInKey
+        )
+        val activeInKey = resolvedIn?.let { buildDeviceKey(it) }.orEmpty()
+
+        val seenInKeys = HashSet<String>()
+        val inputOptions = ArrayList<LiveMicAudioDeviceOption>()
+        for (dev in rawInputs) {
+            if (!isSelectableInputDevice(dev)) continue
+            val key = buildDeviceKey(dev)
+            if (!seenInKeys.add(key)) continue
+            val (name, sub) = formatInputOptionNameAndSubtitle(dev)
+            inputOptions.add(
+                LiveMicAudioDeviceOption(
+                    deviceKey = key,
+                    deviceId = dev.id,
+                    displayName = name,
+                    subtitle = sub,
+                    rawType = dev.type,
+                    badge = classifyInputBadge(dev),
+                    isInternal = dev.type == AudioDeviceInfo.TYPE_BUILTIN_MIC,
+                    isBluetooth = isBluetoothInputType(dev.type),
+                    isSelected = selectedInKey.isNotBlank() && selectedInKey == key,
+                    isActiveRouted = activeInKey.isNotBlank() && activeInKey == key
+                )
+            )
+        }
+        // Sort: external earphone/TWS/wired/USB mics first, then built-in phone mics
+        inputOptions.sortWith(
+            compareBy<LiveMicAudioDeviceOption> { it.isInternal }
+                .thenBy { it.isBluetooth }
+                .thenBy { it.displayName.lowercase() }
+        )
+
+        val rawOutputs = runCatching { audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) }.getOrNull().orEmpty()
+        val effectiveOut = resolveEffectiveOutputForSafety(currentOutput, cfg)
+        val resolvedOut = resolvePreferredOutputDevice(effectiveOut, cfg)
+        val activeOutKey = resolvedOut?.let { buildDeviceKey(it) }.orEmpty()
+
+        val seenOutKeys = HashSet<String>()
+        val outputOptions = ArrayList<LiveMicAudioDeviceOption>()
+        for (dev in rawOutputs) {
+            if (!OutputRoutePresetResolver.isExternalMediaOutputType(dev.type)) continue
+            val key = buildDeviceKey(dev)
+            if (!seenOutKeys.add(key)) continue
+            val (name, sub) = formatOutputOptionNameAndSubtitle(dev)
+            val badge = classifyOutputBadge(dev)
+            outputOptions.add(
+                LiveMicAudioDeviceOption(
+                    deviceKey = key,
+                    deviceId = dev.id,
+                    displayName = name,
+                    subtitle = sub,
+                    rawType = dev.type,
+                    badge = badge,
+                    isInternal = false,
+                    isBluetooth = OutputRoutePresetResolver.isBluetoothMediaOutputType(dev.type),
+                    isSelected = selectedOutKey.isNotBlank() && selectedOutKey == key,
+                    isActiveRouted = activeOutKey.isNotBlank() && activeOutKey == key
+                )
+            )
+        }
+        // Sort: actual external speakers (SPEAKER, AUX, USB, HDMI) first, then headphones/earphones/TWS
+        outputOptions.sortWith(
+            compareBy<LiveMicAudioDeviceOption> {
+                it.badge == LiveMicDeviceRoleBadge.EARPHONE_TWS || it.badge == LiveMicDeviceRoleBadge.HEADPHONES
+            }.thenBy { !it.isBluetooth }
+                .thenBy { it.displayName.lowercase() }
+        )
+
+        _availableInputDevicesFlow.value = inputOptions
+        _availableOutputDevicesFlow.value = outputOptions
+    }
+
     /**
-     * Live inspection of Pocket Mode readiness (Wired/USB Earphone Mic + Bluetooth Media Speaker).
+     * Live inspection of Earphone/Mic & Speaker routing readiness (accurately distinguishes
+     * Bluetooth TWS Earphones from External Speakers and honors user manual device selection).
      */
     fun inspectPocketRoutingStatus(): PocketRoutingStatus {
+        val cfg = currentConfig
         val (inDev, inLabel) = resolvePreferredInputDevice(
-            preference = LiveMicCapsulePreference.WIRED_EXTERNAL_MIC,
-            pocketMode = true
+            preference = if (cfg.pocketEarphoneToBtSpeakerEnabled) {
+                LiveMicCapsulePreference.WIRED_EXTERNAL_MIC
+            } else {
+                cfg.capsulePreference
+            },
+            pocketMode = cfg.pocketEarphoneToBtSpeakerEnabled,
+            preferredInputDeviceKey = cfg.preferredInputDeviceKey
         )
         val hasExternalMic = inDev != null && inDev.type != AudioDeviceInfo.TYPE_BUILTIN_MIC
-        val btSink = findConnectedBluetoothMediaSink()
-        val btLabel = btSink?.let { sink ->
-            val prod = runCatching { sink.productName?.toString()?.trim().orEmpty() }.getOrDefault("")
-            if (prod.isNotBlank() && !prod.equals(Build.MODEL, ignoreCase = true)) prod else "Bluetooth Speaker"
+
+        val outputs = runCatching {
+            audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        }.getOrNull().orEmpty()
+        val inputs = runCatching {
+            audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)
+        }.getOrNull().orEmpty()
+
+        val btTwsDev = outputs.firstOrNull { dev ->
+            OutputRoutePresetResolver.isBluetoothMediaOutputType(dev.type) &&
+                OutputRoutePresetResolver.isLikelyEarphoneOrHeadset(dev.type, cleanDeviceProductName(dev))
+        } ?: inputs.firstOrNull { isBluetoothInputType(it.type) }
+        val hasBtTws = btTwsDev != null
+        val twsLabel = btTwsDev?.let { cleanDeviceProductName(it).ifBlank { "Bluetooth TWS" } }
+
+        val manualOut = findOutputDeviceByKey(cfg.preferredOutputDeviceKey)
+        val speakerSink = manualOut ?: findBestExternalSpeakerSink(preferBluetooth = true)
+        val speakerLabel = speakerSink?.let { sink ->
+            val (name, _) = formatOutputOptionNameAndSubtitle(sink)
+            name
         }
+
+        val effectiveEarphoneLabel = when {
+            hasExternalMic -> inLabel
+            twsLabel != null -> twsLabel
+            else -> null
+        }
+
         return PocketRoutingStatus(
             inputDeviceLabel = inLabel,
-            btSpeakerLabel = btLabel,
+            btSpeakerLabel = speakerLabel,
             hasExternalMic = hasExternalMic,
-            isReady = hasExternalMic && btSink != null
+            isReady = hasExternalMic && speakerSink != null,
+            hasBluetoothTwsEarphone = hasBtTws,
+            detectedEarphoneLabel = effectiveEarphoneLabel,
+            outputSpeakerLabel = speakerLabel
         )
     }
 
@@ -455,6 +757,12 @@ class LiveMicEngine(
     val activeConfig: LiveMicConfig
         get() = currentConfig
 
+    private val _availableInputDevicesFlow = MutableStateFlow<List<LiveMicAudioDeviceOption>>(emptyList())
+    val availableInputDevicesFlow: StateFlow<List<LiveMicAudioDeviceOption>> = _availableInputDevicesFlow.asStateFlow()
+
+    private val _availableOutputDevicesFlow = MutableStateFlow<List<LiveMicAudioDeviceOption>>(emptyList())
+    val availableOutputDevicesFlow: StateFlow<List<LiveMicAudioDeviceOption>> = _availableOutputDevicesFlow.asStateFlow()
+
     private val _runtimeStateFlow = MutableStateFlow(buildIdleSnapshot())
     val runtimeStateFlow: StateFlow<LiveMicRuntimeSnapshot> = _runtimeStateFlow.asStateFlow()
     val runtimeFlow: StateFlow<LiveMicRuntimeSnapshot>
@@ -465,6 +773,10 @@ class LiveMicEngine(
 
     private val _liveMicHudEventFlow = MutableStateFlow(LiveMicHudEvent())
     val liveMicHudEventFlow: StateFlow<LiveMicHudEvent> = _liveMicHudEventFlow.asStateFlow()
+
+    init {
+        refreshConnectedAudioDevices()
+    }
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
@@ -522,7 +834,9 @@ class LiveMicEngine(
                 prev.inputSource != sanitized.inputSource ||
                     prev.capsulePreference != sanitized.capsulePreference ||
                     prev.bufferProfile != sanitized.bufferProfile ||
-                    prev.pocketEarphoneToBtSpeakerEnabled != sanitized.pocketEarphoneToBtSpeakerEnabled
+                    prev.pocketEarphoneToBtSpeakerEnabled != sanitized.pocketEarphoneToBtSpeakerEnabled ||
+                    prev.preferredInputDeviceKey != sanitized.preferredInputDeviceKey ||
+                    prev.preferredOutputDeviceKey != sanitized.preferredOutputDeviceKey
                 )
             needsFocusRefresh = isOnAirDesired && (
                 prev.mixWithBackgroundMusic != sanitized.mixWithBackgroundMusic ||
@@ -530,6 +844,8 @@ class LiveMicEngine(
                     prev.musicDuckMode != sanitized.musicDuckMode
                 )
         }
+
+        refreshConnectedAudioDevices()
 
         val effectiveOutput = resolveEffectiveOutputForSafety(currentOutput, sanitized)
         val (safety, safetyMsg) = evaluateSafetyStatus(effectiveOutput, sanitized, hasRecordAudioPermission())
@@ -564,6 +880,7 @@ class LiveMicEngine(
     fun updateConnectedOutput(output: ConnectedAudioOutput) {
         val prevOutput = currentOutput
         currentOutput = output
+        refreshConnectedAudioDevices()
         val cfg = currentConfig
         val effectiveOutput = resolveEffectiveOutputForSafety(output, cfg)
         val (safety, safetyMsg) = evaluateSafetyStatus(effectiveOutput, cfg, hasRecordAudioPermission())
@@ -597,7 +914,7 @@ class LiveMicEngine(
         val safetyCap = safety == LiveMicSafetyStatus.PHONE_SPEAKER_OVERRIDE_ACTIVE
         activeProcessor?.updateConfig(cfg, phoneSpeakerSafetyCap = safetyCap)
 
-        if (isOnAirDesired && prevOutput.rawDeviceType != output.rawDeviceType) {
+        if (isOnAirDesired && prevOutput.rawDeviceType != output.rawDeviceType && cfg.preferredOutputDeviceKey.isBlank()) {
             // Re-pin input capsule & external output sink cleanly when speaker/headset route changes
             restartLivePipeline()
         } else if (!isOnAirDesired) {
@@ -946,48 +1263,96 @@ class LiveMicEngine(
     }
 
     /**
-     * Finds a connected Bluetooth media speaker (A2DP / BLE Audio) for Pocket Mode routing.
+     * Looks up a specific connected output device by its persistent [deviceKey].
      */
-    private fun findConnectedBluetoothMediaSink(): AudioDeviceInfo? {
+    private fun findOutputDeviceByKey(deviceKey: String): AudioDeviceInfo? {
+        if (deviceKey.isBlank()) return null
         val outputs = runCatching {
             audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
         }.getOrNull() ?: return null
-        return outputs.firstOrNull { OutputRoutePresetResolver.isBluetoothMediaOutputType(it.type) }
+        return outputs.firstOrNull {
+            OutputRoutePresetResolver.isExternalMediaOutputType(it.type) &&
+                buildDeviceKey(it) == deviceKey
+        }
     }
 
     /**
-     * When Pocket Mode (Earphone Mic -> Bluetooth Speaker) is enabled and a Bluetooth media speaker
-     * is connected, treat that Bluetooth speaker as the effective target output even while a wired
-     * 3.5mm/USB-C earphone is plugged in for microphone capture.
+     * Finds the best connected external SPEAKER sink, explicitly avoiding misidentifying
+     * Bluetooth TWS earbuds/earphones as a speaker when an actual speaker is connected.
+     */
+    private fun findBestExternalSpeakerSink(preferBluetooth: Boolean = true): AudioDeviceInfo? {
+        val outputs = runCatching {
+            audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        }.getOrNull() ?: return null
+        val externalSinks = outputs.filter {
+            OutputRoutePresetResolver.isExternalMediaOutputType(it.type)
+        }
+        if (externalSinks.isEmpty()) return null
+
+        val nonEarphoneSpeakers = externalSinks.filter { sink ->
+            OutputRoutePresetResolver.isLikelyExternalSpeaker(sink.type, cleanDeviceProductName(sink))
+        }
+        if (preferBluetooth) {
+            nonEarphoneSpeakers.firstOrNull {
+                OutputRoutePresetResolver.isBluetoothMediaOutputType(it.type)
+            }?.let { return it }
+        }
+        nonEarphoneSpeakers.firstOrNull()?.let { return it }
+
+        // Fallback if only an AUX / HDMI / USB output exists (avoid picking BT TWS earbuds as "speaker")
+        externalSinks.firstOrNull {
+            !OutputRoutePresetResolver.isBluetoothMediaOutputType(it.type) &&
+                !OutputRoutePresetResolver.isLikelyEarphoneOrHeadset(it.type, cleanDeviceProductName(it))
+        }?.let { return it }
+
+        return null
+    }
+
+    /**
+     * Resolves the effective target output for safety evaluation & routing:
+     *  1. Honors the user's explicit manual Speaker selection (`preferredOutputDeviceKey`) FIRST.
+     *  2. In Pocket Mode, prefers an actual connected external speaker (not TWS earbuds).
      */
     private fun resolveEffectiveOutputForSafety(
         reportedOutput: ConnectedAudioOutput,
         cfg: LiveMicConfig
     ): ConnectedAudioOutput {
-        if (!cfg.pocketEarphoneToBtSpeakerEnabled) return reportedOutput
-        val btSink = findConnectedBluetoothMediaSink() ?: return reportedOutput
-        val prod = runCatching { btSink.productName?.toString()?.trim().orEmpty() }.getOrDefault("")
-        val label = if (prod.isNotBlank() && !prod.equals(Build.MODEL, ignoreCase = true)) {
-            "BT Speaker • $prod"
-        } else {
-            "Bluetooth Speaker"
+        val manualSink = findOutputDeviceByKey(cfg.preferredOutputDeviceKey)
+        if (manualSink != null) {
+            val prod = cleanDeviceProductName(manualSink)
+            val (label, _) = formatOutputOptionNameAndSubtitle(manualSink)
+            return reportedOutput.copy(
+                deviceName = label,
+                rawDeviceType = manualSink.type,
+                rawProductName = prod
+            )
         }
-        return reportedOutput.copy(
-            deviceName = label,
-            rawDeviceType = btSink.type,
-            rawProductName = prod
-        )
+
+        if (cfg.pocketEarphoneToBtSpeakerEnabled) {
+            val speakerSink = findBestExternalSpeakerSink(preferBluetooth = true)
+            if (speakerSink != null) {
+                val prod = cleanDeviceProductName(speakerSink)
+                val (label, _) = formatOutputOptionNameAndSubtitle(speakerSink)
+                return reportedOutput.copy(
+                    deviceName = label,
+                    rawDeviceType = speakerSink.type,
+                    rawProductName = prod
+                )
+            }
+        }
+        return reportedOutput
     }
 
     /**
      * Resolves the exact external media AudioDeviceInfo sink to pin on AudioTrack.setPreferredDevice(...).
-     * When Pocket Mode is enabled, Bluetooth media speakers strictly take top priority over wired
-     * earphones so speaking into the wired earphone mic outputs directly onto the BT speaker.
+     * Manual user Speaker selection (`cfg.preferredOutputDeviceKey`) ALWAYS takes highest priority.
      */
     private fun resolvePreferredOutputDevice(
         targetOutput: ConnectedAudioOutput,
-        pocketMode: Boolean
+        cfg: LiveMicConfig
     ): AudioDeviceInfo? {
+        findOutputDeviceByKey(cfg.preferredOutputDeviceKey)?.let { return it }
+
         val outputs = runCatching {
             audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
         }.getOrNull() ?: return null
@@ -997,10 +1362,8 @@ class LiveMicEngine(
         }
         if (externalMediaSinks.isEmpty()) return null
 
-        if (pocketMode) {
-            externalMediaSinks.firstOrNull {
-                OutputRoutePresetResolver.isBluetoothMediaOutputType(it.type)
-            }?.let { return it }
+        if (cfg.pocketEarphoneToBtSpeakerEnabled) {
+            findBestExternalSpeakerSink(preferBluetooth = true)?.let { return it }
         }
 
         val cleanTargetName = targetOutput.rawProductName.trim()
@@ -1012,36 +1375,38 @@ class LiveMicEngine(
             }?.let { return it }
         }
 
-        externalMediaSinks.firstOrNull { it.type == targetOutput.rawDeviceType }?.let { return it }
-        externalMediaSinks.firstOrNull { OutputRoutePresetResolver.isBluetoothMediaOutputType(it.type) }?.let { return it }
-        externalMediaSinks.firstOrNull {
-            it.type == OutputRoutePresetResolver.TYPE_HDMI ||
-                it.type == OutputRoutePresetResolver.TYPE_HDMI_ARC ||
-                it.type == OutputRoutePresetResolver.TYPE_HDMI_EARC
+        // Prefer real external speakers over TWS earbuds when both are connected
+        externalMediaSinks.firstOrNull { dev ->
+            dev.type == targetOutput.rawDeviceType &&
+                OutputRoutePresetResolver.isLikelyExternalSpeaker(dev.type, cleanDeviceProductName(dev))
         }?.let { return it }
+        externalMediaSinks.firstOrNull { it.type == targetOutput.rawDeviceType }?.let { return it }
+        findBestExternalSpeakerSink(preferBluetooth = true)?.let { return it }
         return externalMediaSinks.firstOrNull()
     }
 
     private fun formatRoutedOutputLabel(routed: AudioDeviceInfo?, fallback: String): String {
         if (routed == null) return fallback
-        val prod = runCatching { routed.productName?.toString()?.trim().orEmpty() }.getOrDefault("")
-        val validProd = prod.takeIf { it.isNotBlank() && !it.equals(Build.MODEL, ignoreCase = true) }
+        val prod = cleanDeviceProductName(routed)
+        val isEarphone = OutputRoutePresetResolver.isLikelyEarphoneOrHeadset(routed.type, prod)
         return when {
-            OutputRoutePresetResolver.isBluetoothMediaOutputType(routed.type) ->
-                if (validProd != null) "Bluetooth • $validProd" else fallback
+            OutputRoutePresetResolver.isBluetoothMediaOutputType(routed.type) -> {
+                val prefix = if (isEarphone) "BT Earphone/TWS" else "BT Speaker"
+                if (prod.isNotBlank()) "$prefix • $prod" else fallback
+            }
             routed.type == OutputRoutePresetResolver.TYPE_HDMI ||
                 routed.type == OutputRoutePresetResolver.TYPE_HDMI_ARC ||
                 routed.type == OutputRoutePresetResolver.TYPE_HDMI_EARC ->
-                if (validProd != null) "HDMI • $validProd" else fallback
+                if (prod.isNotBlank()) "HDMI • $prod" else fallback
             routed.type == OutputRoutePresetResolver.TYPE_USB_DEVICE ||
                 routed.type == OutputRoutePresetResolver.TYPE_USB_HEADSET ||
                 routed.type == OutputRoutePresetResolver.TYPE_USB_ACCESSORY ->
-                if (validProd != null) "USB-C • $validProd" else fallback
+                if (prod.isNotBlank()) "USB-C • $prod" else fallback
             routed.type == OutputRoutePresetResolver.TYPE_WIRED_HEADSET ||
                 routed.type == OutputRoutePresetResolver.TYPE_WIRED_HEADPHONES ||
                 routed.type == OutputRoutePresetResolver.TYPE_LINE_ANALOG ||
                 routed.type == OutputRoutePresetResolver.TYPE_LINE_DIGITAL ->
-                if (validProd != null) "Wired • $validProd" else fallback
+                if (prod.isNotBlank()) "Wired • $prod" else fallback
             else -> fallback
         }
     }
@@ -1110,7 +1475,8 @@ class LiveMicEngine(
 
     private fun resolvePreferredInputDevice(
         preference: LiveMicCapsulePreference,
-        pocketMode: Boolean = false
+        pocketMode: Boolean = false,
+        preferredInputDeviceKey: String = ""
     ): Pair<AudioDeviceInfo?, String> {
         val inputs = runCatching {
             audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)
@@ -1123,29 +1489,21 @@ class LiveMicEngine(
                 it.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
                 it.type == AudioDeviceInfo.TYPE_LINE_ANALOG
         }
-
-        fun AudioDeviceInfo.safeAddressLower(): String =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                runCatching { address?.lowercase().orEmpty() }.getOrDefault("")
-            } else {
-                ""
-            }
+        val btMics = inputs.filter { isBluetoothInputType(it.type) }
 
         fun labelFor(device: AudioDeviceInfo?, fallback: String): String {
             if (device == null) return fallback
-            val addr = device.safeAddressLower()
-            val prod = runCatching { device.productName?.toString()?.trim().orEmpty() }.getOrDefault("")
-            return when (device.type) {
-                AudioDeviceInfo.TYPE_BUILTIN_MIC -> when {
-                    addr.contains("bottom") -> "Phone Bottom Mic (Primary)"
-                    addr.contains("top") || addr.contains("back") || addr.contains("rear") -> "Phone Secondary Mic ($addr)"
-                    else -> "Built-in Phone Mic"
-                }
-                AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE ->
-                    if (prod.isNotBlank()) "Earphone USB Mic • $prod" else "USB Earphone Mic"
-                AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_LINE_ANALOG ->
-                    "Wired Earphone Mic (Pocket)"
-                else -> prod.ifBlank { fallback }
+            val (name, _) = formatInputOptionNameAndSubtitle(device)
+            return name.ifBlank { fallback }
+        }
+
+        // 1. Honor explicit user manual Earphone / Mic selection FIRST
+        if (preferredInputDeviceKey.isNotBlank()) {
+            val manual = inputs.firstOrNull {
+                isSelectableInputDevice(it) && buildDeviceKey(it) == preferredInputDeviceKey
+            }
+            if (manual != null) {
+                return manual to labelFor(manual, "Selected Mic")
             }
         }
 
@@ -1158,22 +1516,23 @@ class LiveMicEngine(
         val chosen: AudioDeviceInfo? = when (effectivePreference) {
             LiveMicCapsulePreference.WIRED_EXTERNAL_MIC -> {
                 wiredMics.firstOrNull()
-                    ?: builtInMics.firstOrNull { it.safeAddressLower().contains("bottom") }
+                    ?: btMics.firstOrNull()
+                    ?: builtInMics.firstOrNull { safeDeviceAddressLower(it).contains("bottom") }
                     ?: builtInMics.firstOrNull()
             }
             LiveMicCapsulePreference.BUILTIN_BOTTOM_MIC -> {
-                builtInMics.firstOrNull { it.safeAddressLower().contains("bottom") }
+                builtInMics.firstOrNull { safeDeviceAddressLower(it).contains("bottom") }
                     ?: builtInMics.firstOrNull()
             }
             LiveMicCapsulePreference.BUILTIN_SECONDARY_MIC -> {
                 builtInMics.firstOrNull {
-                    val a = it.safeAddressLower()
+                    val a = safeDeviceAddressLower(it)
                     a.contains("top") || a.contains("back") || a.contains("rear")
                 } ?: builtInMics.lastOrNull()
                     ?: builtInMics.firstOrNull()
             }
             LiveMicCapsulePreference.AUTO_BUILTIN_PRIMARY -> {
-                builtInMics.firstOrNull { it.safeAddressLower().contains("bottom") }
+                builtInMics.firstOrNull { safeDeviceAddressLower(it).contains("bottom") }
                     ?: builtInMics.firstOrNull()
             }
         }
@@ -1246,8 +1605,8 @@ class LiveMicEngine(
             val minBytes = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO, encoding)
             if (minBytes <= 0) continue
 
-            // Single-multiplier tight capture buffer (eliminates 1-2s double-scaled lag)
-            val desiredBytes = max(minBytes, targetBlockFrames * bytesPerSample * 2)
+            // Generous glitch-free capture ring buffer (eliminates dropped frames when BT AudioTrack blocks)
+            val desiredBytes = max(minBytes * 2, targetBlockFrames * bytesPerSample * 6)
             val alignedBytes = ((desiredBytes + bytesPerSample - 1) / bytesPerSample) * bytesPerSample
 
             for (source in sources) {
@@ -1300,18 +1659,18 @@ class LiveMicEngine(
         isBluetoothOutput: Boolean
     ): OpenedTrackHandle? {
         val encodings = intArrayOf(AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_16BIT)
-        // Always attempt LOW_LATENCY first; if an OEM BT HAL rejects or misroutes LOW_LATENCY,
-        // fallback seamlessly to PERFORMANCE_MODE_NONE while USAGE_GAME still bypasses DEEP_BUFFER!
-        val perfModes = intArrayOf(
-            AudioTrack.PERFORMANCE_MODE_LOW_LATENCY,
-            AudioTrack.PERFORMANCE_MODE_NONE
-        )
+        // CRITICAL: On Bluetooth A2DP, NEVER request PERFORMANCE_MODE_LOW_LATENCY — OEM Qualcomm/MediaTek
+        // BT HALs either crackle/stutter heavily or misroute LOW_LATENCY tracks back to the internal speaker!
+        val perfModes = if (isBluetoothOutput) {
+            intArrayOf(AudioTrack.PERFORMANCE_MODE_NONE)
+        } else {
+            intArrayOf(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY, AudioTrack.PERFORMANCE_MODE_NONE)
+        }
 
-        // USAGE_GAME + CONTENT_TYPE_SPEECH stays on full-bandwidth 48 kHz Stereo STREAM_MUSIC
-        // (A2DP / Wired / USB / HDMI, never triggers BT SCO), while explicitly opting OUT of
-        // Android's 500-1200 ms AUDIO_OUTPUT_FLAG_DEEP_BUFFER mixer!
+        // USAGE_MEDIA + CONTENT_TYPE_SPEECH guarantees full-bandwidth 48 kHz Stereo A2DP / Wired / USB / HDMI
+        // playback without triggering Bluetooth SCO call mode or OEM game-mode glitches.
         val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_GAME)
+            .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
 
@@ -1319,14 +1678,15 @@ class LiveMicEngine(
             .getOrDefault(AudioManager.ERROR)
             .takeIf { it > 0 }
 
-        // Keep active playback queue ultra-tight (2 blocks wired, 3 blocks BT) for instant voice response
-        val targetActiveBlocks = if (isBluetoothOutput) 3 else 2
+        // Glitch-free playback buffer sizing: 6 blocks for BT A2DP, 4 blocks for Wired/USB/HDMI
+        val targetActiveBlocks = if (isBluetoothOutput) 6 else 4
 
         for (encoding in encodings) {
             val bytesPerFrame = (if (encoding == AudioFormat.ENCODING_PCM_FLOAT) 4 else 2) * 2 // stereo
             val minBytes = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_STEREO, encoding)
             if (minBytes <= 0) continue
 
+            val minFrames = max(targetBlockFrames, minBytes / bytesPerFrame)
             val desiredBytes = max(minBytes, targetBlockFrames * bytesPerFrame * targetActiveBlocks)
             val alignedBytes = ((desiredBytes + bytesPerFrame - 1) / bytesPerFrame) * bytesPerFrame
 
@@ -1351,13 +1711,15 @@ class LiveMicEngine(
                         if (preferredOutputDevice != null) {
                             runCatching { track.setPreferredDevice(preferredOutputDevice) }
                         }
-                        // Dynamically shrink active AudioTrack buffer threshold (API 24+) to eliminate deep HAL latency
-                        runCatching {
-                            val cap = track.bufferCapacityInFrames
-                            if (cap > 0) {
-                                val tightFrames = (targetBlockFrames * targetActiveBlocks)
-                                    .coerceIn(targetBlockFrames * 2, cap)
-                                track.setBufferSizeInFrames(tightFrames)
+                        // Only tighten buffer on wired/USB/HDMI; keep BT A2DP at full glitch-free capacity
+                        if (!isBluetoothOutput) {
+                            runCatching {
+                                val cap = track.bufferCapacityInFrames
+                                if (cap > 0) {
+                                    val safeFrames = max(minFrames, targetBlockFrames * targetActiveBlocks)
+                                        .coerceAtMost(cap)
+                                    track.setBufferSizeInFrames(safeFrames)
+                                }
                             }
                         }
                         runCatching { track.setVolume(1.0f) }
@@ -1434,19 +1796,38 @@ class LiveMicEngine(
         val pocketModeRequested = cfg.pocketEarphoneToBtSpeakerEnabled
         val (preferredInput, capsuleLabel) = resolvePreferredInputDevice(
             preference = cfg.capsulePreference,
-            pocketMode = pocketModeRequested
+            pocketMode = pocketModeRequested,
+            preferredInputDeviceKey = cfg.preferredInputDeviceKey
         )
         val preferredOutput = if (cfg.allowPhoneSpeakerOverride && isBuiltInPhoneSpeaker(effectiveOutput)) {
             null
         } else {
-            resolvePreferredOutputDevice(effectiveOutput, pocketMode = pocketModeRequested)
+            resolvePreferredOutputDevice(effectiveOutput, cfg)
         }
         val isBluetoothOutput = OutputRoutePresetResolver.isBluetoothMediaOutputType(
             preferredOutput?.type ?: effectiveOutput.rawDeviceType
         )
-        val isPocketModeActive = pocketModeRequested &&
-            isBluetoothOutput &&
+        val isPocketModeActive = (pocketModeRequested || cfg.preferredInputDeviceKey.isNotBlank()) &&
             (preferredInput != null && preferredInput.type != AudioDeviceInfo.TYPE_BUILTIN_MIC)
+
+        // If user explicitly chose a Bluetooth TWS / Headset mic and output is a non-classic-BT
+        // speaker (e.g., AUX/3.5mm/USB/HDMI), activate BT mic routing cleanly (restored in finally).
+        val btMicInputDevice = preferredInput?.takeIf {
+            isBluetoothInputType(it.type) && !isBluetoothOutput
+        }
+        val activatedBtMicRoute = btMicInputDevice != null
+        if (btMicInputDevice != null) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    audioManager.setCommunicationDevice(btMicInputDevice)
+                } else {
+                    @Suppress("DEPRECATION")
+                    audioManager.startBluetoothSco()
+                    @Suppress("DEPRECATION")
+                    audioManager.isBluetoothScoOn = true
+                }
+            }
+        }
 
         // Try native sample rate first, then 44.1 kHz fallback
         var activeSr = nativeSr
@@ -1462,6 +1843,9 @@ class LiveMicEngine(
         }
 
         if (recHandle == null || trackHandle == null) {
+            if (activatedBtMicRoute) {
+                ensureNormalA2dpAudioMode()
+            }
             recHandle?.record?.let { runCatching { it.release() } }
             trackHandle?.track?.let { runCatching { it.release() } }
             synchronized(stateLock) {
@@ -1529,15 +1913,7 @@ class LiveMicEngine(
         val stereoShortBuf = if (trackHandle.useFloat) null else ShortArray(blockFrames * 2)
         val notchScratch = FloatArray(LiveMicDspProcessor.MAX_FEEDBACK_NOTCHES)
 
-        val basePipelineLatencyMs = ((blockFrames.toFloat() * 1000f) / activeSr.toFloat()) + 1.5f
-        // Strictly time-bounded playback queue cap (26 ms wired / 55 ms BT) so oversized HAL buffers
-        // can NEVER accumulate 1-2 seconds of voice delay.
-        val maxAllowedQueuedFrames = if (isBluetoothOutput) {
-            max(blockFrames * 4, (activeSr * 0.055f).toInt())
-        } else {
-            max(blockFrames * 3, (activeSr * 0.026f).toInt())
-        }
-        val blockDurationMs = max(2L, (blockFrames * 1000L) / activeSr)
+        val basePipelineLatencyMs = ((trackHandle.bufferFrames.toFloat() * 1000f) / activeSr.toFloat()) + 1.5f
 
         var abortedBySpeakerLeakGuard = false
         var verifiedOutputRouteLabel = effectiveOutput.deviceName
@@ -1558,14 +1934,11 @@ class LiveMicEngine(
 
             var lastEmitMs = 0L
             var lastWakeLockRenewMs = SystemClock.elapsedRealtime()
-            var lastReadCompleteMs = lastWakeLockRenewMs
             var blockCounter = 0L
             var leakRetryAttempted = false
-            var framesWrittenSinceFlush = 0L
-            var lastHeadBase = 0L
             var inStandbyPause = false
             var recordStoppedInStandby = false
-            var lastMeasuredLatencyMs = basePipelineLatencyMs
+            var lastPostedDuckMusic: Boolean? = null
 
             while (!stopRequested.get() && generationCounter.get() == expectedGen) {
                 val liveCfg = currentConfig
@@ -1586,11 +1959,12 @@ class LiveMicEngine(
                                 true
                             }.getOrDefault(false)
                         }
-                        framesWrittenSinceFlush = 0L
-                        lastHeadBase = runCatching { track.playbackHeadPosition.toLong() and 0xFFFFFFFFL }.getOrDefault(0L)
                         if (liveCfg.mixWithBackgroundMusic) {
                             musicDuckStateMachine.reset()
-                            updateAudioFocusForConfig(liveCfg, speechDuckActive = false)
+                            lastPostedDuckMusic = false
+                            mainHandler.post {
+                                updateAudioFocusForConfig(liveCfg, speechDuckActive = false)
+                            }
                         }
                     }
                     val nowStandbyMs = SystemClock.elapsedRealtime()
@@ -1646,9 +2020,6 @@ class LiveMicEngine(
                         }
                     }
                     drainStaleRecordBuffers(record, recHandle.useFloat, monoFloatBuf, monoShortBuf, blockFrames)
-                    framesWrittenSinceFlush = 0L
-                    lastHeadBase = runCatching { track.playbackHeadPosition.toLong() and 0xFFFFFFFFL }.getOrDefault(0L)
-                    lastReadCompleteMs = SystemClock.elapsedRealtime()
                 }
 
                 val framesRead = readMonoBlockZeroAlloc(
@@ -1667,11 +2038,6 @@ class LiveMicEngine(
                     continue
                 }
                 val nowMs = SystemClock.elapsedRealtime()
-                // If scheduler/CPU stalled for > 3 block durations, discard stale capture backlog so voice stays instant
-                if ((nowMs - lastReadCompleteMs) > max(28L, blockDurationMs * 3L)) {
-                    drainStaleRecordBuffers(record, recHandle.useFloat, monoFloatBuf, monoShortBuf, blockFrames)
-                }
-                lastReadCompleteMs = nowMs
 
                 if ((nowMs - lastWakeLockRenewMs) >= WAKE_LOCK_RENEW_INTERVAL_MS) {
                     lastWakeLockRenewMs = nowMs
@@ -1696,10 +2062,12 @@ class LiveMicEngine(
                             processor.setOutputActive(false)
                             if (!leakRetryAttempted) {
                                 leakRetryAttempted = true
-                                ensureNormalA2dpAudioMode()
+                                if (!activatedBtMicRoute) {
+                                    ensureNormalA2dpAudioMode()
+                                }
                                 val freshPreferred = resolvePreferredOutputDevice(
                                     resolveEffectiveOutputForSafety(currentOutput, liveCfg),
-                                    pocketMode = liveCfg.pocketEarphoneToBtSpeakerEnabled
+                                    liveCfg
                                 ) ?: preferredOutput
                                 if (freshPreferred != null) {
                                     runCatching { track.setPreferredDevice(freshPreferred) }
@@ -1724,38 +2092,18 @@ class LiveMicEngine(
 
                 processor.processMonoToStereoBlock(monoFloatBuf, stereoFloatBuf, framesRead)
 
-                // Real-time Clock-Drift & Latency Cap Watchdog (eliminates 1-2s delay accumulation over 5+ hours)
-                val headNow = runCatching { track.playbackHeadPosition.toLong() and 0xFFFFFFFFL }.getOrDefault(lastHeadBase)
-                val playedFrames = (headNow - lastHeadBase).coerceAtLeast(0L)
-                val queuedFrames = (framesWrittenSinceFlush - playedFrames).coerceIn(0L, activeSr.toLong())
-                lastMeasuredLatencyMs = basePipelineLatencyMs + (queuedFrames.toFloat() * 1000f) / activeSr.toFloat()
+                // Continuous, uninterrupted, zero-allocation blocking stereo write (no mid-speech drops or flushes!)
+                writeStereoBlockZeroAlloc(
+                    track = track,
+                    useFloat = trackHandle.useFloat,
+                    inStereoFloat = stereoFloatBuf,
+                    scratchShort = stereoShortBuf,
+                    frameCount = framesRead
+                )
 
-                if (queuedFrames > maxAllowedQueuedFrames) {
-                    // Latency queue drifted above target ceiling: drop one stale frame write to pull latency right back down
-                    if (queuedFrames > maxAllowedQueuedFrames * 2) {
-                        runCatching {
-                            track.pause()
-                            track.flush()
-                            track.play()
-                        }
-                        framesWrittenSinceFlush = 0L
-                        lastHeadBase = runCatching { track.playbackHeadPosition.toLong() and 0xFFFFFFFFL }.getOrDefault(0L)
-                    }
-                } else {
-                    val written = writeStereoBlockZeroAlloc(
-                        track = track,
-                        useFloat = trackHandle.useFloat,
-                        inStereoFloat = stereoFloatBuf,
-                        scratchShort = stereoShortBuf,
-                        frameCount = framesRead
-                    )
-                    if (written > 0) {
-                        framesWrittenSinceFlush += (written / 2).toLong()
-                    }
-                }
-
-                // Smart Speech-Triggered Background Music Auto-Pause / Auto-Duck (checks every ~40 ms)
-                if (blockCounter % 4L == 0L || isTelemetryTick) {
+                // Smart Speech-Triggered Background Music Auto-Pause / Auto-Duck
+                // Offloaded to mainHandler ONLY on state change -> zero Binder IPC on real-time audio thread!
+                if (blockCounter % 6L == 0L || isTelemetryTick) {
                     val shouldDuckMusic = musicDuckStateMachine.evaluate(
                         nowMs = nowMs,
                         mode = liveCfg.musicDuckMode,
@@ -1764,8 +2112,13 @@ class LiveMicEngine(
                         isSpeechDetected = processor.isSpeechCurrentlyDetected(),
                         resumeDelayMs = liveCfg.musicResumeDelayMs.toLong()
                     )
-                    if (liveCfg.mixWithBackgroundMusic) {
-                        updateAudioFocusForConfig(liveCfg, speechDuckActive = shouldDuckMusic)
+                    if (liveCfg.mixWithBackgroundMusic && shouldDuckMusic != lastPostedDuckMusic) {
+                        lastPostedDuckMusic = shouldDuckMusic
+                        mainHandler.post {
+                            if (isOnAirDesired) {
+                                updateAudioFocusForConfig(liveCfg, speechDuckActive = shouldDuckMusic)
+                            }
+                        }
                     }
                 }
 
@@ -1776,7 +2129,7 @@ class LiveMicEngine(
                         capsuleLabel = capsuleLabel,
                         outputRouteLabel = verifiedOutputRouteLabel,
                         sampleRateHz = activeSr,
-                        estimatedLatencyMs = lastMeasuredLatencyMs.coerceIn(basePipelineLatencyMs, 450f),
+                        estimatedLatencyMs = basePipelineLatencyMs.coerceIn(4f, 450f),
                         underruns = runCatching { track.underrunCount }.getOrDefault(0),
                         notchScratch = notchScratch,
                         isMusicDuckedOrPaused = currentFocusMode == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT ||
@@ -1820,6 +2173,9 @@ class LiveMicEngine(
                 track.stop()
                 track.release()
             }
+            if (activatedBtMicRoute) {
+                ensureNormalA2dpAudioMode()
+            }
             runCatching { disabledAec?.release() }
             runCatching { disabledAgc?.release() }
             runCatching { disabledNs?.release() }
@@ -1835,7 +2191,7 @@ class LiveMicEngine(
                     _isOnAirFlow.value = false
                     _runtimeStateFlow.value = buildIdleSnapshot(
                         safetyOverride = LiveMicSafetyStatus.BLOCKED_BUILTIN_SPEAKER_FEEDBACK_GUARD,
-                        messageOverride = "Android routed audio to the phone speaker instead of your external speaker. Tap 'Switch Speaker / Audio Output' and choose your Bluetooth or external speaker."
+                        messageOverride = "Android routed audio to the phone speaker instead of your external speaker. Tap 'Select Speaker' to choose your Bluetooth or external speaker."
                     )
                     _visualizerFrameFlow.value = VisualizerFrame()
                 } else {
@@ -1998,7 +2354,8 @@ class LiveMicEngine(
         val (evalSafety, evalMsg) = evaluateSafetyStatus(out, cfg, hasRecordAudioPermission())
         val (_, capsuleLabel) = resolvePreferredInputDevice(
             preference = cfg.capsulePreference,
-            pocketMode = cfg.pocketEarphoneToBtSpeakerEnabled
+            pocketMode = cfg.pocketEarphoneToBtSpeakerEnabled,
+            preferredInputDeviceKey = cfg.preferredInputDeviceKey
         )
         return LiveMicRuntimeSnapshot(
             isOnAir = false,

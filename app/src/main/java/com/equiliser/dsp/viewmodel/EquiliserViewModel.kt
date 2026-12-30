@@ -45,6 +45,7 @@ import com.equiliser.dsp.audio.dsp.eq.StudioEqConsoleState
 import com.equiliser.dsp.audio.dsp.spatial.StudioSpatialFxState
 import com.equiliser.dsp.audio.dsp.telemetry.BroadcastMeterSnapshot
 import com.equiliser.dsp.audio.dsp.telemetry.SignalChainTelemetry
+import com.equiliser.dsp.audio.mic.LiveMicAudioDeviceOption
 import com.equiliser.dsp.audio.mic.LiveMicEngine
 import com.equiliser.dsp.audio.mic.LiveMicRuntimeSnapshot
 import com.equiliser.dsp.audio.mic.PocketRoutingStatus
@@ -221,6 +222,8 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
     val communityIsOnline: StateFlow<Boolean> = _communityIsOnline.asStateFlow()
 
     val liveMicRuntime: StateFlow<LiveMicRuntimeSnapshot> = app.liveMicEngine.runtimeFlow
+    val liveMicInputDevices: StateFlow<List<LiveMicAudioDeviceOption>> = app.liveMicEngine.availableInputDevicesFlow
+    val liveMicOutputDevices: StateFlow<List<LiveMicAudioDeviceOption>> = app.liveMicEngine.availableOutputDevicesFlow
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val visualizerFrame: StateFlow<VisualizerFrame> = repo.configFlow
@@ -3415,6 +3418,30 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun inspectLiveMicPocketRoutingStatus(): PocketRoutingStatus {
         return app.liveMicEngine.inspectPocketRoutingStatus()
+    }
+
+    fun refreshLiveMicAudioDevices() {
+        app.liveMicEngine.refreshConnectedAudioDevices()
+    }
+
+    fun setLiveMicPreferredInputDeviceKey(deviceKey: String, label: String? = null) {
+        val cleanKey = deviceKey.trim()
+        updateLiveMicField { it.copy(preferredInputDeviceKey = cleanKey) }
+        _bannerMessage.value = if (cleanKey.isBlank()) {
+            "Mic Input • Auto Smart"
+        } else {
+            "Mic / Earphone • ${label?.takeIf { it.isNotBlank() } ?: "Custom Device"}"
+        }
+    }
+
+    fun setLiveMicPreferredOutputDeviceKey(deviceKey: String, label: String? = null) {
+        val cleanKey = deviceKey.trim()
+        updateLiveMicField { it.copy(preferredOutputDeviceKey = cleanKey) }
+        _bannerMessage.value = if (cleanKey.isBlank()) {
+            "Speaker Output • Auto Smart"
+        } else {
+            "Speaker Output • ${label?.takeIf { it.isNotBlank() } ?: "Custom Device"}"
+        }
     }
 
     fun setLiveMicInputSource(source: LiveMicInputSource) {

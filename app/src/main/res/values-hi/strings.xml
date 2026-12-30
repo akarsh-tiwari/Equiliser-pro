@@ -352,4 +352,29 @@
     <string name="live_mic_grant_battery_btn">बैटरी किल रोकें (Unrestricted Battery)</string>
     <string name="live_mic_speak_on_hud">SPEAK • MIC ON</string>
     <string name="live_mic_speak_off_hud">MIC OFF</string>
+
+    <!-- Manual Earphone/Mic & Speaker Device Picker (v1.1.4) -->
+    <string name="live_mic_select_earphone_mic">इयरफ़ोन / माइक चुनें</string>
+    <string name="live_mic_select_speaker_output">स्पीकर चुनें</string>
+    <string name="live_mic_picker_input_title">इयरफ़ोन / माइक (इनपुट) चुनें</string>
+    <string name="live_mic_picker_input_subtitle">चुनें कि आप किस इयरफ़ोन या माइक से बोल रहे हैं।</string>
+    <string name="live_mic_picker_output_title">स्पीकर (ऑडियो आउटपुट) चुनें</string>
+    <string name="live_mic_picker_output_subtitle">चुनें कि आपकी लाइव आवाज़ किस स्पीकर पर बजेगी।</string>
+    <string name="live_mic_picker_auto_smart">ऑटो स्मार्ट डिटेक्ट</string>
+    <string name="live_mic_picker_auto_input_desc">वायर्ड/USB इयरफ़ोन माइक या फ़ोन माइक अपने आप चुनता है</string>
+    <string name="live_mic_picker_auto_output_desc">TWS इयरफ़ोन की जगह बाहरी स्पीकर को प्राथमिकता देता है</string>
+    <string name="live_mic_picker_refresh">कनेक्टेड डिवाइस रिफ्रेश करें</string>
+    <string name="live_mic_picker_open_bt_settings">ब्लूटूथ / सिस्टम ऑडियो सेटिंग्स</string>
+    <string name="live_mic_picker_no_speakers">कोई बाहरी स्पीकर नहीं मिला। ब्लूटूथ, AUX, USB-C या HDMI स्पीकर कनेक्ट करें और रिफ्रेश दबाएँ।</string>
+    <string name="live_mic_picker_close">हो गया</string>
+    <string name="live_mic_badge_speaker">स्पीकर</string>
+    <string name="live_mic_badge_earphone_tws">इयरफ़ोन / TWS</string>
+    <string name="live_mic_badge_headphones">हेडफ़ोन</string>
+    <string name="live_mic_badge_phone_mic">फ़ोन माइक</string>
+    <string name="live_mic_badge_phone_speaker">फ़ोन स्पीकर</string>
+    <string name="live_mic_badge_aux">AUX / वायर्ड</string>
+    <string name="live_mic_badge_usb">USB ऑडियो</string>
+    <string name="live_mic_badge_hdmi">HDMI</string>
+    <string name="live_mic_badge_selected">चुना हुआ</string>
+    <string name="live_mic_badge_active">सक्रिय</string>
 </resources>

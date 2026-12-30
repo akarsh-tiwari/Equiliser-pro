@@ -2,6 +2,13 @@
 
 All notable changes to **Equiliser Pro** are documented in this file. The root `VERSION` file is the single source of truth across Android, macOS, Windows, and Safari.
 
+## [1.1.4] - 2026-12-30
+
+### Pro Live Mic Crystal-Clear Speech Recovery, Far-Field Pickup & Manual Earphone/Speaker Picker (Android)
+- **Eliminated 1-Second Speech Cutoffs, Crackling & Far-Field Deafness (`LiveMicAcousticEchoCanceler.kt`, `LiveMicDspProcessor.kt`, `LiveMicAiAdaptiveEngine.kt`):** Lowered initial AEC coupling estimate (`0.95 → 0.08`), removed phantom un-locked echo floor suppression, guarded NLMS subtraction against divergence crackle, lowered active voice detection to `-52 dBFS`, fed pre-gate audio into the AI/whisper detector, extended noise gate hold (`72 ms`) with continuous-speech protection so long sentences never self-choke, protected spoken consonants in the 8-band voice isolator, and protected vocal fundamentals (`< 480 Hz`) from false AFD notches while preserving rapid howl lock and returning-echo cancellation.
+- **Glitch-Free Real-Time Audio Buffering (`LiveMicEngine.kt`):** Removed destructive mid-speech `AudioTrack` `pause()/flush()/play()` block-dropping and `AudioRecord` buffer draining that caused heavy stuttering, switched playback to `USAGE_MEDIA` + `CONTENT_TYPE_SPEECH` with Bluetooth A2DP-safe 6-block buffering, and offloaded audio-focus updates off the real-time audio thread onto the main handler.
+- **Accurate TWS Earphone vs External Speaker Detection & Manual In-App Device Pickers (`AudioDeviceMonitor.kt`, `LiveMicEngine.kt`, `DspModels.kt`, `EquiliserViewModel.kt`, `ProLiveMicConsole.kt`, `strings.xml`, `values-hi/strings.xml`):** Added TWS/earphone vs external speaker classification (`OutputRoutePresetResolver.isLikelyEarphoneOrHeadset` / `isLikelyExternalSpeaker`) so Bluetooth TWS earbuds are never mislabeled as speakers, and added dedicated in-app **Select Earphone / Mic** and **Select Speaker** pickers with role badges (`SPEAKER`, `EARPHONE / TWS`, `AUX`, `USB`, `HDMI`, `PHONE MIC`), Auto Smart mode, persisted manual selection keys (`preferredInputDeviceKey`, `preferredOutputDeviceKey`), and instant live pipeline re-routing.
+
 ## [1.1.3] - 2026-12-30
 
 ### Pro Live Mic External Speaker Routing, Zero-Echo PA & Woofer Bass (Android)

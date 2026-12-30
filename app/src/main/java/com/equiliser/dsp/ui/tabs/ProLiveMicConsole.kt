@@ -36,18 +36,23 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,9 +80,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.equiliser.dsp.R
 import com.equiliser.dsp.audio.dsp.telemetry.BroadcastMeterSnapshot
 import com.equiliser.dsp.audio.dsp.telemetry.SignalChainTelemetry
+import com.equiliser.dsp.audio.mic.LiveMicAudioDeviceOption
+import com.equiliser.dsp.audio.mic.LiveMicDeviceRoleBadge
 import com.equiliser.dsp.audio.mic.LiveMicEngine
 import com.equiliser.dsp.audio.mic.LiveMicRuntimeSnapshot
 import com.equiliser.dsp.audio.mic.LiveMicSafetyStatus
@@ -326,6 +334,11 @@ private fun LiveMicRouteAndSafetyCard(
     onRequestRecordAudioRationale: () -> Unit
 ) {
     val tokens = LocalEquiliserTokens.current
+    val inputDevices by viewModel.liveMicInputDevices.collectAsStateWithLifecycle()
+    val outputDevices by viewModel.liveMicOutputDevices.collectAsStateWithLifecycle()
+    var showInputPicker by remember { mutableStateOf(false) }
+    var showOutputPicker by remember { mutableStateOf(false) }
+
     val isBtCallOnly = runtime.safetyStatus == LiveMicSafetyStatus.BLOCKED_BT_CALL_ONLY_NO_MEDIA
     val isBuiltInSpeaker = LiveMicEngine.isBuiltInPhoneSpeaker(state.connectedOutput) ||
         runtime.safetyStatus == LiveMicSafetyStatus.BLOCKED_BUILTIN_SPEAKER_FEEDBACK_GUARD ||
@@ -429,33 +442,179 @@ private fun LiveMicRouteAndSafetyCard(
                 )
             }
 
-            // One-tap system Media Output switcher so users can immediately route to an external speaker
-            OutlinedButton(
-                onClick = {
-                    viewModel.playUiTap(view)
-                    openMediaOutputSwitcher(context)
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("live_mic_switch_output_btn"),
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, tokens.accentPrimary.copy(alpha = 0.55f)),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = tokens.accentPrimary
-                )
+            // Manual Earphone/Mic (Input) + Speaker (Output) selector buttons
+            val selectedInputLabel = remember(config.preferredInputDeviceKey, inputDevices, runtime.activeInputCapsuleName) {
+                if (config.preferredInputDeviceKey.isBlank()) {
+                    runtime.activeInputCapsuleName
+                } else {
+                    inputDevices.firstOrNull { it.deviceKey == config.preferredInputDeviceKey }?.displayName
+                        ?: runtime.activeInputCapsuleName
+                }
+            }
+            val selectedOutputLabel = remember(config.preferredOutputDeviceKey, outputDevices, runtime.activeOutputRouteName) {
+                if (config.preferredOutputDeviceKey.isBlank()) {
+                    runtime.activeOutputRouteName
+                } else {
+                    outputDevices.firstOrNull { it.deviceKey == config.preferredOutputDeviceKey }?.displayName
+                        ?: runtime.activeOutputRouteName
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = AppIcons.Speaker,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
+                OutlinedButton(
+                    onClick = {
+                        viewModel.playUiTap(view)
+                        viewModel.refreshLiveMicAudioDevices()
+                        showInputPicker = true
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 54.dp)
+                        .testTag("live_mic_select_input_btn"),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    border = BorderStroke(
+                        width = if (config.preferredInputDeviceKey.isNotBlank()) 1.5.dp else 1.dp,
+                        color = tokens.accentPrimary.copy(
+                            alpha = if (config.preferredInputDeviceKey.isNotBlank()) 0.85f else 0.50f
+                        )
+                    ),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (config.preferredInputDeviceKey.isNotBlank()) {
+                            tokens.accentPrimary.copy(alpha = 0.12f)
+                        } else {
+                            Color.Transparent
+                        },
+                        contentColor = tokens.accentPrimary
+                    )
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Headphones,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Column(
+                        horizontalAlignment = Alignment.Start,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.live_mic_select_earphone_mic),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = selectedInputLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.textSecondary,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        viewModel.playUiTap(view)
+                        viewModel.refreshLiveMicAudioDevices()
+                        showOutputPicker = true
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 54.dp)
+                        .testTag("live_mic_select_output_btn"),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    border = BorderStroke(
+                        width = if (config.preferredOutputDeviceKey.isNotBlank()) 1.5.dp else 1.dp,
+                        color = AccentEmerald.copy(
+                            alpha = if (config.preferredOutputDeviceKey.isNotBlank()) 0.85f else 0.55f
+                        )
+                    ),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (config.preferredOutputDeviceKey.isNotBlank()) {
+                            AccentEmerald.copy(alpha = 0.12f)
+                        } else {
+                            Color.Transparent
+                        },
+                        contentColor = AccentEmerald
+                    )
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Speaker,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Column(
+                        horizontalAlignment = Alignment.Start,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.live_mic_select_speaker_output),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = selectedOutputLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.textSecondary,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            if (showInputPicker) {
+                LiveMicDevicePickerDialog(
+                    isInputPicker = true,
+                    devices = inputDevices,
+                    selectedKey = config.preferredInputDeviceKey,
+                    onRefresh = {
+                        viewModel.playUiTap(view)
+                        viewModel.refreshLiveMicAudioDevices()
+                    },
+                    onSelect = { key, label ->
+                        viewModel.playUiTap(view)
+                        viewModel.setLiveMicPreferredInputDeviceKey(key, label)
+                        showInputPicker = false
+                    },
+                    onOpenSystemAudioSettings = {
+                        viewModel.playUiTap(view)
+                        openBluetoothSettings(context)
+                    },
+                    onDismiss = { showInputPicker = false }
                 )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.live_mic_switch_speaker_output),
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            }
+
+            if (showOutputPicker) {
+                LiveMicDevicePickerDialog(
+                    isInputPicker = false,
+                    devices = outputDevices,
+                    selectedKey = config.preferredOutputDeviceKey,
+                    onRefresh = {
+                        viewModel.playUiTap(view)
+                        viewModel.refreshLiveMicAudioDevices()
+                    },
+                    onSelect = { key, label ->
+                        viewModel.playUiTap(view)
+                        viewModel.setLiveMicPreferredOutputDeviceKey(key, label)
+                        showOutputPicker = false
+                    },
+                    onOpenSystemAudioSettings = {
+                        viewModel.playUiTap(view)
+                        openBluetoothSettings(context)
+                    },
+                    onDismiss = { showOutputPicker = false }
                 )
             }
 
@@ -2310,7 +2469,9 @@ private fun StageOpsPocketAndBatteryCard(
         state.connectedOutput,
         runtime.activeInputCapsuleName,
         runtime.activeOutputRouteName,
-        config.pocketEarphoneToBtSpeakerEnabled
+        config.pocketEarphoneToBtSpeakerEnabled,
+        config.preferredInputDeviceKey,
+        config.preferredOutputDeviceKey
     ) {
         viewModel.inspectLiveMicPocketRoutingStatus()
     }
@@ -2366,21 +2527,24 @@ private fun StageOpsPocketAndBatteryCard(
 
             // Live Pocket Mode hardware pairing indicator
             if (config.pocketEarphoneToBtSpeakerEnabled) {
+                val resolvedSpeakerLabel = pocketStatus.outputSpeakerLabel ?: pocketStatus.btSpeakerLabel
                 val statusAccent = when {
                     runtime.isPocketModeActive || pocketStatus.isReady -> AccentEmerald
                     else -> AccentAmber
                 }
                 val statusText = when {
                     runtime.isPocketModeActive ->
-                        "Pocket Active: ${pocketStatus.inputDeviceLabel} → ${pocketStatus.btSpeakerLabel ?: runtime.activeOutputRouteName}"
+                        "Pocket Active: ${pocketStatus.inputDeviceLabel} → ${resolvedSpeakerLabel ?: runtime.activeOutputRouteName}"
                     pocketStatus.isReady ->
-                        "Pocket Ready: ${pocketStatus.inputDeviceLabel} → ${pocketStatus.btSpeakerLabel}"
-                    !pocketStatus.hasExternalMic && pocketStatus.btSpeakerLabel == null ->
-                        "Plug in wired/USB earphones AND connect your Bluetooth speaker for Pocket Mode"
+                        "Pocket Ready: ${pocketStatus.inputDeviceLabel} → ${resolvedSpeakerLabel ?: runtime.activeOutputRouteName}"
+                    pocketStatus.hasBluetoothTwsEarphone && resolvedSpeakerLabel == null ->
+                        "${pocketStatus.detectedEarphoneLabel ?: "Bluetooth TWS"} detected as Earphone • Connect your Speaker or tap Select Speaker / Select Earphone above"
+                    !pocketStatus.hasExternalMic && resolvedSpeakerLabel == null ->
+                        "Connect your Earphone/Mic AND your Speaker, or pick them using Select Earphone / Select Speaker above"
                     !pocketStatus.hasExternalMic ->
-                        "Bluetooth Speaker (${pocketStatus.btSpeakerLabel}) ready • Plug in earphones to use earphone mic"
+                        "Speaker ($resolvedSpeakerLabel) ready • Plug in earphones or tap Select Earphone / Mic above"
                     else ->
-                        "Earphone Mic ready • Connect your Bluetooth speaker to broadcast from your pocket"
+                        "Earphone Mic (${pocketStatus.inputDeviceLabel}) ready • Connect your Speaker or tap Select Speaker above"
                 }
                 Surface(
                     modifier = Modifier
@@ -2594,3 +2758,322 @@ private fun ProTelemetryPill(
         )
     }
 }
+
+@Composable
+private fun LiveMicDevicePickerDialog(
+    isInputPicker: Boolean,
+    devices: List<LiveMicAudioDeviceOption>,
+    selectedKey: String,
+    onRefresh: () -> Unit,
+    onSelect: (deviceKey: String, label: String) -> Unit,
+    onOpenSystemAudioSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val tokens = LocalEquiliserTokens.current
+    val accent = if (isInputPicker) tokens.accentPrimary else AccentEmerald
+    val autoLabel = stringResource(R.string.live_mic_picker_auto_smart)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = tokens.cardSurface,
+        titleContentColor = tokens.textPrimary,
+        textContentColor = tokens.textSecondary,
+        shape = RoundedCornerShape(18.dp),
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isInputPicker) AppIcons.Headphones else AppIcons.Speaker,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = stringResource(
+                            if (isInputPicker) R.string.live_mic_picker_input_title
+                            else R.string.live_mic_picker_output_title
+                        ),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = tokens.textPrimary
+                    )
+                }
+                IconButton(
+                    onClick = onRefresh,
+                    modifier = Modifier.testTag("live_mic_picker_refresh_btn")
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Refresh,
+                        contentDescription = stringResource(R.string.live_mic_picker_refresh),
+                        tint = accent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = stringResource(
+                        if (isInputPicker) R.string.live_mic_picker_input_subtitle
+                        else R.string.live_mic_picker_output_subtitle
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.textSecondary
+                )
+
+                // Auto Smart Detection row
+                val isAutoSelected = selectedKey.isBlank()
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onSelect("", autoLabel) }
+                        .testTag("live_mic_device_option_auto"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isAutoSelected) accent.copy(alpha = 0.14f) else tokens.elevatedSurface,
+                    border = BorderStroke(
+                        width = if (isAutoSelected) 1.5.dp else 1.dp,
+                        color = if (isAutoSelected) accent.copy(alpha = 0.75f) else tokens.borderSubtle
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.AutoAwesome,
+                            contentDescription = null,
+                            tint = if (isAutoSelected) accent else tokens.textSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = autoLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = tokens.textPrimary
+                            )
+                            Text(
+                                text = stringResource(
+                                    if (isInputPicker) R.string.live_mic_picker_auto_input_desc
+                                    else R.string.live_mic_picker_auto_output_desc
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.textSecondary
+                            )
+                        }
+                        if (isAutoSelected) {
+                            Icon(
+                                imageVector = AppIcons.Check,
+                                contentDescription = stringResource(R.string.live_mic_badge_selected),
+                                tint = accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (devices.isEmpty() && !isInputPicker) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = AccentAmber.copy(alpha = 0.10f),
+                        border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.45f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.WarningAmber,
+                                contentDescription = null,
+                                tint = AccentAmber,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.live_mic_picker_no_speakers),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.textPrimary
+                            )
+                        }
+                    }
+                }
+
+                devices.forEach { option ->
+                    val isRowSelected = selectedKey.isNotBlank() && selectedKey == option.deviceKey
+                    val badgeColor = when (option.badge) {
+                        LiveMicDeviceRoleBadge.SPEAKER -> AccentEmerald
+                        LiveMicDeviceRoleBadge.EARPHONE_TWS -> tokens.accentPrimary
+                        LiveMicDeviceRoleBadge.HEADPHONES -> tokens.accentPrimary
+                        LiveMicDeviceRoleBadge.AUX_WIRED -> AccentAmber
+                        LiveMicDeviceRoleBadge.USB_AUDIO -> AccentEmerald
+                        LiveMicDeviceRoleBadge.HDMI_AUDIO -> AccentEmerald
+                        LiveMicDeviceRoleBadge.PHONE_MIC -> tokens.textSecondary
+                        LiveMicDeviceRoleBadge.PHONE_SPEAKER -> AccentCoralRed
+                    }
+                    val badgeText = stringResource(
+                        when (option.badge) {
+                            LiveMicDeviceRoleBadge.SPEAKER -> R.string.live_mic_badge_speaker
+                            LiveMicDeviceRoleBadge.EARPHONE_TWS -> R.string.live_mic_badge_earphone_tws
+                            LiveMicDeviceRoleBadge.HEADPHONES -> R.string.live_mic_badge_headphones
+                            LiveMicDeviceRoleBadge.AUX_WIRED -> R.string.live_mic_badge_aux
+                            LiveMicDeviceRoleBadge.USB_AUDIO -> R.string.live_mic_badge_usb
+                            LiveMicDeviceRoleBadge.HDMI_AUDIO -> R.string.live_mic_badge_hdmi
+                            LiveMicDeviceRoleBadge.PHONE_MIC -> R.string.live_mic_badge_phone_mic
+                            LiveMicDeviceRoleBadge.PHONE_SPEAKER -> R.string.live_mic_badge_phone_speaker
+                        }
+                    )
+                    val rowIcon = when (option.badge) {
+                        LiveMicDeviceRoleBadge.SPEAKER -> if (option.isBluetooth) AppIcons.BluetoothAudio else AppIcons.Speaker
+                        LiveMicDeviceRoleBadge.EARPHONE_TWS -> AppIcons.Headphones
+                        LiveMicDeviceRoleBadge.HEADPHONES -> AppIcons.Headphones
+                        LiveMicDeviceRoleBadge.PHONE_MIC -> AppIcons.Mic
+                        LiveMicDeviceRoleBadge.PHONE_SPEAKER -> AppIcons.SpeakerPhone
+                        LiveMicDeviceRoleBadge.AUX_WIRED -> if (isInputPicker) AppIcons.Headphones else AppIcons.Speaker
+                        LiveMicDeviceRoleBadge.USB_AUDIO -> if (isInputPicker) AppIcons.Headphones else AppIcons.Speaker
+                        LiveMicDeviceRoleBadge.HDMI_AUDIO -> AppIcons.Speaker
+                    }
+
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 58.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelect(option.deviceKey, option.displayName) }
+                            .testTag("live_mic_device_option_${option.deviceKey}"),
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isRowSelected) accent.copy(alpha = 0.14f) else tokens.elevatedSurface,
+                        border = BorderStroke(
+                            width = if (isRowSelected) 1.5.dp else 1.dp,
+                            color = if (isRowSelected) accent.copy(alpha = 0.78f) else tokens.borderSubtle
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = rowIcon,
+                                contentDescription = null,
+                                tint = if (isRowSelected) accent else badgeColor,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = option.displayName,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = tokens.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = badgeColor.copy(alpha = 0.16f),
+                                        border = BorderStroke(0.75.dp, badgeColor.copy(alpha = 0.45f))
+                                    ) {
+                                        Text(
+                                            text = badgeText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = badgeColor,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = option.subtitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = 10.sp,
+                                        color = tokens.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (isRowSelected || option.isActiveRouted) {
+                                Icon(
+                                    imageVector = AppIcons.Check,
+                                    contentDescription = stringResource(
+                                        if (isRowSelected) R.string.live_mic_badge_selected
+                                        else R.string.live_mic_badge_active
+                                    ),
+                                    tint = if (isRowSelected) accent else AccentEmerald,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("live_mic_picker_done_btn")
+            ) {
+                Text(
+                    text = stringResource(R.string.live_mic_picker_close),
+                    fontWeight = FontWeight.Bold,
+                    color = accent
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onOpenSystemAudioSettings,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("live_mic_picker_bt_settings_btn")
+            ) {
+                Icon(
+                    imageVector = AppIcons.OpenInNew,
+                    contentDescription = null,
+                    tint = tokens.textSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = stringResource(R.string.live_mic_picker_open_bt_settings),
+                    color = tokens.textSecondary
+                )
+            }
+        }
+    )
+}
+

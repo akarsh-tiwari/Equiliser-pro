@@ -352,4 +352,29 @@
     <string name="live_mic_grant_battery_btn">Prevent OEM Kill (Battery Unrestricted)</string>
     <string name="live_mic_speak_on_hud">SPEAK • MIC ON</string>
     <string name="live_mic_speak_off_hud">MIC OFF</string>
+
+    <!-- Manual Earphone/Mic & Speaker Device Picker (v1.1.4) -->
+    <string name="live_mic_select_earphone_mic">Select Earphone / Mic</string>
+    <string name="live_mic_select_speaker_output">Select Speaker</string>
+    <string name="live_mic_picker_input_title">Select Earphone / Mic (Input)</string>
+    <string name="live_mic_picker_input_subtitle">Choose which earphone or microphone you are speaking into.</string>
+    <string name="live_mic_picker_output_title">Select Speaker (Audio Output)</string>
+    <string name="live_mic_picker_output_subtitle">Choose which connected speaker plays your live voice.</string>
+    <string name="live_mic_picker_auto_smart">Auto Smart Detection</string>
+    <string name="live_mic_picker_auto_input_desc">Auto-picks wired/USB earphone mic or phone mic</string>
+    <string name="live_mic_picker_auto_output_desc">Auto-prefers external speakers over TWS earphones</string>
+    <string name="live_mic_picker_refresh">Refresh connected devices</string>
+    <string name="live_mic_picker_open_bt_settings">Bluetooth / System Audio Settings</string>
+    <string name="live_mic_picker_no_speakers">No external speaker detected. Connect a Bluetooth, AUX, USB-C, or HDMI speaker and tap Refresh.</string>
+    <string name="live_mic_picker_close">Done</string>
+    <string name="live_mic_badge_speaker">SPEAKER</string>
+    <string name="live_mic_badge_earphone_tws">EARPHONE / TWS</string>
+    <string name="live_mic_badge_headphones">HEADPHONES</string>
+    <string name="live_mic_badge_phone_mic">PHONE MIC</string>
+    <string name="live_mic_badge_phone_speaker">PHONE SPEAKER</string>
+    <string name="live_mic_badge_aux">AUX / WIRED</string>
+    <string name="live_mic_badge_usb">USB AUDIO</string>
+    <string name="live_mic_badge_hdmi">HDMI</string>
+    <string name="live_mic_badge_selected">SELECTED</string>
+    <string name="live_mic_badge_active">ACTIVE</string>
 </resources>
