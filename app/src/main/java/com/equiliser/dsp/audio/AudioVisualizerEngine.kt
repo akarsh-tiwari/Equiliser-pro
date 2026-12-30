@@ -8,6 +8,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.equiliser.dsp.model.AppOperatingMode
 import com.equiliser.dsp.model.DspConstants
 import com.equiliser.dsp.model.PersistedDspConfig
 import com.equiliser.dsp.model.VisualizerFrame
@@ -291,6 +292,7 @@ class AudioVisualizerEngine(
     }
 
     private fun shouldRunVisualizer(cfg: PersistedDspConfig): Boolean {
+        if (cfg.appOperatingMode == AppOperatingMode.PRO_LIVE_MIC) return false
         if (sessionSuspended || !cfg.dspEnabled) return false
         val nowMs = SystemClock.elapsedRealtime()
         val hasFreshPcm = (nowMs - lastRealSignalTimeMs) < PCM_FRESH_WINDOW_MS

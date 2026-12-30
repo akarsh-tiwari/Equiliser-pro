@@ -489,6 +489,122 @@ class LiveMicDspProcessorTest {
         assertEquals(-2.5f, upgraded.preampDb, 0.01f)
     }
 
+    @Test
+    fun stageDynamicPa_boostsTight95HzWooferBassOverBoxy235HzMud() {
+        val paConfig = LiveMicPresetId.STAGE_DYNAMIC_PA.toLiveMicConfig().copy(
+            noiseGateEnabled = false,
+            feedbackDestroyerEnabled = false,
+            antiHowlFreqShiftEnabled = false,
+            neuralDenoiseStrengthPercent = 0f,
+            compressorPunchPercent = 0f,
+            masterGainDb = 0f
+        )
+
+        fun measureSteadyToneRms(freqHz: Double): Double {
+            val proc = LiveMicDspProcessor(sampleRateHz = sampleRateHz).apply {
+                updateConfig(paConfig)
+                setOutputActive(true)
+            }
+            val input = FloatArray(blockFrames)
+            val output = FloatArray(blockFrames * 2)
+            var phase = 0.0
+            var sumSq = 0.0
+            var count = 0
+            for (block in 0 until 80) {
+                for (i in 0 until blockFrames) {
+                    input[i] = (0.12 * sin(phase)).toFloat()
+                    phase += 2.0 * PI * freqHz / sampleRateHz
+                }
+                proc.processMonoToStereoBlock(input, output, blockFrames)
+                if (block >= 45) {
+                    for (i in 0 until blockFrames) {
+                        val y = 0.5 * (output[i * 2].toDouble() + output[i * 2 + 1].toDouble())
+                        sumSq += y * y
+                        count++
+                    }
+                }
+            }
+            return sqrt(sumSq / count)
+        }
+
+        val bass95Rms = measureSteadyToneRms(95.0)
+        val mud235Rms = measureSteadyToneRms(235.0)
+        assertTrue(
+            "95 Hz woofer bass RMS ($bass95Rms) must exceed 1.45x 235 Hz boxy mud RMS ($mud235Rms)",
+            bass95Rms > mud235Rms * 1.45
+        )
+    }
+
+    @Test
+    fun speakerBleedEchoGuard_suppressesReturningSpeakerEchoAfterHelloBurst() {
+        val processor = LiveMicDspProcessor(sampleRateHz = sampleRateHz).apply {
+            updateConfig(LiveMicPresetId.STAGE_DYNAMIC_PA.toLiveMicConfig())
+            setOutputActive(true)
+        }
+
+        val input = FloatArray(blockFrames)
+        val output = FloatArray(blockFrames * 2)
+        val speechAmp = 10.0.pow(-8.0 / 20.0).toFloat() // -8 dBFS "Hello" speech burst
+        val bleedAmp = 10.0.pow(-25.0 / 20.0).toFloat() // -25 dBFS returning Bluetooth/PA speaker bleed
+
+        val speechBlocks = ((0.180 * sampleRateHz) / blockFrames).toInt()  // ~180 ms
+        val silenceBlocks = ((0.140 * sampleRateHz) / blockFrames).toInt() // ~140 ms
+        val bleedBlocks = ((0.150 * sampleRateHz) / blockFrames).toInt()   // ~150 ms
+
+        var p1 = 0.0
+        var p2 = 0.0
+        var speechOutSq = 0.0
+        var speechCount = 0
+
+        // 1. 180 ms spoken "Hello" burst
+        for (block in 0 until speechBlocks) {
+            for (i in 0 until blockFrames) {
+                input[i] = speechAmp * (0.65f * sin(p1).toFloat() + 0.35f * sin(p2).toFloat())
+                p1 += 2.0 * PI * 185.0 / sampleRateHz
+                p2 += 2.0 * PI * 740.0 / sampleRateHz
+            }
+            processor.processMonoToStereoBlock(input, output, blockFrames)
+            if (block >= 6) {
+                for (i in 0 until blockFrames) {
+                    val y = 0.5 * (output[i * 2].toDouble() + output[i * 2 + 1].toDouble())
+                    speechOutSq += y * y
+                    speechCount++
+                }
+            }
+        }
+        val speechOutRms = sqrt(speechOutSq / speechCount)
+        assertTrue("Spoken 'Hello' burst must pass loudly through PA chain (speechOutRms=$speechOutRms)", speechOutRms > 0.15)
+
+        // 2. 140 ms pause (Bluetooth A2DP acoustic round-trip delay)
+        for (block in 0 until silenceBlocks) {
+            input.fill(0f)
+            processor.processMonoToStereoBlock(input, output, blockFrames)
+        }
+
+        // 3. 150 ms returning speaker bleed (-25 dBFS) picked up by phone mic
+        var echoOutSq = 0.0
+        var echoCount = 0
+        for (block in 0 until bleedBlocks) {
+            for (i in 0 until blockFrames) {
+                input[i] = bleedAmp * (0.65f * sin(p1).toFloat() + 0.35f * sin(p2).toFloat())
+                p1 += 2.0 * PI * 185.0 / sampleRateHz
+                p2 += 2.0 * PI * 740.0 / sampleRateHz
+            }
+            processor.processMonoToStereoBlock(input, output, blockFrames)
+            for (i in 0 until blockFrames) {
+                val y = 0.5 * (output[i * 2].toDouble() + output[i * 2 + 1].toDouble())
+                echoOutSq += y * y
+                echoCount++
+            }
+        }
+
+        val echoOutRms = sqrt(echoOutSq / echoCount)
+        assertTrue(
+            "Dynamic speaker-bleed echo guard must suppress -25 dBFS returning echo below 0.015 RMS (echoOutRms=$echoOutRms)",
+            echoOutRms < 0.015
+        )
+    }
+
     private fun goertzelMagnitude(samples: FloatArray, targetFreqHz: Double, sampleRate: Int): Double {
         val n = samples.size
         val k = (0.5 + (n * targetFreqHz) / sampleRate).toInt()

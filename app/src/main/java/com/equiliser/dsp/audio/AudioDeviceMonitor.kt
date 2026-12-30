@@ -45,6 +45,7 @@ fun ConnectedAudioOutput.nameMemoryKey(): String {
  */
 object OutputRoutePresetResolver {
     // AudioDeviceInfo.TYPE_* constants
+    const val TYPE_BUILTIN_EARPIECE = 1
     const val TYPE_BUILTIN_SPEAKER = 2
     const val TYPE_WIRED_HEADSET = 3
     const val TYPE_WIRED_HEADPHONES = 4
@@ -62,6 +63,27 @@ object OutputRoutePresetResolver {
     const val TYPE_BLE_SPEAKER = 27
     const val TYPE_HDMI_EARC = 29
     const val TYPE_BLE_BROADCAST = 30
+
+    fun isBluetoothMediaOutputType(rawDeviceType: Int): Boolean {
+        return rawDeviceType == TYPE_BLUETOOTH_A2DP ||
+            rawDeviceType == TYPE_BLE_SPEAKER ||
+            rawDeviceType == TYPE_BLE_HEADSET ||
+            rawDeviceType == TYPE_BLE_BROADCAST
+    }
+
+    fun isExternalMediaOutputType(rawDeviceType: Int): Boolean {
+        return isBluetoothMediaOutputType(rawDeviceType) ||
+            rawDeviceType == TYPE_WIRED_HEADSET ||
+            rawDeviceType == TYPE_WIRED_HEADPHONES ||
+            rawDeviceType == TYPE_LINE_ANALOG ||
+            rawDeviceType == TYPE_LINE_DIGITAL ||
+            rawDeviceType == TYPE_USB_DEVICE ||
+            rawDeviceType == TYPE_USB_ACCESSORY ||
+            rawDeviceType == TYPE_USB_HEADSET ||
+            rawDeviceType == TYPE_HDMI ||
+            rawDeviceType == TYPE_HDMI_ARC ||
+            rawDeviceType == TYPE_HDMI_EARC
+    }
 
     // BluetoothClass.Device constants
     const val BT_CLASS_WEARABLE_HEADSET = 0x0404
@@ -229,12 +251,13 @@ class AudioDeviceMonitor(
             audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
         }.getOrNull() ?: emptyArray()
 
-        val btDevice = outputs.firstOrNull { isBluetoothOutput(it.type) }
-        if (btDevice != null) {
-            val productName = runCatching { btDevice.productName?.toString()?.trim() }.getOrNull().orEmpty()
+        // 1. Media-capable Bluetooth (A2DP / LE Audio) takes top priority over call-only SCO
+        val btMediaDevice = outputs.firstOrNull { isBluetoothMediaOutput(it.type) }
+        if (btMediaDevice != null) {
+            val productName = runCatching { btMediaDevice.productName?.toString()?.trim() }.getOrNull().orEmpty()
             val btAddress = runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    btDevice.address?.takeIf { it.isNotBlank() && it != ANONYMIZED_BT_MAC_ADDRESS }
+                    btMediaDevice.address?.takeIf { it.isNotBlank() && it != ANONYMIZED_BT_MAC_ADDRESS }
                 } else {
                     null
                 }
@@ -248,13 +271,14 @@ class AudioDeviceMonitor(
             return ConnectedAudioOutput(
                 profile = OutputDeviceProfile.BLUETOOTH,
                 deviceName = label,
-                rawDeviceType = btDevice.type,
+                rawDeviceType = btMediaDevice.type,
                 rawProductName = productName,
                 bluetoothAddress = btAddress,
                 bluetoothDeviceClass = btDeviceClass
             )
         }
 
+        // 2. HDMI / ARC / eARC
         val hdmiDevice = outputs.firstOrNull { isHdmiOutput(it.type) }
         if (hdmiDevice != null) {
             val productName = runCatching { hdmiDevice.productName?.toString()?.trim() }.getOrNull().orEmpty()
@@ -279,6 +303,7 @@ class AudioDeviceMonitor(
             )
         }
 
+        // 3. Wired / AUX / USB-C DAC
         val wiredDevice = outputs.firstOrNull { isWiredOutput(it.type) }
         if (wiredDevice != null) {
             val isUsb = wiredDevice.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
@@ -300,6 +325,34 @@ class AudioDeviceMonitor(
             )
         }
 
+        // 4. Call-only Bluetooth SCO (HFP) ONLY if no media-capable external sink exists
+        val btScoDevice = outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+        if (btScoDevice != null) {
+            val productName = runCatching { btScoDevice.productName?.toString()?.trim() }.getOrNull().orEmpty()
+            val btAddress = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    btScoDevice.address?.takeIf { it.isNotBlank() && it != ANONYMIZED_BT_MAC_ADDRESS }
+                } else {
+                    null
+                }
+            }.getOrNull()
+            val btDeviceClass = lookupBluetoothDeviceClass(btAddress, productName)
+            val label = if (productName.isNotBlank() && !productName.equals(Build.MODEL, ignoreCase = true)) {
+                "Bluetooth • $productName (Call Audio Only)"
+            } else {
+                "Bluetooth (Call Audio Only)"
+            }
+            return ConnectedAudioOutput(
+                profile = OutputDeviceProfile.BLUETOOTH,
+                deviceName = label,
+                rawDeviceType = btScoDevice.type,
+                rawProductName = productName,
+                bluetoothAddress = btAddress,
+                bluetoothDeviceClass = btDeviceClass
+            )
+        }
+
+        // 5. Built-in phone speaker fallback
         return ConnectedAudioOutput(
             profile = OutputDeviceProfile.SPEAKER,
             deviceName = "Built-in Stereo Speaker",
@@ -328,8 +381,8 @@ class AudioDeviceMonitor(
         }.getOrNull()
     }
 
-    private fun isBluetoothOutput(type: Int): Boolean {
-        if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
+    private fun isBluetoothMediaOutput(type: Int): Boolean {
+        if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) {
             return true
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

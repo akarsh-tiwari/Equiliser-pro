@@ -1,8 +1,8 @@
 import { AUTOEQ_CATALOG_500 } from "./autoeq-catalog-500.mjs";
 
-export const APP_VERSION_SEMVER = "1.1.2";
+export const APP_VERSION_SEMVER = "1.1.3";
 export const APP_BUILD_VERSION = 5;
-export const APP_VERSION_LABEL = "Version 1.1.2";
+export const APP_VERSION_LABEL = "Version 1.1.3";
 
 export const CROSSFADE_DURATION_MS = 450;
 export const AUTO_MODE_STABILITY_DEBOUNCE_MS = 3000;

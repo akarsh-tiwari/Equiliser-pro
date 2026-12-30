@@ -253,4 +253,107 @@ class LiveMicPhase1Test {
         val (permStatus, _) = LiveMicEngine.evaluateSafetyStatus(btSpeaker, defaultCfg, hasRecordPermission = false)
         assertEquals(LiveMicSafetyStatus.MISSING_RECORD_AUDIO_PERMISSION, permStatus)
     }
+
+    @Test
+    fun liveMicEngine_blocksCallOnlyBluetoothSco_andAllowsExternalMediaSinks() {
+        val defaultCfg = LiveMicConfig()
+
+        // Call-only Bluetooth SCO must be blocked so Android never leaks media audio into phone speaker
+        val btSco = ConnectedAudioOutput(
+            profile = OutputDeviceProfile.BLUETOOTH,
+            deviceName = "Bluetooth (Call Audio Only)",
+            rawDeviceType = OutputRoutePresetResolver.TYPE_BLUETOOTH_SCO
+        )
+        assertFalse(OutputRoutePresetResolver.isBluetoothMediaOutputType(OutputRoutePresetResolver.TYPE_BLUETOOTH_SCO))
+        assertFalse(OutputRoutePresetResolver.isExternalMediaOutputType(OutputRoutePresetResolver.TYPE_BLUETOOTH_SCO))
+        val (scoStatus, _) = LiveMicEngine.evaluateSafetyStatus(btSco, defaultCfg, hasRecordPermission = true)
+        assertEquals(LiveMicSafetyStatus.BLOCKED_BT_CALL_ONLY_NO_MEDIA, scoStatus)
+
+        // Internal earpiece and safe speaker are also treated as internal phone sinks
+        val earpiece = ConnectedAudioOutput(
+            profile = OutputDeviceProfile.SPEAKER,
+            deviceName = "Earpiece",
+            rawDeviceType = OutputRoutePresetResolver.TYPE_BUILTIN_EARPIECE
+        )
+        assertTrue(LiveMicEngine.isBuiltInPhoneSpeaker(earpiece))
+        val (earpieceStatus, _) = LiveMicEngine.evaluateSafetyStatus(earpiece, defaultCfg, hasRecordPermission = true)
+        assertEquals(LiveMicSafetyStatus.BLOCKED_BUILTIN_SPEAKER_FEEDBACK_GUARD, earpieceStatus)
+
+        // External media sinks must all resolve to READY_EXTERNAL_SPEAKER
+        val externalMediaTypes = listOf(
+            OutputRoutePresetResolver.TYPE_BLUETOOTH_A2DP to OutputDeviceProfile.BLUETOOTH,
+            OutputRoutePresetResolver.TYPE_BLE_SPEAKER to OutputDeviceProfile.BLUETOOTH,
+            OutputRoutePresetResolver.TYPE_LINE_ANALOG to OutputDeviceProfile.WIRED_HEADPHONES,
+            OutputRoutePresetResolver.TYPE_WIRED_HEADPHONES to OutputDeviceProfile.WIRED_HEADPHONES,
+            OutputRoutePresetResolver.TYPE_USB_DEVICE to OutputDeviceProfile.WIRED_HEADPHONES,
+            OutputRoutePresetResolver.TYPE_HDMI_ARC to OutputDeviceProfile.SPEAKER
+        )
+        for ((deviceType, profile) in externalMediaTypes) {
+            assertTrue("Expected deviceType=$deviceType to be external media", OutputRoutePresetResolver.isExternalMediaOutputType(deviceType))
+            val out = ConnectedAudioOutput(
+                profile = profile,
+                deviceName = "External Sink $deviceType",
+                rawDeviceType = deviceType
+            )
+            val (status, _) = LiveMicEngine.evaluateSafetyStatus(out, defaultCfg, hasRecordPermission = true)
+            assertEquals("Expected READY_EXTERNAL_SPEAKER for type=$deviceType", LiveMicSafetyStatus.READY_EXTERNAL_SPEAKER, status)
+        }
+    }
+
+    @Test
+    fun stageDynamicPaDefault_isDryZeroEchoWithTightWooferBassAndMudCut() {
+        val pa = LiveMicPresetId.STAGE_DYNAMIC_PA.toLiveMicConfig()
+        assertEquals(LiveMicReverbRoom.OFF, pa.reverbRoom)
+        assertEquals(0f, pa.reverbMixPercent, 0.01f)
+        assertFalse(pa.echoEnabled)
+        assertEquals(0f, pa.echoMixPercent, 0.01f)
+        assertEquals(0f, pa.stereoWidenerPercent, 0.01f)
+        assertFalse(pa.autoGainLevelerEnabled)
+        assertTrue(pa.antiHowlFreqShiftEnabled)
+        assertTrue("Expected woofer bass >= 55% (got ${pa.voiceBassBoostPercent})", pa.voiceBassBoostPercent >= 55f)
+        assertTrue("Expected sub-harmonic bass >= 40% (got ${pa.subHarmonicVoiceBassPercent})", pa.subHarmonicVoiceBassPercent >= 40f)
+        val mudBand230 = pa.vocalBands.first { abs(it.frequencyHz - 230f) < 5f }
+        assertTrue("Expected 230 Hz anti-mud cut < -2.5 dB (got ${mudBand230.gainDb})", mudBand230.gainDb < -2.5f)
+    }
+
+    @Test
+    fun schemaV9ToV10Migration_upgradesLegacyStagePaAndResetsPhoneOverrideOnColdBoot() = runBlocking {
+        val legacyV9Json = """{
+            "dspEnabled": true,
+            "activePresetId": "harman_over_ear_2018",
+            "schemaVersion": 9,
+            "appOperatingMode": "PRO_LIVE_MIC",
+            "liveMicConfig": {
+                "activePresetId": "stage_dynamic_pa",
+                "reverbRoom": "STUDIO_BOOTH",
+                "reverbMixPercent": 18.0,
+                "noiseGateThresholdDbfs": -46.0,
+                "voiceBassBoostPercent": 45.0,
+                "subHarmonicVoiceBassPercent": 30.0,
+                "autoGainLevelerEnabled": true,
+                "antiHowlFreqShiftEnabled": false,
+                "allowPhoneSpeakerOverride": true
+            }
+        }"""
+        val storage = InMemoryEquiliserConfigStorage(
+            StoredConfigSnapshot(encryptedV5 = "enc:$legacyV9Json")
+        )
+        val repo = EquiliserRepository(
+            storage = storage,
+            encryptFn = { "enc:$it" },
+            decryptFn = { it?.removePrefix("enc:") },
+            autoHydrate = false
+        )
+        val migrated = repo.awaitLoadedConfig()
+        assertEquals(10, migrated.schemaVersion)
+        assertEquals(AppOperatingMode.MUSIC_EQ, migrated.appOperatingMode)
+        assertFalse("Cold boot must always reset allowPhoneSpeakerOverride to false", migrated.liveMicConfig.allowPhoneSpeakerOverride)
+        assertEquals(LiveMicReverbRoom.OFF, migrated.liveMicConfig.reverbRoom)
+        assertEquals(0f, migrated.liveMicConfig.reverbMixPercent, 0.01f)
+        assertEquals(-37f, migrated.liveMicConfig.noiseGateThresholdDbfs, 0.01f)
+        assertTrue(migrated.liveMicConfig.voiceBassBoostPercent >= 55f)
+        assertTrue(migrated.liveMicConfig.subHarmonicVoiceBassPercent >= 40f)
+        assertTrue(migrated.liveMicConfig.antiHowlFreqShiftEnabled)
+        assertFalse(migrated.liveMicConfig.autoGainLevelerEnabled)
+    }
 }

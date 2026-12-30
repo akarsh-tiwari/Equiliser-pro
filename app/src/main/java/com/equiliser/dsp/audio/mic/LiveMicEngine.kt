@@ -14,6 +14,7 @@ import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.os.Process
 import android.os.SystemClock
@@ -45,6 +46,9 @@ enum class LiveMicSafetyStatus(val title: String) {
 
     @SerializedName("BLOCKED_BUILTIN_SPEAKER_FEEDBACK_GUARD")
     BLOCKED_BUILTIN_SPEAKER_FEEDBACK_GUARD("Feedback Safety Guard Active"),
+
+    @SerializedName("BLOCKED_BT_CALL_ONLY_NO_MEDIA")
+    BLOCKED_BT_CALL_ONLY_NO_MEDIA("Bluetooth Media Audio Off"),
 
     @SerializedName("PHONE_SPEAKER_OVERRIDE_ACTIVE")
     PHONE_SPEAKER_OVERRIDE_ACTIVE("Phone Speaker Test Mode (Gain Capped)"),
@@ -100,11 +104,19 @@ class LiveMicEngine(
         private const val FADE_OUT_MAX_WAIT_MS = 55L
 
         /**
-         * Pure safety-guard predicate checking whether [output] is the phone's own built-in speaker.
+         * Pure safety-guard predicate checking whether [rawDeviceType] is an internal phone speaker sink.
+         */
+        fun isInternalPhoneAudioSink(rawDeviceType: Int): Boolean {
+            return rawDeviceType == OutputRoutePresetResolver.TYPE_BUILTIN_SPEAKER ||
+                rawDeviceType == OutputRoutePresetResolver.TYPE_BUILTIN_EARPIECE ||
+                rawDeviceType == OutputRoutePresetResolver.TYPE_BUILTIN_SPEAKER_SAFE
+        }
+
+        /**
+         * Pure safety-guard predicate checking whether [output] is the phone's own built-in speaker/earpiece.
          */
         fun isBuiltInPhoneSpeaker(output: ConnectedAudioOutput): Boolean {
-            return output.rawDeviceType == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER ||
-                output.rawDeviceType == OutputRoutePresetResolver.TYPE_BUILTIN_SPEAKER_SAFE
+            return isInternalPhoneAudioSink(output.rawDeviceType)
         }
 
         /**
@@ -119,7 +131,15 @@ class LiveMicEngine(
                 return LiveMicSafetyStatus.MISSING_RECORD_AUDIO_PERMISSION to
                     "Grant Microphone permission to enable Pro Live Mic."
             }
-            if (isBuiltInPhoneSpeaker(output)) {
+            if (output.rawDeviceType == OutputRoutePresetResolver.TYPE_BLUETOOTH_SCO &&
+                !config.allowPhoneSpeakerOverride
+            ) {
+                return LiveMicSafetyStatus.BLOCKED_BT_CALL_ONLY_NO_MEDIA to
+                    "Bluetooth is connected for Calls only (Media Audio / A2DP is OFF), which would route live mic audio back into the phone speaker. Enable Media Audio in Bluetooth settings or switch to an external speaker."
+            }
+            if (isBuiltInPhoneSpeaker(output) ||
+                !OutputRoutePresetResolver.isExternalMediaOutputType(output.rawDeviceType)
+            ) {
                 return if (config.allowPhoneSpeakerOverride) {
                     LiveMicSafetyStatus.PHONE_SPEAKER_OVERRIDE_ACTIVE to
                         "Phone speaker test override active: gain capped safely and Feedback Destroyer forced ON."
@@ -306,9 +326,7 @@ class LiveMicEngine(
         }
 
         val (safety, safetyMsg) = evaluateSafetyStatus(currentOutput, sanitized, hasRecordAudioPermission())
-        if (safety == LiveMicSafetyStatus.BLOCKED_BUILTIN_SPEAKER_FEEDBACK_GUARD ||
-            safety == LiveMicSafetyStatus.MISSING_RECORD_AUDIO_PERMISSION
-        ) {
+        if (isBlockedSafetyStatus(safety)) {
             if (isOnAirDesired) {
                 stopOnAirInternal(safetyOverride = safety, messageOverride = safetyMsg)
                 return
@@ -342,11 +360,14 @@ class LiveMicEngine(
         val (safety, safetyMsg) = evaluateSafetyStatus(output, cfg, hasRecordAudioPermission())
 
         val droppedFromExternalToPhoneSpeaker =
-            !isBuiltInPhoneSpeaker(prevOutput) && isBuiltInPhoneSpeaker(output)
+            OutputRoutePresetResolver.isExternalMediaOutputType(prevOutput.rawDeviceType) &&
+                !OutputRoutePresetResolver.isExternalMediaOutputType(output.rawDeviceType)
 
-        if (safety == LiveMicSafetyStatus.BLOCKED_BUILTIN_SPEAKER_FEEDBACK_GUARD) {
+        if (safety == LiveMicSafetyStatus.BLOCKED_BUILTIN_SPEAKER_FEEDBACK_GUARD ||
+            safety == LiveMicSafetyStatus.BLOCKED_BT_CALL_ONLY_NO_MEDIA
+        ) {
             if (isOnAirDesired) {
-                Log.w(TAG, "Output switched to phone speaker with override OFF; engaging feedback guard.")
+                Log.w(TAG, "Output switched to non-media/phone sink ($safety); engaging feedback guard.")
                 stopOnAirInternal(safetyOverride = safety, messageOverride = safetyMsg)
                 return
             }
@@ -368,7 +389,7 @@ class LiveMicEngine(
         activeProcessor?.updateConfig(cfg, phoneSpeakerSafetyCap = safetyCap)
 
         if (isOnAirDesired && prevOutput.rawDeviceType != output.rawDeviceType) {
-            // Re-pin input capsule & sample rate cleanly when speaker/headset route changes
+            // Re-pin input capsule & external output sink cleanly when speaker/headset route changes
             restartLivePipeline()
         } else if (!isOnAirDesired) {
             _runtimeStateFlow.value = buildIdleSnapshot()
@@ -378,9 +399,7 @@ class LiveMicEngine(
     fun startOnAir(): Boolean {
         val cfg = currentConfig
         val (safety, safetyMsg) = evaluateSafetyStatus(currentOutput, cfg, hasRecordAudioPermission())
-        if (safety == LiveMicSafetyStatus.BLOCKED_BUILTIN_SPEAKER_FEEDBACK_GUARD ||
-            safety == LiveMicSafetyStatus.MISSING_RECORD_AUDIO_PERMISSION
-        ) {
+        if (isBlockedSafetyStatus(safety)) {
             isOnAirDesired = false
             _isOnAirFlow.value = false
             _runtimeStateFlow.value = buildIdleSnapshot(safetyOverride = safety, messageOverride = safetyMsg)
@@ -497,10 +516,17 @@ class LiveMicEngine(
         _visualizerFrameFlow.value = VisualizerFrame()
     }
 
+    private fun isBlockedSafetyStatus(status: LiveMicSafetyStatus): Boolean {
+        return status == LiveMicSafetyStatus.BLOCKED_BUILTIN_SPEAKER_FEEDBACK_GUARD ||
+            status == LiveMicSafetyStatus.BLOCKED_BT_CALL_ONLY_NO_MEDIA ||
+            status == LiveMicSafetyStatus.MISSING_RECORD_AUDIO_PERMISSION
+    }
+
     private fun startPipelineLocked() {
         val gen = generationCounter.incrementAndGet()
         stopRequested.set(false)
         ensureNormalA2dpAudioMode()
+        ensureExternalMediaVolumeAudibleLocked()
         updateAudioFocusForConfig(currentConfig)
 
         val worker = Thread(
@@ -525,8 +551,9 @@ class LiveMicEngine(
     }
 
     /**
-     * Keeps Android strictly in MODE_NORMAL and disables Bluetooth SCO so Bluetooth speakers stay
-     * in full-bandwidth 48 kHz Stereo A2DP / LDAC / aptX.
+     * Keeps Android strictly in MODE_NORMAL, clears any communication device override,
+     * disables Bluetooth SCO, and disables speakerphone routing so external A2DP/HDMI/AUX/USB
+     * speakers receive clean full-bandwidth media audio without internal speaker leak.
      */
     @Suppress("DEPRECATION")
     private fun ensureNormalA2dpAudioMode() {
@@ -537,17 +564,94 @@ class LiveMicEngine(
         }
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val comm = audioManager.communicationDevice
-                if (comm != null && comm.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
+                if (audioManager.communicationDevice != null) {
                     audioManager.clearCommunicationDevice()
                 }
             }
         }
         runCatching {
-            if (audioManager.isBluetoothScoOn) {
-                audioManager.stopBluetoothSco()
-                audioManager.isBluetoothScoOn = false
+            audioManager.stopBluetoothSco()
+            audioManager.isBluetoothScoOn = false
+        }
+        runCatching {
+            if (audioManager.isSpeakerphoneOn) {
+                audioManager.isSpeakerphoneOn = false
             }
+        }
+    }
+
+    /**
+     * When starting on an external media speaker whose media volume is completely muted (0),
+     * gently raise STREAM_MUSIC to ~45% so the user hears output immediately without blast risk.
+     */
+    private fun ensureExternalMediaVolumeAudibleLocked() {
+        if (!OutputRoutePresetResolver.isExternalMediaOutputType(currentOutput.rawDeviceType)) {
+            return
+        }
+        runCatching {
+            val currentVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            if (currentVol == 0 && maxVol > 0) {
+                val targetVol = (maxVol * 0.45f).roundToInt().coerceIn(1, maxVol)
+                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+            }
+        }
+    }
+
+    /**
+     * Resolves the exact external media AudioDeviceInfo sink to pin on AudioTrack.setPreferredDevice(...).
+     * Priority: exact type + product name match -> exact type match -> BT media -> HDMI -> wired/USB.
+     */
+    private fun resolvePreferredOutputDevice(targetOutput: ConnectedAudioOutput): AudioDeviceInfo? {
+        val outputs = runCatching {
+            audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        }.getOrNull() ?: return null
+
+        val externalMediaSinks = outputs.filter {
+            OutputRoutePresetResolver.isExternalMediaOutputType(it.type)
+        }
+        if (externalMediaSinks.isEmpty()) return null
+
+        val cleanTargetName = targetOutput.rawProductName.trim()
+        if (cleanTargetName.isNotBlank()) {
+            externalMediaSinks.firstOrNull { dev ->
+                dev.type == targetOutput.rawDeviceType &&
+                    runCatching { dev.productName?.toString()?.trim() }.getOrNull()
+                        .equals(cleanTargetName, ignoreCase = true)
+            }?.let { return it }
+        }
+
+        externalMediaSinks.firstOrNull { it.type == targetOutput.rawDeviceType }?.let { return it }
+        externalMediaSinks.firstOrNull { OutputRoutePresetResolver.isBluetoothMediaOutputType(it.type) }?.let { return it }
+        externalMediaSinks.firstOrNull {
+            it.type == OutputRoutePresetResolver.TYPE_HDMI ||
+                it.type == OutputRoutePresetResolver.TYPE_HDMI_ARC ||
+                it.type == OutputRoutePresetResolver.TYPE_HDMI_EARC
+        }?.let { return it }
+        return externalMediaSinks.firstOrNull()
+    }
+
+    private fun formatRoutedOutputLabel(routed: AudioDeviceInfo?, fallback: String): String {
+        if (routed == null) return fallback
+        val prod = runCatching { routed.productName?.toString()?.trim().orEmpty() }.getOrDefault("")
+        val validProd = prod.takeIf { it.isNotBlank() && !it.equals(Build.MODEL, ignoreCase = true) }
+        return when {
+            OutputRoutePresetResolver.isBluetoothMediaOutputType(routed.type) ->
+                if (validProd != null) "Bluetooth • $validProd" else fallback
+            routed.type == OutputRoutePresetResolver.TYPE_HDMI ||
+                routed.type == OutputRoutePresetResolver.TYPE_HDMI_ARC ||
+                routed.type == OutputRoutePresetResolver.TYPE_HDMI_EARC ->
+                if (validProd != null) "HDMI • $validProd" else fallback
+            routed.type == OutputRoutePresetResolver.TYPE_USB_DEVICE ||
+                routed.type == OutputRoutePresetResolver.TYPE_USB_HEADSET ||
+                routed.type == OutputRoutePresetResolver.TYPE_USB_ACCESSORY ->
+                if (validProd != null) "USB-C • $validProd" else fallback
+            routed.type == OutputRoutePresetResolver.TYPE_WIRED_HEADSET ||
+                routed.type == OutputRoutePresetResolver.TYPE_WIRED_HEADPHONES ||
+                routed.type == OutputRoutePresetResolver.TYPE_LINE_ANALOG ||
+                routed.type == OutputRoutePresetResolver.TYPE_LINE_DIGITAL ->
+                if (validProd != null) "Wired • $validProd" else fallback
+            else -> fallback
         }
     }
 
@@ -669,7 +773,29 @@ class LiveMicEngine(
         return chosen to labelFor(chosen, "Built-in Phone Mic")
     }
 
-    private fun candidateAudioSources(source: LiveMicInputSource): IntArray {
+    private fun candidateAudioSources(
+        source: LiveMicInputSource,
+        isBluetoothOutput: Boolean
+    ): IntArray {
+        if (isBluetoothOutput) {
+            // NEVER request VOICE_PERFORMANCE when routing to Bluetooth A2DP:
+            // Qualcomm/MediaTek HALs treat VOICE_PERFORMANCE as wired-karaoke and can force output
+            // back onto the phone's internal speaker.
+            return when (source) {
+                LiveMicInputSource.RAW_UNPROCESSED_STUDIO -> intArrayOf(
+                    MediaRecorder.AudioSource.UNPROCESSED,
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    MediaRecorder.AudioSource.MIC
+                )
+                LiveMicInputSource.VOICE_PERFORMANCE_LOW_LATENCY,
+                LiveMicInputSource.CLEAN_SPEECH_MIC -> intArrayOf(
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    MediaRecorder.AudioSource.UNPROCESSED,
+                    MediaRecorder.AudioSource.MIC
+                )
+            }
+        }
+
         val voicePerf = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaRecorder.AudioSource.VOICE_PERFORMANCE
         } else {
@@ -677,7 +803,7 @@ class LiveMicEngine(
         }
         return when (source) {
             LiveMicInputSource.VOICE_PERFORMANCE_LOW_LATENCY ->
-                intArrayOf(voicePerf, MediaRecorder.AudioSource.MIC)
+                intArrayOf(voicePerf, MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC)
             LiveMicInputSource.RAW_UNPROCESSED_STUDIO ->
                 intArrayOf(
                     MediaRecorder.AudioSource.UNPROCESSED,
@@ -701,9 +827,10 @@ class LiveMicEngine(
         sampleRate: Int,
         cfg: LiveMicConfig,
         preferredDevice: AudioDeviceInfo?,
-        targetBlockFrames: Int
+        targetBlockFrames: Int,
+        isBluetoothOutput: Boolean
     ): OpenedRecordHandle? {
-        val sources = candidateAudioSources(cfg.inputSource)
+        val sources = candidateAudioSources(cfg.inputSource, isBluetoothOutput)
         val encodings = intArrayOf(AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_16BIT)
 
         for (encoding in encodings) {
@@ -763,10 +890,23 @@ class LiveMicEngine(
     private fun openAudioTrack(
         sampleRate: Int,
         cfg: LiveMicConfig,
-        targetBlockFrames: Int
+        targetBlockFrames: Int,
+        preferredOutputDevice: AudioDeviceInfo?,
+        isBluetoothOutput: Boolean
     ): OpenedTrackHandle? {
         val encodings = intArrayOf(AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_16BIT)
-        val perfModes = intArrayOf(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY, AudioTrack.PERFORMANCE_MODE_NONE)
+        val perfModes = if (isBluetoothOutput) {
+            // Bluetooth A2DP does not support FAST/LOW_LATENCY HAL output and some OEMs silently
+            // fall back to the internal speaker if LOW_LATENCY is requested.
+            intArrayOf(AudioTrack.PERFORMANCE_MODE_NONE)
+        } else {
+            intArrayOf(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY, AudioTrack.PERFORMANCE_MODE_NONE)
+        }
+        val effectiveBlockMultiplier = if (isBluetoothOutput) {
+            max(cfg.bufferProfile.blockMultiplier, 2.0f)
+        } else {
+            cfg.bufferProfile.blockMultiplier
+        }
 
         val attrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -784,7 +924,7 @@ class LiveMicEngine(
 
             val desiredBytes = max(
                 minBytes,
-                (targetBlockFrames * bytesPerFrame * 2 * cfg.bufferProfile.blockMultiplier).roundToInt()
+                (targetBlockFrames * bytesPerFrame * 2 * effectiveBlockMultiplier).roundToInt()
             )
             val alignedBytes = ((desiredBytes + bytesPerFrame - 1) / bytesPerFrame) * bytesPerFrame
 
@@ -806,6 +946,10 @@ class LiveMicEngine(
                     }
                     val track = builder.build()
                     if (track.state == AudioTrack.STATE_INITIALIZED) {
+                        if (preferredOutputDevice != null) {
+                            runCatching { track.setPreferredDevice(preferredOutputDevice) }
+                        }
+                        runCatching { track.setVolume(1.0f) }
                         track
                     } else {
                         track.release()
@@ -831,12 +975,15 @@ class LiveMicEngine(
         val cfg = currentConfig
         val output = currentOutput
         val (initialSafety, initialSafetyMsg) = evaluateSafetyStatus(output, cfg, hasRecordAudioPermission())
-        if (initialSafety == LiveMicSafetyStatus.BLOCKED_BUILTIN_SPEAKER_FEEDBACK_GUARD ||
-            initialSafety == LiveMicSafetyStatus.MISSING_RECORD_AUDIO_PERMISSION
-        ) {
-            isOnAirDesired = false
+        if (isBlockedSafetyStatus(initialSafety)) {
+            synchronized(stateLock) {
+                isOnAirDesired = false
+                isPttHeldFlag = false
+                abandonAudioFocusLocked()
+            }
             _isOnAirFlow.value = false
             _runtimeStateFlow.value = buildIdleSnapshot(initialSafety, initialSafetyMsg)
+            _visualizerFrameFlow.value = VisualizerFrame()
             return
         }
 
@@ -847,23 +994,36 @@ class LiveMicEngine(
             .coerceIn(128, 1024)
 
         val (preferredInput, capsuleLabel) = resolvePreferredInputDevice(cfg.capsulePreference)
+        val preferredOutput = if (cfg.allowPhoneSpeakerOverride && isBuiltInPhoneSpeaker(output)) {
+            null
+        } else {
+            resolvePreferredOutputDevice(output)
+        }
+        val isBluetoothOutput = OutputRoutePresetResolver.isBluetoothMediaOutputType(
+            preferredOutput?.type ?: output.rawDeviceType
+        )
 
         // Try native sample rate first, then 44.1 kHz fallback
         var activeSr = nativeSr
-        var recHandle = openAudioRecord(activeSr, cfg, preferredInput, blockFrames)
+        var recHandle = openAudioRecord(activeSr, cfg, preferredInput, blockFrames, isBluetoothOutput)
         if (recHandle == null && activeSr != 44_100) {
             activeSr = 44_100
-            recHandle = openAudioRecord(activeSr, cfg, preferredInput, blockFrames)
+            recHandle = openAudioRecord(activeSr, cfg, preferredInput, blockFrames, isBluetoothOutput)
         }
-        val trackHandle = if (recHandle != null) openAudioTrack(activeSr, cfg, blockFrames) else null
+        val trackHandle = if (recHandle != null) {
+            openAudioTrack(activeSr, cfg, blockFrames, preferredOutput, isBluetoothOutput)
+        } else {
+            null
+        }
 
         if (recHandle == null || trackHandle == null) {
             recHandle?.record?.let { runCatching { it.release() } }
             trackHandle?.track?.let { runCatching { it.release() } }
             synchronized(stateLock) {
+                isOnAirDesired = false
+                isPttHeldFlag = false
                 abandonAudioFocusLocked()
             }
-            isOnAirDesired = false
             _isOnAirFlow.value = false
             _runtimeStateFlow.value = buildIdleSnapshot(
                 safetyOverride = LiveMicSafetyStatus.AUDIO_HARDWARE_ERROR,
@@ -877,9 +1037,10 @@ class LiveMicEngine(
         val track = trackHandle.track
         activeAudioTrackSessionId = runCatching { track.audioSessionId }.getOrDefault(0)
 
-        // Disable conflicting hardware AEC / AGC that chop or pump live stage vocals
+        // Disable conflicting hardware AEC / AGC / NS that chop, pump, or hollow out live vocals
         var disabledAec: AcousticEchoCanceler? = null
         var disabledAgc: AutomaticGainControl? = null
+        var disabledNs: NoiseSuppressor? = null
         runCatching {
             if (AcousticEchoCanceler.isAvailable()) {
                 val aec = AcousticEchoCanceler.create(record.audioSessionId)
@@ -895,6 +1056,15 @@ class LiveMicEngine(
                 if (agc != null) {
                     agc.enabled = false
                     disabledAgc = agc
+                }
+            }
+        }
+        runCatching {
+            if (NoiseSuppressor.isAvailable()) {
+                val ns = NoiseSuppressor.create(record.audioSessionId)
+                if (ns != null) {
+                    ns.enabled = false
+                    disabledNs = ns
                 }
             }
         }
@@ -915,11 +1085,22 @@ class LiveMicEngine(
         val estimatedLatencyMs = ((blockFrames.toFloat() * 1000f) / activeSr.toFloat()) +
             1.5f // 1.5 ms lookahead limiter
 
+        var abortedBySpeakerLeakGuard = false
+        var verifiedOutputRouteLabel = output.deviceName
+
         try {
             record.startRecording()
+            if (preferredInput != null) {
+                runCatching { record.setPreferredDevice(preferredInput) }
+            }
             track.play()
+            if (preferredOutput != null) {
+                runCatching { track.setPreferredDevice(preferredOutput) }
+            }
 
             var lastEmitMs = 0L
+            var blockCounter = 0L
+            var leakRetryAttempted = false
 
             while (!stopRequested.get() && generationCounter.get() == expectedGen) {
                 val framesRead = readMonoBlockZeroAlloc(
@@ -936,6 +1117,42 @@ class LiveMicEngine(
                     }
                     continue
                 }
+                blockCounter++
+
+                val nowMs = SystemClock.elapsedRealtime()
+                val throttleMs = if (uiVisible) UI_TELEMETRY_INTERVAL_MS else BG_TELEMETRY_INTERVAL_MS
+                val isTelemetryTick = (nowMs - lastEmitMs) >= throttleMs
+
+                // Real-time internal-speaker leak guard: verify actual HAL track.routedDevice
+                if (blockCounter == 2L || isTelemetryTick) {
+                    val routed = runCatching { track.routedDevice }.getOrNull()
+                    if (routed != null) {
+                        if (!currentConfig.allowPhoneSpeakerOverride && isInternalPhoneAudioSink(routed.type)) {
+                            processor.setOutputActive(false)
+                            if (!leakRetryAttempted) {
+                                leakRetryAttempted = true
+                                ensureNormalA2dpAudioMode()
+                                val freshPreferred = resolvePreferredOutputDevice(currentOutput) ?: preferredOutput
+                                if (freshPreferred != null) {
+                                    runCatching { track.setPreferredDevice(freshPreferred) }
+                                }
+                            } else {
+                                Log.w(
+                                    TAG,
+                                    "AudioTrack routed to internal phone sink (type=${routed.type}) with override OFF; aborting ON AIR to prevent echo/howl."
+                                )
+                                abortedBySpeakerLeakGuard = true
+                                break
+                            }
+                        } else {
+                            if (leakRetryAttempted) {
+                                leakRetryAttempted = false
+                                syncOutputTransmissionFlag()
+                            }
+                            verifiedOutputRouteLabel = formatRoutedOutputLabel(routed, currentOutput.deviceName)
+                        }
+                    }
+                }
 
                 processor.processMonoToStereoBlock(monoFloatBuf, stereoFloatBuf, framesRead)
 
@@ -947,13 +1164,12 @@ class LiveMicEngine(
                     frameCount = framesRead
                 )
 
-                val nowMs = SystemClock.elapsedRealtime()
-                val throttleMs = if (uiVisible) UI_TELEMETRY_INTERVAL_MS else BG_TELEMETRY_INTERVAL_MS
-                if (nowMs - lastEmitMs >= throttleMs) {
+                if (isTelemetryTick) {
                     lastEmitMs = nowMs
                     publishLiveTelemetry(
                         processor = processor,
                         capsuleLabel = capsuleLabel,
+                        outputRouteLabel = verifiedOutputRouteLabel,
                         sampleRateHz = activeSr,
                         estimatedLatencyMs = estimatedLatencyMs,
                         underruns = runCatching { track.underrunCount }.getOrDefault(0),
@@ -963,18 +1179,21 @@ class LiveMicEngine(
             }
 
             // Click-free 25 ms cosine fade-out before pausing/stopping AudioTrack
-            processor.setOutputActive(false)
-            val fadeDeadlineMs = SystemClock.elapsedRealtime() + FADE_OUT_MAX_WAIT_MS
-            while (!processor.isOutputFullyMuted() && SystemClock.elapsedRealtime() < fadeDeadlineMs) {
-                monoFloatBuf.fill(0f)
-                processor.processMonoToStereoBlock(monoFloatBuf, stereoFloatBuf, blockFrames)
-                writeStereoBlockZeroAlloc(
-                    track = track,
-                    useFloat = trackHandle.useFloat,
-                    inStereoFloat = stereoFloatBuf,
-                    scratchShort = stereoShortBuf,
-                    frameCount = blockFrames
-                )
+            // (Skip fade-out writes if aborted by internal-speaker leak guard.)
+            if (!abortedBySpeakerLeakGuard) {
+                processor.setOutputActive(false)
+                val fadeDeadlineMs = SystemClock.elapsedRealtime() + FADE_OUT_MAX_WAIT_MS
+                while (!processor.isOutputFullyMuted() && SystemClock.elapsedRealtime() < fadeDeadlineMs) {
+                    monoFloatBuf.fill(0f)
+                    processor.processMonoToStereoBlock(monoFloatBuf, stereoFloatBuf, blockFrames)
+                    writeStereoBlockZeroAlloc(
+                        track = track,
+                        useFloat = trackHandle.useFloat,
+                        inStereoFloat = stereoFloatBuf,
+                        scratchShort = stereoShortBuf,
+                        frameCount = blockFrames
+                    )
+                }
             }
         } catch (t: Throwable) {
             Log.e(TAG, "Live mic real-time loop exception: ${t.message}", t)
@@ -995,10 +1214,10 @@ class LiveMicEngine(
             }
             runCatching { disabledAec?.release() }
             runCatching { disabledAgc?.release() }
+            runCatching { disabledNs?.release() }
 
             if (generationCounter.get() == expectedGen) {
-                val unexpectedExit = isOnAirDesired
-                if (unexpectedExit) {
+                if (abortedBySpeakerLeakGuard) {
                     synchronized(stateLock) {
                         isOnAirDesired = false
                         isPttHeldFlag = false
@@ -1006,14 +1225,32 @@ class LiveMicEngine(
                     }
                     _isOnAirFlow.value = false
                     _runtimeStateFlow.value = buildIdleSnapshot(
-                        safetyOverride = LiveMicSafetyStatus.AUDIO_HARDWARE_ERROR,
-                        messageOverride = "Live microphone audio stream was interrupted. Tap ON AIR to reconnect."
+                        safetyOverride = LiveMicSafetyStatus.BLOCKED_BUILTIN_SPEAKER_FEEDBACK_GUARD,
+                        messageOverride = "Android routed audio to the phone speaker instead of your external speaker. Tap 'Switch Speaker / Audio Output' and choose your Bluetooth or external speaker."
                     )
                     _visualizerFrameFlow.value = VisualizerFrame()
                 } else {
-                    _isOnAirFlow.value = false
-                    _runtimeStateFlow.value = buildIdleSnapshot()
-                    _visualizerFrameFlow.value = VisualizerFrame()
+                    val unexpectedExit = isOnAirDesired
+                    if (unexpectedExit) {
+                        synchronized(stateLock) {
+                            isOnAirDesired = false
+                            isPttHeldFlag = false
+                            abandonAudioFocusLocked()
+                        }
+                        _isOnAirFlow.value = false
+                        _runtimeStateFlow.value = buildIdleSnapshot(
+                            safetyOverride = LiveMicSafetyStatus.AUDIO_HARDWARE_ERROR,
+                            messageOverride = "Live microphone audio stream was interrupted. Tap ON AIR to reconnect."
+                        )
+                        _visualizerFrameFlow.value = VisualizerFrame()
+                    } else {
+                        synchronized(stateLock) {
+                            abandonAudioFocusLocked()
+                        }
+                        _isOnAirFlow.value = false
+                        _runtimeStateFlow.value = buildIdleSnapshot()
+                        _visualizerFrameFlow.value = VisualizerFrame()
+                    }
                 }
             }
         }
@@ -1064,6 +1301,7 @@ class LiveMicEngine(
     private fun publishLiveTelemetry(
         processor: LiveMicDspProcessor,
         capsuleLabel: String,
+        outputRouteLabel: String,
         sampleRateHz: Int,
         estimatedLatencyMs: Float,
         underruns: Int,
@@ -1092,7 +1330,7 @@ class LiveMicEngine(
             isPushToTalkHeld = isPttHeldFlag,
             isTransmittingAudio = transmitting,
             activeInputCapsuleName = capsuleLabel,
-            activeOutputRouteName = out.deviceName,
+            activeOutputRouteName = outputRouteLabel.ifBlank { out.deviceName },
             sampleRateHz = sampleRateHz,
             estimatedLatencyMs = estimatedLatencyMs,
             activeFeedbackNotchesHz = notches,

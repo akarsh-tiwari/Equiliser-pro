@@ -307,9 +307,11 @@ private fun LiveMicRouteAndSafetyCard(
     onRequestRecordAudioRationale: () -> Unit
 ) {
     val tokens = LocalEquiliserTokens.current
+    val isBtCallOnly = runtime.safetyStatus == LiveMicSafetyStatus.BLOCKED_BT_CALL_ONLY_NO_MEDIA
     val isBuiltInSpeaker = LiveMicEngine.isBuiltInPhoneSpeaker(state.connectedOutput) ||
         runtime.safetyStatus == LiveMicSafetyStatus.BLOCKED_BUILTIN_SPEAKER_FEEDBACK_GUARD ||
         runtime.safetyStatus == LiveMicSafetyStatus.PHONE_SPEAKER_OVERRIDE_ACTIVE
+    val showSafetyGuardCard = isBuiltInSpeaker || isBtCallOnly
     val sampleRateKhz = (runtime.sampleRateHz / 1000f)
     val latencyLabel = if (runtime.isOnAir && runtime.estimatedLatencyMs > 0.1f) {
         String.format(Locale.US, "%.1f ms", runtime.estimatedLatencyMs)
@@ -398,9 +400,43 @@ private fun LiveMicRouteAndSafetyCard(
                 RouteTelemetryTile(
                     label = stringResource(R.string.live_mic_speaker_output),
                     primary = runtime.activeOutputRouteName,
-                    secondary = if (isBuiltInSpeaker) "Internal" else "External PA",
-                    accent = if (isBuiltInSpeaker) AccentAmber else AccentEmerald,
+                    secondary = when {
+                        isBtCallOnly -> "Calls Only"
+                        isBuiltInSpeaker -> "Internal"
+                        else -> "External PA"
+                    },
+                    accent = if (showSafetyGuardCard) AccentAmber else AccentEmerald,
                     modifier = Modifier.weight(1.1f)
+                )
+            }
+
+            // One-tap system Media Output switcher so users can immediately route to an external speaker
+            OutlinedButton(
+                onClick = {
+                    viewModel.playUiTap(view)
+                    openMediaOutputSwitcher(context)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("live_mic_switch_output_btn"),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, tokens.accentPrimary.copy(alpha = 0.55f)),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = tokens.accentPrimary
+                )
+            ) {
+                Icon(
+                    imageVector = AppIcons.Speaker,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.live_mic_switch_speaker_output),
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -470,8 +506,8 @@ private fun LiveMicRouteAndSafetyCard(
                 }
             }
 
-            // Acoustic Feedback Guard banner when phone built-in speaker is active
-            if (isBuiltInSpeaker) {
+            // Acoustic Feedback / Bluetooth Media Audio Guard banner
+            if (showSafetyGuardCard) {
                 val guardColor = if (config.allowPhoneSpeakerOverride) AccentAmber else AccentCoralRed
                 Surface(
                     modifier = Modifier
@@ -496,7 +532,11 @@ private fun LiveMicRouteAndSafetyCard(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = stringResource(R.string.live_mic_feedback_guard_title),
+                                text = if (isBtCallOnly) {
+                                    runtime.safetyStatus.title
+                                } else {
+                                    stringResource(R.string.live_mic_feedback_guard_title)
+                                },
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = guardColor
@@ -2032,6 +2072,20 @@ private fun formatSignedDb(db: Float): String {
 private fun formatDbfs(value: Float, unit: String): String {
     if (!value.isFinite() || value <= -89.5f) return "-∞ $unit"
     return String.format(Locale.US, "%.1f %s", value, unit)
+}
+
+private fun openMediaOutputSwitcher(context: Context) {
+    val panelIntent = Intent("com.android.settings.panel.action.MEDIA_OUTPUT").apply {
+        putExtra("com.android.settings.panel.extra.PACKAGE_NAME", context.packageName)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    val launched = runCatching {
+        context.startActivity(panelIntent)
+        true
+    }.getOrDefault(false)
+    if (!launched) {
+        openBluetoothSettings(context)
+    }
 }
 
 private fun openBluetoothSettings(context: Context) {

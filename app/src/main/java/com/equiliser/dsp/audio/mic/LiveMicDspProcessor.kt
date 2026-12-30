@@ -65,18 +65,18 @@ class LiveMicDspProcessor(
         private const val TWO_PI = (2.0 * PI).toFloat()
         private const val MUTE_RAMP_MS = 25.0f
 
-        // 4th-order Hilbert 90-degree phase-difference all-pass coefficients (Olli Niemitalo)
-        private val HILBERT_A = floatArrayOf(
-            0.6923878f,
-            0.9360654f,
-            0.9882295f,
-            0.9987488f
+        // 4th-order Hilbert 90-degree phase-difference 2nd-order all-pass coefficients (Olli Niemitalo, squared)
+        private val HILBERT_A_SQ = floatArrayOf(
+            0.6923878f * 0.6923878f,
+            0.9360654f * 0.9360654f,
+            0.9882295f * 0.9882295f,
+            0.9987488f * 0.9987488f
         )
-        private val HILBERT_B = floatArrayOf(
-            0.4021921f,
-            0.8561711f,
-            0.9722910f,
-            0.9952885f
+        private val HILBERT_B_SQ = floatArrayOf(
+            0.4021921f * 0.4021921f,
+            0.8561711f * 0.8561711f,
+            0.9722910f * 0.9722910f,
+            0.9952885f * 0.9952885f
         )
 
         // Freeverb base comb/allpass delay lengths at 44.1 kHz
@@ -326,16 +326,23 @@ class LiveMicDspProcessor(
     private val hpfStage2 = Biquad()
     private var phaseSign: Float = 1f
 
-    // Stage 2: Soft-knee Noise Gate + 4-band stationary noise-floor denoiser
+    // Stage 2: Soft-knee Noise Gate + Dynamic Speaker-Bleed Echo Guard + 4-band denoiser
     private var gateEnv: Float = 0f
     private var gateGain: Float = 0f
     private var gateHoldSamplesRemaining: Int = 0
     private val gateAttackCoeff: Float = 1f - exp(-1.0 / (0.0015 * srFloat)).toFloat()
-    private val gateReleaseCoeff: Float = 1f - exp(-1.0 / (0.140 * srFloat)).toFloat()
+    private val gateReleaseCoeff: Float = 1f - exp(-1.0 / (0.065 * srFloat)).toFloat()
     private val gateEnvAttackCoeff: Float = 1f - exp(-1.0 / (0.002 * srFloat)).toFloat()
     private val gateEnvReleaseCoeff: Float = 1f - exp(-1.0 / (0.045 * srFloat)).toFloat()
-    private val gateHoldSamples: Int = max(1, (0.065f * srFloat).toInt())
-    private var gateThresholdLinear: Float = dbToLinear(-46f)
+    private val gateHoldSamples: Int = max(1, (0.032f * srFloat).toInt())
+    private var gateThresholdLinear: Float = dbToLinear(-37f)
+
+    // Zero-allocation speaker-bleed peak ring (~341 ms at 48 kHz = 64 hops x 256 samples)
+    private val speakerBleedRing = FloatArray(64)
+    private var speakerBleedRingWrite = 0
+    private var speakerBleedHopCounter = 0
+    private var currentHopOutPeak = 0f
+    private var recentSpeakerPeak = 0f
 
     // 4-band stationary denoiser (zero allocations)
     private val dnLowFilter = Biquad()
@@ -371,24 +378,29 @@ class LiveMicDspProcessor(
     private val binPersistCount = IntArray(FFT_HALF)
     private var feedbackDetectedTotal = 0
 
-    // Hilbert 4.5 Hz SSB frequency shifter state
-    private val hilbertStateA = FloatArray(4)
-    private val hilbertStateB = FloatArray(4)
-    private val hilbertPrevInA = FloatArray(4)
-    private val hilbertPrevInB = FloatArray(4)
+    // Hilbert 4.5 Hz SSB frequency shifter state (true 2nd-order all-pass delay lines, zero alloc)
+    private val hilbertX1A = FloatArray(4)
+    private val hilbertX2A = FloatArray(4)
+    private val hilbertY1A = FloatArray(4)
+    private val hilbertY2A = FloatArray(4)
+    private val hilbertX1B = FloatArray(4)
+    private val hilbertX2B = FloatArray(4)
+    private val hilbertY1B = FloatArray(4)
+    private val hilbertY2B = FloatArray(4)
     private var hilbertPrevSample = 0f
     private var hilbertOscPhase = 0f
     private val hilbertPhaseInc = TWO_PI * 4.5f / srFloat
 
-    // Stage 4: Dynamic 220 Hz Plosive & Boxy Mud Suppressor
+    // Stage 4: Static + Dynamic 220-235 Hz Plosive & Boxy Room Mud Suppressor
     private val mudDetectBp = Biquad()
     private val mudMidRefBp = Biquad()
+    private val mudStaticFilter = Biquad()
     private val mudCutFilter = Biquad()
     private var mudEnv = 0f
     private var mudMidRefEnv = 0f
     private var mudCurrentCutDb = 0f
     private var mudCoeffCountdown = 0
-    private var deMudStrength = 0.4f
+    private var deMudStrength = 0.62f
 
     // Stage 5: Voice Bass Boost + Psychoacoustic Sub-Harmonic Vocal Bass Synthesizer
     private val bassShelfFilter = Biquad()
@@ -555,6 +567,7 @@ class LiveMicDspProcessor(
 
         mudDetectBp.setBandPass(220f, 1.45f, srFloat)
         mudMidRefBp.setBandPass(1100f, 0.90f, srFloat)
+        mudStaticFilter.setBypass()
         mudCutFilter.setBypass()
 
         subFundBp.setBandPass(145f, 1.15f, srFloat)
@@ -603,6 +616,11 @@ class LiveMicDspProcessor(
         gateEnv = 0f
         gateGain = 0f
         gateHoldSamplesRemaining = 0
+        speakerBleedRing.fill(0f)
+        speakerBleedRingWrite = 0
+        speakerBleedHopCounter = 0
+        currentHopOutPeak = 0f
+        recentSpeakerPeak = 0f
         dnLowFilter.resetState()
         dnMidFilter.resetState()
         dnPresFilter.resetState()
@@ -615,14 +633,19 @@ class LiveMicDspProcessor(
         afdRingWrite = 0
         afdSamplesSinceHop = 0
         binPersistCount.fill(0)
-        hilbertStateA.fill(0f)
-        hilbertStateB.fill(0f)
-        hilbertPrevInA.fill(0f)
-        hilbertPrevInB.fill(0f)
+        hilbertX1A.fill(0f)
+        hilbertX2A.fill(0f)
+        hilbertY1A.fill(0f)
+        hilbertY2A.fill(0f)
+        hilbertX1B.fill(0f)
+        hilbertX2B.fill(0f)
+        hilbertY1B.fill(0f)
+        hilbertY2B.fill(0f)
         hilbertPrevSample = 0f
         hilbertOscPhase = 0f
         mudDetectBp.resetState()
         mudMidRefBp.resetState()
+        mudStaticFilter.resetState()
         mudCutFilter.resetState()
         mudCutFilter.setBypass()
         mudEnv = 0f
@@ -715,18 +738,21 @@ class LiveMicDspProcessor(
         gateThresholdLinear = dbToLinear(cfg.noiseGateThresholdDbfs)
         denoiseStrength = (cfg.neuralDenoiseStrengthPercent / 100f).coerceIn(0f, 1f)
 
-        // Stage 4: De-Mud
+        // Stage 4: Static + Dynamic De-Mud (removes boxy/hollow room resonance around 235 Hz)
         deMudStrength = (cfg.deMudCutPercent / 100f).coerceIn(0f, 1f)
         if (deMudStrength <= 0.01f) {
+            mudStaticFilter.setBypass()
             mudCutFilter.setBypass()
             mudCurrentCutDb = 0f
+        } else {
+            mudStaticFilter.setPeaking(235f, -deMudStrength * 3.2f, 1.45f, srFloat)
         }
 
-        // Stage 5: Voice Bass Boost & Sub-Harmonic Blend
+        // Stage 5: Tight Woofer-Style Voice Bass Boost & Sub-Harmonic Blend
         val bassNorm = (cfg.voiceBassBoostPercent / 100f).coerceIn(0f, 1f)
-        bassShelfFilter.setLowShelf(110f, bassNorm * 7.2f, 0.85f, srFloat)
-        chestPunchFilter.setPeaking(92f, bassNorm * 4.2f, 1.15f, srFloat)
-        subHarmonicBlend = (cfg.subHarmonicVoiceBassPercent / 100f).coerceIn(0f, 1f) * 0.55f
+        bassShelfFilter.setLowShelf(95f, bassNorm * 7.5f, 0.98f, srFloat)
+        chestPunchFilter.setPeaking(90f, bassNorm * 4.8f, 1.32f, srFloat)
+        subHarmonicBlend = (cfg.subHarmonicVoiceBassPercent / 100f).coerceIn(0f, 1f) * 0.62f
 
         // Stage 6: 5-Band Dedicated Vocal PEQ + Treble Air Shelf
         val bands = cfg.vocalBands
@@ -751,12 +777,12 @@ class LiveMicDspProcessor(
         // Stage 7: De-Esser
         deEssStrength = (cfg.deEsserPercent / 100f).coerceIn(0f, 1f)
 
-        // Stage 8: Broadcast FET/Optical Compressor
+        // Stage 8: Broadcast FET/Optical Compressor (controlled makeup so room floor stays dry)
         val compNorm = (cfg.compressorPunchPercent / 100f).coerceIn(0f, 1f)
         compActive = compNorm > 0.01f
-        compThresholdDb = -13f - compNorm * 13f // -13 .. -26 dBFS
+        compThresholdDb = -12f - compNorm * 11f // -12 .. -23 dBFS
         compRatio = 1.8f + compNorm * 4.7f      // 1.8:1 .. 6.5:1
-        val makeupDb = compNorm * 4.2f
+        val makeupDb = compNorm * 2.2f
         compMakeupLinear = dbToLinear(makeupDb)
 
         // Stage 9: Warm Tube / Harmonic Presence Exciter
@@ -765,10 +791,10 @@ class LiveMicDspProcessor(
         exciterDrive = 1.0f + presNorm * 2.6f
         exciterMix = presNorm * 0.24f
 
-        // Stage 10: Stereo Velvet Hall Reverb
+        // Stage 10: Stereo Velvet Hall Reverb (disabled under safetyCap to prevent internal echo)
         val room = cfg.reverbRoom
         val revMixNorm = (cfg.reverbMixPercent / 100f).coerceIn(0f, 1f)
-        reverbActive = room != LiveMicReverbRoom.OFF && revMixNorm > 0.005f
+        reverbActive = !safetyCap && room != LiveMicReverbRoom.OFF && revMixNorm > 0.005f
         reverbWetMix = if (reverbActive) revMixNorm * 0.58f else 0f
         val decayNorm = (cfg.reverbDecayPercent / 100f).coerceIn(0f, 1f)
         reverbFeedback = (0.48f + room.roomSize * 0.30f + decayNorm * 0.14f).coerceIn(0.45f, 0.91f)
@@ -777,19 +803,19 @@ class LiveMicDspProcessor(
         reverbPreDelaySamples = ((room.preDelayMs * srFloat) / 1000f).toInt()
             .coerceIn(0, reverbPreDelayBuf.size - 1)
 
-        // Stage 10: Stereo Damped Echo
-        echoEnabled = cfg.echoEnabled && cfg.echoMixPercent > 0.5f
+        // Stage 10: Stereo Damped Echo (disabled under safetyCap)
+        echoEnabled = !safetyCap && cfg.echoEnabled && cfg.echoMixPercent > 0.5f
         echoDelaySamplesL = ((cfg.echoDelayMs * srFloat) / 1000f).toInt().coerceIn(64, echoMaxSamples - 1)
         echoDelaySamplesR = (((cfg.echoDelayMs + 12f) * srFloat) / 1000f).toInt().coerceIn(64, echoMaxSamples - 1)
         echoFeedback = (cfg.echoFeedbackPercent / 100f).coerceIn(0f, 0.75f)
         echoWetMix = (cfg.echoMixPercent / 100f).coerceIn(0f, 1f) * 0.55f
 
-        // Stage 10: Stereo Vocal Widener
-        widenerAmount = (cfg.stereoWidenerPercent / 100f).coerceIn(0f, 1f) * 0.35f
+        // Stage 10: Stereo Vocal Widener (disabled under safetyCap)
+        widenerAmount = if (safetyCap) 0f else (cfg.stereoWidenerPercent / 100f).coerceIn(0f, 1f) * 0.35f
 
-        // Stage 12: Master Gain (capped safely when Phone Speaker Override is active)
+        // Stage 12: Master Gain (capped safely at -6 dB when Phone Speaker Override is active)
         val effectiveMasterDb = if (safetyCap) {
-            min(cfg.masterGainDb, -2.0f)
+            min(cfg.masterGainDb, -6.0f)
         } else {
             cfg.masterGainDb
         }
@@ -824,10 +850,12 @@ class LiveMicDspProcessor(
 
         val afdEnabled = cfg.feedbackDestroyerEnabled || safetyCap
         val afdSensitivity = if (safetyCap) max(cfg.feedbackSensitivityPercent, 85f) else cfg.feedbackSensitivityPercent
-        val hilbertEnabled = cfg.antiHowlFreqShiftEnabled
+        val hilbertEnabled = cfg.antiHowlFreqShiftEnabled || safetyCap
         val gateEnabled = cfg.noiseGateEnabled
-        val agcEnabled = cfg.autoGainLevelerEnabled
+        val agcEnabled = cfg.autoGainLevelerEnabled && !safetyCap
         val activeTarget = targetOutputActive
+        val bleedScale = if (safetyCap) 0.42f else 0.16f
+        val bleedCap = if (safetyCap) 0.18f else 0.11f
 
         var inSumSq = 0f
         var outSumSq = 0f
@@ -844,13 +872,15 @@ class LiveMicDspProcessor(
             // ---- Stage 1: Phase Invert + 4th-Order Butterworth Sub-Sonic / Plosive HPF ----
             var s = hpfStage2.process(hpfStage1.process(rawIn * phaseSign))
 
-            // ---- Stage 2: Smooth Soft-Knee Noise Gate + 4-Band Stationary Denoiser ----
+            // ---- Stage 2: Smooth Soft-Knee Noise Gate + Speaker-Bleed Echo Guard + Denoiser ----
             val absS = abs(s)
             gateEnv += (absS - gateEnv) * (if (absS > gateEnv) gateEnvAttackCoeff else gateEnvReleaseCoeff)
 
             if (gateEnabled) {
+                val bleedThreshold = min(recentSpeakerPeak * bleedScale, bleedCap)
+                val effectiveGateThreshold = max(gateThresholdLinear, bleedThreshold)
                 val targetGateGain: Float
-                if (gateEnv >= gateThresholdLinear) {
+                if (gateEnv >= effectiveGateThreshold) {
                     gateHoldSamplesRemaining = gateHoldSamples
                     targetGateGain = 1f
                     blockGateOpen = true
@@ -859,9 +889,12 @@ class LiveMicDspProcessor(
                     targetGateGain = 1f
                     blockGateOpen = true
                 } else {
-                    // Soft-knee downward expansion (3:1 below threshold, cleanly fading to 0.0)
-                    val ratio = (gateEnv / max(gateThresholdLinear, 1e-6f)).coerceIn(0f, 1f)
-                    val expanded = ratio * ratio * ratio
+                    val ratio = (gateEnv / max(effectiveGateThreshold, 1e-6f)).coerceIn(0f, 1f)
+                    val expanded = if (bleedThreshold > gateThresholdLinear) {
+                        ratio * ratio * ratio * ratio
+                    } else {
+                        ratio * ratio * ratio
+                    }
                     targetGateGain = if (expanded < 0.002f) 0f else expanded
                 }
                 val coeff = if (targetGateGain > gateGain) gateAttackCoeff else gateReleaseCoeff
@@ -898,7 +931,7 @@ class LiveMicDspProcessor(
                 s = processHilbertFrequencyShift(s)
             }
 
-            // ---- Stage 4: Dynamic 220 Hz Plosive & Boxy Mud Suppressor ----
+            // ---- Stage 4: Static 235 Hz + Dynamic 220 Hz Boxy Room Mud Suppressor ----
             if (deMudStrength > 0.01f) {
                 val mudSample = abs(mudDetectBp.process(s))
                 val refSample = abs(mudMidRefBp.process(s))
@@ -915,15 +948,15 @@ class LiveMicDspProcessor(
                     }
                     mudCurrentCutDb += (desiredCut - mudCurrentCutDb) * 0.25f
                     if (mudCurrentCutDb < -0.15f) {
-                        mudCutFilter.setPeaking(220f, mudCurrentCutDb, 1.35f, srFloat)
+                        mudCutFilter.setPeaking(220f, mudCurrentCutDb, 1.45f, srFloat)
                     } else {
                         mudCutFilter.setBypass()
                     }
                 }
-                s = mudCutFilter.process(s)
+                s = mudCutFilter.process(mudStaticFilter.process(s))
             }
 
-            // ---- Stage 5: Voice Bass Boost + Psychoacoustic Sub-Harmonic Vocal Bass Synthesizer ----
+            // ---- Stage 5: Tight Woofer Voice Bass Boost + Gated Sub-Harmonic Synthesizer ----
             var bassShaped = chestPunchFilter.process(bassShelfFilter.process(s))
             if (subHarmonicBlend > 0.005f) {
                 val fund = subFundBp.process(s)
@@ -933,8 +966,11 @@ class LiveMicDspProcessor(
                 subFundPrev = fund
                 val absFund = abs(fund)
                 subEnv += (absFund - subEnv) * (if (absFund > subEnv) 0.008f else 0.0012f)
-                val subWave = subOutLp.process(subFlipSign * subEnv)
-                bassShaped = subExcursionHpf.process(bassShaped + subWave * subHarmonicBlend)
+                val subRaw = subOutLp.process(subFlipSign * subEnv)
+                val subSaturated = tanh((subRaw * 1.35f).toDouble()).toFloat()
+                val lowLevelFade = (subEnv / 0.018f).coerceIn(0f, 1f)
+                val subGated = subSaturated * gateGain * lowLevelFade
+                bassShaped = subExcursionHpf.process(bassShaped + subGated * subHarmonicBlend)
             }
             s = bassShaped
 
@@ -966,12 +1002,15 @@ class LiveMicDspProcessor(
                 s -= sib * (1f - deEssGainSmooth)
             }
 
-            // ---- Stage 8: Auto-Gain Leveler + Broadcast FET/Optical Vocal Compressor ----
-            if (agcEnabled && blockGateOpen) {
+            // ---- Stage 8: Speech-Gated Auto-Gain Leveler + Broadcast FET/Optical Compressor ----
+            if (agcEnabled) {
                 agcRmsEnv += (abs(s) - agcRmsEnv) * agcEnvCoeff
-                if (agcRmsEnv > 0.006f) {
-                    val desiredAgc = (0.16f / agcRmsEnv).coerceIn(0.50f, 2.50f) // -6 dB .. +8 dB
+                val agcSpeechThreshold = max(gateThresholdLinear * 1.8f, 0.032f)
+                if (blockGateOpen && gateEnv > agcSpeechThreshold && agcRmsEnv > 0.012f) {
+                    val desiredAgc = (0.16f / agcRmsEnv).coerceIn(0.50f, 1.68f) // -6 dB .. +4.5 dB
                     agcGain += (desiredAgc - agcGain) * agcGainCoeff
+                } else {
+                    agcGain += (1.0f - agcGain) * agcGainCoeff
                 }
                 s *= agcGain
             }
@@ -994,7 +1033,8 @@ class LiveMicDspProcessor(
                 if (grDb < maxCompGrDb) maxCompGrDb = grDb
                 val targetCompLinear = dbToLinear(grDb)
                 compGainLinear += (targetCompLinear - compGainLinear) * 0.25f
-                s *= compGainLinear * compMakeupLinear
+                val gatedMakeup = 1f + (compMakeupLinear - 1f) * gateGain
+                s *= compGainLinear * gatedMakeup
             }
 
             // ---- Stage 9: Warm Tube / Harmonic Presence Exciter (2.8-6 kHz) ----
@@ -1023,9 +1063,9 @@ class LiveMicDspProcessor(
                 outR = s - delayed * widenerAmount * 0.45f
             }
 
-            // Stereo Velvet Hall Reverb
+            // Stereo Velvet Hall Reverb (send gated by gateGain so speaker bleed never builds up tails)
             if (reverbActive) {
-                reverbPreDelayBuf[reverbPreDelayWrite] = s
+                reverbPreDelayBuf[reverbPreDelayWrite] = s * gateGain
                 var preRead = reverbPreDelayWrite - reverbPreDelaySamples
                 if (preRead < 0) preRead += reverbPreDelayBuf.size
                 val revIn = reverbPreDelayBuf[preRead] * 0.22f
@@ -1047,7 +1087,7 @@ class LiveMicDspProcessor(
                 outR = outR * dryGain + accR * reverbWetMix
             }
 
-            // Stereo Damped Slapback / Stage Echo (3.8 kHz lowpass-damped repeats)
+            // Stereo Damped Slapback / Stage Echo (send gated by gateGain)
             if (echoEnabled) {
                 var rL = echoWriteIdx - echoDelaySamplesL
                 if (rL < 0) rL += echoMaxSamples
@@ -1059,8 +1099,9 @@ class LiveMicDspProcessor(
                 echoDampStateL += (tapL - echoDampStateL) * echoDampAlpha
                 echoDampStateR += (tapR - echoDampStateR) * echoDampAlpha
 
-                echoBufL[echoWriteIdx] = sanitize(s + echoDampStateR * echoFeedback)
-                echoBufR[echoWriteIdx] = sanitize(s + echoDampStateL * echoFeedback)
+                val echoSend = s * gateGain
+                echoBufL[echoWriteIdx] = sanitize(echoSend + echoDampStateR * echoFeedback)
+                echoBufR[echoWriteIdx] = sanitize(echoSend + echoDampStateL * echoFeedback)
                 echoWriteIdx++
                 if (echoWriteIdx >= echoMaxSamples) echoWriteIdx = 0
 
@@ -1133,6 +1174,22 @@ class LiveMicDspProcessor(
             outSumSq += monoOut * monoOut
             val absOut = max(abs(finalL), abs(finalR))
             if (absOut > outPeak) outPeak = absOut
+            if (absOut > currentHopOutPeak) currentHopOutPeak = absOut
+
+            speakerBleedHopCounter++
+            if (speakerBleedHopCounter >= FFT_HOP) {
+                speakerBleedHopCounter = 0
+                speakerBleedRing[speakerBleedRingWrite] = currentHopOutPeak
+                currentHopOutPeak = 0f
+                speakerBleedRingWrite++
+                if (speakerBleedRingWrite >= speakerBleedRing.size) speakerBleedRingWrite = 0
+                var maxRecent = 0f
+                for (b in 0 until speakerBleedRing.size) {
+                    val v = speakerBleedRing[b]
+                    if (v > maxRecent) maxRecent = v
+                }
+                recentSpeakerPeak = maxRecent
+            }
 
             if (i % waveStep == 0) {
                 val wIdx = i / waveStep
@@ -1198,24 +1255,28 @@ class LiveMicDspProcessor(
     }
 
     private fun processHilbertFrequencyShift(x: Float): Float {
-        // Branch A (4 cascaded 1st-order all-pass stages)
-        var a = x
-        for (k in 0 until 4) {
-            val coeff = HILBERT_A[k]
-            val y = coeff * (a - hilbertStateA[k]) + hilbertPrevInA[k]
-            hilbertPrevInA[k] = a
-            hilbertStateA[k] = sanitize(y)
-            a = hilbertStateA[k]
-        }
-        // Branch B (1-sample delayed input through quadrature all-pass stages)
-        var b = hilbertPrevSample
+        // Branch A: 1-sample delay + 4 cascaded 2nd-order all-pass stages (-c + z^-2) / (1 - c * z^-2)
+        var a = hilbertPrevSample
         hilbertPrevSample = x
         for (k in 0 until 4) {
-            val coeff = HILBERT_B[k]
-            val y = coeff * (b - hilbertStateB[k]) + hilbertPrevInB[k]
-            hilbertPrevInB[k] = b
-            hilbertStateB[k] = sanitize(y)
-            b = hilbertStateB[k]
+            val c = HILBERT_A_SQ[k]
+            val y = sanitize(c * (hilbertY2A[k] - a) + hilbertX2A[k])
+            hilbertX2A[k] = hilbertX1A[k]
+            hilbertX1A[k] = a
+            hilbertY2A[k] = hilbertY1A[k]
+            hilbertY1A[k] = y
+            a = y
+        }
+        // Branch B: 4 cascaded 2nd-order all-pass stages (leads Branch A by 90 deg across 100 Hz - 15 kHz)
+        var b = x
+        for (k in 0 until 4) {
+            val c = HILBERT_B_SQ[k]
+            val y = sanitize(c * (hilbertY2B[k] - b) + hilbertX2B[k])
+            hilbertX2B[k] = hilbertX1B[k]
+            hilbertX1B[k] = b
+            hilbertY2B[k] = hilbertY1B[k]
+            hilbertY1B[k] = y
+            b = y
         }
 
         val c = cos(hilbertOscPhase.toDouble()).toFloat()
@@ -1223,8 +1284,8 @@ class LiveMicDspProcessor(
         hilbertOscPhase += hilbertPhaseInc
         if (hilbertOscPhase >= TWO_PI) hilbertOscPhase -= TWO_PI
 
-        // Upper single-sideband frequency shift (+4.5 Hz)
-        return a * c - b * s
+        // True constant-envelope upper single-sideband frequency shift (+4.5 Hz)
+        return b * c - a * s
     }
 
     private fun analyzeSpectrumAndFeedback(afdEnabled: Boolean, sensitivityPercent: Float) {
@@ -1270,7 +1331,7 @@ class LiveMicDspProcessor(
         val binHz = srFloat / FFT_SIZE.toFloat()
         var totalMag = 0f
         var logSum = 0f
-        val minBin = max(2, (180f / binHz).toInt())
+        val minBin = max(2, (130f / binHz).toInt())
         val maxBin = min(FFT_HALF - 4, (12_000f / binHz).toInt())
         val spanCount = max(1, maxBin - minBin + 1)
 
@@ -1345,7 +1406,7 @@ class LiveMicDspProcessor(
             val yR = fftMag[bestBin + 1]
             val denom = (yL - 2f * yC + yR)
             val delta = if (abs(denom) > 1e-7f) (0.5f * (yL - yR) / denom).coerceIn(-0.5f, 0.5f) else 0f
-            val exactHz = ((bestBin + delta) * binHz).coerceIn(180f, 12_000f)
+            val exactHz = ((bestBin + delta) * binHz).coerceIn(130f, 12_000f)
             deployOrDeepenFeedbackNotch(exactHz)
             binPersistCount[bestBin] = persistRequired / 2
         }
@@ -1377,7 +1438,7 @@ class LiveMicDspProcessor(
             val f = afdNotchFreqHz[i]
             if (f > 0f && abs(f - freqHz) / f < 0.04f) {
                 afdNotchFreqHz[i] = f * 0.7f + freqHz * 0.3f
-                afdNotchTargetDepthDb[i] = max(-15.0f, afdNotchTargetDepthDb[i] - 3.0f)
+                afdNotchTargetDepthDb[i] = max(-18.0f, afdNotchTargetDepthDb[i] - 3.0f)
                 afdNotchLastSeenFrame[i] = afdAnalysisFrameCounter
                 return
             }

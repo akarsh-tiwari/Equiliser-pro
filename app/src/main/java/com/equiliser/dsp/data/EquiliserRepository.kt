@@ -32,6 +32,7 @@ import com.equiliser.dsp.model.EqStageMode
 import com.equiliser.dsp.model.EquiliserBackupPayload
 import com.equiliser.dsp.model.LiveMicConfig
 import com.equiliser.dsp.model.LiveMicPresetId
+import com.equiliser.dsp.model.LiveMicReverbRoom
 import com.equiliser.dsp.model.OutputDeviceProfile
 import com.equiliser.dsp.model.PersistedDspConfig
 import com.equiliser.dsp.model.QuickTileTapMode
@@ -172,7 +173,7 @@ class EquiliserRepository internal constructor(
             callClarityEnabled = true,
             autoPreviewOnPresetTap = false,
             stealthNotificationMode = true,
-            schemaVersion = 9,
+            schemaVersion = 10,
             volumeBoostDb = harman.volumeBoostDb,
             speakerHighPassHz = harman.highPassHz,
             smartIdleAutoOffEnabled = true,
@@ -210,8 +211,11 @@ class EquiliserRepository internal constructor(
             defaultInitialConfig()
         } else {
             runCatching {
-                val parsed = sanitizeConfig(gson.fromJson(raw, PersistedDspConfig::class.java))
-                    .copy(appOperatingMode = AppOperatingMode.MUSIC_EQ)
+                val sanitized = sanitizeConfig(gson.fromJson(raw, PersistedDspConfig::class.java))
+                val parsed = sanitized.copy(
+                    appOperatingMode = AppOperatingMode.MUSIC_EQ,
+                    liveMicConfig = sanitized.liveMicConfig.copy(allowPhoneSpeakerOverride = false)
+                )
                 when {
                     v5Decrypted != null -> parsed
                     v4Decrypted != null || v3Raw != null -> parsed.copy(autoPreviewOnPresetTap = false)
@@ -527,10 +531,21 @@ class EquiliserRepository internal constructor(
             )
         } ?: com.equiliser.dsp.audio.power.BikeModeState()
         val cleanAppOperatingMode = (cfg.appOperatingMode as AppOperatingMode?) ?: AppOperatingMode.MUSIC_EQ
-        val cleanLiveMicConfig = (cfg.liveMicConfig as LiveMicConfig?)?.sanitized() ?: LiveMicConfig()
+        val rawLiveMic = (cfg.liveMicConfig as LiveMicConfig?)?.sanitized() ?: LiveMicConfig()
+        val cleanLiveMicConfig = if (
+            cfg.schemaVersion < 10 &&
+            rawLiveMic.activePresetId == LiveMicPresetId.STAGE_DYNAMIC_PA.id &&
+            (rawLiveMic.reverbRoom == LiveMicReverbRoom.STUDIO_BOOTH || rawLiveMic.noiseGateThresholdDbfs <= -44f)
+        ) {
+            LiveMicPresetId.STAGE_DYNAMIC_PA.toLiveMicConfig(rawLiveMic).copy(
+                allowPhoneSpeakerOverride = false
+            )
+        } else {
+            rawLiveMic
+        }
 
         return cfg.copy(
-            schemaVersion = 9,
+            schemaVersion = 10,
             autoGenrePresetMode = cleanSmartAuto,
             aiAdaptivePresetMode = cleanAiAdaptive,
             activePresetId = canonicalActiveId,

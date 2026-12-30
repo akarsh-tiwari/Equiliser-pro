@@ -37,6 +37,7 @@ import com.equiliser.dsp.audio.dsp.telemetry.BroadcastTelemetryEngine
 import com.equiliser.dsp.audio.dsp.telemetry.SignalChainTelemetry
 import com.equiliser.dsp.model.ActiveSessionInfo
 import com.equiliser.dsp.model.AppEqProfile
+import com.equiliser.dsp.model.AppOperatingMode
 import com.equiliser.dsp.model.ConnectedAudioOutput
 import com.equiliser.dsp.model.DspConstants
 import com.equiliser.dsp.model.EngineRuntimeState
@@ -1398,7 +1399,7 @@ class DspEngineManager(context: Context) {
             return
         }
 
-        if (cfg.attachGlobalMix) {
+        if (cfg.attachGlobalMix && cfg.appOperatingMode != AppOperatingMode.PRO_LIVE_MIC) {
             if (!activeBundles.containsKey(GLOBAL_SESSION_ID)) {
                 attachOrUpdateSessionInternal(GLOBAL_SESSION_ID, "System Global Mix")
             }
