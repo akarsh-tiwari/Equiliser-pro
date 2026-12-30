@@ -105,7 +105,7 @@
     <string name="label_version_format">v%1$s (Build %2$d)</string>
     <string name="label_compat_badge">Android 9 – 17+ Ready • 16 KB Aligned</string>
     <string name="label_wear_bridge">Wear OS Control Bridge Active (/eq/toggle, /eq/preset)</string>
-    <string name="btn_whats_new">What\'s New (v1.1.3)</string>
+    <string name="btn_whats_new">What\'s New (v1.1.4)</string>
     <string name="btn_check_updates">Check Updates</string>
     <string name="btn_rate_app">Rate App</string>
     <string name="btn_replay_onboarding">Setup Wizard</string>
@@ -172,9 +172,9 @@
     <string name="btn_grant">Allow</string>
     <string name="btn_granted">Granted ✓</string>
 
-    <!-- What's New (v1.1.3) -->
-    <string name="whats_new_badge">v1.1.3 • WHAT\'S NEW</string>
-    <string name="whats_new_title">What\'s New in Equiliser Pro v1.1.3</string>
+    <!-- What's New (v1.1.4) -->
+    <string name="whats_new_badge">v1.1.4 • WHAT\'S NEW</string>
+    <string name="whats_new_title">What\'s New in Equiliser Pro v1.1.4</string>
     <string name="whats_new_subtitle">Highlights in this release:</string>
     <string name="whats_new_cta">Got It</string>
     <string name="wn_item1_title">Studio Category Tabs &amp; Interactive Graph</string>
@@ -206,7 +206,7 @@
     <string name="btn_got_it">Got It</string>
     <string name="btn_cancel">Cancel</string>
 
-    <!-- Simple / Pro Mode & Standby Labels (v1.1.3) -->
+    <!-- Simple / Pro Mode & Standby Labels (v1.1.4) -->
     <string name="mode_simple">Simple</string>
     <string name="mode_pro">Pro</string>
     <string name="status_standby">STANDBY</string>
