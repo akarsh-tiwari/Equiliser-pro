@@ -13,7 +13,7 @@
 [![Core DSP](https://img.shields.io/badge/core--dsp-C%2B%2B20%20SIMD-00599C?style=flat-square&logo=cplusplus&logoColor=white)](core-dsp/)
 [![License](https://img.shields.io/badge/license-Commercial-334155?style=flat-square)](PRIVACY_POLICY.md)
 
-[Downloads](#downloads) · [What's New](#whats-new-in-v111) · [Features](#features) · [Screenshots](#screenshots) · [Setup & Permissions](#setup-and-permissions) · [Architecture](#architecture) · [Build](#building-from-source)
+[Downloads](#downloads) · [What's New](#whats-new-in-v112) · [Features](#features) · [Screenshots](#screenshots) · [Setup & Permissions](#setup-and-permissions) · [Architecture](#architecture) · [Build](#building-from-source)
 
 </div>
 
@@ -40,9 +40,10 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
 
 ## What's New in `v1.1.2`
 
-- **Direct in-app updates (Android):** When a new release is out, you get a notification with a **Download & Install** action. The APK downloads inside the app with a live progress bar, checks SHA-256 against `SHA256SUMS.txt`, validates package name, version code, and signing certificate, then hands off to Android's system package installer via `FileProvider`.
-- **Security and safety hardening:** Guarded `eqpro://action/...` deep links behind the opt-in automation toggle, capped document imports at 5 MiB, restricted updater URLs strictly to `akarsh-tiwari/Equiliser-pro` across Android, macOS, Windows, and Safari, hardened LAN Studio remote endpoints (PIN lockout, auth timeout, IP validation), and locked Windows' update IPC to main-process-verified metadata.
-- **Audio and platform fixes:** Eliminated `NaN`/`Inf` propagation in `core-dsp`, fixed 8 kHz multiband crossover bounds, added sample-rate compensation for DC blockers and dynamic EQ smoothing, kept Ear Health boost lock and Daily Modes active during 3D Orbit and sleep fade on Android, fixed macOS calibration mic checks and stereo pan unity gain, fixed Windows `RESTORE_BACKUP` and live RMS metering, and fixed Safari `isoGainsDb` mapping and background message sender checks.
+- **Pro Live Mic Console & Dual-Mode Switcher (Android):** Switch cleanly between **Music / EQ** and **Pro Live Mic** from the top dual-mode bar with isolated routing and automatic conflict handling so live vocals and music EQ never fight each other.
+- **12-stage zero-allocation real-time vocal DSP:** Dedicated `LiveMicDspProcessor` running on `THREAD_PRIORITY_URGENT_AUDIO` with 4th-order Butterworth HPF, studio noise gate + 4-band stationary denoiser, **Auto Feedback Destroyer (AFD)** (512-pt FFT + 6 dynamic notches) with 4.5 Hz Hilbert SSB frequency shift, dynamic 220 Hz de-mud cut, voice bass & sub-harmonic synthesizer, 5-band Vocal PEQ + treble air, split-band de-esser, auto-gain leveler & FET/optical compressor, warm tube presence exciter, stereo Velvet Hall reverb / damped stage echo / stereo widener, click-free 25 ms cosine mute/PTT ramp, and a `-0.5 dBFS` lookahead brickwall limiter.
+- **8 vocal presets, Push-To-Talk & hardware safety guards:** Full-bandwidth stereo A2DP routing (`MODE_NORMAL`, no BT SCO hijacking), explicit built-in phone speaker acoustic feedback safety guard (with gain-capped test override and auto-mute on sudden speaker disconnect), automatic call reclaim, 8 industry vocal presets, bilingual English/Hindi UI, and opt-in `microphone` foreground service with live **Mute / Unmute** and **Stop Mic** notification actions.
+- **Lifecycle & audio-focus hardening:** Preserved active Live Mic foreground notifications when reopening the app, released `AudioFocus` on init failure, reset ON-AIR state cleanly on unexpected stream interruption, and kept active in-app Music EQ sessions alive when stopping Live Mic.
 
 Full release history lives in [CHANGELOG.md](CHANGELOG.md).
 
@@ -100,7 +101,7 @@ Full release history lives in [CHANGELOG.md](CHANGELOG.md).
 
 1. Install `Equiliser-Pro-v1.1.2-release.apk` from [Releases](https://github.com/akarsh-tiwari/Equiliser-pro/releases/latest). Future releases can be downloaded and installed directly inside the app.
 2. **Permissions (only what you use):**
-   - **Notifications & Foreground Service (`mediaPlayback|mediaProjection`):** Keeps DSP active during background playback, calls, and Watch Party host capture. No passive microphone foreground service is used on Android 15/16.
+   - **Notifications & Foreground Service (`mediaPlayback|mediaProjection|microphone`):** Keeps DSP active during background playback, calls, and Watch Party host capture. The `microphone` foreground service type is activated strictly when you tap **ON AIR** in **Pro Live Mic Mode** with `RECORD_AUDIO` granted — zero passive background microphone access.
    - **Install Unknown Apps (`REQUEST_INSTALL_PACKAGES`):** Used solely for user-initiated in-app updates fetched over HTTPS from `akarsh-tiwari/Equiliser-pro`, verified by SHA-256 and signing certificate before opening Android's package installer.
    - **Audio / Visualizer (`RECORD_AUDIO`, optional):** Reads live playback FFT energy for meters, Edge Glow, and foreground-only opt-in calibration sweeps. Nothing is recorded to disk.
    - **Display Over Other Apps (optional):** Needed only for outside-app Edge Glow and the Floating Mini Pill.

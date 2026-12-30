@@ -809,7 +809,7 @@ class EquiliserDspService : Service() {
                         notification = buildLiveMicNotification(cfg, app.liveMicEngine.runtimeStateFlow.value),
                         notifId = LIVE_MIC_NOTIFICATION_ID
                     )
-                } else if (cfg.dspEnabled && (cfg.permanentBackgroundMode || isCallActive)) {
+                } else if (cfg.dspEnabled && (cfg.permanentBackgroundMode || isCallActive || mediaProjectionModeActive)) {
                     cancelLiveMicNotification(this)
                     ensureNotificationChannels()
                     promoteForeground(
@@ -820,14 +820,22 @@ class EquiliserDspService : Service() {
                         ),
                         notifId = if (isCallActive) CALL_NOTIFICATION_ID else NOTIFICATION_ID
                     )
-                } else {
+                } else if (cfg.dspEnabled && app.isSessionActive) {
                     demoteForegroundAndClearNotifications()
-                    stopSelf(startId)
+                    return START_NOT_STICKY
+                } else {
+                    if (mustPromoteForContract) {
+                        scheduleSafeStop(startId = startId, demoteBeforeStop = false)
+                    } else {
+                        demoteForegroundAndClearNotifications()
+                        stopSelf(startId)
+                    }
                     return START_NOT_STICKY
                 }
             }
             ACTION_STOP_LIVE_MIC -> {
-                if (cfg.dspEnabled && (cfg.permanentBackgroundMode || isCallActive)) {
+                if (cfg.dspEnabled && (cfg.permanentBackgroundMode || isCallActive || mediaProjectionModeActive)) {
+                    cancelLiveMicNotification(this)
                     ensureNotificationChannels()
                     promoteForeground(
                         notification = buildServiceNotification(
@@ -837,9 +845,16 @@ class EquiliserDspService : Service() {
                         ),
                         notifId = if (isCallActive) CALL_NOTIFICATION_ID else NOTIFICATION_ID
                     )
-                } else {
+                } else if (cfg.dspEnabled && app.isSessionActive) {
                     demoteForegroundAndClearNotifications()
-                    stopSelf(startId)
+                    return START_NOT_STICKY
+                } else {
+                    if (mustPromoteForContract) {
+                        scheduleSafeStop(startId = startId, demoteBeforeStop = false)
+                    } else {
+                        demoteForegroundAndClearNotifications()
+                        stopSelf(startId)
+                    }
                     return START_NOT_STICKY
                 }
             }

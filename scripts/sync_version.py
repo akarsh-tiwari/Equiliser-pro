@@ -350,6 +350,7 @@ def sync_all(version: str, *, check_only: bool) -> list[str]:
         [
             (rf"(v){ANY_SEMVER_PATTERN}", rf"\g<1>{version}"),
             (r"(#-quick-downloads-v)\d+", rf"\g<1>{anchor_ver}"),
+            (r"(#whats-new-in-v)\d+", rf"\g<1>{anchor_ver}"),
         ],
         check_only=check_only,
         changed=changed,

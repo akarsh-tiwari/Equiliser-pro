@@ -860,6 +860,9 @@ class LiveMicEngine(
         if (recHandle == null || trackHandle == null) {
             recHandle?.record?.let { runCatching { it.release() } }
             trackHandle?.track?.let { runCatching { it.release() } }
+            synchronized(stateLock) {
+                abandonAudioFocusLocked()
+            }
             isOnAirDesired = false
             _isOnAirFlow.value = false
             _runtimeStateFlow.value = buildIdleSnapshot(
@@ -993,10 +996,25 @@ class LiveMicEngine(
             runCatching { disabledAec?.release() }
             runCatching { disabledAgc?.release() }
 
-            if (generationCounter.get() == expectedGen && !isOnAirDesired) {
-                _isOnAirFlow.value = false
-                _runtimeStateFlow.value = buildIdleSnapshot()
-                _visualizerFrameFlow.value = VisualizerFrame()
+            if (generationCounter.get() == expectedGen) {
+                val unexpectedExit = isOnAirDesired
+                if (unexpectedExit) {
+                    synchronized(stateLock) {
+                        isOnAirDesired = false
+                        isPttHeldFlag = false
+                        abandonAudioFocusLocked()
+                    }
+                    _isOnAirFlow.value = false
+                    _runtimeStateFlow.value = buildIdleSnapshot(
+                        safetyOverride = LiveMicSafetyStatus.AUDIO_HARDWARE_ERROR,
+                        messageOverride = "Live microphone audio stream was interrupted. Tap ON AIR to reconnect."
+                    )
+                    _visualizerFrameFlow.value = VisualizerFrame()
+                } else {
+                    _isOnAirFlow.value = false
+                    _runtimeStateFlow.value = buildIdleSnapshot()
+                    _visualizerFrameFlow.value = VisualizerFrame()
+                }
             }
         }
     }

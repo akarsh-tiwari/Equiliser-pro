@@ -66,7 +66,8 @@ Every Android permission declared in `AndroidManifest.xml` exists strictly for l
 | Permission | Required? | Purpose & Graceful Degradation When Denied | Off-Device? |
 |---|---|---|---|
 | `MODIFY_AUDIO_SETTINGS` | Core | Attaches hardware `DynamicsProcessing`, `Equalizer`, and `LoudnessEnhancer` DSP stages to local media/call sessions. | **No** |
-| `FOREGROUND_SERVICE` & `FOREGROUND_SERVICE_MEDIA_PLAYBACK` | Core | Keeps active DSP filters alive during background media or VoIP playback (`mediaPlayback|mediaProjection` FGS types — no passive microphone FGS on Android 15/16). | **No** |
+| `FOREGROUND_SERVICE` & `FOREGROUND_SERVICE_MEDIA_PLAYBACK` | Core | Keeps active DSP filters alive during background media or VoIP playback (`mediaPlayback|mediaProjection` FGS types). | **No** |
+| `FOREGROUND_SERVICE_MICROPHONE` | Strictly Optional | Activated solely when the user explicitly taps **ON AIR** in **Pro Live Mic Mode** with `RECORD_AUDIO` granted for RAM-only real-time vocal passthrough with zero recording, disk storage, or upload. Never activated passively in the background. | **No** |
 | `RECORD_AUDIO` | Optional | Live FFT visualization, opt-in Mic Calibration sweep (**foregrounded only**), and RAM-only Ambient Noise Detection. **When denied:** core DSP works normally with synthetic beat-reactive fallback visuals. | **No** |
 | `SYSTEM_ALERT_WINDOW` | Strictly Optional | Non-touch-blocking Outside-App Edge Glow and optional Floating Mini EQ Pill. Requested only after an explicit rationale dialog. **When denied:** gracefully degrades to in-app Edge Glow and in-app controls. | **No** |
 | `PACKAGE_USAGE_STATS` | Strictly Optional | Automatic Per-App EQ preset switching based on the active foreground media/game app. Requested only after an explicit rationale dialog. **When denied:** gracefully degrades to manual preset selection and active audio-session detection. | **No** |

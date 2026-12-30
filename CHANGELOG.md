@@ -2,6 +2,17 @@
 
 All notable changes to **Equiliser Pro** are documented in this file. The root `VERSION` file is the single source of truth across Android, macOS, Windows, and Safari.
 
+## [1.1.2] - 2026-12-30
+
+### Pro Live Mic Console & Real-Time Vocal DSP (Android)
+- **Phase 1 — 12-Stage Vocal DSP & Low-Latency Engine (`LiveMicDspProcessor.kt`, `LiveMicEngine.kt`):** Added a zero-allocation `AudioRecord` → DSP → `AudioTrack` real-time vocal chain (4th-order HPF, soft-knee noise gate + 4-band stationary denoiser, 512-pt FFT Auto Feedback Destroyer with 6 dynamic notches + 4.5 Hz Hilbert SSB shift, dynamic 220 Hz de-mud suppressor, voice bass + sub-harmonic synthesizer, 5-band Vocal PEQ + treble air, split-band de-esser, auto-gain leveler + FET/optical compressor, tube presence exciter, stereo Velvet Hall reverb / damped echo / stereo widener, 25 ms raised-cosine mute/PTT ramp, and `-0.5 dBFS` lookahead brickwall limiter). Keeps `AudioManager.MODE_NORMAL` for full-bandwidth stereo A2DP routing and enforces a built-in phone speaker feedback safety guard (plus gain-capped test override and auto-mute on sudden disconnect).
+- **Phase 2 — Foreground Service, Telemetry & Conflict Orchestration (`EquiliserApp.kt`, `EquiliserDspService.kt`, `EquiliserViewModel.kt`):** Integrated `LiveMicEngine` across app scope with automatic phone/VoIP call reclaim, opt-in `FOREGROUND_SERVICE_MICROPHONE` strictly gated to API 30+ while ON AIR with `RECORD_AUDIO` granted, dedicated Live Mic notification (`ID 4106`) with Mute/Unmute & Stop Mic actions, and live `BroadcastMeterSnapshot` / `SignalChainTelemetry` feeds.
+- **Phase 3 — Pro Live Mic Console UI & Unit Tests (`ProLiveMicConsole.kt`, `EquiliserScreen.kt`, `AppIcons.kt`, `strings.xml`, `values-hi/strings.xml`):** Added the top Dual-Mode Switcher (`Music / EQ` vs `Pro Live Mic`), Hero Stage Deck (ON AIR, Push-To-Talk hold pad, Cough/Mute, Anti-Howl Reset, live LED meters), 8 industry vocal presets, collapsible Pro Vocal Rack, full English & Hindi strings, and unit test suites (`LiveMicPhase1Test`, `LiveMicPhase2Test`, `LiveMicDspProcessorTest`).
+
+### Lifecycle, Audio Focus & Release Hygiene
+- Preserved active Live Mic foreground notification (`4106`) across `MainActivity.onStart()`, abandoned `AudioFocus` on stream initialization failure and reset ON-AIR state cleanly on abnormal stream exit in `LiveMicEngine`, and stopped `EquiliserDspService` from killing active in-app Music EQ sessions when Live Mic stops.
+- Removed/gitignored `public/assets/aistudio/` to keep CI clean, extended `scripts/sync_version.py` to keep the README `What's New` anchor synced, updated `windows/package-lock.json` to `1.1.2`, and refreshed `README.md` and `PRIVACY_POLICY.md` for `FOREGROUND_SERVICE_MICROPHONE`.
+
 ## [1.1.1] - 2026-12-30
 
 ### In-App Update Download, Verify & Install (Android)

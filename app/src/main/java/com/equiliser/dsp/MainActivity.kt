@@ -237,11 +237,11 @@ class MainActivity : AppCompatActivity() {
             runCatching {
                 if (cfg.dspEnabled) {
                     app.ensureSessionActive()
-                    if (!cfg.permanentBackgroundMode) {
+                    if (!cfg.permanentBackgroundMode && !app.liveMicEngine.isOnAirActive) {
                         EquiliserDspService.clearAllNotifications(this@MainActivity)
                     }
                     EquiliserDspService.ensureRunning(this@MainActivity, cfg.permanentBackgroundMode)
-                } else {
+                } else if (!app.liveMicEngine.isOnAirActive) {
                     EquiliserDspService.clearAllNotifications(this@MainActivity)
                 }
             }.onFailure {
