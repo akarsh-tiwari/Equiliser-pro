@@ -2,6 +2,7 @@ package com.equiliser.dsp.service
 
 import android.Manifest
 import android.app.AlarmManager
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -31,12 +32,16 @@ import com.equiliser.dsp.EquiliserApp
 import com.equiliser.dsp.MainActivity
 import com.equiliser.dsp.R
 import com.equiliser.dsp.audio.BluetoothPresetController
+import com.equiliser.dsp.audio.mic.LiveMicHardwareButtonController
+import com.equiliser.dsp.audio.mic.LiveMicHudMode
 import com.equiliser.dsp.audio.mic.LiveMicRuntimeSnapshot
 import com.equiliser.dsp.crash.CrashReporter
 import com.equiliser.dsp.model.AppOperatingMode
 import com.equiliser.dsp.model.LiveMicPresetId
 import com.equiliser.dsp.model.PersistedDspConfig
 import com.equiliser.dsp.overlay.EdgeLightingOverlayController
+import com.equiliser.dsp.overlay.LiveMicStatusOverlayController
+import com.equiliser.dsp.overlay.LockScreenMicActivity
 import com.equiliser.dsp.preset.BuiltInPresets
 import com.equiliser.dsp.receiver.InternalAlarmReceiver
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -266,6 +271,8 @@ class EquiliserDspService : Service() {
     private var configSyncJob: Job? = null
     private var overlayJob: Job? = null
     private var pillOverlayJob: Job? = null
+    private var liveMicHudJob: Job? = null
+    private var liveMicTelemetryHudJob: Job? = null
     private var callSafetyWatchdogJob: Job? = null
     private var receiverRegistered = false
     private var screenReceiverRegistered = false
@@ -278,6 +285,9 @@ class EquiliserDspService : Service() {
     private var pendingStopRunnable: Runnable? = null
     private lateinit var edgeOverlayController: EdgeLightingOverlayController
     private lateinit var floatingMiniPillController: com.equiliser.dsp.overlay.FloatingMiniEqPillController
+    private var liveMicHardwareButtonController: LiveMicHardwareButtonController? = null
+    private var liveMicHudOverlayController: LiveMicStatusOverlayController? = null
+    private var lastHandledHudEventId: Long = 0L
 
     private val delayedModeNormalCheckRunnable = Runnable {
         val app = application as EquiliserApp
@@ -331,6 +341,7 @@ class EquiliserDspService : Service() {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     app.visualizerEngine.setScreenInteractive(false)
+                    app.liveMicEngine.setScreenInteractive(false)
                     if (::edgeOverlayController.isInitialized) {
                         edgeOverlayController.detach()
                     }
@@ -340,6 +351,7 @@ class EquiliserDspService : Service() {
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     app.visualizerEngine.setScreenInteractive(true)
+                    app.liveMicEngine.setScreenInteractive(true)
                     val cfg = app.repository.configFlow.value
                     if (cfg.dspEnabled && (cfg.permanentBackgroundMode || app.dspEngine.isCallActiveFlow.value)) {
                         app.dspEngine.verifyAndReattachActiveSessions()
@@ -398,7 +410,30 @@ class EquiliserDspService : Service() {
 
         val app = application as EquiliserApp
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
-        app.visualizerEngine.setScreenInteractive(pm?.isInteractive ?: true)
+        val isInteractiveNow = pm?.isInteractive ?: true
+        app.visualizerEngine.setScreenInteractive(isInteractiveNow)
+        app.liveMicEngine.setScreenInteractive(isInteractiveNow)
+        runCatching {
+            liveMicHudOverlayController = LiveMicStatusOverlayController(this)
+        }.onFailure {
+            CrashReporter.recordNonFatal(this, "liveMicHudOverlayController.init", it)
+        }
+        runCatching {
+            liveMicHardwareButtonController = LiveMicHardwareButtonController(
+                context = this,
+                onActivateMicOn = { src ->
+                    app.liveMicEngine.activateMicFromHardwareButton(src)
+                },
+                onDeactivateMicOff = { src ->
+                    app.liveMicEngine.deactivateMicFromHardwareButton(src)
+                },
+                onToggleMic = { src ->
+                    app.liveMicEngine.toggleMicFromHardwareButton(src)
+                }
+            )
+        }.onFailure {
+            CrashReporter.recordNonFatal(this, "liveMicHardwareButtonController.init", it)
+        }
         runCatching {
             edgeOverlayController = EdgeLightingOverlayController(this)
         }.onFailure {
@@ -533,6 +568,9 @@ class EquiliserDspService : Service() {
             }.collect { st ->
                 val cfg = st.config
                 val liveMicActive = app.liveMicEngine.isOnAirActive || st.liveMicNotif.isOnAir
+                liveMicHardwareButtonController?.setArmed(
+                    liveMicActive && cfg.liveMicConfig.hardwareButtonControlEnabled
+                )
                 val callActiveForNotif = cfg.callClarityEnabled && st.isCallActive
                 val keepForegroundForCall = cfg.dspEnabled && callActiveForNotif
                 if (callActiveForNotif) {
@@ -561,6 +599,7 @@ class EquiliserDspService : Service() {
                     return@collect
                 } else {
                     cancelLiveMicNotification(this@EquiliserDspService)
+                    liveMicHudOverlayController?.dismiss()
                 }
 
                 if (!cfg.dspEnabled) {
@@ -591,6 +630,74 @@ class EquiliserDspService : Service() {
                     }
                 } else if (startTracker.canStopFromConfigSync()) {
                     demoteForegroundAndClearNotifications()
+                }
+            }
+        }
+
+        lastHandledHudEventId = app.liveMicEngine.liveMicHudEventFlow.value.eventId
+        liveMicHudJob = serviceScope.launch {
+            app.liveMicEngine.liveMicHudEventFlow.collect { evt ->
+                if (evt.eventId <= 0L || evt.eventId == lastHandledHudEventId) return@collect
+                lastHandledHudEventId = evt.eventId
+                val liveCfg = app.repository.configFlow.value.liveMicConfig
+                if (!liveCfg.lockScreenAnimationEnabled) {
+                    liveMicHudOverlayController?.dismiss()
+                    return@collect
+                }
+                val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                val power = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                val isLockedOrScreenOff = (km?.isKeyguardLocked == true) || (power?.isInteractive == false)
+                when (evt.mode) {
+                    LiveMicHudMode.MIC_ON -> {
+                        if (isLockedOrScreenOff) {
+                            liveMicHudOverlayController?.dismiss()
+                            runCatching {
+                                startActivity(
+                                    LockScreenMicActivity.createIntent(
+                                        context = this@EquiliserDspService,
+                                        mode = LiveMicHudMode.MIC_ON,
+                                        venueLabel = evt.venueLabel,
+                                        echoShieldActive = evt.echoShieldActive
+                                    )
+                                )
+                            }
+                        } else {
+                            liveMicHudOverlayController?.showMicOn(evt.venueLabel, evt.echoShieldActive)
+                        }
+                    }
+                    LiveMicHudMode.MIC_OFF -> {
+                        if (isLockedOrScreenOff) {
+                            liveMicHudOverlayController?.dismiss()
+                            runCatching {
+                                startActivity(
+                                    LockScreenMicActivity.createIntent(
+                                        context = this@EquiliserDspService,
+                                        mode = LiveMicHudMode.MIC_OFF,
+                                        venueLabel = evt.venueLabel,
+                                        echoShieldActive = evt.echoShieldActive
+                                    )
+                                )
+                            }
+                        } else {
+                            liveMicHudOverlayController?.showMicOff()
+                        }
+                    }
+                    LiveMicHudMode.HIDDEN -> {
+                        liveMicHudOverlayController?.dismiss()
+                    }
+                }
+            }
+        }
+
+        liveMicTelemetryHudJob = serviceScope.launch {
+            app.liveMicEngine.runtimeStateFlow.collect { snap ->
+                if (snap.isOnAir && !snap.isMuted) {
+                    liveMicHudOverlayController?.updateLiveAudio(
+                        inputDbfs = snap.inputDbfs,
+                        isSpeaking = snap.isSpeechDetected || snap.noiseGateOpen,
+                        venueLabel = snap.aiDetectedVenue,
+                        echoShieldActive = app.liveMicEngine.activeConfig.concertAntiEchoEnabled
+                    )
                 }
             }
         }
@@ -936,6 +1043,12 @@ class EquiliserDspService : Service() {
         configSyncJob?.cancel()
         overlayJob?.cancel()
         pillOverlayJob?.cancel()
+        liveMicHudJob?.cancel()
+        liveMicTelemetryHudJob?.cancel()
+        liveMicHardwareButtonController?.release()
+        liveMicHardwareButtonController = null
+        liveMicHudOverlayController?.dismiss()
+        liveMicHudOverlayController = null
         if (::edgeOverlayController.isInitialized) {
             edgeOverlayController.detach()
         }

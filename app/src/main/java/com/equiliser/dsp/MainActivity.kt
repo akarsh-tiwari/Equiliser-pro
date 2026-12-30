@@ -8,6 +8,7 @@ import android.content.Intent
 import android.media.audiofx.AudioEffect
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import androidx.activity.SystemBarStyle
@@ -279,6 +280,27 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingIntent(intent)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        val app = application as? EquiliserApp
+        val engine = app?.liveMicEngine
+        if (engine != null &&
+            engine.isOnAirActive &&
+            engine.activeConfig.hardwareButtonControlEnabled
+        ) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_VOLUME_UP -> {
+                    engine.activateMicFromHardwareButton("app_volume_up")
+                    return true
+                }
+                KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                    engine.deactivateMicFromHardwareButton("app_volume_down")
+                    return true
+                }
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     private fun handleIncomingIntent(intent: Intent?) {

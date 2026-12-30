@@ -290,7 +290,7 @@
     <string name="live_mic_vocal_peq_header">5-BAND VOCAL PARAMETRIC EQ</string>
     <string name="live_mic_reset_vocal_eq">Reset Vocal EQ Flat</string>
     <string name="live_mic_afd_header">AUTO FEEDBACK DESTROYER (AFD) &amp; PROTECTION</string>
-    <string name="live_mic_afd_enable">Auto Feedback Destroyer (6 Dynamic Notches)</string>
+    <string name="live_mic_afd_enable">Auto Feedback Destroyer (12 Rapid Notches)</string>
     <string name="live_mic_afd_sensitivity">AFD Howl Detection Sensitivity</string>
     <string name="live_mic_afd_reset_notches">Reset Notches</string>
     <string name="live_mic_afd_no_notches">Monitoring spectrum • No howling frequencies locked</string>
@@ -321,4 +321,29 @@
     <string name="live_mic_source_label">ANDROID AUDIO SOURCE</string>
     <string name="live_mic_buffer_label">LATENCY &amp; BLUETOOTH BUFFER PROFILE</string>
     <string name="live_mic_switch_speaker_output">Switch Speaker / Audio Output</string>
+
+    <!-- Pro Live Mic V2: Zero-Echo Concert Shield, Auto AI Adaptive, Pocket Mode, Side Button & Lock-Screen HUD -->
+    <string name="live_mic_pro_ai_header">PRO AUTO AI ADAPTIVE &amp; ZERO-ECHO ENGINE</string>
+    <string name="live_mic_pro_ai_title">Pro Auto AI Adaptive Vocal Sculptor</string>
+    <string name="live_mic_pro_ai_desc">Auto-tunes bass, room anti-mud, concert clarity, and volume in real time — zero manual tweaks needed</string>
+    <string name="live_mic_concert_aec_title">Permanent Concert Anti-Echo Shield (NLMS AEC)</string>
+    <string name="live_mic_concert_aec_desc">Delay-aligned echo canceler + residual suppressor + 650 ms bleed lock stops repeat echo on any PA or BT speaker</string>
+    <string name="live_mic_whisper_pickup_title">Ultra-Sensitive Soft / Whisper Voice Pickup</string>
+    <string name="live_mic_whisper_pickup_desc">Captures quiet speech effortlessly and projects it loud &amp; rich on the speaker without boosting room echo</string>
+    <string name="live_mic_whisper_boost_label">Soft Voice Pickup Boost Ceiling</string>
+    <string name="live_mic_stage_ops_header">POCKET MODE, SIDE BUTTONS &amp; MARATHON BATTERY</string>
+    <string name="live_mic_pocket_mode_title">Pocket Mode: Earphone Mic → Bluetooth Speaker</string>
+    <string name="live_mic_pocket_mode_desc">Keep phone in pocket, speak via wired 3.5mm/USB-C earphone mic, and broadcast live onto your Bluetooth speaker</string>
+    <string name="live_mic_hw_button_title">Side Volume Buttons (Vol + ON / Vol − OFF)</string>
+    <string name="live_mic_hw_button_desc">Toggle live mic ON or OFF anytime — even when phone is locked or you are using other apps</string>
+    <string name="live_mic_lock_anim_title">Lock-Screen &amp; Overlay Speak Animation</string>
+    <string name="live_mic_lock_anim_desc">Shows live reactive SPEAK MIC ON animation while talking and MIC OFF closing pulse on lock screen</string>
+    <string name="live_mic_music_duck_mode_label">SMART BACKGROUND MUSIC BEHAVIOR</string>
+    <string name="live_mic_music_resume_delay_label">Music Auto-Resume Grace Hold</string>
+    <string name="live_mic_battery_saver_title">5-Hour Marathon Ultra-Low Battery Mode</string>
+    <string name="live_mic_battery_saver_desc">Holds CPU audio wake lock, disables screen-off visualizer math, and sleeps DSP when muted for 5+ hr endurance</string>
+    <string name="live_mic_grant_overlay_btn">Enable Overlay Over Other Apps</string>
+    <string name="live_mic_grant_battery_btn">Prevent OEM Kill (Battery Unrestricted)</string>
+    <string name="live_mic_speak_on_hud">SPEAK • MIC ON</string>
+    <string name="live_mic_speak_off_hud">MIC OFF</string>
 </resources>

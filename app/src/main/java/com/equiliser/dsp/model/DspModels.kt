@@ -684,6 +684,26 @@ enum class LiveMicBufferProfile(
     )
 }
 
+enum class LiveMicMusicDuckMode(val title: String, val subtitle: String) {
+    @SerializedName("OFF")
+    OFF(
+        title = "Mix Only",
+        subtitle = "Music keeps playing at full volume while you speak"
+    ),
+
+    @SerializedName("VOICE_DUCK_SMOOTH")
+    VOICE_DUCK_SMOOTH(
+        title = "Auto-Lower",
+        subtitle = "Lowers music smoothly while speaking, restores after 1–2s"
+    ),
+
+    @SerializedName("VOICE_PAUSE_RESUME")
+    VOICE_PAUSE_RESUME(
+        title = "Auto-Pause",
+        subtitle = "Pauses phone music while speaking, auto-resumes after 1–2s"
+    )
+}
+
 enum class LiveMicReverbRoom(
     val title: String,
     val roomSize: Float,
@@ -738,7 +758,7 @@ enum class LiveMicPresetId(
     STAGE_DYNAMIC_PA(
         id = "stage_dynamic_pa",
         title = "Stage Dynamic PA",
-        subtitle = "Authoritative chest warmth, +3.5 dB 3.5 kHz vocal cut-through, tight FET compressor & Auto Feedback Destroyer",
+        subtitle = "Authoritative chest warmth, +3.5 dB 3.5 kHz vocal cut-through, tight FET compressor & Concert Zero-Echo Shield",
         badge = "STAGE PA"
     ),
 
@@ -804,23 +824,23 @@ enum class LiveMicPresetId(
             STAGE_DYNAMIC_PA -> cleanBase.copy(
                 activePresetId = id,
                 masterGainDb = 5.0f,
-                voiceBassBoostPercent = 62f,
-                subHarmonicVoiceBassPercent = 45f,
-                vocalClarityPresencePercent = 52f,
-                trebleAirPercent = 38f,
+                voiceBassBoostPercent = 68f,
+                subHarmonicVoiceBassPercent = 52f,
+                vocalClarityPresencePercent = 56f,
+                trebleAirPercent = 40f,
                 lowCutHpfHz = 68f,
-                deMudCutPercent = 62f,
-                vocalBands = LiveMicConfig.vocalBandsWithGains(3.2f, -3.5f, 1.2f, 3.6f, 2.2f),
+                deMudCutPercent = 66f,
+                vocalBands = LiveMicConfig.vocalBandsWithGains(3.4f, -3.6f, 1.2f, 3.6f, 2.2f),
                 noiseGateEnabled = true,
                 noiseGateThresholdDbfs = -37f,
-                neuralDenoiseStrengthPercent = 62f,
+                neuralDenoiseStrengthPercent = 64f,
                 feedbackDestroyerEnabled = true,
-                feedbackSensitivityPercent = 82f,
+                feedbackSensitivityPercent = 88f,
                 antiHowlFreqShiftEnabled = true,
                 phaseInvert180 = false,
-                compressorPunchPercent = 48f,
+                compressorPunchPercent = 52f,
                 autoGainLevelerEnabled = false,
-                deEsserPercent = 45f,
+                deEsserPercent = 46f,
                 reverbRoom = LiveMicReverbRoom.OFF,
                 reverbMixPercent = 0f,
                 reverbDecayPercent = 30f,
@@ -830,7 +850,10 @@ enum class LiveMicPresetId(
                 echoMixPercent = 0f,
                 stereoWidenerPercent = 0f,
                 mixWithBackgroundMusic = false,
-                autoDuckBackingMusic = false
+                autoDuckBackingMusic = false,
+                concertAntiEchoEnabled = true,
+                aiAdaptiveVocalEnabled = true,
+                whisperSensitivePickupEnabled = true
             )
 
             DEEP_BASS_FM_RADIO -> cleanBase.copy(
@@ -847,7 +870,7 @@ enum class LiveMicPresetId(
                 noiseGateThresholdDbfs = -38f,
                 neuralDenoiseStrengthPercent = 68f,
                 feedbackDestroyerEnabled = true,
-                feedbackSensitivityPercent = 80f,
+                feedbackSensitivityPercent = 84f,
                 antiHowlFreqShiftEnabled = true,
                 phaseInvert180 = false,
                 compressorPunchPercent = 62f,
@@ -862,7 +885,10 @@ enum class LiveMicPresetId(
                 echoMixPercent = 0f,
                 stereoWidenerPercent = 0f,
                 mixWithBackgroundMusic = false,
-                autoDuckBackingMusic = false
+                autoDuckBackingMusic = false,
+                concertAntiEchoEnabled = true,
+                aiAdaptiveVocalEnabled = true,
+                whisperSensitivePickupEnabled = true
             )
 
             DJ_PARTY_MEGAPHONE -> cleanBase.copy(
@@ -879,7 +905,7 @@ enum class LiveMicPresetId(
                 noiseGateThresholdDbfs = -36f,
                 neuralDenoiseStrengthPercent = 58f,
                 feedbackDestroyerEnabled = true,
-                feedbackSensitivityPercent = 86f,
+                feedbackSensitivityPercent = 88f,
                 antiHowlFreqShiftEnabled = true,
                 phaseInvert180 = false,
                 compressorPunchPercent = 68f,
@@ -894,7 +920,10 @@ enum class LiveMicPresetId(
                 echoMixPercent = 14f,
                 stereoWidenerPercent = 12f,
                 mixWithBackgroundMusic = true,
-                autoDuckBackingMusic = true
+                autoDuckBackingMusic = true,
+                concertAntiEchoEnabled = true,
+                aiAdaptiveVocalEnabled = true,
+                whisperSensitivePickupEnabled = true
             )
 
             KARAOKE_CONCERT_HALL -> cleanBase.copy(
@@ -911,7 +940,7 @@ enum class LiveMicPresetId(
                 noiseGateThresholdDbfs = -39f,
                 neuralDenoiseStrengthPercent = 55f,
                 feedbackDestroyerEnabled = true,
-                feedbackSensitivityPercent = 82f,
+                feedbackSensitivityPercent = 84f,
                 antiHowlFreqShiftEnabled = true,
                 phaseInvert180 = false,
                 compressorPunchPercent = 52f,
@@ -926,7 +955,10 @@ enum class LiveMicPresetId(
                 echoMixPercent = 0f,
                 stereoWidenerPercent = 15f,
                 mixWithBackgroundMusic = true,
-                autoDuckBackingMusic = false
+                autoDuckBackingMusic = false,
+                concertAntiEchoEnabled = true,
+                aiAdaptiveVocalEnabled = true,
+                whisperSensitivePickupEnabled = true
             )
 
             SHAYARI_MEHFIL_STAGE -> cleanBase.copy(
@@ -943,7 +975,7 @@ enum class LiveMicPresetId(
                 noiseGateThresholdDbfs = -39f,
                 neuralDenoiseStrengthPercent = 60f,
                 feedbackDestroyerEnabled = true,
-                feedbackSensitivityPercent = 82f,
+                feedbackSensitivityPercent = 84f,
                 antiHowlFreqShiftEnabled = true,
                 phaseInvert180 = false,
                 compressorPunchPercent = 48f,
@@ -958,7 +990,10 @@ enum class LiveMicPresetId(
                 echoMixPercent = 0f,
                 stereoWidenerPercent = 12f,
                 mixWithBackgroundMusic = false,
-                autoDuckBackingMusic = false
+                autoDuckBackingMusic = false,
+                concertAntiEchoEnabled = true,
+                aiAdaptiveVocalEnabled = true,
+                whisperSensitivePickupEnabled = true
             )
 
             CLEAR_ANNOUNCEMENT_PA -> cleanBase.copy(
@@ -975,7 +1010,7 @@ enum class LiveMicPresetId(
                 noiseGateThresholdDbfs = -36f,
                 neuralDenoiseStrengthPercent = 74f,
                 feedbackDestroyerEnabled = true,
-                feedbackSensitivityPercent = 92f,
+                feedbackSensitivityPercent = 94f,
                 antiHowlFreqShiftEnabled = true,
                 phaseInvert180 = false,
                 compressorPunchPercent = 58f,
@@ -990,7 +1025,10 @@ enum class LiveMicPresetId(
                 echoMixPercent = 0f,
                 stereoWidenerPercent = 0f,
                 mixWithBackgroundMusic = false,
-                autoDuckBackingMusic = false
+                autoDuckBackingMusic = false,
+                concertAntiEchoEnabled = true,
+                aiAdaptiveVocalEnabled = true,
+                whisperSensitivePickupEnabled = true
             )
 
             HOME_THEATRE_VOICE -> cleanBase.copy(
@@ -1007,7 +1045,7 @@ enum class LiveMicPresetId(
                 noiseGateThresholdDbfs = -38f,
                 neuralDenoiseStrengthPercent = 62f,
                 feedbackDestroyerEnabled = true,
-                feedbackSensitivityPercent = 82f,
+                feedbackSensitivityPercent = 86f,
                 antiHowlFreqShiftEnabled = true,
                 phaseInvert180 = false,
                 compressorPunchPercent = 54f,
@@ -1022,7 +1060,10 @@ enum class LiveMicPresetId(
                 echoMixPercent = 0f,
                 stereoWidenerPercent = 18f,
                 mixWithBackgroundMusic = false,
-                autoDuckBackingMusic = false
+                autoDuckBackingMusic = false,
+                concertAntiEchoEnabled = true,
+                aiAdaptiveVocalEnabled = true,
+                whisperSensitivePickupEnabled = true
             )
 
             STUDIO_DRY_REFERENCE -> cleanBase.copy(
@@ -1054,7 +1095,10 @@ enum class LiveMicPresetId(
                 echoMixPercent = 0f,
                 stereoWidenerPercent = 0f,
                 mixWithBackgroundMusic = false,
-                autoDuckBackingMusic = false
+                autoDuckBackingMusic = false,
+                concertAntiEchoEnabled = true,
+                aiAdaptiveVocalEnabled = false,
+                whisperSensitivePickupEnabled = false
             )
         }
         return tuned.sanitized()
@@ -1073,23 +1117,23 @@ enum class LiveMicPresetId(
 data class LiveMicConfig(
     @SerializedName("activePresetId") val activePresetId: String = LiveMicPresetId.STAGE_DYNAMIC_PA.id,
     @SerializedName("masterGainDb") val masterGainDb: Float = 5.0f,
-    @SerializedName("voiceBassBoostPercent") val voiceBassBoostPercent: Float = 62f,
-    @SerializedName("subHarmonicVoiceBassPercent") val subHarmonicVoiceBassPercent: Float = 45f,
-    @SerializedName("vocalClarityPresencePercent") val vocalClarityPresencePercent: Float = 52f,
-    @SerializedName("trebleAirPercent") val trebleAirPercent: Float = 38f,
+    @SerializedName("voiceBassBoostPercent") val voiceBassBoostPercent: Float = 68f,
+    @SerializedName("subHarmonicVoiceBassPercent") val subHarmonicVoiceBassPercent: Float = 52f,
+    @SerializedName("vocalClarityPresencePercent") val vocalClarityPresencePercent: Float = 56f,
+    @SerializedName("trebleAirPercent") val trebleAirPercent: Float = 40f,
     @SerializedName("lowCutHpfHz") val lowCutHpfHz: Float = 68f,
-    @SerializedName("deMudCutPercent") val deMudCutPercent: Float = 62f,
-    @SerializedName("vocalBands") val vocalBands: List<LiveMicBandConfig> = vocalBandsWithGains(3.2f, -3.5f, 1.2f, 3.6f, 2.2f),
+    @SerializedName("deMudCutPercent") val deMudCutPercent: Float = 66f,
+    @SerializedName("vocalBands") val vocalBands: List<LiveMicBandConfig> = vocalBandsWithGains(3.4f, -3.6f, 1.2f, 3.6f, 2.2f),
     @SerializedName("noiseGateEnabled") val noiseGateEnabled: Boolean = true,
     @SerializedName("noiseGateThresholdDbfs") val noiseGateThresholdDbfs: Float = -37f,
-    @SerializedName("neuralDenoiseStrengthPercent") val neuralDenoiseStrengthPercent: Float = 62f,
+    @SerializedName("neuralDenoiseStrengthPercent") val neuralDenoiseStrengthPercent: Float = 64f,
     @SerializedName("feedbackDestroyerEnabled") val feedbackDestroyerEnabled: Boolean = true,
-    @SerializedName("feedbackSensitivityPercent") val feedbackSensitivityPercent: Float = 82f,
+    @SerializedName("feedbackSensitivityPercent") val feedbackSensitivityPercent: Float = 88f,
     @SerializedName("antiHowlFreqShiftEnabled") val antiHowlFreqShiftEnabled: Boolean = true,
     @SerializedName("phaseInvert180") val phaseInvert180: Boolean = false,
-    @SerializedName("compressorPunchPercent") val compressorPunchPercent: Float = 48f,
+    @SerializedName("compressorPunchPercent") val compressorPunchPercent: Float = 52f,
     @SerializedName("autoGainLevelerEnabled") val autoGainLevelerEnabled: Boolean = false,
-    @SerializedName("deEsserPercent") val deEsserPercent: Float = 45f,
+    @SerializedName("deEsserPercent") val deEsserPercent: Float = 46f,
     @SerializedName("reverbRoom") val reverbRoom: LiveMicReverbRoom = LiveMicReverbRoom.OFF,
     @SerializedName("reverbMixPercent") val reverbMixPercent: Float = 0f,
     @SerializedName("reverbDecayPercent") val reverbDecayPercent: Float = 30f,
@@ -1101,10 +1145,22 @@ data class LiveMicConfig(
     @SerializedName("pushToTalkMode") val pushToTalkMode: Boolean = false,
     @SerializedName("allowPhoneSpeakerOverride") val allowPhoneSpeakerOverride: Boolean = false,
     @SerializedName("mixWithBackgroundMusic") val mixWithBackgroundMusic: Boolean = false,
-    @SerializedName("autoDuckBackingMusic") val autoDuckBackingMusic: Boolean = false,
+    @SerializedName("autoDuckBackingMusic") val autoDuckBackingMusic: Boolean = true,
     @SerializedName("inputSource") val inputSource: LiveMicInputSource = LiveMicInputSource.VOICE_PERFORMANCE_LOW_LATENCY,
     @SerializedName("capsulePreference") val capsulePreference: LiveMicCapsulePreference = LiveMicCapsulePreference.AUTO_BUILTIN_PRIMARY,
-    @SerializedName("bufferProfile") val bufferProfile: LiveMicBufferProfile = LiveMicBufferProfile.BALANCED_STAGE
+    @SerializedName("bufferProfile") val bufferProfile: LiveMicBufferProfile = LiveMicBufferProfile.ULTRA_LOW_LATENCY,
+    // Pro Live Mic V2: Zero-Echo NLMS AEC, Pro AI Adaptive, Whisper Pickup, Hardware Buttons & Lock-Screen HUD, Pocket Mode & Marathon Battery
+    @SerializedName("concertAntiEchoEnabled") val concertAntiEchoEnabled: Boolean = true,
+    @SerializedName("aiAdaptiveVocalEnabled") val aiAdaptiveVocalEnabled: Boolean = true,
+    @SerializedName("whisperSensitivePickupEnabled") val whisperSensitivePickupEnabled: Boolean = true,
+    @SerializedName("whisperBoostDb") val whisperBoostDb: Float = 9.0f,
+    @SerializedName("hardwareButtonControlEnabled") val hardwareButtonControlEnabled: Boolean = true,
+    @SerializedName("lockScreenAnimationEnabled") val lockScreenAnimationEnabled: Boolean = true,
+    @SerializedName("pocketEarphoneToBtSpeakerEnabled") val pocketEarphoneToBtSpeakerEnabled: Boolean = false,
+    @SerializedName("musicDuckMode") val musicDuckMode: LiveMicMusicDuckMode = LiveMicMusicDuckMode.VOICE_PAUSE_RESUME,
+    @SerializedName("musicResumeDelayMs") val musicResumeDelayMs: Float = 1500f,
+    @SerializedName("ultraBatterySaverEnabled") val ultraBatterySaverEnabled: Boolean = true,
+    @SerializedName("proV2DefaultsApplied") val proV2DefaultsApplied: Boolean = true
 ) {
     @Suppress("SENSELESS_COMPARISON", "UNCHECKED_CAST")
     fun sanitized(): LiveMicConfig {
@@ -1131,21 +1187,26 @@ data class LiveMicConfig(
             defaults
         }
 
+        // Legacy JSON created before Pro V2 lacks proV2DefaultsApplied (Gson sets missing primitive Boolean to false)
+        val upgradeLegacyProV2 = !proV2DefaultsApplied
+        val cleanMusicDuckMode = (musicDuckMode as LiveMicMusicDuckMode?) ?: LiveMicMusicDuckMode.VOICE_PAUSE_RESUME
+        val cleanBufferProfile = (bufferProfile as LiveMicBufferProfile?) ?: LiveMicBufferProfile.ULTRA_LOW_LATENCY
+
         return copy(
             activePresetId = cleanPresetId,
             masterGainDb = masterGainDb.safeRange(-12f, 18f, 5.0f),
-            voiceBassBoostPercent = voiceBassBoostPercent.safeRange(0f, 100f, 62f),
-            subHarmonicVoiceBassPercent = subHarmonicVoiceBassPercent.safeRange(0f, 100f, 45f),
-            vocalClarityPresencePercent = vocalClarityPresencePercent.safeRange(0f, 100f, 52f),
-            trebleAirPercent = trebleAirPercent.safeRange(0f, 100f, 38f),
+            voiceBassBoostPercent = voiceBassBoostPercent.safeRange(0f, 100f, 68f),
+            subHarmonicVoiceBassPercent = subHarmonicVoiceBassPercent.safeRange(0f, 100f, 52f),
+            vocalClarityPresencePercent = vocalClarityPresencePercent.safeRange(0f, 100f, 56f),
+            trebleAirPercent = trebleAirPercent.safeRange(0f, 100f, 40f),
             lowCutHpfHz = lowCutHpfHz.safeRange(40f, 160f, 68f),
-            deMudCutPercent = deMudCutPercent.safeRange(0f, 100f, 62f),
+            deMudCutPercent = deMudCutPercent.safeRange(0f, 100f, 66f),
             vocalBands = cleanBands,
             noiseGateThresholdDbfs = noiseGateThresholdDbfs.safeRange(-68f, -20f, -37f),
-            neuralDenoiseStrengthPercent = neuralDenoiseStrengthPercent.safeRange(0f, 100f, 62f),
-            feedbackSensitivityPercent = feedbackSensitivityPercent.safeRange(0f, 100f, 82f),
-            compressorPunchPercent = compressorPunchPercent.safeRange(0f, 100f, 48f),
-            deEsserPercent = deEsserPercent.safeRange(0f, 100f, 45f),
+            neuralDenoiseStrengthPercent = neuralDenoiseStrengthPercent.safeRange(0f, 100f, 64f),
+            feedbackSensitivityPercent = feedbackSensitivityPercent.safeRange(0f, 100f, 88f),
+            compressorPunchPercent = compressorPunchPercent.safeRange(0f, 100f, 52f),
+            deEsserPercent = deEsserPercent.safeRange(0f, 100f, 46f),
             reverbRoom = (reverbRoom as LiveMicReverbRoom?) ?: LiveMicReverbRoom.OFF,
             reverbMixPercent = reverbMixPercent.safeRange(0f, 100f, 0f),
             reverbDecayPercent = reverbDecayPercent.safeRange(0f, 100f, 30f),
@@ -1155,7 +1216,25 @@ data class LiveMicConfig(
             stereoWidenerPercent = stereoWidenerPercent.safeRange(0f, 100f, 0f),
             inputSource = (inputSource as LiveMicInputSource?) ?: LiveMicInputSource.VOICE_PERFORMANCE_LOW_LATENCY,
             capsulePreference = (capsulePreference as LiveMicCapsulePreference?) ?: LiveMicCapsulePreference.AUTO_BUILTIN_PRIMARY,
-            bufferProfile = (bufferProfile as LiveMicBufferProfile?) ?: LiveMicBufferProfile.BALANCED_STAGE
+            bufferProfile = cleanBufferProfile,
+            concertAntiEchoEnabled = if (upgradeLegacyProV2) true else concertAntiEchoEnabled,
+            aiAdaptiveVocalEnabled = if (upgradeLegacyProV2) {
+                cleanPresetId != LiveMicPresetId.STUDIO_DRY_REFERENCE.id
+            } else {
+                aiAdaptiveVocalEnabled
+            },
+            whisperSensitivePickupEnabled = if (upgradeLegacyProV2) {
+                cleanPresetId != LiveMicPresetId.STUDIO_DRY_REFERENCE.id
+            } else {
+                whisperSensitivePickupEnabled
+            },
+            whisperBoostDb = if (upgradeLegacyProV2) 9.0f else whisperBoostDb.safeRange(0f, 14f, 9.0f),
+            hardwareButtonControlEnabled = if (upgradeLegacyProV2) true else hardwareButtonControlEnabled,
+            lockScreenAnimationEnabled = if (upgradeLegacyProV2) true else lockScreenAnimationEnabled,
+            musicDuckMode = cleanMusicDuckMode,
+            musicResumeDelayMs = if (upgradeLegacyProV2) 1500f else musicResumeDelayMs.safeRange(800f, 3000f, 1500f),
+            ultraBatterySaverEnabled = if (upgradeLegacyProV2) true else ultraBatterySaverEnabled,
+            proV2DefaultsApplied = true
         )
     }
 
