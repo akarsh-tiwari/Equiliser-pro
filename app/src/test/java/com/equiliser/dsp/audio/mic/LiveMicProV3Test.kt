@@ -342,6 +342,7 @@ class LiveMicProV3Test {
         var lateCount = 0
         var sampleIdx = 0
         var phase = 0.0
+        val timeline = StringBuilder()
         val totalNormalBlocks = (1.8 * sr / block).toInt()
         for (b in 0 until totalNormalBlocks) {
             for (i in 0 until block) {
@@ -360,6 +361,10 @@ class LiveMicProV3Test {
             }
             processor.processMonoToStereoBlock(inBuf, outBuf, block)
             val timeSec = (b * block).toDouble() / sr
+            if (b % 30 == 0) {
+                val dt = processor.readTelemetrySnapshot()
+                timeline.append("t=${"%.2f".format(timeSec)} gate=${dt.noiseGateOpen} vad=${dt.vadState} sp=${dt.isHumanSpeech} agc=${dt.agcBoostDb} echo=${dt.echoSuppressionDb} dly=${dt.estimatedEchoDelayMs} erle=${dt.erleDb} n=${dt.activeFeedbackNotchesHz.size} run=${dt.runawayGuardActive} in=${dt.inputDbfs} out=${dt.outputPeakDbfs} | ")
+            }
             for (i in 0 until block) {
                 val out = outBuf[i * 2].toDouble()
                 assertTrue("Continuous speech sample must be finite", out.isFinite())
@@ -377,7 +382,7 @@ class LiveMicProV3Test {
         val lateRms = sqrt(lateSq / lateCount)
         val diagTel = processor.readTelemetrySnapshot()
         assertTrue(
-            "Early speech (0.3-0.7s) must project clearly, got $earlyRms (gateOpen=${diagTel.noiseGateOpen}, vad=${diagTel.vadState}, speech=${diagTel.isHumanSpeech}, agcDb=${diagTel.agcBoostDb}, echoSuppDb=${diagTel.echoSuppressionDb}, delayMs=${diagTel.estimatedEchoDelayMs}, erleDb=${diagTel.erleDb}, notches=${diagTel.activeFeedbackNotchesHz.size}, runaway=${diagTel.runawayGuardActive}, inDb=${diagTel.inputDbfs}, outDb=${diagTel.outputPeakDbfs}, crowdDb=${diagTel.crowdSuppressionDb})",
+            "Early speech (0.3-0.7s) must project clearly, got $earlyRms\ntimeline:\n$timeline",
             earlyRms > 0.08
         )
         assertTrue(
