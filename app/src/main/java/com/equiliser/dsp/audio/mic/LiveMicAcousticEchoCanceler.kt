@@ -620,7 +620,7 @@ class LiveMicAcousticEchoCanceler(
         // Run zero-allocation 2-stage acoustic delay + coupling estimator every 2 hops (~10.7 ms)
         // so genuine returning echo locks rapidly without falsely latching during silence.
         if (resGainSmooth < 0.50f) {
-            resMutedCooldownHops = CORR_WINDOW_HOPS
+            resMutedCooldownHops = 6
         } else if (resMutedCooldownHops > 0) {
             resMutedCooldownHops--
         }
@@ -693,7 +693,7 @@ class LiveMicAcousticEchoCanceler(
         // at a fixed round-trip delay (±4 hops); do not chase a stale speech burst forward through the ring.
         val measuredRatio = if (bestRefEnergy > 1e-6f) sqrt(micEnergy / bestRefEnergy) else 0f
         val currentDelayHops = estimatedDelaySamples / HOP_SIZE
-        val isNearLockedDelay = delayedEchoLocked && abs(bestLag - currentDelayHops) <= 4
+        val isNearLockedDelay = estimatedDelayConfidence >= 0.25f && abs(bestLag - currentDelayHops) <= 6
         val aecRecoveredFromMute = resGainSmooth >= 0.50f && resMutedCooldownHops == 0
         val allowSpeakerSilentLock = aecRecoveredFromMute || isNearLockedDelay
         val speakerMostlySilentNow = allowSpeakerSilentLock &&
