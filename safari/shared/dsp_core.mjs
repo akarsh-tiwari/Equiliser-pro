@@ -21,8 +21,8 @@ import {
 } from "./calibration_suite.mjs";
 export const APP_BUILD_VERSION = 302;
 
-export const APP_VERSION_STRING = "1.1.7";
-export const APP_VERSION_LABEL = "v1.1.7";
+export const APP_VERSION_STRING = "1.1.8";
+export const APP_VERSION_LABEL = "v1.1.8";
 
 export const STORAGE_KEY = "equiliser_config_v3";
 export const LEGACY_STORAGE_KEYS = ["equiliser_config_v2_2", "equiliser_config_v2"];

@@ -765,7 +765,7 @@ class LiveMicDspProcessor(
         resonantFreqsHz: FloatArray,
         resonantCount: Int
     ) {
-        if (measuredEchoDelayMs.isFinite() && measuredEchoDelayMs in 12f..800f) {
+        if (measuredEchoDelayMs.isFinite() && measuredEchoDelayMs in 12f..1000f) {
             aec.seedEstimatedDelayMs(measuredEchoDelayMs)
         }
         if (resonantCount > 0 && resonantFreqsHz.isNotEmpty()) {

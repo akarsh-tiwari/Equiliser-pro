@@ -17,11 +17,11 @@
     <key>CFBundlePackageType</key>
     <string>XPC!</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.1.7</string>
+    <string>1.1.8</string>
     <key>CFBundleVersion</key>
     <string>10</string>
     <key>MARKETING_VERSION</key>
-    <string>1.1.7</string>
+    <string>1.1.8</string>
     <key>NSExtension</key>
     <dict>
         <key>NSExtensionAttributes</key>

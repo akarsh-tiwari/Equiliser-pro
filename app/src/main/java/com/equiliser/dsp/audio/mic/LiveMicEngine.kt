@@ -1910,8 +1910,9 @@ class LiveMicEngine(
             val minBytes = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO, encoding)
             if (minBytes <= 0) continue
 
-            // Generous glitch-free capture ring buffer (eliminates dropped frames when BT AudioTrack blocks)
-            val desiredBytes = max(minBytes * 2, targetBlockFrames * bytesPerSample * 6)
+            // Tight glitch-free capture ring buffer (prevents 1-3s stale audio buildup when BT AudioTrack stalls)
+            val minSafeBytes = (minBytes * 1.25f).roundToInt()
+            val desiredBytes = max(minSafeBytes, targetBlockFrames * bytesPerSample * 4)
             val alignedBytes = ((desiredBytes + bytesPerSample - 1) / bytesPerSample) * bytesPerSample
 
             for (source in sources) {
@@ -1983,8 +1984,9 @@ class LiveMicEngine(
             .getOrDefault(AudioManager.ERROR)
             .takeIf { it > 0 }
 
-        // Glitch-free playback buffer sizing: 6 blocks for BT A2DP, 4 blocks for Wired/USB/HDMI
-        val targetActiveBlocks = if (isBluetoothOutput) 6 else 4
+        // Low-latency glitch-free playback buffer sizing: 4 blocks for BT A2DP, 3 blocks for Wired/USB/HDMI
+        // (always clamped safely to HAL minFrames so OEM ROMs cannot inflate buffers to 1-2+ seconds).
+        val targetActiveBlocks = if (isBluetoothOutput) 4 else 3
 
         for (encoding in encodings) {
             val bytesPerFrame = (if (encoding == AudioFormat.ENCODING_PCM_FLOAT) 4 else 2) * 2 // stereo
@@ -2016,15 +2018,13 @@ class LiveMicEngine(
                         if (preferredOutputDevice != null) {
                             runCatching { track.setPreferredDevice(preferredOutputDevice) }
                         }
-                        // Only tighten buffer on wired/USB/HDMI; keep BT A2DP at full glitch-free capacity
-                        if (!isBluetoothOutput) {
-                            runCatching {
-                                val cap = track.bufferCapacityInFrames
-                                if (cap > 0) {
-                                    val safeFrames = max(minFrames, targetBlockFrames * targetActiveBlocks)
-                                        .coerceAtMost(cap)
-                                    track.setBufferSizeInFrames(safeFrames)
-                                }
+                        // Tighten active buffer safely on all routes (including BT A2DP), never below HAL minFrames
+                        runCatching {
+                            val cap = track.bufferCapacityInFrames
+                            if (cap > 0) {
+                                val safeFrames = max(minFrames, targetBlockFrames * targetActiveBlocks)
+                                    .coerceAtMost(cap)
+                                track.setBufferSizeInFrames(safeFrames)
                             }
                         }
                         runCatching { track.setVolume(1.0f) }
@@ -2055,10 +2055,12 @@ class LiveMicEngine(
         useFloat: Boolean,
         monoFloatBuf: FloatArray,
         monoShortBuf: ShortArray?,
-        blockFrames: Int
-    ) {
-        // Flush any cold-start stale samples buffered before playback begins (prevents initial delay)
-        for (attempt in 0 until 8) {
+        blockFrames: Int,
+        maxAttempts: Int = 8
+    ): Int {
+        // Flush any stale samples buffered before playback begins or after a BT A2DP write stall
+        var totalDrained = 0
+        for (attempt in 0 until maxAttempts) {
             val drained = if (useFloat) {
                 record.read(monoFloatBuf, 0, blockFrames, AudioRecord.READ_NON_BLOCKING)
             } else {
@@ -2066,7 +2068,9 @@ class LiveMicEngine(
                 record.read(sBuf, 0, blockFrames, AudioRecord.READ_NON_BLOCKING)
             }
             if (drained <= 0) break
+            totalDrained += drained
         }
+        return totalDrained
     }
 
     private fun runRealtimeAudioLoop(expectedGen: Long) {
@@ -2257,6 +2261,11 @@ class LiveMicEngine(
             var inStandbyPause = false
             var recordStoppedInStandby = false
             var lastPostedDuckMusic: Boolean? = null
+            var trackWrittenFramesTotal = 0L
+            var measuredLatencyMs = basePipelineLatencyMs
+            val stallDrainThresholdMs = if (isBluetoothOutput) 85L else 55L
+            val maxSafeQueuedFrames = (activeSr * (if (isBluetoothOutput) 0.42f else 0.18f)).toLong()
+            var lastWatchdogDrainMs = 0L
 
             while (!stopRequested.get() && generationCounter.get() == expectedGen) {
                 val liveCfg = currentConfig
@@ -2340,6 +2349,8 @@ class LiveMicEngine(
                     processor.resetAllState()
                     processor.setOutputActive(isTransmissionUnmutedNow())
                     drainStaleRecordBuffers(record, recHandle.useFloat, monoFloatBuf, monoShortBuf, blockFrames)
+                    trackWrittenFramesTotal = 0L
+                    measuredLatencyMs = basePipelineLatencyMs
                     runCatching {
                         track.flush()
                         track.play()
@@ -2503,13 +2514,42 @@ class LiveMicEngine(
                 processor.processMonoToStereoBlock(monoFloatBuf, stereoFloatBuf, framesRead)
 
                 // Continuous, uninterrupted, zero-allocation blocking stereo write (no mid-speech drops or flushes!)
-                writeStereoBlockZeroAlloc(
+                val writeStartMs = SystemClock.elapsedRealtime()
+                val writtenSamples = writeStereoBlockZeroAlloc(
                     track = track,
                     useFloat = trackHandle.useFloat,
                     inStereoFloat = stereoFloatBuf,
                     scratchShort = stereoShortBuf,
                     frameCount = framesRead
                 )
+                val writeElapsedMs = SystemClock.elapsedRealtime() - writeStartMs
+                if (writtenSamples > 0) {
+                    trackWrittenFramesTotal += (writtenSamples / 2).toLong()
+                }
+
+                // Real-time stale-capture latency watchdog (prevents 1-3s backlog on Bluetooth A2DP stalls)
+                val playbackHeadUnsigned = runCatching {
+                    track.playbackHeadPosition.toLong() and 0xFFFF_FFFFL
+                }.getOrDefault(trackWrittenFramesTotal)
+                val queuedFrames = (trackWrittenFramesTotal - playbackHeadUnsigned).coerceAtLeast(0L)
+                val liveQueuedMs = (queuedFrames.toFloat() * 1000f) / activeSr.toFloat()
+                measuredLatencyMs = max(basePipelineLatencyMs, liveQueuedMs).coerceIn(4f, 2500f)
+
+                if ((writeElapsedMs >= stallDrainThresholdMs || queuedFrames > maxSafeQueuedFrames) &&
+                    (nowMs - lastWatchdogDrainMs) >= 350L
+                ) {
+                    val drainedSamples = drainStaleRecordBuffers(
+                        record = record,
+                        useFloat = recHandle.useFloat,
+                        monoFloatBuf = monoFloatBuf,
+                        monoShortBuf = monoShortBuf,
+                        blockFrames = blockFrames,
+                        maxAttempts = 16
+                    )
+                    if (drainedSamples > 0) {
+                        lastWatchdogDrainMs = nowMs
+                    }
+                }
 
                 // Smart Speech-Triggered Background Music Auto-Pause / Auto-Duck
                 // Offloaded to mainHandler ONLY on state change -> zero Binder IPC on real-time audio thread!
@@ -2539,7 +2579,7 @@ class LiveMicEngine(
                         capsuleLabel = capsuleLabel,
                         outputRouteLabel = verifiedOutputRouteLabel,
                         sampleRateHz = activeSr,
-                        estimatedLatencyMs = basePipelineLatencyMs.coerceIn(4f, 450f),
+                        estimatedLatencyMs = measuredLatencyMs.coerceIn(4f, 2500f),
                         underruns = runCatching { track.underrunCount }.getOrDefault(0),
                         notchScratch = notchScratch,
                         isMusicDuckedOrPaused = currentFocusMode == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT ||

@@ -36,13 +36,13 @@ class LiveMicAcousticEchoCanceler(
     sampleRateHz: Int = 48_000
 ) {
     companion object {
-        private const val MAX_REF_SECONDS = 0.84f
+        private const val MAX_REF_SECONDS = 1.25f
         private const val HOP_SIZE = 256
         private const val SUB_HOP_SIZE = 32       // 0.67 ms fine delay resolution at 48 kHz
-        private const val ENV_HISTORY_HOPS = 160  // ~853 ms at 48 kHz
+        private const val ENV_HISTORY_HOPS = 235  // ~1,253 ms at 48 kHz
         private const val CORR_WINDOW_HOPS = 22   // ~117 ms correlation window
         private const val MIN_DELAY_HOPS = 3      // ~16.0 ms minimum physical acoustic round-trip delay (catches close speakers)
-        private const val MAX_DELAY_HOPS = 142    // ~757 ms
+        private const val MAX_DELAY_HOPS = 210    // ~1,120 ms (covers real-world Bluetooth A2DP round-trip delays)
         private const val FINE_SEARCH_HALF_SPAN = 12 // ±12 sub-hops = ±8 ms fine refinement
 
         // Full-rate direct-path NLMS (128 taps = 2.67 ms @ 48 kHz)
@@ -114,8 +114,8 @@ class LiveMicAcousticEchoCanceler(
     private var fineRefAccum: Float = 0f
     private var fineMicAccum: Float = 0f
 
-    // Multi-tap room reflection & BT tail envelope tracker (~800 ms peak + smooth decay)
-    private val tailPeakRing = FloatArray(150) // ~800 ms at 48 kHz
+    // Multi-tap room reflection & BT tail envelope tracker (~1,120 ms peak + smooth decay)
+    private val tailPeakRing = FloatArray(210) // ~1,120 ms at 48 kHz
     private var tailRingWrite: Int = 0
     private var recentSpeakerTailPeak: Float = 0f
     private var decayedEchoTailEnv: Float = 0f
@@ -236,11 +236,11 @@ class LiveMicAcousticEchoCanceler(
 
     /**
      * Seeds the initial round-trip echo delay estimate from a persisted per-device learned profile
-     * (15 ms wired to 450 ms BT A2DP) so NLMS locks immediately on reconnect.
+     * (15 ms wired to 950 ms BT A2DP) so NLMS locks immediately on reconnect.
      */
     fun seedEstimatedDelayMs(delayMs: Float) {
         if (!delayMs.isFinite() || delayMs < 15f) return
-        val clampedMs = delayMs.coerceIn(15f, 450f)
+        val clampedMs = delayMs.coerceIn(15f, 950f)
         val samples = ((clampedMs / 1000f) * srFloat).toInt()
             .coerceIn(HOP_SIZE * MIN_DELAY_HOPS, refBufSize - FAST_NLMS_TAPS - 8)
         estimatedDelaySamples = samples
