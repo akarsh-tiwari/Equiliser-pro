@@ -688,9 +688,13 @@ class LiveMicAcousticEchoCanceler(
         val isNearLockedDelay = delayedEchoLocked && abs(bestLag - currentDelayHops) <= 6
         val canAcquireNewLock = resGainSmooth >= 0.35f
         val speakerMostlySilentNow = bestRefEnergy > 1e-6f && zeroRefEnergy < bestRefEnergy * 0.16f
+        val latestRefRms = refEnvHistory[(envWriteIdx - 1 + ENV_HISTORY_HOPS) % ENV_HISTORY_HOPS]
+        val bestRefRms = if (bestRefEnergy > 0f) sqrt(bestRefEnergy / CORR_WINDOW_HOPS.toFloat()) else 0f
+        val speakerJustStopped = canAcquireNewLock && bestRefRms > 0.005f && latestRefRms < bestRefRms * 0.25f
         val distinctNonSilentPeak = canAcquireNewLock && (
-            bestCorr > zeroLagCorr + 0.095f ||
-                (zeroLagCorr < 0.65f && bestCorr > zeroLagCorr + 0.08f)
+            bestCorr > zeroLagCorr + 0.16f ||
+                (zeroLagCorr < 0.65f && bestCorr > zeroLagCorr + 0.08f) ||
+                (speakerJustStopped && bestCorr > zeroLagCorr + 0.08f)
             )
         val hasDistinctDelayedPeak = bestLag >= MIN_DELAY_HOPS &&
             bestCorr >= 0.48f &&
