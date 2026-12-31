@@ -341,6 +341,7 @@ class LiveMicProV3Test {
         var lateSq = 0.0
         var lateCount = 0
         var sampleIdx = 0
+        var phase = 0.0
         val totalNormalBlocks = (1.8 * sr / block).toInt()
         for (b in 0 until totalNormalBlocks) {
             for (i in 0 until block) {
@@ -349,11 +350,12 @@ class LiveMicProV3Test {
                 // Natural syllabic modulation (3.2 Hz) + rich vocal harmonic formant structure
                 val env = (0.72 + 0.28 * sin(2.0 * PI * 3.2 * t)).toFloat()
                 val f0 = 185.0 + 25.0 * sin(2.0 * PI * 1.1 * t)
+                phase += 2.0 * PI * f0 / sr
                 inBuf[i] = env * (
-                    0.040f * sin(2.0 * PI * f0 * t).toFloat() +
-                        0.032f * sin(2.0 * PI * f0 * 2.0 * t).toFloat() +
-                        0.022f * sin(2.0 * PI * f0 * 3.0 * t).toFloat() +
-                        0.014f * sin(2.0 * PI * f0 * 5.0 * t).toFloat()
+                    0.040f * sin(phase).toFloat() +
+                        0.032f * sin(phase * 2.0).toFloat() +
+                        0.022f * sin(phase * 3.0).toFloat() +
+                        0.014f * sin(phase * 5.0).toFloat()
                     )
             }
             processor.processMonoToStereoBlock(inBuf, outBuf, block)
