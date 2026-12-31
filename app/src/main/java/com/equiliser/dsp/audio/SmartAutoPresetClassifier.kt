@@ -70,6 +70,11 @@ class SmartAutoPresetClassifier(
     }
 
     @Synchronized
+    fun setDeviceHysteresisHoldMs(holdMs: Long) {
+        stabilityDebouncer.setStabilityDurationMs(holdMs)
+    }
+
+    @Synchronized
     fun reset() {
         initialized = false
         hasLockedIn = false

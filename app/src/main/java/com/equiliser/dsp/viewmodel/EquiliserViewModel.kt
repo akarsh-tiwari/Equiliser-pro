@@ -21,6 +21,7 @@ import com.equiliser.dsp.audio.BiquadMath
 import com.equiliser.dsp.audio.BluetoothPresetController
 import com.equiliser.dsp.audio.DolbyConflictDetector
 import com.equiliser.dsp.audio.HearingProfile
+import com.equiliser.dsp.audio.MusicAiLearningStatus
 import com.equiliser.dsp.audio.PerAppAudioDetector
 import com.equiliser.dsp.audio.SleepTimerState
 import com.equiliser.dsp.audio.calibration.AudiogramTestUiState
@@ -45,9 +46,12 @@ import com.equiliser.dsp.audio.dsp.eq.StudioEqConsoleState
 import com.equiliser.dsp.audio.dsp.spatial.StudioSpatialFxState
 import com.equiliser.dsp.audio.dsp.telemetry.BroadcastMeterSnapshot
 import com.equiliser.dsp.audio.dsp.telemetry.SignalChainTelemetry
+import com.equiliser.dsp.audio.mic.LiveMicAiTelemetrySnapshot
 import com.equiliser.dsp.audio.mic.LiveMicAudioDeviceOption
 import com.equiliser.dsp.audio.mic.LiveMicEngine
 import com.equiliser.dsp.audio.mic.LiveMicRuntimeSnapshot
+import com.equiliser.dsp.audio.mic.LiveMicVadSensitivity
+import com.equiliser.dsp.audio.mic.LiveMicVadState
 import com.equiliser.dsp.audio.mic.PocketRoutingStatus
 import com.equiliser.dsp.audio.power.AmbientMixerState
 import com.equiliser.dsp.audio.power.CarModeState
@@ -224,6 +228,9 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
     val liveMicRuntime: StateFlow<LiveMicRuntimeSnapshot> = app.liveMicEngine.runtimeFlow
     val liveMicInputDevices: StateFlow<List<LiveMicAudioDeviceOption>> = app.liveMicEngine.availableInputDevicesFlow
     val liveMicOutputDevices: StateFlow<List<LiveMicAudioDeviceOption>> = app.liveMicEngine.availableOutputDevicesFlow
+    val liveMicAiTelemetryFlow: StateFlow<LiveMicAiTelemetrySnapshot> = app.liveMicEngine.aiTelemetryFlow
+    val liveMicVadStateFlow: StateFlow<LiveMicVadState> = app.liveMicEngine.vadStateFlow
+    val musicAiLearningStatusFlow: StateFlow<MusicAiLearningStatus> = app.personalizationEngine.learningStatusFlow
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val visualizerFrame: StateFlow<VisualizerFrame> = repo.configFlow
@@ -3207,6 +3214,28 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
     fun resetLiveMicFeedbackNotches() {
         app.liveMicEngine.resetFeedbackNotches()
         _bannerMessage.value = "Anti-Feedback notches cleared & re-armed"
+    }
+
+    fun resetMicAiMemory(deviceKey: String? = null) {
+        app.liveMicEngine.resetMicAiMemory(deviceKey)
+        _bannerMessage.value = if (deviceKey.isNullOrBlank()) {
+            "Live Mic AI memory reset for all speakers"
+        } else {
+            "Live Mic AI memory reset for current speaker"
+        }
+    }
+
+    fun resetLearnedMusicAi(deviceKey: String? = null) {
+        app.resetLearnedMusicAi(deviceKey)
+        _bannerMessage.value = "Learned Music AI Adaptive profile reset"
+    }
+
+    fun setLiveMicVadSensitivity(sensitivity: LiveMicVadSensitivity) {
+        updateLiveMicField { it.copy(vadSensitivity = sensitivity) }
+    }
+
+    fun setLiveMicInFrontOfSpeakerMaxAntiFeedback(enabled: Boolean) {
+        updateLiveMicField { it.copy(inFrontOfSpeakerMaxAntiFeedback = enabled) }
     }
 
     fun setLiveMicMasterGainDb(gainDb: Float) {

@@ -23,7 +23,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -36,7 +38,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.equiliser.dsp.R
+import com.equiliser.dsp.audio.MusicAiLearningStatus
 import com.equiliser.dsp.audio.dsp.eq.ConsoleSlot
 import com.equiliser.dsp.audio.dsp.eq.StudioEqConsoleState
 import com.equiliser.dsp.audio.dsp.telemetry.BroadcastMeterSnapshot
@@ -74,6 +78,7 @@ fun EqTab(
 ) {
     val tokens = LocalEquiliserTokens.current
     val activeEqBands = state.config.effectiveEqBands()
+    val musicAiLearningStatus by viewModel.musicAiLearningStatusFlow.collectAsStateWithLifecycle()
 
     Column(
         modifier = modifier
@@ -233,7 +238,7 @@ fun EqTab(
                 }
             }
 
-            // Simple Mode 4: One-tap LiteRT AI AutoPilot Toggle
+            // Simple Mode 4: One-tap AI Adaptive Toggle + Learning Status & Reset
             val aiOn = state.config.aiAdaptivePresetMode || state.config.aiControlMode != AiControlMode.MANUAL_CUSTOM
             Surface(
                 modifier = Modifier
@@ -246,50 +251,92 @@ fun EqTab(
                     if (aiOn) tokens.accentSecondary.copy(alpha = 0.5f) else tokens.borderSubtle
                 )
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(
-                            text = stringResource(R.string.simple_ai_autopilot_title),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = if (aiOn) tokens.accentSecondary else tokens.textPrimary
-                        )
-                        Text(
-                            text = when {
-                                !aiOn -> stringResource(R.string.simple_ai_autopilot_desc)
-                                !state.isAudioActuallyPlaying -> stringResource(R.string.ai_standby_waiting)
-                                else -> state.adaptiveModeLabel
+                Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = stringResource(R.string.simple_ai_autopilot_title),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (aiOn) tokens.accentSecondary else tokens.textPrimary
+                            )
+                            Text(
+                                text = when {
+                                    !aiOn -> stringResource(R.string.simple_ai_autopilot_desc)
+                                    !state.isAudioActuallyPlaying -> stringResource(R.string.ai_standby_waiting)
+                                    else -> state.adaptiveModeLabel
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (aiOn && state.isAudioActuallyPlaying) tokens.accentSecondary else tokens.textSecondary
+                            )
+                        }
+                        Switch(
+                            checked = aiOn,
+                            onCheckedChange = { enable ->
+                                viewModel.playUiTap(view)
+                                if (enable && !state.permissions.hasRecordAudio) {
+                                    onRequestRecordAudioRationale()
+                                }
+                                viewModel.setAiAdaptivePresetMode(enable)
+                                viewModel.setAiControlMode(
+                                    if (enable) AiControlMode.AUTONOMOUS_AI_AUTOPILOT else AiControlMode.MANUAL_CUSTOM
+                                )
                             },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (aiOn && state.isAudioActuallyPlaying) tokens.accentSecondary else tokens.textSecondary
+                            modifier = Modifier.testTag("simple_ai_autopilot_switch"),
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = if (tokens.isLight) Color.White else Color.Black,
+                                checkedTrackColor = tokens.accentSecondary,
+                                uncheckedThumbColor = tokens.textSecondary,
+                                uncheckedTrackColor = tokens.elevatedSurface
+                            )
                         )
                     }
-                    Switch(
-                        checked = aiOn,
-                        onCheckedChange = { enable ->
-                            viewModel.playUiTap(view)
-                            if (enable && !state.permissions.hasRecordAudio) {
-                                onRequestRecordAudioRationale()
-                            }
-                            viewModel.setAiAdaptivePresetMode(enable)
-                            viewModel.setAiControlMode(
-                                if (enable) AiControlMode.AUTONOMOUS_AI_AUTOPILOT else AiControlMode.MANUAL_CUSTOM
+                    if (aiOn || musicAiLearningStatus.isDeviceProfileActive) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (musicAiLearningStatus.confidencePct > 0) {
+                                    stringResource(
+                                        R.string.ai_adaptive_learning_status_active,
+                                        musicAiLearningStatus.confidencePct,
+                                        musicAiLearningStatus.deviceLabel
+                                    )
+                                } else {
+                                    stringResource(
+                                        R.string.ai_adaptive_learning_status_warming,
+                                        musicAiLearningStatus.deviceLabel
+                                    )
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.textMuted,
+                                maxLines = 1,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp)
                             )
-                        },
-                        modifier = Modifier.testTag("simple_ai_autopilot_switch"),
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = if (tokens.isLight) Color.White else Color.Black,
-                            checkedTrackColor = tokens.accentSecondary,
-                            uncheckedThumbColor = tokens.textSecondary,
-                            uncheckedTrackColor = tokens.elevatedSurface
-                        )
-                    )
+                            TextButton(
+                                onClick = {
+                                    viewModel.playUiTap(view)
+                                    viewModel.resetLearnedMusicAi()
+                                },
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag("simple_reset_learned_music_ai_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.ai_adaptive_reset_button),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.accentSecondary
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -371,16 +418,21 @@ fun EqTab(
             onHoldBypassChanged = { active -> viewModel.setHoldBypassActive(active) }
         )
 
-        // 4. AI 3-Mode Switch (Autonomous Auto-Pilot / Manual Custom / Hybrid Guided AI)
+        // 4. AI 3-Mode Switch (AI Adaptive / Manual Custom / Hybrid Guided AI)
         AiThreeModeSwitchCard(
             activeMode = state.config.aiControlMode,
             adaptiveModeLabel = state.adaptiveModeLabel,
+            learningStatus = musicAiLearningStatus,
             onSelectMode = { mode ->
                 viewModel.playUiTap(view)
                 if (mode != AiControlMode.MANUAL_CUSTOM && !state.permissions.hasRecordAudio) {
                     onRequestRecordAudioRationale()
                 }
                 viewModel.setAiControlMode(mode)
+            },
+            onResetLearnedMusicAi = {
+                viewModel.playUiTap(view)
+                viewModel.resetLearnedMusicAi()
             }
         )
 
@@ -536,7 +588,9 @@ private fun ProPeqAndPhaseCard(
 private fun AiThreeModeSwitchCard(
     activeMode: AiControlMode,
     adaptiveModeLabel: String,
-    onSelectMode: (AiControlMode) -> Unit
+    learningStatus: MusicAiLearningStatus,
+    onSelectMode: (AiControlMode) -> Unit,
+    onResetLearnedMusicAi: () -> Unit
 ) {
     val tokens = LocalEquiliserTokens.current
     Surface(
@@ -554,7 +608,7 @@ private fun AiThreeModeSwitchCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "NEURAL AI 3-MODE ENGINE",
+                    text = "AI ADAPTIVE 3-MODE ENGINE",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
                     color = tokens.accentSecondary,
@@ -575,7 +629,7 @@ private fun AiThreeModeSwitchCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 val modes = listOf(
-                    AiControlMode.AUTONOMOUS_AI_AUTOPILOT to "Auto-Pilot",
+                    AiControlMode.AUTONOMOUS_AI_AUTOPILOT to "AI Adaptive",
                     AiControlMode.MANUAL_CUSTOM to "Manual",
                     AiControlMode.HYBRID_GUIDED_AI to "Hybrid AI"
                 )
@@ -616,6 +670,44 @@ private fun AiThreeModeSwitchCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = tokens.textSecondary
             )
+
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (learningStatus.confidencePct > 0) {
+                        stringResource(
+                            R.string.ai_adaptive_learning_status_active,
+                            learningStatus.confidencePct,
+                            learningStatus.deviceLabel
+                        )
+                    } else {
+                        stringResource(
+                            R.string.ai_adaptive_learning_status_warming,
+                            learningStatus.deviceLabel
+                        )
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.textMuted,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                )
+                TextButton(
+                    onClick = onResetLearnedMusicAi,
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag("reset_learned_music_ai_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.ai_adaptive_reset_button),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.accentSecondary
+                    )
+                }
+            }
         }
     }
 }

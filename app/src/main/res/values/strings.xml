@@ -179,8 +179,8 @@
     <string name="whats_new_cta">Got It</string>
     <string name="wn_item1_title">Studio Category Tabs &amp; Interactive Graph</string>
     <string name="wn_item1_desc">Dedicated EQ, FX &amp; Spatial, Presets, and Visuals tabs with direct curve drag and A/B/C/D slots.</string>
-    <string name="wn_item2_title">Offline Neural Sound EQ (LiteRT v2)</string>
-    <string name="wn_item2_desc">Faster Auto-Pilot, Hybrid AI, and Manual modes with smooth 0-click curve morphing.</string>
+    <string name="wn_item2_title">Offline AI Adaptive Sound EQ</string>
+    <string name="wn_item2_desc">Faster AI Adaptive, Hybrid AI, and Manual modes with smooth 0-click curve morphing.</string>
     <string name="wn_item3_title">500+ AutoEq &amp; Calibration Suite</string>
     <string name="wn_item3_desc">Target Curve Morph, L/R Audiogram wizard, mic sweep calibration, and headphone diagnostics.</string>
     <string name="wn_item4_title">Studio Obsidian &amp; New Edge Glows</string>
@@ -219,8 +219,11 @@
     <string name="simple_tone_mid">Mid</string>
     <string name="simple_tone_treble">Treble</string>
     <string name="simple_quick_presets_title">QUICK PRESETS</string>
-    <string name="simple_ai_autopilot_title">LiteRT AI AutoPilot</string>
-    <string name="simple_ai_autopilot_desc">Offline neural EQ adapting continuously to active music</string>
+    <string name="simple_ai_autopilot_title">AI Adaptive</string>
+    <string name="simple_ai_autopilot_desc">Offline AI EQ continuously learning and adapting to active music</string>
+    <string name="ai_adaptive_reset_button">Reset Learned Music AI</string>
+    <string name="ai_adaptive_learning_status_active">AI Adaptive • Learned %1$d%% (%2$s)</string>
+    <string name="ai_adaptive_learning_status_warming">AI Adaptive • Learning (%1$s)</string>
     <string name="cta_open_pro_eq">Switch to Pro Mode (10/16-Band PEQ &amp; Meters)</string>
 
     <!-- System & Tools Menu -->

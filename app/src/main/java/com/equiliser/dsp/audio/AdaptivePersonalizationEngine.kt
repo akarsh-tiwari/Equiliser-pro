@@ -14,6 +14,7 @@ import com.equiliser.dsp.model.EqBandConfig
 import com.equiliser.dsp.model.LearnedEqTasteProfile
 import com.equiliser.dsp.model.ListeningTimeBucket
 import com.equiliser.dsp.model.PersistedPersonalizationState
+import com.equiliser.dsp.model.VisualizerFrame
 import com.google.gson.Gson
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -28,11 +29,25 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.Calendar
+import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 private val Context.personalizationDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "equiliser_adaptive_personalization",
     corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
+)
+
+/**
+ * Live UI summary of Music AI Adaptive self-learning confidence for the active output device.
+ */
+data class MusicAiLearningStatus(
+    val deviceSignature: String = "",
+    val deviceLabel: String = "Active Output",
+    val confidencePct: Int = 0,
+    val activeProfileCount: Int = 0,
+    val isDeviceProfileActive: Boolean = false
 )
 
 /**
@@ -46,11 +61,91 @@ class AdaptivePersonalizationEngine(context: Context) {
         private const val EMA_ALPHA = 0.28f
         private const val MAX_DELTA_PER_BAND_DB = 6.0f
         private const val MAX_COMBINED_OFFSET_DB = 4.5f
+        const val MAX_AI_ADAPTIVE_DELTA_DB = AiProfileIsolationStore.MAX_MUSIC_LEARNED_DELTA_DB
         private const val MAX_APP_PROFILES = 32
         private const val MAX_DEVICE_PROFILES = 16
         private const val SAVE_DEBOUNCE_MS = 1_200L
 
         private val KEY_STATE_JSON = stringPreferencesKey("personalization_state_v1")
+
+        /**
+         * Pure acoustic spectral self-optimization target estimator for Music AI Adaptive:
+         * computes gentle bounded corrections (±2.5 dB max) for loudness/Fletcher-Munson contour,
+         * 2.5–6 kHz harshness control, sub-bass mud tightness, and vocal intelligibility.
+         */
+        fun computeAcousticSelfOptimizationDeltas(
+            frame: VisualizerFrame,
+            volumeRatio01: Float,
+            outBandDeltas10: FloatArray
+        ): Boolean {
+            if (outBandDeltas10.size < 10) return false
+            for (i in 0 until 10) outBandDeltas10[i] = 0f
+            if (!frame.isAudioActive || frame.isUsingFallbackSynthesis || frame.spectrum.size < 24) {
+                return false
+            }
+            val spec = frame.spectrum
+            val subAvg = avgSlice(spec, 0, 4)
+            val midBassAvg = avgSlice(spec, 5, 9)
+            val vocalAvg = avgSlice(spec, 10, 17)
+            val harshAvg = avgSlice(spec, 18, 25)
+            val airAvg = avgSlice(spec, 26, spec.lastIndex)
+            val totalEnergy = (subAvg + midBassAvg + vocalAvg + harshAvg + airAvg).coerceAtLeast(0.05f)
+            val vol = volumeRatio01.coerceIn(0.05f, 1.0f)
+
+            // 1. Volume-dependent Fletcher-Munson equal-loudness contour
+            if (vol < 0.42f) {
+                val quietness = ((0.42f - vol) / 0.37f).coerceIn(0f, 1f)
+                outBandDeltas10[0] += 0.90f * quietness
+                outBandDeltas10[1] += 0.70f * quietness
+                outBandDeltas10[8] += 0.45f * quietness
+                outBandDeltas10[9] += 0.65f * quietness
+            } else if (vol > 0.82f) {
+                val loudness = ((vol - 0.82f) / 0.18f).coerceIn(0f, 1f)
+                outBandDeltas10[0] -= 0.60f * loudness
+                outBandDeltas10[7] -= 0.55f * loudness
+                outBandDeltas10[8] -= 0.45f * loudness
+            }
+
+            // 2. 2.5–6 kHz harshness & sibilance fatigue guard
+            val harshRatio = harshAvg / totalEnergy
+            if (harshRatio > 0.25f) {
+                val excess = ((harshRatio - 0.25f) / 0.16f).coerceIn(0f, 1f)
+                outBandDeltas10[6] -= 0.45f * excess
+                outBandDeltas10[7] -= 1.05f * excess
+                outBandDeltas10[8] -= 0.85f * excess
+            }
+
+            // 3. Sub-bass tightness: carve upper-bass mud (125-250 Hz) when mid-bass overwhelms clarity
+            val mudRatio = midBassAvg / totalEnergy
+            if (mudRatio > 0.28f && subAvg > 0.30f) {
+                val mudExcess = ((mudRatio - 0.28f) / 0.18f).coerceIn(0f, 1f)
+                outBandDeltas10[2] -= 0.65f * mudExcess
+                outBandDeltas10[3] -= 0.95f * mudExcess
+                outBandDeltas10[0] += 0.30f * mudExcess
+            }
+
+            // 4. Vocal intelligibility preservation when vocals sit recessed under bass/treble
+            val vocalRatio = vocalAvg / totalEnergy
+            if (vocalRatio < 0.18f && (subAvg + airAvg) > 0.55f) {
+                val recess = ((0.18f - vocalRatio) / 0.12f).coerceIn(0f, 1f)
+                outBandDeltas10[5] += 0.60f * recess
+                outBandDeltas10[6] += 0.75f * recess
+            }
+
+            for (i in 0 until 10) {
+                outBandDeltas10[i] = outBandDeltas10[i].coerceIn(-2.5f, 2.5f)
+            }
+            return true
+        }
+
+        private fun avgSlice(arr: FloatArray, start: Int, endInclusive: Int): Float {
+            if (arr.isEmpty()) return 0f
+            val lo = start.coerceIn(0, arr.lastIndex)
+            val hi = endInclusive.coerceIn(lo, arr.lastIndex)
+            var sum = 0f
+            for (i in lo..hi) sum += arr[i].coerceAtLeast(0f)
+            return sum / (hi - lo + 1)
+        }
 
         fun updateProfileEma(
             existing: LearnedEqTasteProfile?,
@@ -105,10 +200,25 @@ class AdaptivePersonalizationEngine(context: Context) {
 
     @Volatile
     private var currentState = PersistedPersonalizationState()
+    @Volatile
+    private var isolationStore: AiProfileIsolationStore? = null
+    @Volatile
+    private var lastActiveOutput: ConnectedAudioOutput = ConnectedAudioOutput()
     private var pendingSaveJob: Job? = null
+    private val spectralScratch10 = FloatArray(10)
+    private val storeOffsetsScratch10 = FloatArray(10)
+    private val legacyOffsetsScratch10 = FloatArray(10)
 
     private val _learnedCountFlow = MutableStateFlow(0)
     val learnedCountFlow: StateFlow<Int> = _learnedCountFlow.asStateFlow()
+
+    private val _learningStatusFlow = MutableStateFlow(MusicAiLearningStatus())
+    val learningStatusFlow: StateFlow<MusicAiLearningStatus> = _learningStatusFlow.asStateFlow()
+
+    fun attachIsolationStore(store: AiProfileIsolationStore) {
+        isolationStore = store
+        refreshLearningStatus(lastActiveOutput)
+    }
 
     init {
         scope.launch {
@@ -239,11 +349,198 @@ class AdaptivePersonalizationEngine(context: Context) {
         return (bassAccum * inv).coerceIn(-18f, 18f) to (virtAccum * inv).coerceIn(-18f, 18f)
     }
 
+    /**
+     * Resolves Music AI Adaptive continuous learned offsets strictly clamped to ±3.5 dB.
+     * Strictly returns zeros when [isAiAdaptiveActive] is false so Manual & AutoEQ presets remain pure.
+     */
+    fun resolveAiAdaptiveOffsets(
+        appPackage: String?,
+        output: ConnectedAudioOutput,
+        category: AudioContentCategory,
+        isAiAdaptiveActive: Boolean,
+        outBandOffsets10: FloatArray,
+        hourOfDay: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+    ): Pair<Float, Float> {
+        lastActiveOutput = output
+        for (i in 0 until min(10, outBandOffsets10.size)) outBandOffsets10[i] = 0f
+        if (!isAiAdaptiveActive) return 0f to 0f
+
+        val store = isolationStore
+        val devSig = output.memoryKey()
+        val (storeBass, storeVirt) = if (store != null) {
+            store.resolveLearnedDeviceGenreOffsets(
+                deviceSignature = devSig,
+                contentClass = category.name,
+                outBandOffsets10 = storeOffsetsScratch10,
+                aiAdaptiveActive = true
+            )
+        } else {
+            storeOffsetsScratch10.fill(0f)
+            0f to 0f
+        }
+        val (legacyBass, legacyVirt) = resolveTasteOffsets(
+            appPackage = appPackage,
+            output = output,
+            category = category,
+            hourOfDay = hourOfDay,
+            outBandOffsets10 = legacyOffsetsScratch10
+        )
+
+        val hasStore = storeOffsetsScratch10.any { abs(it) > 0.01f }
+        val hasLegacy = legacyOffsetsScratch10.any { abs(it) > 0.01f }
+        val wStore = if (hasStore) 0.68f else 0f
+        val wLegacy = if (hasLegacy) (if (hasStore) 0.32f else 0.70f) else 0f
+        val norm = (wStore + wLegacy).coerceAtLeast(1f)
+
+        for (i in 0 until min(10, outBandOffsets10.size)) {
+            val blended = (storeOffsetsScratch10[i] * wStore + legacyOffsetsScratch10[i] * wLegacy) / norm
+            outBandOffsets10[i] = blended.coerceIn(-MAX_AI_ADAPTIVE_DELTA_DB, MAX_AI_ADAPTIVE_DELTA_DB)
+        }
+        val outBass = ((storeBass * wStore + legacyBass * wLegacy) / norm).coerceIn(-15f, 15f)
+        val outVirt = ((storeVirt * wStore + legacyVirt * wLegacy) / norm).coerceIn(-15f, 15f)
+        return outBass to outVirt
+    }
+
+    /**
+     * Records a user correction made specifically while Music AI Adaptive is active.
+     * Strictly no-op when [isAiAdaptiveActive] is false so Manual/AutoEQ sessions remain isolated.
+     */
+    fun recordAiAdaptiveUserCorrection(
+        currentBands: List<EqBandConfig>,
+        referenceBands: List<EqBandConfig>,
+        bassBoostPercent: Float,
+        referenceBassBoost: Float,
+        virtualizerPercent: Float,
+        referenceVirtualizer: Float,
+        output: ConnectedAudioOutput,
+        category: AudioContentCategory,
+        isAiAdaptiveActive: Boolean,
+        wasRapidRevert: Boolean = false
+    ) {
+        lastActiveOutput = output
+        if (!isAiAdaptiveActive || currentBands.size < 10 || referenceBands.size < 10) return
+        val deltaBands = FloatArray(10) { idx ->
+            (currentBands[idx].gainDb - referenceBands[idx].gainDb)
+                .coerceIn(-MAX_AI_ADAPTIVE_DELTA_DB, MAX_AI_ADAPTIVE_DELTA_DB)
+        }
+        val deltaBass = (bassBoostPercent - referenceBassBoost).coerceIn(-15f, 15f)
+        val deltaVirt = (virtualizerPercent - referenceVirtualizer).coerceIn(-15f, 15f)
+        val devSig = output.memoryKey()
+        isolationStore?.recordMusicDeviceGenreDelta(
+            deviceSignature = devSig,
+            contentClass = category.name,
+            rawBandDeltas10 = deltaBands,
+            bassDeltaPercent = deltaBass,
+            virtualizerDeltaPercent = deltaVirt,
+            alpha = 0.16f,
+            aiAdaptiveActive = true,
+            persistImmediately = true
+        )
+        if (wasRapidRevert) {
+            isolationStore?.recordDwellStability(
+                deviceSignature = devSig,
+                contentClass = category.name,
+                dwellDeltaSec = 0f,
+                wasUserReverted = true,
+                aiAdaptiveActive = true
+            )
+        }
+        refreshLearningStatus(output)
+    }
+
+    /**
+     * Continuous acoustic spectral self-optimization and dwell-stability reinforcement while
+     * Music AI Adaptive is active. Runs gently (~2 s cadence) and persists batched updates locally.
+     */
+    fun recordSpectralSelfOptimization(
+        frame: VisualizerFrame,
+        output: ConnectedAudioOutput,
+        category: AudioContentCategory,
+        volumeRatio01: Float,
+        dwellDeltaSec: Float,
+        isAiAdaptiveActive: Boolean
+    ) {
+        lastActiveOutput = output
+        if (!isAiAdaptiveActive) return
+        val store = isolationStore ?: return
+        val devSig = output.memoryKey()
+        if (computeAcousticSelfOptimizationDeltas(frame, volumeRatio01, spectralScratch10)) {
+            store.recordMusicDeviceGenreDelta(
+                deviceSignature = devSig,
+                contentClass = category.name,
+                rawBandDeltas10 = spectralScratch10,
+                alpha = 0.045f,
+                aiAdaptiveActive = true,
+                persistImmediately = false
+            )
+        }
+        if (dwellDeltaSec > 0f) {
+            store.recordDwellStability(
+                deviceSignature = devSig,
+                contentClass = category.name,
+                dwellDeltaSec = dwellDeltaSec,
+                wasUserReverted = false,
+                aiAdaptiveActive = true
+            )
+        }
+        refreshLearningStatus(output)
+    }
+
+    fun resolveDeviceHysteresisHoldMs(
+        output: ConnectedAudioOutput,
+        defaultHoldMs: Long = 1_000L
+    ): Long {
+        return isolationStore?.getDeviceHysteresisHoldMs(output.memoryKey(), defaultHoldMs) ?: defaultHoldMs
+    }
+
+    fun refreshLearningStatus(output: ConnectedAudioOutput = lastActiveOutput) {
+        lastActiveOutput = output
+        val devSig = output.memoryKey()
+        val store = isolationStore
+        val storeConf = store?.getDeviceLearningConfidencePct(devSig) ?: 0
+        val storeProfiles = store?.listMusicLearnedProfiles(devSig).orEmpty()
+        val legacyDevSamples = (currentState.deviceProfiles[devSig]?.sampleCount ?: 0) +
+            (currentState.deviceProfiles[output.profile.key]?.sampleCount ?: 0)
+        val legacyConf = (min(1f, legacyDevSamples / 10f) * 65f).roundToInt()
+        val combinedConf = max(storeConf, legacyConf).coerceIn(0, 100)
+        val devLabel = output.rawProductName.ifBlank { output.deviceName }.ifBlank { "Active Output" }
+        _learningStatusFlow.value = MusicAiLearningStatus(
+            deviceSignature = devSig,
+            deviceLabel = devLabel,
+            confidencePct = combinedConf,
+            activeProfileCount = storeProfiles.size,
+            isDeviceProfileActive = combinedConf >= 15 || storeProfiles.isNotEmpty()
+        )
+    }
+
+    /**
+     * 1-tap reset of learned Music AI Adaptive memory for [deviceSignature] (or all devices if null).
+     * Never modifies Manual Custom presets or AutoEQ catalog profiles.
+     */
+    fun resetLearnedMusicAi(deviceSignature: String? = null) {
+        val cleanSig = deviceSignature?.trim()?.takeIf { it.isNotEmpty() }
+        isolationStore?.resetLearnedMusicAi(cleanSig)
+        val state = currentState
+        val updated = if (cleanSig == null) {
+            PersistedPersonalizationState()
+        } else {
+            val nextDevices = LinkedHashMap(state.deviceProfiles).apply {
+                remove(cleanSig)
+            }
+            state.copy(deviceProfiles = nextDevices)
+        }
+        currentState = updated
+        _learnedCountFlow.value = totalSamples(updated)
+        flushAsync()
+        refreshLearningStatus(lastActiveOutput)
+    }
+
     fun getSnapshot(): PersistedPersonalizationState = currentState
 
     fun flushAsync() {
         pendingSaveJob?.cancel()
         pendingSaveJob = null
+        isolationStore?.flushMusicLearnedProfiles()
         val snapshot = currentState
         scope.launch {
             runCatching {

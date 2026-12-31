@@ -677,4 +677,108 @@ class AdaptiveEngineV200Test {
             bestIdx
         )
     }
+
+    @Test
+    fun musicAiAdaptiveContinuousLearning_clampsTo3_5DbPersistsPerDeviceResetsAndStaysIsolatedFromManualAndAutoEq() {
+        val tmpDir = java.nio.file.Files.createTempDirectory("music_ai_adaptive_test").toFile()
+        try {
+            val store = AiProfileIsolationStore(tmpDir)
+            val manualPreset = EqProPresetFile(
+                id = "manual_ref",
+                name = "Manual Reference",
+                bands = DspConstants.ISO_FREQUENCIES.mapIndexed { idx, hz ->
+                    EqBandConfig(idx, hz, gainDb = if (idx == 2) 2.5f else 0f)
+                }
+            )
+            store.saveManualPreset(manualPreset)
+
+            // 1. Strict isolation: recording while AI Adaptive is OFF (Manual / AutoEQ mode) MUST be rejected
+            store.setMode(AiControlMode.MANUAL_CUSTOM)
+            val rejected = store.recordMusicDeviceGenreDelta(
+                deviceSignature = "bt:sony_wh1000xm5",
+                contentClass = "BOLLYWOOD_POP",
+                rawBandDeltas10 = FloatArray(10) { 3.0f },
+                aiAdaptiveActive = false
+            )
+            assertFalse("Manual/AutoEQ mode must never record into AI Adaptive learned matrix", rejected)
+
+            // 2. Enable AI Adaptive and repeatedly push extreme +9 dB delta: must converge cleanly & clamp strictly to ±3.5 dB
+            store.setMode(AiControlMode.AUTONOMOUS_AI_AUTOPILOT)
+            repeat(20) { step ->
+                val recorded = store.recordMusicDeviceGenreDelta(
+                    deviceSignature = "bt:sony_wh1000xm5",
+                    contentClass = "BOLLYWOOD_POP",
+                    rawBandDeltas10 = FloatArray(10) { idx -> if (idx == 0) 9.0f else if (idx == 7) -9.0f else 0f },
+                    bassDeltaPercent = 25f,
+                    virtualizerDeltaPercent = -20f,
+                    alpha = 0.20f,
+                    aiAdaptiveActive = true,
+                    nowMs = 1_000L + step * 500L
+                )
+                assertTrue(recorded)
+            }
+            store.recordDwellStability(
+                deviceSignature = "bt:sony_wh1000xm5",
+                contentClass = "BOLLYWOOD_POP",
+                dwellDeltaSec = 45f,
+                wasUserReverted = false,
+                aiAdaptiveActive = true
+            )
+
+            // 3. Reload into a fresh store from disk and verify persistence + strict ±3.5 dB bounds
+            val reloaded = AiProfileIsolationStore(tmpDir).also { it.loadFromDisk() }
+            reloaded.setMode(AiControlMode.AUTONOMOUS_AI_AUTOPILOT)
+            val outOffsets = FloatArray(10)
+            reloaded.resolveLearnedDeviceGenreOffsets(
+                deviceSignature = "bt:sony_wh1000xm5",
+                contentClass = "BOLLYWOOD_POP",
+                outBandOffsets10 = outOffsets,
+                aiAdaptiveActive = true
+            )
+            assertTrue("Sub-bass learned delta must rise smoothly (> 2.5 dB)", outOffsets[0] > 2.5f)
+            assertTrue(
+                "All Music AI Adaptive learned deltas must stay strictly within ±3.5 dB",
+                outOffsets.all { it in -AiProfileIsolationStore.MAX_MUSIC_LEARNED_DELTA_DB..AiProfileIsolationStore.MAX_MUSIC_LEARNED_DELTA_DB }
+            )
+            assertTrue("Device learning confidence must be > 0%", reloaded.getDeviceLearningConfidencePct("bt:sony_wh1000xm5") > 0)
+
+            // 4. Switching back to Manual/AutoEQ must yield exact 0.0 dB learned deltas & preserve manual preset verbatim
+            reloaded.setMode(AiControlMode.MANUAL_CUSTOM)
+            reloaded.resolveLearnedDeviceGenreOffsets(
+                deviceSignature = "bt:sony_wh1000xm5",
+                contentClass = "BOLLYWOOD_POP",
+                outBandOffsets10 = outOffsets,
+                aiAdaptiveActive = false
+            )
+            assertTrue("Manual/AutoEQ mode must receive zero AI Adaptive deltas", outOffsets.all { it == 0f })
+            assertEquals(2.5f, reloaded.getManualPreset("manual_ref")!!.bands[2].gainDb, 0.01f)
+
+            // 5. Verify acoustic spectral self-optimization computes bounded harshness trim & quiet loudness lift
+            val harshQuietFrame = VisualizerFrame(
+                spectrum = FloatArray(32) { b -> if (b in 18..25) 0.90f else 0.15f },
+                waveform = FloatArray(64) { 0.2f },
+                overallRms = 0.25f,
+                isAudioActive = true,
+                isUsingFallbackSynthesis = false
+            )
+            val specDeltas = FloatArray(10)
+            assertTrue(
+                AdaptivePersonalizationEngine.computeAcousticSelfOptimizationDeltas(
+                    frame = harshQuietFrame,
+                    volumeRatio01 = 0.20f,
+                    outBandDeltas10 = specDeltas
+                )
+            )
+            assertTrue("Quiet listening must lift low-end gently", specDeltas[0] > 0.2f)
+            assertTrue("Harsh 2.5-6 kHz peak must apply negative trim", specDeltas[7] < -0.3f)
+
+            // 6. 1-tap reset clears learned Music AI memory completely without touching Manual Custom presets
+            reloaded.resetLearnedMusicAi("bt:sony_wh1000xm5")
+            assertEquals(0, reloaded.getDeviceLearningConfidencePct("bt:sony_wh1000xm5"))
+            assertEquals(null, reloaded.getMusicLearnedProfile("bt:sony_wh1000xm5", "BOLLYWOOD_POP"))
+            assertEquals(2.5f, reloaded.getManualPreset("manual_ref")!!.bands[2].gainDb, 0.01f)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
 }

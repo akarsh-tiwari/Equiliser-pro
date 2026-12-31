@@ -55,10 +55,16 @@ object DspTuning {
 }
 
 class AutoPresetStabilityDebouncer(
-    private val stabilityDurationMs: Long = DspTuning.AUTO_PRESET_STABILITY_MS
+    stabilityDurationMs: Long = DspTuning.AUTO_PRESET_STABILITY_MS
 ) {
+    private var stabilityDurationMs: Long = stabilityDurationMs.coerceIn(250L, 4_000L)
     private var candidateId: String? = null
     private var candidateSinceMs: Long = 0L
+
+    @Synchronized
+    fun setStabilityDurationMs(durationMs: Long) {
+        stabilityDurationMs = durationMs.coerceIn(750L, 2_400L)
+    }
 
     @Synchronized
     fun update(candidate: String?, currentPresetId: String, nowMs: Long): String? {

@@ -20,13 +20,13 @@ import java.nio.channels.FileChannel
  * Hardware accelerator selection chain for LiteRT v2.0 CompiledModel API + AOT cache.
  */
 enum class LiteRtAcceleratorBackend(val label: String, val isHardwareAccelerated: Boolean) {
-    COMPILED_MODEL_NPU_QUALCOMM("LiteRT v2.0 CompiledModel • Qualcomm NPU", true),
-    COMPILED_MODEL_NPU_MEDIATEK("LiteRT v2.0 CompiledModel • MediaTek APU", true),
-    COMPILED_MODEL_NPU_TENSOR("LiteRT v2.0 CompiledModel • Tensor NPU", true),
-    COMPILED_MODEL_ML_DRIFT_GPU("LiteRT v2.0 CompiledModel • ML Drift GPU", true),
-    PLAY_SERVICES_LITERT("LiteRT v2.0 • Google Play Services", true),
-    LITERT_XNNPACK_CPU("LiteRT v2.0 • XNNPACK CPU", false),
-    SMART_AUTO_DSP_FALLBACK("Adaptive DSP Fallback", false)
+    COMPILED_MODEL_NPU_QUALCOMM("AI Adaptive • Qualcomm NPU", true),
+    COMPILED_MODEL_NPU_MEDIATEK("AI Adaptive • MediaTek APU", true),
+    COMPILED_MODEL_NPU_TENSOR("AI Adaptive • Tensor NPU", true),
+    COMPILED_MODEL_ML_DRIFT_GPU("AI Adaptive • GPU", true),
+    PLAY_SERVICES_LITERT("AI Adaptive • Neural Runtime", true),
+    LITERT_XNNPACK_CPU("AI Adaptive • CPU", false),
+    SMART_AUTO_DSP_FALLBACK("AI Adaptive • DSP", false)
 }
 
 /**
@@ -566,7 +566,7 @@ class LiteRtAudioClassifier(context: Context) {
             val (props, deltas) = estimateAnalyticalMultiHead(frame)
             MultiHeadNeuralPrediction(
                 decision = dspDecision.copy(
-                    modeLabel = dspDecision.modeLabel.replace("Smart Auto", "AI Auto-Pilot")
+                    modeLabel = dspDecision.modeLabel.replace("Smart Auto", "AI Adaptive")
                 ),
                 properties = props,
                 dspDeltas = deltas,
@@ -683,7 +683,7 @@ class LiteRtAudioClassifier(context: Context) {
             dominantConfidence = bestProb,
             blendWeights = weights,
             category = bestCat,
-            modeLabel = "AI Auto-Pilot • $shortName",
+            modeLabel = "AI Adaptive • $shortName",
             shouldSwitchDominant = shouldSwitch
         )
     }

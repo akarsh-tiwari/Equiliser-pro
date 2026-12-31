@@ -179,8 +179,8 @@
     <string name="whats_new_cta">समझ गया</string>
     <string name="wn_item1_title">स्टूडियो कैटेगरी टैब और इंटरैक्टिव ग्राफ़</string>
     <string name="wn_item1_desc">EQ, FX &amp; Spatial, Presets और Visuals टैब — डायरेक्ट कर्व ड्रैग और A/B/C/D स्लॉट सहित।</string>
-    <string name="wn_item2_title">ऑफ़लाइन न्यूरल साउंड EQ (LiteRT v2)</string>
-    <string name="wn_item2_desc">तेज़ Auto-Pilot, Hybrid AI और Manual मोड — स्मूद कर्व मॉर्फ़िंग के साथ।</string>
+    <string name="wn_item2_title">ऑफ़लाइन AI एडाप्टिव साउंड EQ</string>
+    <string name="wn_item2_desc">तेज़ AI एडाप्टिव, Hybrid AI और Manual मोड — स्मूद कर्व मॉर्फ़िंग के साथ।</string>
     <string name="wn_item3_title">500+ AutoEq और कैलिब्रेशन सूट</string>
     <string name="wn_item3_desc">टारगेट कर्व मॉर्फ़, L/R ऑडियोग्राम विज़ार्ड, माइक स्वीप और हेडफ़ोन डायग्नोस्टिक्स।</string>
     <string name="wn_item4_title">स्टूडियो ऑब्सिडियन और नए एज ग्लो</string>
@@ -219,8 +219,11 @@
     <string name="simple_tone_mid">मिड</string>
     <string name="simple_tone_treble">ट्रेबल</string>
     <string name="simple_quick_presets_title">त्वरित प्रीसेट</string>
-    <string name="simple_ai_autopilot_title">LiteRT AI ऑटोपायलट</string>
-    <string name="simple_ai_autopilot_desc">सक्रिय संगीत के अनुसार लगातार बदलने वाला ऑफ़लाइन न्यूरल EQ</string>
+    <string name="simple_ai_autopilot_title">AI एडाप्टिव</string>
+    <string name="simple_ai_autopilot_desc">सक्रिय संगीत के अनुसार लगातार सीखने और ढलने वाला ऑफ़लाइन AI EQ</string>
+    <string name="ai_adaptive_reset_button">सीखा हुआ Music AI रीसेट करें</string>
+    <string name="ai_adaptive_learning_status_active">AI एडाप्टिव • सीखा %1$d%% (%2$s)</string>
+    <string name="ai_adaptive_learning_status_warming">AI एडाप्टिव • सीख रहा है (%1$s)</string>
     <string name="cta_open_pro_eq">प्रो मोड पर जाएँ (10/16-बैंड PEQ और मीटर)</string>
 
     <!-- System & Tools Menu -->

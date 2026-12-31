@@ -90,6 +90,10 @@ class EquiliserApp : Application() {
     private val tasteOffsetsScratch = FloatArray(10)
     private val lastMorphedDeltaScratch = FloatArray(10)
     private var lastAdaptiveCommitDelta = FloatArray(10)
+    @Volatile
+    private var lastAdaptiveSwitchElapsedMs: Long = 0L
+    @Volatile
+    private var lastSpectralLearnElapsedMs: Long = 0L
 
     lateinit var repository: EquiliserRepository
         private set
@@ -335,6 +339,7 @@ class EquiliserApp : Application() {
         aiProfileIsolationStore = AiProfileIsolationStore(File(filesDir, "profiles")).also {
             it.loadFromDisk()
         }
+        personalizationEngine.attachIsolationStore(aiProfileIsolationStore)
         dspEngine = DspEngineManager(this)
         dspEngine.setHearingProfile(aiProfileIsolationStore.getHearingProfile())
         micCalibrationEngine = MicAcousticCalibrationEngine(this)
@@ -607,6 +612,15 @@ class EquiliserApp : Application() {
         }
 
         appScope.launch {
+            deviceMonitor.currentOutput.collect { output ->
+                personalizationEngine.refreshLearningStatus(output)
+                autoPresetClassifier.setDeviceHysteresisHoldMs(
+                    personalizationEngine.resolveDeviceHysteresisHoldMs(output)
+                )
+            }
+        }
+
+        appScope.launch {
             repository.awaitLoadedConfig()
             repository.configFlow.collect { cfg ->
                 runCatching { EquiliserWidgetProvider.refreshAllWidgets(this@EquiliserApp) }
@@ -837,13 +851,37 @@ class EquiliserApp : Application() {
                 }
 
                 if (decision != null) {
+                    val activeOutput = deviceMonitor.currentOutput.value
+                    val isAiAdaptiveActive = cfg.aiAdaptivePresetMode ||
+                        cfg.aiControlMode != AiControlMode.MANUAL_CUSTOM
+                    autoPresetClassifier.setDeviceHysteresisHoldMs(
+                        personalizationEngine.resolveDeviceHysteresisHoldMs(activeOutput)
+                    )
                     val microResult = autoAdaptiveController.process(frame, nowMs, cfg.autoEqProfileId)
-                    val (persBassDelta, persVirtDelta) = personalizationEngine.resolveTasteOffsets(
+                    val (persBassDelta, persVirtDelta) = personalizationEngine.resolveAiAdaptiveOffsets(
                         appPackage = ctx.activePackageHint,
-                        output = deviceMonitor.currentOutput.value,
+                        output = activeOutput,
                         category = decision.category,
+                        isAiAdaptiveActive = isAiAdaptiveActive,
                         outBandOffsets10 = tasteOffsetsScratch
                     )
+                    if (isAiAdaptiveActive && (nowMs - lastSpectralLearnElapsedMs) >= 2_000L) {
+                        val dwellSec = if (lastSpectralLearnElapsedMs > 0L) {
+                            ((nowMs - lastSpectralLearnElapsedMs) / 1000f).coerceIn(0.5f, 10f)
+                        } else {
+                            2.0f
+                        }
+                        lastSpectralLearnElapsedMs = nowMs
+                        val volRatio = readMusicVolumeRatio01()
+                        personalizationEngine.recordSpectralSelfOptimization(
+                            frame = frame,
+                            output = activeOutput,
+                            category = decision.category,
+                            volumeRatio01 = volRatio,
+                            dwellDeltaSec = dwellSec,
+                            isAiAdaptiveActive = true
+                        )
+                    }
                     val allPresets = BuiltInPresets.ALL + cfg.customPresets
                     val rawBlended = if (neuralPrediction != null) {
                         val clarity = multiInstrumentAntiMasking.compute(
@@ -888,6 +926,7 @@ class EquiliserApp : Application() {
                         decision.dominantPresetId != cfg.activePresetId &&
                         aiCanSwitch
                     ) {
+                        lastAdaptiveSwitchElapsedMs = nowMs
                         lastAdaptiveCommitDelta.fill(0f)
                         repository.applyAutoBlendedCurve(decision.dominantPresetId, blended)
                         dspEngine.applyAdaptiveBandOffsets(
@@ -919,6 +958,26 @@ class EquiliserApp : Application() {
         }
     }
 
+    private fun readMusicVolumeRatio01(): Float {
+        return runCatching {
+            val am = getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
+            val cur = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+            val maxVol = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            (cur.toFloat() / maxVol.toFloat()).coerceIn(0.05f, 1.0f)
+        }.getOrDefault(0.65f)
+    }
+
+    fun resetLearnedMusicAi(deviceSignature: String? = null) {
+        personalizationEngine.resetLearnedMusicAi(deviceSignature)
+        lastAdaptiveCommitDelta.fill(0f)
+        dspEngine.applyAdaptiveBandOffsets(
+            offsetsDb = FloatArray(10),
+            modeLabel = "AI Adaptive • Reset",
+            commitToDsp = true,
+            preampOffsetDb = 0f
+        )
+    }
+
     fun recordUserManualEqTweak(
         updatedBands: List<EqBandConfig>? = null,
         updatedBassBoost: Float? = null,
@@ -926,8 +985,29 @@ class EquiliserApp : Application() {
     ) {
         appScope.launch {
             val cfg = repository.configFlow.value
+            val isAiAdaptiveActive = cfg.aiAdaptivePresetMode ||
+                cfg.aiControlMode != AiControlMode.MANUAL_CUSTOM
+            // Strict isolation: edits made in Manual Custom / AutoEQ mode never alter AI Adaptive memory.
+            if (!isAiAdaptiveActive) return@launch
             val refPreset = repository.findPreset(cfg.activePresetId, cfg.customPresets) ?: return@launch
             val ctx = dspEngine.playbackContextFlow.value
+            val activeOutput = deviceMonitor.currentOutput.value
+            val category = AudioContentCategory.fromPresetId(cfg.activePresetId)
+            val wasRapidRevert = lastAdaptiveSwitchElapsedMs > 0L &&
+                (SystemClock.elapsedRealtime() - lastAdaptiveSwitchElapsedMs) < 12_000L
+
+            personalizationEngine.recordAiAdaptiveUserCorrection(
+                currentBands = updatedBands ?: cfg.bands,
+                referenceBands = refPreset.bands,
+                bassBoostPercent = updatedBassBoost ?: cfg.bassBoostPercent,
+                referenceBassBoost = refPreset.bassBoostPercent,
+                virtualizerPercent = updatedVirtualizer ?: cfg.virtualizerPercent,
+                referenceVirtualizer = refPreset.virtualizerPercent,
+                output = activeOutput,
+                category = category,
+                isAiAdaptiveActive = true,
+                wasRapidRevert = wasRapidRevert
+            )
             personalizationEngine.recordManualTweak(
                 currentBands = updatedBands ?: cfg.bands,
                 referenceBands = refPreset.bands,
@@ -936,8 +1016,8 @@ class EquiliserApp : Application() {
                 virtualizerPercent = updatedVirtualizer ?: cfg.virtualizerPercent,
                 referenceVirtualizer = refPreset.virtualizerPercent,
                 appPackage = ctx.activePackageHint,
-                output = deviceMonitor.currentOutput.value,
-                category = AudioContentCategory.fromPresetId(cfg.activePresetId)
+                output = activeOutput,
+                category = category
             )
         }
     }

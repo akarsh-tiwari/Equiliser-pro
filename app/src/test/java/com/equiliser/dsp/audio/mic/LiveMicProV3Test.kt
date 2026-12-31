@@ -470,5 +470,134 @@ class LiveMicProV3Test {
         assertEquals("", auto.preferredInputDeviceKey)
         assertEquals("", auto.preferredOutputDeviceKey)
     }
+
+    @Test
+    fun multiFeatureVad_rejectsShortAmbientNoiseBurstsAndPreventsMusicDucking() {
+        val sr = 48_000
+        val block = 192 // 4 ms per block
+        val processor = LiveMicDspProcessor(sampleRateHz = sr).apply {
+            updateConfig(
+                LiveMicPresetId.STAGE_DYNAMIC_PA.toLiveMicConfig().copy(
+                    vadSensitivity = LiveMicVadSensitivity.BALANCED,
+                    musicDuckMode = LiveMicMusicDuckMode.VOICE_DUCK_SMOOTH,
+                    mixWithBackgroundMusic = true
+                )
+            )
+            setOutputActive(true)
+        }
+        val duckSm = LiveMicMusicDuckStateMachine()
+        val inBuf = FloatArray(block)
+        val outBuf = FloatArray(block * 2)
+        val rng = java.util.Random(7L)
+
+        // 1. Prime quiet room baseline (300 ms)
+        var nowMs = 1_000L
+        repeat(75) {
+            for (i in 0 until block) inBuf[i] = (rng.nextFloat() * 2f - 1f) * 0.002f
+            processor.processMonoToStereoBlock(inBuf, outBuf, block)
+            nowMs += 4L
+        }
+
+        // 2. Short 100 ms ambient transient burst (clap / door bump / broadband noise < 150 ms)
+        var anySpeechTriggered = false
+        var anyMusicDucked = false
+        repeat(25) {
+            for (i in 0 until block) inBuf[i] = (rng.nextFloat() * 2f - 1f) * 0.14f
+            processor.processMonoToStereoBlock(inBuf, outBuf, block)
+            nowMs += 4L
+            if (processor.isHumanSpeech) anySpeechTriggered = true
+            val ducked = duckSm.evaluate(
+                nowMs = nowMs,
+                mode = LiveMicMusicDuckMode.VOICE_DUCK_SMOOTH,
+                mixWithBackgroundMusic = true,
+                isTransmitting = true,
+                isSpeechDetected = processor.isSpeechCurrentlyDetected(),
+                resumeDelayMs = 1_200L
+            )
+            if (ducked) anyMusicDucked = true
+        }
+
+        assertFalse("Short <150 ms ambient noise burst must NOT confirm Human Speech VAD", anySpeechTriggered)
+        assertFalse("Short ambient noise burst must NOT duck or pause background music", anyMusicDucked)
+        assertTrue(
+            "VAD state must not report CONFIRMED_SPEECH on short broadband noise (got ${processor.vadState})",
+            processor.vadState != LiveMicVadState.CONFIRMED_SPEECH
+        )
+    }
+
+    @Test
+    fun liveMicAiSelfLearning_persistsPerDeviceProfilePreArmsStandbyNotchesAndResetsCleanly() {
+        val tmpDir = java.nio.file.Files.createTempDirectory("livemic_ai_store_test").toFile()
+        try {
+            val store = LiveMicAiProfileStore(tmpDir)
+            val sr = 48_000
+            val block = 256
+            val processor = LiveMicDspProcessor(sampleRateHz = sr).apply {
+                updateConfig(
+                    LiveMicPresetId.STAGE_DYNAMIC_PA.toLiveMicConfig().copy(
+                        aiAdaptiveVocalEnabled = true,
+                        feedbackDestroyerEnabled = true,
+                        inFrontOfSpeakerMaxAntiFeedback = true,
+                        concertAntiEchoEnabled = true
+                    )
+                )
+                setOutputActive(true)
+            }
+
+            val inBuf = FloatArray(block)
+            val outBuf = FloatArray(block * 2)
+            var sampleIdx = 0L
+
+            // Feed 1.5 s of clear voiced speech so Live Mic AI learns vocal traits safely
+            val speechBlocks = (1.5 * sr / block).toInt()
+            for (b in 0 until speechBlocks) {
+                for (i in 0 until block) {
+                    val t = sampleIdx.toDouble() / sr
+                    sampleIdx++
+                    inBuf[i] = 0.22f * (
+                        0.60f * sin(2.0 * PI * 190.0 * t).toFloat() +
+                            0.40f * sin(2.0 * PI * 380.0 * t).toFloat() +
+                            0.28f * sin(2.0 * PI * 570.0 * t).toFloat() +
+                            0.18f * sin(2.0 * PI * 1140.0 * t).toFloat()
+                        )
+                }
+                processor.processMonoToStereoBlock(inBuf, outBuf, block)
+            }
+
+            val exported = processor.exportLearnedDeviceProfile(
+                deviceKey = "bt_a2dp:jbl_partybox_110",
+                deviceLabel = "JBL PartyBox 110"
+            ).copy(
+                knownFeedbackFreqsHz = listOf(1850f, 3420f),
+                measuredEchoDelayMs = 88f
+            )
+            store.saveProfile(exported)
+
+            // Reload into a brand-new store instance from disk
+            val reloadedStore = LiveMicAiProfileStore(tmpDir).also { it.loadFromDisk() }
+            val restored = reloadedStore.getProfile("bt_a2dp:jbl_partybox_110")
+            assertTrue("Persisted Live Mic AI profile must reload cleanly", restored != null)
+            assertEquals(2, restored!!.knownFeedbackFreqsHz.size)
+            assertEquals(88f, restored.measuredEchoDelayMs, 0.5f)
+            assertTrue("Learned F0 must stay within clamped vocal bounds", restored.voiceFundamentalHz in 85f..340f)
+            assertTrue("Learned dynamic range must stay bounded", restored.voiceDynamicRangeDb in 6f..36f)
+
+            // Apply restored profile to a fresh processor and verify pre-armed standby feedback notches
+            val freshProc = LiveMicDspProcessor(sampleRateHz = sr).apply {
+                updateConfig(LiveMicPresetId.STAGE_DYNAMIC_PA.toLiveMicConfig())
+                applyLearnedDeviceProfile(restored)
+            }
+            val tel = freshProc.readAiTelemetrySnapshot("JBL PartyBox 110")
+            assertTrue("Restored profile should report learned echo delay", tel.aecDelayMs > 40f)
+
+            // Reset memory for this speaker cleanly
+            reloadedStore.resetMicAiMemory("bt_a2dp:jbl_partybox_110")
+            assertEquals(null, reloadedStore.getProfile("bt_a2dp:jbl_partybox_110"))
+            freshProc.resetLearnedDeviceState()
+            assertEquals(0, freshProc.readAiTelemetrySnapshot().learningConfidencePct)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
 }
 

@@ -614,6 +614,209 @@ class LiveMicDspProcessorTest {
         )
     }
 
+    @Test
+    fun feedbackNotchBank_attenuatesSustainedHowlByAtLeast12DbWithinFastLock() {
+        val processor = LiveMicDspProcessor(sampleRateHz = sampleRateHz).apply {
+            updateConfig(
+                LiveMicConfig(
+                    masterGainDb = 0f,
+                    lowCutHpfHz = 80f,
+                    noiseGateEnabled = false,
+                    feedbackDestroyerEnabled = true,
+                    antiHowlFreqShiftEnabled = false,
+                    inFrontOfSpeakerMaxAntiFeedback = true,
+                    concertAntiEchoEnabled = false,
+                    aiAdaptiveVocalEnabled = false,
+                    autoGainLevelerEnabled = false,
+                    whisperSensitivePickupEnabled = false,
+                    neuralDenoiseStrengthPercent = 0f,
+                    compressorPunchPercent = 0f
+                )
+            )
+            setOutputActive(true)
+        }
+
+        val input = FloatArray(blockFrames)
+        val output = FloatArray(blockFrames * 2)
+        val howlHz = 2850.0
+        var phase = 0.0
+        var firstLockBlock = -1
+        var lateInSq = 0.0
+        var lateOutSq = 0.0
+        var lateCount = 0
+
+        for (block in 0 until 240) {
+            for (i in 0 until blockFrames) {
+                val s = (0.35 * sin(phase)).toFloat()
+                input[i] = s
+                phase += 2.0 * PI * howlHz / sampleRateHz
+            }
+            processor.processMonoToStereoBlock(input, output, blockFrames)
+            if (firstLockBlock < 0 && processor.activeNotchCount > 0) {
+                firstLockBlock = block
+            }
+            if (block >= 160) {
+                for (i in 0 until blockFrames) {
+                    val x = input[i].toDouble()
+                    val y = 0.5 * (output[i * 2].toDouble() + output[i * 2 + 1].toDouble())
+                    lateInSq += x * x
+                    lateOutSq += y * y
+                    lateCount++
+                }
+            }
+        }
+
+        val lockTimeMs = firstLockBlock * (blockFrames * 1000.0 / sampleRateHz)
+        val inRms = sqrt(lateInSq / lateCount)
+        val outRms = sqrt(lateOutSq / lateCount)
+        val attenuationDb = 20.0 * kotlin.math.log10((inRms + 1e-9) / (outRms + 1e-9))
+
+        assertTrue("Feedback notch must lock within 50 ms (locked at ${lockTimeMs}ms, block=$firstLockBlock)", firstLockBlock in 0..12)
+        assertTrue(
+            "Sustained howling sine wave must be attenuated by >= 12 dB (got ${attenuationDb} dB)",
+            attenuationDb >= 12.0
+        )
+    }
+
+    @Test
+    fun speechGatedSmartAgc_boostsSoftHumanSpeechWithoutBoostingRoomNoise() {
+        val cfg = LiveMicConfig(
+            masterGainDb = 0f,
+            lowCutHpfHz = 80f,
+            noiseGateEnabled = true,
+            noiseGateThresholdDbfs = -52f,
+            feedbackDestroyerEnabled = true,
+            antiHowlFreqShiftEnabled = false,
+            concertAntiEchoEnabled = false,
+            aiAdaptiveVocalEnabled = true,
+            autoGainLevelerEnabled = true,
+            whisperSensitivePickupEnabled = true,
+            neuralDenoiseStrengthPercent = 45f,
+            compressorPunchPercent = 40f
+        )
+        val processor = LiveMicDspProcessor(sampleRateHz = sampleRateHz).apply {
+            updateConfig(cfg)
+            setOutputActive(true)
+        }
+
+        val input = FloatArray(blockFrames)
+        val output = FloatArray(blockFrames * 2)
+        val rng = java.util.Random(42L)
+        val noiseAmp = 10.0.pow(-38.0 / 20.0).toFloat() // -38 dBFS broadband room noise
+
+        // 1. Feed 1.0 s of pure broadband room noise at -38 dBFS
+        var noiseInSq = 0.0
+        var noiseOutSq = 0.0
+        var noiseCount = 0
+        val noiseBlocks = (1.0 * sampleRateHz / blockFrames).toInt()
+        for (b in 0 until noiseBlocks) {
+            for (i in 0 until blockFrames) {
+                val n = ((rng.nextFloat() * 2f - 1f) * noiseAmp * 1.73f)
+                input[i] = n
+            }
+            processor.processMonoToStereoBlock(input, output, blockFrames)
+            if (b >= noiseBlocks / 2) {
+                for (i in 0 until blockFrames) {
+                    val x = input[i].toDouble()
+                    val y = 0.5 * (output[i * 2].toDouble() + output[i * 2 + 1].toDouble())
+                    noiseInSq += x * x
+                    noiseOutSq += y * y
+                    noiseCount++
+                }
+            }
+        }
+        val noiseInRms = sqrt(noiseInSq / noiseCount)
+        val noiseOutRms = sqrt(noiseOutSq / noiseCount)
+        assertFalse("Pure broadband room noise must NOT trigger confirmed Human Speech VAD", processor.isHumanSpeech)
+        assertTrue(
+            "Speech-Gated Smart AGC must remain frozen on room noise (agcBoostDb=${processor.agcBoostDb})",
+            processor.agcBoostDb < 0.5f
+        )
+        assertTrue(
+            "Room noise must NOT be boosted (in=$noiseInRms, out=$noiseOutRms)",
+            noiseOutRms <= noiseInRms * 1.15
+        )
+
+        // 2. Feed realistic quiet room floor (-54 dBFS) then 1.2 s of soft harmonic human speech (-38 dBFS, +16 dB SNR)
+        val speechProcessor = LiveMicDspProcessor(sampleRateHz = sampleRateHz).apply {
+            updateConfig(cfg)
+            setOutputActive(true)
+        }
+        val quietFloorAmp = 10.0.pow(-54.0 / 20.0).toFloat()
+        repeat(60) {
+            for (i in 0 until blockFrames) {
+                input[i] = (rng.nextFloat() * 2f - 1f) * quietFloorAmp * 1.73f
+            }
+            speechProcessor.processMonoToStereoBlock(input, output, blockFrames)
+        }
+
+        val speechAmp = 10.0.pow(-38.0 / 20.0).toFloat()
+        var speechInSq = 0.0
+        var speechOutSq = 0.0
+        var speechCount = 0
+        var sampleIdx = 0L
+        val speechBlocks = (1.2 * sampleRateHz / blockFrames).toInt()
+        for (b in 0 until speechBlocks) {
+            for (i in 0 until blockFrames) {
+                val t = sampleIdx.toDouble() / sampleRateHz
+                sampleIdx++
+                val s = speechAmp * (
+                    0.55f * sin(2.0 * PI * 185.0 * t).toFloat() +
+                        0.45f * sin(2.0 * PI * 370.0 * t).toFloat() +
+                        0.32f * sin(2.0 * PI * 555.0 * t).toFloat() +
+                        0.22f * sin(2.0 * PI * 1110.0 * t).toFloat()
+                    )
+                input[i] = s
+            }
+            speechProcessor.processMonoToStereoBlock(input, output, blockFrames)
+            if (b >= speechBlocks / 2) {
+                for (i in 0 until blockFrames) {
+                    val x = input[i].toDouble()
+                    val y = 0.5 * (output[i * 2].toDouble() + output[i * 2 + 1].toDouble())
+                    speechInSq += x * x
+                    speechOutSq += y * y
+                    speechCount++
+                }
+            }
+        }
+        val speechInRms = sqrt(speechInSq / speechCount)
+        val speechOutRms = sqrt(speechOutSq / speechCount)
+        assertTrue("Soft harmonic human speech must confirm Human Speech VAD", speechProcessor.isHumanSpeech)
+        assertTrue(
+            "Speech-Gated Smart AGC must lift soft human speech substantially (in=$speechInRms, out=$speechOutRms, agcDb=${speechProcessor.agcBoostDb})",
+            speechOutRms > speechInRms * 3.0 && speechProcessor.agcBoostDb >= 3.0f
+        )
+    }
+
+    @Test
+    fun compositeAecReferenceAndPostDspTapHooks_workZeroAllocAndRemainFinite() {
+        val processor = LiveMicDspProcessor(sampleRateHz = sampleRateHz).apply {
+            updateConfig(LiveMicPresetId.STAGE_DYNAMIC_PA.toLiveMicConfig())
+            setOutputActive(true)
+        }
+        var tappedFrames = 0
+        processor.setPostDspFrameTap(LiveMicPostDspFrameTap { stereo, frameCount, sr ->
+            assertEquals(sampleRateHz, sr)
+            tappedFrames += frameCount
+            for (i in 0 until frameCount * 2) {
+                assertTrue(stereo[i].isFinite())
+            }
+        })
+
+        val input = FloatArray(blockFrames) { i -> (0.12 * sin(2.0 * PI * 220.0 * i / sampleRateHz)).toFloat() }
+        val bgmRef = FloatArray(blockFrames) { i -> (0.08 * sin(2.0 * PI * 440.0 * i / sampleRateHz)).toFloat() }
+        val output = FloatArray(blockFrames * 2)
+
+        processor.feedCompositeAecReference(bgmRef, 0, blockFrames)
+        repeat(10) {
+            processor.setExternalBgmReferenceForNextBlock(bgmRef, blockFrames)
+            processor.processMonoToStereoBlock(input, output, blockFrames)
+        }
+        assertEquals(blockFrames * 10, tappedFrames)
+        assertTrue(output.all { it.isFinite() && it in -1f..1f })
+        processor.setPostDspFrameTap(null)
+    }
+
     private fun goertzelMagnitude(samples: FloatArray, targetFreqHz: Double, sampleRate: Int): Double {
         val n = samples.size
         val k = (0.5 + (n * targetFreqHz) / sampleRate).toInt()

@@ -1,5 +1,6 @@
 package com.equiliser.dsp.model
 
+import com.equiliser.dsp.audio.mic.LiveMicVadSensitivity
 import com.google.gson.annotations.SerializedName
 import kotlin.math.roundToInt
 
@@ -580,14 +581,14 @@ data class PersistedPersonalizationState(
 enum class AiControlMode(val title: String, val subtitle: String) {
     @SerializedName("AUTONOMOUS_AI_AUTOPILOT")
     AUTONOMOUS_AI_AUTOPILOT(
-        title = "Autonomous AI Auto-Pilot",
+        title = "AI Adaptive",
         subtitle = "Zero-feel continuous neural calibration across bass, vocals, instruments, and dynamics"
     ),
 
     @SerializedName("MANUAL_CUSTOM")
     MANUAL_CUSTOM(
         title = "Manual Custom",
-        subtitle = "100% isolated user-defined EQ & *.eqpro presets untouched by AI Auto-Pilot"
+        subtitle = "100% isolated user-defined EQ & *.eqpro presets untouched by AI Adaptive"
     ),
 
     @SerializedName("HYBRID_GUIDED_AI")
@@ -687,20 +688,20 @@ enum class LiveMicBufferProfile(
 enum class LiveMicMusicDuckMode(val title: String, val subtitle: String) {
     @SerializedName("OFF")
     OFF(
-        title = "Mix Only",
-        subtitle = "Music keeps playing at full volume while you speak"
+        title = "Karaoke / Mix",
+        subtitle = "Never ducks or pauses background music while you speak or sing"
     ),
 
     @SerializedName("VOICE_DUCK_SMOOTH")
     VOICE_DUCK_SMOOTH(
-        title = "Auto-Lower",
-        subtitle = "Lowers music smoothly while speaking, restores after 1–2s"
+        title = "Smart Duck",
+        subtitle = "Gently lowers music only during confirmed speech, restores after hold"
     ),
 
     @SerializedName("VOICE_PAUSE_RESUME")
     VOICE_PAUSE_RESUME(
-        title = "Auto-Pause",
-        subtitle = "Pauses phone music while speaking, auto-resumes after 1–2s"
+        title = "Announcement / PA",
+        subtitle = "Pauses background music during confirmed speech, resumes after hold"
     )
 }
 
@@ -1167,11 +1168,13 @@ data class LiveMicConfig(
     @SerializedName("hardwareButtonControlEnabled") val hardwareButtonControlEnabled: Boolean = true,
     @SerializedName("lockScreenAnimationEnabled") val lockScreenAnimationEnabled: Boolean = true,
     @SerializedName("pocketEarphoneToBtSpeakerEnabled") val pocketEarphoneToBtSpeakerEnabled: Boolean = false,
-    @SerializedName("musicDuckMode") val musicDuckMode: LiveMicMusicDuckMode = LiveMicMusicDuckMode.VOICE_PAUSE_RESUME,
+    @SerializedName("musicDuckMode") val musicDuckMode: LiveMicMusicDuckMode = LiveMicMusicDuckMode.VOICE_DUCK_SMOOTH,
     @SerializedName("musicResumeDelayMs") val musicResumeDelayMs: Float = 1500f,
     @SerializedName("ultraBatterySaverEnabled") val ultraBatterySaverEnabled: Boolean = true,
     @SerializedName("preferredInputDeviceKey") val preferredInputDeviceKey: String = "",
     @SerializedName("preferredOutputDeviceKey") val preferredOutputDeviceKey: String = "",
+    @SerializedName("vadSensitivity") val vadSensitivity: LiveMicVadSensitivity = LiveMicVadSensitivity.BALANCED,
+    @SerializedName("inFrontOfSpeakerMaxAntiFeedback") val inFrontOfSpeakerMaxAntiFeedback: Boolean = false,
     @SerializedName("proV2DefaultsApplied") val proV2DefaultsApplied: Boolean = true,
     @SerializedName("proV3DefaultsApplied") val proV3DefaultsApplied: Boolean = true
 ) {
@@ -1204,8 +1207,9 @@ data class LiveMicConfig(
         val upgradeLegacyProV2 = !proV2DefaultsApplied
         val upgradeLegacyProV3 = !proV3DefaultsApplied
         val isDryRef = cleanPresetId == LiveMicPresetId.STUDIO_DRY_REFERENCE.id
-        val cleanMusicDuckMode = (musicDuckMode as LiveMicMusicDuckMode?) ?: LiveMicMusicDuckMode.VOICE_PAUSE_RESUME
+        val cleanMusicDuckMode = (musicDuckMode as LiveMicMusicDuckMode?) ?: LiveMicMusicDuckMode.VOICE_DUCK_SMOOTH
         val cleanBufferProfile = (bufferProfile as LiveMicBufferProfile?) ?: LiveMicBufferProfile.ULTRA_LOW_LATENCY
+        val cleanVadSensitivity = (vadSensitivity as LiveMicVadSensitivity?) ?: LiveMicVadSensitivity.BALANCED
         val cleanInputKey = (preferredInputDeviceKey as String?)?.trim().orEmpty()
         val cleanOutputKey = (preferredOutputDeviceKey as String?)?.trim().orEmpty()
 
@@ -1247,6 +1251,8 @@ data class LiveMicConfig(
             ultraBatterySaverEnabled = if (upgradeLegacyProV2) true else ultraBatterySaverEnabled,
             preferredInputDeviceKey = cleanInputKey,
             preferredOutputDeviceKey = cleanOutputKey,
+            vadSensitivity = cleanVadSensitivity,
+            inFrontOfSpeakerMaxAntiFeedback = inFrontOfSpeakerMaxAntiFeedback,
             proV2DefaultsApplied = true,
             proV3DefaultsApplied = true
         )

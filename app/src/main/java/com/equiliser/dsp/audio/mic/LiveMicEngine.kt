@@ -39,6 +39,9 @@ import com.google.gson.annotations.SerializedName
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
@@ -386,6 +389,14 @@ class LiveMicEngine(
     private var currentFocusMode: Int = AudioManager.AUDIOFOCUS_NONE
     private val musicDuckStateMachine = LiveMicMusicDuckStateMachine()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val aiProfileStore = LiveMicAiProfileStore(File(appContext.filesDir, "profiles")).also {
+        it.loadFromDisk()
+    }
+    private val aiProfileIoExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "EquiliserLiveMicAiIo").apply { isDaemon = true }
+    }
+    @Volatile
+    private var postDspFrameTap: LiveMicPostDspFrameTap? = null
     @Volatile
     private var deviceCallbackRegistered: Boolean = false
     @Volatile
@@ -774,8 +785,78 @@ class LiveMicEngine(
     private val _liveMicHudEventFlow = MutableStateFlow(LiveMicHudEvent())
     val liveMicHudEventFlow: StateFlow<LiveMicHudEvent> = _liveMicHudEventFlow.asStateFlow()
 
+    private val _aiTelemetryFlow = MutableStateFlow(LiveMicAiTelemetrySnapshot())
+    val aiTelemetryFlow: StateFlow<LiveMicAiTelemetrySnapshot> = _aiTelemetryFlow.asStateFlow()
+
+    private val _vadStateFlow = MutableStateFlow(LiveMicVadState.SILENCE)
+    val vadStateFlow: StateFlow<LiveMicVadState> = _vadStateFlow.asStateFlow()
+
     init {
         refreshConnectedAudioDevices()
+    }
+
+    /**
+     * Part 2 hook: registers an optional zero-allocation post-DSP mono frame tap (e.g., for Studio
+     * Background Recorder). Invoked directly on the audio thread after the final limiter stage.
+     */
+    fun setPostDspFrameTap(tap: LiveMicPostDspFrameTap?) {
+        postDspFrameTap = tap
+        activeProcessor?.setPostDspFrameTap(tap)
+    }
+
+    /**
+     * Part 2 hook: feeds external reference audio (e.g., mixed BGM bed) into the Live Mic AEC
+     * reference buffer so AEC cancels both mic playback and BGM bed speaker bleed.
+     */
+    fun feedCompositeAecReference(
+        samples: FloatArray,
+        offset: Int = 0,
+        length: Int = samples.size - offset
+    ) {
+        activeProcessor?.feedCompositeAecReference(samples, offset, length)
+    }
+
+    /**
+     * Part 2 hook: supplies a pre-allocated mono BGM bed block to be summed with the processed
+     * Live Mic output into the composite AEC reference for the next DSP block.
+     */
+    fun setExternalBgmReferenceForNextBlock(
+        bgmMono: FloatArray?,
+        frameCount: Int = bgmMono?.size ?: 0
+    ) {
+        activeProcessor?.setExternalBgmReferenceForNextBlock(bgmMono, frameCount)
+    }
+
+    /**
+     * Computes a stable output-device profile key for per-speaker acoustic/vocal AI persistence.
+     */
+    fun activeOutputDeviceKey(): String {
+        val cfg = currentConfig
+        if (cfg.preferredOutputDeviceKey.isNotBlank()) {
+            return cfg.preferredOutputDeviceKey.trim()
+        }
+        val effective = resolveEffectiveOutputForSafety(currentOutput, cfg)
+        val rawName = effective.rawProductName.ifBlank { effective.deviceName }.trim().lowercase(Locale.US)
+        return "route_${effective.rawDeviceType}_${rawName.ifBlank { "default" }}"
+    }
+
+    /**
+     * Resets learned Live Mic self-learning AI memory for [deviceKey] (or all devices when null).
+     */
+    fun resetMicAiMemory(deviceKey: String? = null) {
+        val targetKey = deviceKey?.trim()?.takeIf { it.isNotEmpty() }
+        val activeKey = activeOutputDeviceKey()
+        aiProfileIoExecutor.execute {
+            aiProfileStore.resetMicAiMemory(targetKey)
+        }
+        if (targetKey == null || targetKey == activeKey) {
+            activeProcessor?.resetLearnedDeviceState()
+            _aiTelemetryFlow.value = activeProcessor?.readAiTelemetrySnapshot(
+                deviceLabel = _runtimeStateFlow.value.activeOutputRouteName
+            ) ?: LiveMicAiTelemetrySnapshot(
+                learnedDeviceLabel = _runtimeStateFlow.value.activeOutputRouteName
+            )
+        }
     }
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
@@ -946,9 +1027,6 @@ class LiveMicEngine(
             transientReconnectAttempts = 0
             sessionStartElapsedMs = SystemClock.elapsedRealtime()
             musicDuckStateMachine.reset()
-            if (cfg.mixWithBackgroundMusic && cfg.musicDuckMode != LiveMicMusicDuckMode.OFF) {
-                musicDuckStateMachine.pulseMicOn(sessionStartElapsedMs)
-            }
             _isOnAirFlow.value = true
             startPipelineLocked()
         }
@@ -957,10 +1035,10 @@ class LiveMicEngine(
 
     /**
      * Hardware-button action (Volume UP / headset button): activates live voice immediately from
-     * lock screen or while minimized, pulsing music auto-pause and emitting the "SPEAK • MIC ON" HUD.
+     * lock screen or while minimized and emits the "SPEAK • MIC ON" HUD. Music ducking/pausing
+     * remains strictly gated on confirmed human speech VAD.
      */
     fun activateMicFromHardwareButton(triggerSource: String = "volume_up"): Boolean {
-        val cfg = currentConfig
         val started = if (!isOnAirDesired || audioThread?.isAlive != true) {
             startOnAir()
         } else {
@@ -971,11 +1049,6 @@ class LiveMicEngine(
             true
         }
         if (started) {
-            val nowMs = SystemClock.elapsedRealtime()
-            if (cfg.mixWithBackgroundMusic && cfg.musicDuckMode != LiveMicMusicDuckMode.OFF) {
-                musicDuckStateMachine.pulseMicOn(nowMs)
-                updateAudioFocusForConfig(cfg, speechDuckActive = true)
-            }
             val snap = _runtimeStateFlow.value
             _runtimeStateFlow.value = snap.copy(
                 isOnAir = true,
@@ -1070,9 +1143,6 @@ class LiveMicEngine(
             if (currentConfig.mixWithBackgroundMusic) {
                 synchronized(stateLock) { abandonAudioFocusLocked() }
             }
-        } else if (currentConfig.mixWithBackgroundMusic && currentConfig.musicDuckMode != LiveMicMusicDuckMode.OFF) {
-            musicDuckStateMachine.pulseMicOn(SystemClock.elapsedRealtime())
-            updateAudioFocusForConfig(currentConfig, speechDuckActive = true)
         }
         syncOutputTransmissionFlag()
         if (!isOnAirDesired) {
@@ -1091,10 +1161,6 @@ class LiveMicEngine(
         isPttHeldFlag = held
         if (held && currentConfig.pushToTalkMode && !isOnAirDesired) {
             startOnAir()
-        }
-        if (held && currentConfig.mixWithBackgroundMusic && currentConfig.musicDuckMode != LiveMicMusicDuckMode.OFF) {
-            musicDuckStateMachine.pulseMicOn(SystemClock.elapsedRealtime())
-            updateAudioFocusForConfig(currentConfig, speechDuckActive = true)
         }
         syncOutputTransmissionFlag()
         if (!isOnAirDesired) {
@@ -1153,6 +1219,7 @@ class LiveMicEngine(
             messageOverride = messageOverride
         )
         _visualizerFrameFlow.value = VisualizerFrame()
+        _vadStateFlow.value = LiveMicVadState.SILENCE
     }
 
     private fun isBlockedSafetyStatus(status: LiveMicSafetyStatus): Boolean {
@@ -1189,9 +1256,8 @@ class LiveMicEngine(
         acquireWakeLockLocked()
         ensureNormalA2dpAudioMode()
         ensureExternalMediaVolumeAudibleLocked()
-        val initialDuck = currentConfig.mixWithBackgroundMusic &&
-            currentConfig.musicDuckMode != LiveMicMusicDuckMode.OFF
-        updateAudioFocusForConfig(currentConfig, speechDuckActive = initialDuck)
+        // Never pause/duck music on idle startup; ducking/pausing triggers ONLY on confirmed speech VAD.
+        updateAudioFocusForConfig(currentConfig, speechDuckActive = false)
 
         val worker = Thread(
             { runRealtimeAudioLoop(gen) },
@@ -1867,16 +1933,20 @@ class LiveMicEngine(
         val track = trackHandle.track
         activeAudioTrackSessionId = runCatching { track.audioSessionId }.getOrDefault(0)
 
-        // Disable conflicting hardware AEC / AGC / NS that chop, pump, or hollow out live vocals
-        var disabledAec: AcousticEchoCanceler? = null
+        // Layer A Hardware AEC: safely attach when available on non-BT routes (wired/AUX/USB/HDMI)
+        // where hardware AEC won't degrade BT A2DP or trigger SCO fallback. Disable hardware AGC/NS
+        // so our speech-gated studio expander/AGC/denoiser maintain broadcast clarity without pumping.
+        var hardwareAec: AcousticEchoCanceler? = null
         var disabledAgc: AutomaticGainControl? = null
         var disabledNs: NoiseSuppressor? = null
+        val enableSafeHardwareAec = !isBluetoothOutput &&
+            (cfg.concertAntiEchoEnabled || cfg.inFrontOfSpeakerMaxAntiFeedback)
         runCatching {
             if (AcousticEchoCanceler.isAvailable()) {
                 val aec = AcousticEchoCanceler.create(record.audioSessionId)
                 if (aec != null) {
-                    aec.enabled = false
-                    disabledAec = aec
+                    aec.enabled = enableSafeHardwareAec
+                    hardwareAec = aec
                 }
             }
         }
@@ -1899,9 +1969,14 @@ class LiveMicEngine(
             }
         }
 
+        val activeDeviceKey = activeOutputDeviceKey()
         val processor = LiveMicDspProcessor(sampleRateHz = activeSr)
         val safetyCap = initialSafety == LiveMicSafetyStatus.PHONE_SPEAKER_OVERRIDE_ACTIVE
         processor.updateConfig(cfg, phoneSpeakerSafetyCap = safetyCap)
+        aiProfileStore.getProfile(activeDeviceKey)?.let { learned ->
+            processor.applyLearnedDeviceProfile(learned)
+        }
+        processor.setPostDspFrameTap(postDspFrameTap)
         processor.setVisualizerComputationEnabled(uiVisible && screenInteractive)
         processor.setOutputActive(isTransmissionUnmutedNow())
         activeProcessor = processor
@@ -1934,6 +2009,7 @@ class LiveMicEngine(
 
             var lastEmitMs = 0L
             var lastWakeLockRenewMs = SystemClock.elapsedRealtime()
+            var lastAiProfileSaveMs = SystemClock.elapsedRealtime()
             var blockCounter = 0L
             var leakRetryAttempted = false
             var inStandbyPause = false
@@ -2136,6 +2212,16 @@ class LiveMicEngine(
                             currentFocusMode == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK,
                         isPocketModeActive = isPocketModeActive
                     )
+                    if ((nowMs - lastAiProfileSaveMs) >= 15_000L && processor.consumeLearnedProfileDirty()) {
+                        lastAiProfileSaveMs = nowMs
+                        val learnedSnapshot = processor.exportLearnedDeviceProfile(
+                            deviceKey = activeDeviceKey,
+                            deviceLabel = verifiedOutputRouteLabel
+                        )
+                        aiProfileIoExecutor.execute {
+                            aiProfileStore.saveProfile(learnedSnapshot)
+                        }
+                    }
                 }
             }
 
@@ -2159,6 +2245,18 @@ class LiveMicEngine(
             Log.e(TAG, "Live mic real-time loop exception: ${t.message}", t)
             shouldAttemptReconnect = true
         } finally {
+            // Persist learned per-device acoustic & vocal profile asynchronously on session exit
+            runCatching {
+                val finalLearned = processor.exportLearnedDeviceProfile(
+                    deviceKey = activeDeviceKey,
+                    deviceLabel = verifiedOutputRouteLabel
+                )
+                if (finalLearned.highConfidenceFrameCount > 0 || finalLearned.knownFeedbackFreqsHz.isNotEmpty()) {
+                    aiProfileIoExecutor.execute {
+                        aiProfileStore.saveProfile(finalLearned)
+                    }
+                }
+            }
             if (activeProcessor === processor) {
                 activeProcessor = null
             }
@@ -2176,9 +2274,10 @@ class LiveMicEngine(
             if (activatedBtMicRoute) {
                 ensureNormalA2dpAudioMode()
             }
-            runCatching { disabledAec?.release() }
+            runCatching { hardwareAec?.release() }
             runCatching { disabledAgc?.release() }
             runCatching { disabledNs?.release() }
+            _vadStateFlow.value = LiveMicVadState.SILENCE
 
             if (generationCounter.get() == expectedGen) {
                 if (abortedBySpeakerLeakGuard) {
@@ -2343,6 +2442,9 @@ class LiveMicEngine(
         if (uiVisible && screenInteractive) {
             _visualizerFrameFlow.value = processor.buildVisualizerFrame(isOnAir = transmitting)
         }
+        val effectiveRouteName = outputRouteLabel.ifBlank { out.deviceName }
+        _vadStateFlow.value = processor.vadState
+        _aiTelemetryFlow.value = processor.readAiTelemetrySnapshot(deviceLabel = effectiveRouteName)
     }
 
     private fun buildIdleSnapshot(

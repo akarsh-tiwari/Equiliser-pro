@@ -162,6 +162,22 @@ class LiveMicAcousticEchoCanceler(
     var recentSpeakerPeak: Float = 0f
         private set
 
+    @Volatile
+    var erleDb: Float = 0f
+        private set
+
+    @Volatile
+    var echoCoherenceNorm: Float = 0f
+        private set
+
+    @Volatile
+    var isSpeakerBleedDominant: Boolean = false
+        private set
+
+    @Volatile
+    var isDelayLocked: Boolean = false
+        private set
+
     fun reset() {
         refBuf.fill(0f)
         refWriteIdx = 0
@@ -212,6 +228,42 @@ class LiveMicAcousticEchoCanceler(
         echoRiskNorm = 0f
         isDoubleTalkActive = false
         recentSpeakerPeak = 0f
+        erleDb = 0f
+        echoCoherenceNorm = 0f
+        isSpeakerBleedDominant = false
+        isDelayLocked = false
+    }
+
+    /**
+     * Seeds the initial round-trip echo delay estimate from a persisted per-device learned profile
+     * (15 ms wired to 450 ms BT A2DP) so NLMS locks immediately on reconnect.
+     */
+    fun seedEstimatedDelayMs(delayMs: Float) {
+        if (!delayMs.isFinite() || delayMs < 15f) return
+        val clampedMs = delayMs.coerceIn(15f, 450f)
+        val samples = ((clampedMs / 1000f) * srFloat).toInt()
+            .coerceIn(HOP_SIZE * MIN_DELAY_HOPS, refBufSize - FAST_NLMS_TAPS - 8)
+        estimatedDelaySamples = samples
+        estimatedEchoDelayMs = (samples * 1000f) / srFloat
+    }
+
+    /**
+     * Composite speaker reference block hook (reserved for Part 2 Divine Stage BGM Bed + Processed Mic).
+     * Feeds a block of mono speaker-bound audio samples into the 840 ms AEC reference ring with zero allocations.
+     */
+    fun feedReferenceAudio(samples: FloatArray, offset: Int = 0, length: Int = samples.size - offset) {
+        val safeStart = offset.coerceIn(0, samples.size)
+        val safeEnd = (safeStart + length.coerceAtLeast(0)).coerceAtMost(samples.size)
+        for (i in safeStart until safeEnd) {
+            pushReferenceSample(samples[i])
+        }
+    }
+
+    /**
+     * Pushes a composite mono sample (`processedMicMono + externalBgmMono`) into the 840 ms reference ring.
+     */
+    fun pushCompositeReferenceSample(processedMicMono: Float, externalBgmMono: Float) {
+        pushReferenceSample((processedMicMono + externalBgmMono).coerceIn(-1.5f, 1.5f))
     }
 
     /**
@@ -285,6 +337,10 @@ class LiveMicAcousticEchoCanceler(
             echoSuppressionDb = 0f
             echoRiskNorm = 0f
             isDoubleTalkActive = false
+            erleDb = 0f
+            echoCoherenceNorm = 0f
+            isSpeakerBleedDominant = false
+            isDelayLocked = false
             return cleanMic
         }
 
@@ -296,6 +352,9 @@ class LiveMicAcousticEchoCanceler(
             resGainSmooth += (1f - resGainSmooth) * resRelCoeff
             echoRiskNorm = 0f
             echoSuppressionDb = 0f
+            erleDb *= 0.995f
+            echoCoherenceNorm *= 0.995f
+            isSpeakerBleedDominant = false
             isDoubleTalkActive = absMic > 0.0025f
             return cleanMic * resGainSmooth
         }
@@ -433,12 +492,9 @@ class LiveMicAcousticEchoCanceler(
         isDoubleTalkActive = doubleTalk
 
         // 3A. Update Full-Rate 128-tap NLMS weights ONLY when a delayed echo path is locked
-        if (delayedEchoLocked && fastNormSq > 0.0004f && !activeNearEndThroughput) {
-            val muFast = when {
-                doubleTalk -> 0.003f
-                aggressiveConcertMode -> 0.44f
-                else -> 0.30f
-            }
+        // Geigel/Coherence DTD strictly freezes adaptation during active near-end double-talk.
+        if (delayedEchoLocked && fastNormSq > 0.0004f && !activeNearEndThroughput && !doubleTalk) {
+            val muFast = if (aggressiveConcertMode) 0.44f else 0.30f
             val step = ((muFast * rawLinearErr) / fastNormSq).coerceIn(-0.50f, 0.50f)
             rIdx = fastBaseIdx
             for (k in 0 until FAST_NLMS_TAPS) {
@@ -451,13 +507,9 @@ class LiveMicAcousticEchoCanceler(
         }
 
         // 3B. Update Decimated 256-tap Room-Tail NLMS weights ONLY when a delayed echo path is locked
-        if (delayedEchoLocked && isDecimTick && tailNormSq > 0.0004f && !activeNearEndThroughput) {
+        if (delayedEchoLocked && isDecimTick && tailNormSq > 0.0004f && !activeNearEndThroughput && !doubleTalk) {
             val tailErr = sanitize(decimMicAvg - tailPredictedTarget)
-            val muTail = when {
-                doubleTalk -> 0.002f
-                aggressiveConcertMode -> 0.38f
-                else -> 0.26f
-            }
+            val muTail = if (aggressiveConcertMode) 0.38f else 0.26f
             val stepTail = ((muTail * tailErr) / tailNormSq).coerceIn(-0.42f, 0.42f)
             var tIdx = tailBaseIdx
             for (k in 0 until TAIL_NLMS_TAPS) {
@@ -514,6 +566,21 @@ class LiveMicAcousticEchoCanceler(
         }
         val suppDb = (-20.0 * log10(totalAttenRatio.toDouble())).toFloat().coerceIn(0f, 46f)
         echoSuppressionDb += (suppDb - echoSuppressionDb) * 0.025f
+
+        // Track Echo Return Loss Enhancement (ERLE) & coherence for VAD Condition 4 (Speaker Bleed rejection)
+        val instErle = if (delayedEchoLocked && micFastEnv > 0.0025f) {
+            (20.0 * log10((micFastEnv / max(errFastEnv, 1e-5f)).toDouble())).toFloat().coerceIn(0f, 36f)
+        } else {
+            0f
+        }
+        erleDb += (instErle - erleDb) * 0.02f
+        echoCoherenceNorm += (instEnvCoherence - echoCoherenceNorm) * 0.02f
+        isDelayLocked = delayedEchoLocked && estimatedDelayConfidence >= 0.45f
+        isSpeakerBleedDominant = delayedEchoLocked && !doubleTalk && (
+            echoLoopSuspected ||
+                clampedRisk >= 0.52f ||
+                (instEnvCoherence >= 0.58f && erleDb >= 3.5f)
+            )
 
         return out
     }
