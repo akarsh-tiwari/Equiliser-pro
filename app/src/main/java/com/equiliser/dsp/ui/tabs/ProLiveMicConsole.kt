@@ -96,6 +96,7 @@ import com.equiliser.dsp.model.LiveMicInputSource
 import com.equiliser.dsp.model.LiveMicMusicDuckMode
 import com.equiliser.dsp.model.LiveMicPresetId
 import com.equiliser.dsp.model.LiveMicReverbRoom
+import com.equiliser.dsp.model.LiveMicVolumeButtonMode
 import com.equiliser.dsp.model.VisualizerFrame
 import com.equiliser.dsp.ui.components.BroadcastMeteringSuiteCard
 import com.equiliser.dsp.ui.components.LiveVisualizerCard
@@ -139,6 +140,12 @@ fun ProLiveMicConsole(
     val tokens = LocalEquiliserTokens.current
     val config = state.config.liveMicConfig
     val hasMicPerm = state.permissions.hasRecordAudio
+    val aiTelemetry by viewModel.liveMicAiTelemetryFlow.collectAsStateWithLifecycle()
+    val divineBedState by viewModel.liveMicDivineBedState.collectAsStateWithLifecycle()
+    val recorderState by viewModel.liveMicRecorderState.collectAsStateWithLifecycle()
+    val recordings by viewModel.liveMicRecordings.collectAsStateWithLifecycle()
+    val vaultPlaybackState by viewModel.liveMicVaultPlaybackState.collectAsStateWithLifecycle()
+    val calibrationState by viewModel.liveMicCalibrationState.collectAsStateWithLifecycle()
     var manualProRackExpanded by remember { mutableStateOf(false) }
     val showProRack = !isSimpleMode || manualProRackExpanded
 
@@ -148,6 +155,14 @@ fun ProLiveMicConsole(
             .testTag("pro_live_mic_console"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // 0. Permission Readiness Strip (shown ONLY when Overlay or Full-Screen Intent is missing)
+        LiveMicPermissionReadinessStrip(
+            permissions = state.permissions,
+            context = context,
+            viewModel = viewModel,
+            view = view
+        )
+
         // A. Live Route & Safety Banner Card
         LiveMicRouteAndSafetyCard(
             state = state,
@@ -168,6 +183,45 @@ fun ProLiveMicConsole(
             viewModel = viewModel,
             view = view,
             onRequestRecordAudioRationale = onRequestRecordAudioRationale
+        )
+
+        // B2. Compact Live AI & Acoustic Telemetry Pill (VAD, Notches, AEC ms, AGC dB, REC, Divine Bed, Mic AI % + Reset)
+        LiveMicAiTelemetryPillCard(
+            runtime = runtime,
+            aiTelemetry = aiTelemetry,
+            recorderState = recorderState,
+            divineBedState = divineBedState,
+            viewModel = viewModel,
+            view = view
+        )
+
+        // B3. 4 One-Tap Smart Mic Modes + 3-Second "Auto-Calibrate Speaker & Room" Wizard
+        LiveMicSmartModesAndCalibrateCard(
+            config = config,
+            calibration = calibrationState,
+            viewModel = viewModel,
+            view = view
+        )
+
+        // B4. Stage Divine Bed (Zero-Copyright Offline Divine & Stage Synth + Custom SAF Loop + Auto-Ducking)
+        StageDivineBedCard(
+            config = config,
+            bedState = divineBedState,
+            context = context,
+            viewModel = viewModel,
+            view = view
+        )
+
+        // B5. Studio Background Voice Recorder & Enhanced Voice Vault
+        StudioVoiceRecorderCard(
+            config = config,
+            runtime = runtime,
+            recorderState = recorderState,
+            recordings = recordings,
+            playbackState = vaultPlaybackState,
+            context = context,
+            viewModel = viewModel,
+            view = view
         )
 
         // C. 8 One-Tap Industry Vocal Preset Chips
@@ -2589,6 +2643,29 @@ private fun StageOpsPocketAndBatteryCard(
                 switchTestTag = "live_mic_hw_buttons_switch",
                 accentColor = AccentEmerald
             )
+
+            if (config.hardwareButtonControlEnabled) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = stringResource(R.string.live_mic_vol_btn_mode_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = tokens.textSecondary
+                    )
+                    StudioSegmentedControl(
+                        options = listOf(
+                            LiveMicVolumeButtonMode.UP_ON_DOWN_OFF to "Vol+ ON / Vol− OFF",
+                            LiveMicVolumeButtonMode.EITHER_KEY_TOGGLES to "Either Key Toggles"
+                        ),
+                        selected = config.volumeButtonMode,
+                        onSelect = { mode ->
+                            viewModel.playUiTap(view)
+                            viewModel.setLiveMicVolumeButtonMode(mode)
+                        },
+                        modifier = Modifier.testTag("live_mic_vol_btn_mode_segmented")
+                    )
+                }
+            }
 
             // Lock-Screen & Background Speak Animation
             StudioToggleRow(

@@ -10,6 +10,7 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.SystemClock
 import android.util.AttributeSet
+import android.view.Choreographer
 import android.view.View
 import com.equiliser.dsp.audio.mic.LiveMicHudMode
 import kotlin.math.abs
@@ -17,14 +18,15 @@ import kotlin.math.max
 import kotlin.math.sin
 
 /**
- * Hardware-accelerated, zero-allocation Studio Obsidian HUD view displaying:
- *  - **SPEAK • MIC ON**: Neon Emerald/Cyan breathing outer aura, 3 voice-reactive concentric sonar
- *    ripples, pulsing LIVE status dot, 15-bar mirrored live voice waveform equalizer, glowing mic
- *    emblem, Zero-Echo + AI Venue + Crowd Isolated badge, and "Press Vol − to turn Mic OFF" hint.
- *  - **MIC OFF**: Crisp Crimson/Amber collapsing shockwave + animated diagonal slash across the mic
- *    emblem + "MIC OFF" headline + "Standby Armed • Ultra-Low Battery".
+ * Hardware-accelerated, zero-allocation Studio Obsidian HUD view driven by [Choreographer.FrameCallback]
+ * so animations run smoothly even when Android's system Animator duration scale is set to 0x or
+ * Battery Saver is active.
  *
- * Both states auto-dismiss after 2 seconds and invoke [onAutoDismissComplete].
+ *  - **MIC LIVE**: Emerald/Cyan live-amplitude sonar ripples, pulsing LIVE dot, optional pulsing
+ *    crimson `REC` badge when Studio Recorder is active, 15-bar voice waveform, and Divine Bed /
+ *    Zero-Echo telemetry subtitle.
+ *  - **MIC MUTED**: Smooth red/amber ring collapse + animated diagonal slash across the mic emblem,
+ *    auto-dismissing ~1.4 seconds after the collapse begins.
  */
 class LiveMicStatusOverlayView @JvmOverloads constructor(
     context: Context,
@@ -32,8 +34,9 @@ class LiveMicStatusOverlayView @JvmOverloads constructor(
 ) : View(context, attrs) {
 
     companion object {
-        const val HUD_DURATION_MS = 2_000L
-        private const val HUD_FADE_START_MS = 1_650L
+        const val FLOATING_ON_DURATION_MS = 2_400L
+        const val OFF_DISMISS_DURATION_MS = 1_400L
+        private const val FADE_OUT_WINDOW_MS = 320L
         private const val HUD_ENTER_MS = 140f
         private const val BAR_COUNT = 15
 
@@ -43,15 +46,24 @@ class LiveMicStatusOverlayView @JvmOverloads constructor(
         private const val COLOR_ON_SECONDARY = 0xFF00E5FF.toInt()
         private const val COLOR_OFF_PRIMARY = 0xFFFF5252.toInt()
         private const val COLOR_OFF_SECONDARY = 0xFFFFB300.toInt()
+        private const val COLOR_REC_CRIMSON = 0xFFFF1744.toInt()
         private const val COLOR_TEXT_PRIMARY = 0xFFF5F8FF.toInt()
         private const val COLOR_TEXT_MUTED = 0xFFB8C6DE.toInt()
     }
 
     var onAutoDismissComplete: (() -> Unit)? = null
 
+    /**
+     * When true (used by [LockScreenMicActivity]), keeps the MIC LIVE animation active on screen
+     * until muted or dismissed, and auto-dismisses ~1.4s after MIC MUTED collapse completes.
+     * When false (unlocked floating overlay), auto-dismisses cleanly after displaying.
+     */
+    var stayVisibleWhileMicOn: Boolean = false
+
     private var mode: LiveMicHudMode = LiveMicHudMode.HIDDEN
     private var venueSubtitle: String = "Zero-Echo Shield • AI Adaptive"
-    private var hintSubtitle: String = "Press Vol − to turn Mic OFF"
+    private var hintSubtitle: String = "Press Vol − to mute"
+    private var isRecordingActive: Boolean = false
     private var targetVoiceLevel: Float = 0.16f
     private var smoothVoiceLevel: Float = 0.16f
     private var isSpeakingNow: Boolean = false
@@ -65,6 +77,7 @@ class LiveMicStatusOverlayView @JvmOverloads constructor(
     private val micCapsuleRect = RectF()
     private val micArcRect = RectF()
     private val barRect = RectF()
+    private val recPillRect = RectF()
     private val barHeights = FloatArray(BAR_COUNT) { 0.18f }
 
     private val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -87,6 +100,13 @@ class LiveMicStatusOverlayView @JvmOverloads constructor(
     private val iconFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val recPillBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val recTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = COLOR_REC_CRIMSON
+        textSize = 10.5f * density
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        letterSpacing = 0.06f
+    }
     private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = COLOR_TEXT_PRIMARY
         textSize = 18.0f * density
@@ -107,22 +127,35 @@ class LiveMicStatusOverlayView @JvmOverloads constructor(
     private var cachedWidth = 0
     private var cachedHeight = 0
 
-    private val frameRunnable = object : Runnable {
-        override fun run() {
+    // Choreographer frame callback ensures 60+ FPS updates even when Animator Duration Scale == 0x
+    private val choreographerCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
             if (!animating || mode == LiveMicHudMode.HIDDEN) return
             invalidate()
-            postOnAnimation(this)
+            if (animating && mode != LiveMicHudMode.HIDDEN) {
+                Choreographer.getInstance().postFrameCallback(this)
+            }
         }
     }
 
     init {
+        setWillNotDraw(false)
         setLayerType(LAYER_TYPE_HARDWARE, null)
+        alpha = 1f
+        visibility = VISIBLE
     }
 
-    fun showMicOn(venueLabel: String, echoShieldActive: Boolean) {
+    fun showMicOn(
+        venueLabel: String,
+        echoShieldActive: Boolean,
+        isRecording: Boolean = false,
+        divineBedActive: Boolean = false
+    ) {
         val echoTag = if (echoShieldActive) "Zero-Echo" else "Live Stage"
-        venueSubtitle = "$echoTag • $venueLabel • Voice Isolated"
-        hintSubtitle = "Press Vol − to turn Mic OFF"
+        val bedTag = if (divineBedActive) " • Divine Bed" else ""
+        venueSubtitle = "$echoTag • $venueLabel$bedTag"
+        hintSubtitle = "Press Vol − to mute"
+        isRecordingActive = isRecording
         mode = LiveMicHudMode.MIC_ON
         modeChangedAtMs = SystemClock.elapsedRealtime()
         dismissNotified = false
@@ -133,7 +166,8 @@ class LiveMicStatusOverlayView @JvmOverloads constructor(
 
     fun showMicOff() {
         venueSubtitle = "Standby Armed • Ultra-Low Battery"
-        hintSubtitle = "Press Vol + anytime to Speak"
+        hintSubtitle = "Press Vol + anytime to go Live"
+        isRecordingActive = false
         mode = LiveMicHudMode.MIC_OFF
         modeChangedAtMs = SystemClock.elapsedRealtime()
         dismissNotified = false
@@ -152,22 +186,30 @@ class LiveMicStatusOverlayView @JvmOverloads constructor(
         inputDbfs: Float,
         isSpeaking: Boolean,
         venueLabel: String,
-        echoShieldActive: Boolean
+        echoShieldActive: Boolean,
+        isRecording: Boolean = isRecordingActive,
+        divineBedActive: Boolean = false
     ) {
         val norm = ((inputDbfs + 58f) / 48f).coerceIn(0f, 1f)
         targetVoiceLevel = max(0.08f, norm)
         isSpeakingNow = isSpeaking
+        isRecordingActive = isRecording
         if (mode == LiveMicHudMode.MIC_ON) {
             val echoTag = if (echoShieldActive) "Zero-Echo" else "Live Stage"
-            venueSubtitle = "$echoTag • $venueLabel • Voice Isolated"
+            val bedTag = if (divineBedActive) " • Divine Bed" else ""
+            venueSubtitle = "$echoTag • $venueLabel$bedTag"
         }
     }
 
     private fun startLoop() {
         if (!animating) {
             animating = true
-            removeCallbacks(frameRunnable)
-            postOnAnimation(frameRunnable)
+            runCatching {
+                Choreographer.getInstance().removeFrameCallback(choreographerCallback)
+                Choreographer.getInstance().postFrameCallback(choreographerCallback)
+            }.onFailure {
+                invalidate()
+            }
         } else {
             invalidate()
         }
@@ -175,7 +217,9 @@ class LiveMicStatusOverlayView @JvmOverloads constructor(
 
     private fun stopLoop() {
         animating = false
-        removeCallbacks(frameRunnable)
+        runCatching {
+            Choreographer.getInstance().removeFrameCallback(choreographerCallback)
+        }
     }
 
     override fun onDetachedFromWindow() {
@@ -187,9 +231,9 @@ class LiveMicStatusOverlayView @JvmOverloads constructor(
         val screenW = resources.displayMetrics.widthPixels
         val maxScreenW = (screenW - (16f * density)).toInt().coerceAtLeast((260f * density).toInt())
         val desiredW = minOf((372f * density).toInt(), maxScreenW)
-        val desiredH = (154f * density).toInt()
-        val w = resolveSize(desiredW, widthMeasureSpec)
-        val h = resolveSize(desiredH, heightMeasureSpec)
+        val desiredH = (156f * density).toInt()
+        val w = resolveSize(desiredW, widthMeasureSpec).coerceAtLeast((240f * density).toInt())
+        val h = resolveSize(desiredH, heightMeasureSpec).coerceAtLeast((140f * density).toInt())
         setMeasuredDimension(w, h)
     }
 
@@ -220,10 +264,13 @@ class LiveMicStatusOverlayView @JvmOverloads constructor(
         smoothVoiceLevel += (targetVoiceLevel - smoothVoiceLevel) * voiceAlpha
 
         val isOn = mode == LiveMicHudMode.MIC_ON
-        var globalAlpha = 1f
-        var scaleFactor = 1f
+        val autoDismissDurationMs = when {
+            isOn && stayVisibleWhileMicOn -> Long.MAX_VALUE
+            isOn -> FLOATING_ON_DURATION_MS
+            else -> OFF_DISMISS_DURATION_MS
+        }
 
-        if (elapsedMs >= HUD_DURATION_MS) {
+        if (elapsedMs >= autoDismissDurationMs) {
             stopLoop()
             mode = LiveMicHudMode.HIDDEN
             if (!dismissNotified) {
@@ -233,16 +280,21 @@ class LiveMicStatusOverlayView @JvmOverloads constructor(
             return
         }
 
+        var globalAlpha = 1f
+        var scaleFactor = 1f
+
         if (elapsedMs < HUD_ENTER_MS) {
             val enterT = (elapsedMs / HUD_ENTER_MS).coerceIn(0f, 1f)
             val eased = 1f - (1f - enterT) * (1f - enterT)
             globalAlpha = eased
             scaleFactor = 0.93f + 0.07f * eased
-        } else if (elapsedMs > HUD_FADE_START_MS) {
-            val fadeT = ((elapsedMs - HUD_FADE_START_MS).toFloat() /
-                (HUD_DURATION_MS - HUD_FADE_START_MS).toFloat()).coerceIn(0f, 1f)
-            globalAlpha = 1f - fadeT
-            scaleFactor = 1f - 0.06f * fadeT
+        } else if (autoDismissDurationMs != Long.MAX_VALUE) {
+            val fadeStartMs = (autoDismissDurationMs - FADE_OUT_WINDOW_MS).coerceAtLeast(0L)
+            if (elapsedMs > fadeStartMs) {
+                val fadeT = ((elapsedMs - fadeStartMs).toFloat() / FADE_OUT_WINDOW_MS.toFloat()).coerceIn(0f, 1f)
+                globalAlpha = 1f - fadeT
+                scaleFactor = 1f - 0.06f * fadeT
+            }
         }
 
         val primaryColor = if (isOn) COLOR_ON_PRIMARY else COLOR_OFF_PRIMARY
@@ -270,7 +322,7 @@ class LiveMicStatusOverlayView @JvmOverloads constructor(
             .coerceIn(0, 255)
         canvas.drawRoundRect(auraRect, corner + auraExpand * 0.5f, corner + auraExpand * 0.5f, auraPaint)
 
-        // 1. Glassmorphic obsidian card background (high-opacity so text stays crisp)
+        // 1. Glassmorphic obsidian card background
         bgPaint.alpha = (250 * globalAlpha).toInt().coerceIn(0, 255)
         canvas.drawRoundRect(cardRect, corner, corner, bgPaint)
 
@@ -296,11 +348,16 @@ class LiveMicStatusOverlayView @JvmOverloads constructor(
                 canvas.drawCircle(badgeCx, badgeCy, radius, ripplePaint)
             }
         } else {
-            val collapseT = (elapsedMs / 620f).coerceIn(0f, 1f)
-            val radius = baseRadius + (1f - collapseT) * 24f * density
+            // Red/amber smooth ring collapse
+            val collapseT = (elapsedMs / 680f).coerceIn(0f, 1f)
+            val radiusOuter = baseRadius + (1f - collapseT) * 26f * density
+            val radiusInner = baseRadius + (1f - collapseT) * 14f * density
             ripplePaint.color = primaryColor
-            ripplePaint.alpha = ((1f - collapseT) * 215f * globalAlpha).toInt().coerceIn(0, 255)
-            canvas.drawCircle(badgeCx, badgeCy, radius, ripplePaint)
+            ripplePaint.alpha = ((1f - collapseT) * 220f * globalAlpha).toInt().coerceIn(0, 255)
+            canvas.drawCircle(badgeCx, badgeCy, radiusOuter, ripplePaint)
+            ripplePaint.color = secondaryColor
+            ripplePaint.alpha = ((1f - collapseT) * 175f * globalAlpha).toInt().coerceIn(0, 255)
+            canvas.drawCircle(badgeCx, badgeCy, radiusInner, ripplePaint)
         }
 
         // Emblem inner fill
@@ -335,7 +392,6 @@ class LiveMicStatusOverlayView @JvmOverloads constructor(
         canvas.drawLine(badgeCx - 5.4f * density, badgeCy + 14.4f * density, badgeCx + 5.4f * density, badgeCy + 14.4f * density, iconPaint)
 
         if (!isOn) {
-            // Animated diagonal slash drawing smoothly over the mic icon on MIC OFF
             val slashT = (elapsedMs / 220f).coerceIn(0f, 1f)
             val x0 = badgeCx - 12f * density
             val y0 = badgeCy - 12f * density
@@ -346,7 +402,7 @@ class LiveMicStatusOverlayView @JvmOverloads constructor(
             canvas.drawLine(x0, y0, x1, y1, iconPaint)
         }
 
-        // 4. Right text column + pulsing LIVE dot + 15-bar mirrored voice waveform
+        // 4. Right text column + pulsing LIVE dot + optional REC badge + 15-bar waveform
         val textLeft = cardRect.left + 94f * density
         val innerRightPad = 18f * density
         val maxContentWidth = (cardRect.right - innerRightPad - textLeft).coerceAtLeast(80f * density)
@@ -359,18 +415,40 @@ class LiveMicStatusOverlayView @JvmOverloads constructor(
             canvas.drawCircle(textLeft + 4.5f * density, titleY - 6.0f * density, 4.5f * density, dotPaint)
         }
 
+        // Draw pulsing REC pill on right side of header if Studio Recorder is active
+        var recReserveWidth = 0f
+        if (isOn && isRecordingActive) {
+            val recPillW = 54f * density
+            val recPillH = 20f * density
+            val recLeft = cardRect.right - innerRightPad - recPillW
+            val recTop = titleY - 15.5f * density
+            recPillRect.set(recLeft, recTop, recLeft + recPillW, recTop + recPillH)
+            recPillBgPaint.color = COLOR_REC_CRIMSON
+            recPillBgPaint.alpha = (46 * globalAlpha).toInt().coerceIn(0, 255)
+            canvas.drawRoundRect(recPillRect, recPillH * 0.5f, recPillH * 0.5f, recPillBgPaint)
+
+            val recPulse = 0.45f + 0.55f * sin(tSec * 7.5f).toFloat()
+            dotPaint.color = COLOR_REC_CRIMSON
+            dotPaint.alpha = ((135 + recPulse * 120f) * globalAlpha).toInt().coerceIn(0, 255)
+            canvas.drawCircle(recLeft + 10f * density, recPillRect.centerY(), 3.6f * density, dotPaint)
+
+            recTextPaint.alpha = (255 * globalAlpha).toInt().coerceIn(0, 255)
+            canvas.drawText("REC", recLeft + 18f * density, recPillRect.centerY() + 3.8f * density, recTextPaint)
+            recReserveWidth = recPillW + 8f * density
+        }
+
         titlePaint.color = if (isOn) COLOR_TEXT_PRIMARY else COLOR_OFF_PRIMARY
         titlePaint.alpha = (255 * globalAlpha).toInt()
-        val headline = if (isOn) "SPEAK • MIC ON" else "MIC OFF"
+        val headline = if (isOn) "MIC LIVE" else "MIC MUTED"
         val titleX = if (isOn) textLeft + 14f * density else textLeft
-        val titleMaxW = (cardRect.right - innerRightPad - titleX).coerceAtLeast(60f * density)
+        val titleMaxW = (cardRect.right - innerRightPad - recReserveWidth - titleX).coerceAtLeast(60f * density)
         drawFittedText(canvas, headline, titleX, titleY, titleMaxW, titlePaint)
 
-        // Sub-label (Zero-Echo + Venue + Crowd Isolated) — auto-fitted strictly inside border
+        // Sub-label
         subPaint.alpha = (235 * globalAlpha).toInt()
         drawFittedText(canvas, venueSubtitle, textLeft, titleY + 19f * density, maxContentWidth, subPaint)
 
-        // Live 15-bar mirrored voice equalizer when MIC ON (or subtle flat bars when MIC OFF)
+        // Live 15-bar mirrored voice equalizer
         val eqTop = titleY + 29f * density
         val eqHeight = 28f * density
         val barWidth = 4.6f * density
@@ -406,7 +484,7 @@ class LiveMicStatusOverlayView @JvmOverloads constructor(
             canvas.drawRoundRect(barRect, effectiveBarWidth * 0.5f, effectiveBarWidth * 0.5f, barPaint)
         }
 
-        // Bottom hardware-button hint — auto-fitted strictly inside border
+        // Bottom hardware-button hint
         hintPaint.color = if (isOn) secondaryColor else COLOR_TEXT_MUTED
         hintPaint.alpha = (230 * globalAlpha).toInt()
         drawFittedText(canvas, hintSubtitle, textLeft, cardRect.bottom - 14f * density, maxContentWidth, hintPaint)

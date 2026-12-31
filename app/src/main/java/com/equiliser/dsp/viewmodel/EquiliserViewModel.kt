@@ -3,12 +3,14 @@ package com.equiliser.dsp.viewmodel
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Application
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.View
 import androidx.appcompat.app.AppCompatDelegate
@@ -46,6 +48,7 @@ import com.equiliser.dsp.audio.dsp.eq.StudioEqConsoleState
 import com.equiliser.dsp.audio.dsp.spatial.StudioSpatialFxState
 import com.equiliser.dsp.audio.dsp.telemetry.BroadcastMeterSnapshot
 import com.equiliser.dsp.audio.dsp.telemetry.SignalChainTelemetry
+import com.equiliser.dsp.audio.mic.DivineBedRuntimeState
 import com.equiliser.dsp.audio.mic.LiveMicAiTelemetrySnapshot
 import com.equiliser.dsp.audio.mic.LiveMicAudioDeviceOption
 import com.equiliser.dsp.audio.mic.LiveMicEngine
@@ -53,6 +56,10 @@ import com.equiliser.dsp.audio.mic.LiveMicRuntimeSnapshot
 import com.equiliser.dsp.audio.mic.LiveMicVadSensitivity
 import com.equiliser.dsp.audio.mic.LiveMicVadState
 import com.equiliser.dsp.audio.mic.PocketRoutingStatus
+import com.equiliser.dsp.audio.mic.RoomCalibrationState
+import com.equiliser.dsp.audio.mic.StudioRecorderState
+import com.equiliser.dsp.audio.mic.StudioRecordingItem
+import com.equiliser.dsp.audio.mic.VaultPlaybackState
 import com.equiliser.dsp.audio.power.AmbientMixerState
 import com.equiliser.dsp.audio.power.CarModeState
 import com.equiliser.dsp.audio.power.CarRoadNoiseLevel
@@ -85,6 +92,8 @@ import com.equiliser.dsp.model.EqPhaseMode
 import com.equiliser.dsp.model.EqPreset
 import com.equiliser.dsp.model.EqStageMode
 import com.equiliser.dsp.model.InstalledAppItem
+import com.equiliser.dsp.model.DivineBedPreset
+import com.equiliser.dsp.model.DivineBedScale
 import com.equiliser.dsp.model.LiveMicBufferProfile
 import com.equiliser.dsp.model.LiveMicCapsulePreference
 import com.equiliser.dsp.model.LiveMicConfig
@@ -92,9 +101,14 @@ import com.equiliser.dsp.model.LiveMicInputSource
 import com.equiliser.dsp.model.LiveMicMusicDuckMode
 import com.equiliser.dsp.model.LiveMicPresetId
 import com.equiliser.dsp.model.LiveMicReverbRoom
+import com.equiliser.dsp.model.LiveMicSmartMode
+import com.equiliser.dsp.model.LiveMicVolumeButtonMode
 import com.equiliser.dsp.model.PairedBluetoothDeviceItem
 import com.equiliser.dsp.model.PersistedDspConfig
 import com.equiliser.dsp.model.QuickTileTapMode
+import com.equiliser.dsp.model.StudioRecorderFormat
+import com.equiliser.dsp.model.StudioRecorderRetention
+import com.equiliser.dsp.model.StudioRecorderSource
 import com.equiliser.dsp.model.VisualizerFrame
 import com.equiliser.dsp.model.VisualizerPalette
 import com.equiliser.dsp.model.VisualizerStyle
@@ -132,6 +146,7 @@ import kotlin.math.roundToInt
 data class EnvironmentPermissions(
     val hasRecordAudio: Boolean = false,
     val canDrawOverlays: Boolean = false,
+    val canUseFullScreenIntent: Boolean = true,
     val isBatteryUnrestricted: Boolean = false,
     val hasBluetoothConnect: Boolean = false,
     val hasUsageStats: Boolean = false,
@@ -230,6 +245,11 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
     val liveMicOutputDevices: StateFlow<List<LiveMicAudioDeviceOption>> = app.liveMicEngine.availableOutputDevicesFlow
     val liveMicAiTelemetryFlow: StateFlow<LiveMicAiTelemetrySnapshot> = app.liveMicEngine.aiTelemetryFlow
     val liveMicVadStateFlow: StateFlow<LiveMicVadState> = app.liveMicEngine.vadStateFlow
+    val liveMicDivineBedState: StateFlow<DivineBedRuntimeState> = app.liveMicEngine.divineBedStateFlow
+    val liveMicRecorderState: StateFlow<StudioRecorderState> = app.liveMicEngine.studioRecorder.recorderStateFlow
+    val liveMicRecordings: StateFlow<List<StudioRecordingItem>> = app.liveMicEngine.studioRecorder.recordingsFlow
+    val liveMicVaultPlaybackState: StateFlow<VaultPlaybackState> = app.liveMicEngine.studioRecorder.playbackStateFlow
+    val liveMicCalibrationState: StateFlow<RoomCalibrationState> = app.liveMicEngine.calibrationStateFlow
     val musicAiLearningStatusFlow: StateFlow<MusicAiLearningStatus> = app.personalizationEngine.learningStatusFlow
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -486,9 +506,16 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
         } else {
             true
         }
+        val fullScreenIntentOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.canUseFullScreenIntent() == true
+        } else {
+            true
+        }
         return EnvironmentPermissions(
             hasRecordAudio = hasAudio,
             canDrawOverlays = canOverlay,
+            canUseFullScreenIntent = fullScreenIntentOk,
             isBatteryUnrestricted = batteryOk,
             hasBluetoothConnect = btOk,
             hasUsageStats = usageOk,
@@ -713,6 +740,27 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             runCatching { context.startActivity(appSettings) }
+        }
+    }
+
+    fun openFullScreenIntentSettings(context: Context) {
+        val pkgUri = Uri.parse("package:${context.packageName}")
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, pkgUri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        runCatching {
+            context.startActivity(intent)
+        }.onFailure {
+            val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(fallback) }
         }
     }
 
@@ -3492,6 +3540,259 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
         } else {
             "Built-in phone speaker feedback guard restored"
         }
+    }
+
+    // =========================================================================
+    // Part 2: Divine Stage Bed, Studio Recorder & Voice Vault, Smart Mic Modes,
+    // 3-Second Auto-Calibrate Wizard & Volume Button Mode
+    // =========================================================================
+
+    fun setLiveMicVolumeButtonMode(mode: LiveMicVolumeButtonMode) {
+        updateLiveMicField { it.copy(volumeButtonMode = mode) }
+        _bannerMessage.value = "Volume Buttons • ${mode.title}"
+    }
+
+    fun applyLiveMicSmartMode(mode: LiveMicSmartMode) {
+        updateLiveMicField { cur ->
+            when (mode) {
+                LiveMicSmartMode.IN_FRONT_OF_SPEAKER -> cur.copy(
+                    inFrontOfSpeakerMaxAntiFeedback = true,
+                    feedbackDestroyerEnabled = true,
+                    feedbackSensitivityPercent = 95f,
+                    antiHowlFreqShiftEnabled = true,
+                    concertAntiEchoEnabled = true,
+                    noiseGateEnabled = true,
+                    noiseGateThresholdDbfs = -38f,
+                    reverbMixPercent = 6f,
+                    echoEnabled = false,
+                    autoGainLevelerEnabled = true,
+                    whisperSensitivePickupEnabled = false,
+                    vadSensitivity = LiveMicVadSensitivity.STRICT
+                )
+                LiveMicSmartMode.STUDIO_VOICE_PA -> cur.copy(
+                    inFrontOfSpeakerMaxAntiFeedback = false,
+                    feedbackDestroyerEnabled = true,
+                    feedbackSensitivityPercent = 82f,
+                    antiHowlFreqShiftEnabled = false,
+                    concertAntiEchoEnabled = true,
+                    noiseGateEnabled = true,
+                    noiseGateThresholdDbfs = -44f,
+                    vocalClarityPresencePercent = 68f,
+                    deMudCutPercent = 65f,
+                    autoGainLevelerEnabled = true,
+                    whisperSensitivePickupEnabled = false,
+                    reverbMixPercent = 12f,
+                    echoEnabled = false,
+                    vadSensitivity = LiveMicVadSensitivity.BALANCED
+                )
+                LiveMicSmartMode.KARAOKE_SING_ALONG -> cur.copy(
+                    inFrontOfSpeakerMaxAntiFeedback = false,
+                    feedbackDestroyerEnabled = true,
+                    feedbackSensitivityPercent = 84f,
+                    concertAntiEchoEnabled = true,
+                    mixWithBackgroundMusic = true,
+                    musicDuckMode = LiveMicMusicDuckMode.OFF,
+                    autoDuckBackingMusic = false,
+                    reverbRoom = LiveMicReverbRoom.CONCERT_HALL,
+                    reverbMixPercent = 32f,
+                    reverbDecayPercent = 58f,
+                    echoEnabled = true,
+                    echoDelayMs = 210f,
+                    echoMixPercent = 18f,
+                    stereoWidenerPercent = 38f,
+                    vadSensitivity = LiveMicVadSensitivity.BALANCED
+                )
+                LiveMicSmartMode.SOFT_VOICE_WHISPER -> cur.copy(
+                    inFrontOfSpeakerMaxAntiFeedback = false,
+                    feedbackDestroyerEnabled = true,
+                    feedbackSensitivityPercent = 88f,
+                    concertAntiEchoEnabled = true,
+                    noiseGateEnabled = true,
+                    noiseGateThresholdDbfs = -54f,
+                    autoGainLevelerEnabled = true,
+                    whisperSensitivePickupEnabled = true,
+                    whisperBoostDb = 16f,
+                    vocalClarityPresencePercent = 72f,
+                    vadSensitivity = LiveMicVadSensitivity.SENSITIVE
+                )
+            }
+        }
+        _bannerMessage.value = "Smart Mic Mode • ${mode.title}"
+    }
+
+    fun startLiveMicRoomAutoCalibration() {
+        val ok = app.liveMicEngine.startRoomAutoCalibration()
+        if (ok) {
+            EquiliserDspService.syncLiveMicState(app)
+            _bannerMessage.value = "Auto-Calibrate started (3s) • Stay quiet for ambient scan"
+        } else {
+            _bannerMessage.value = app.liveMicEngine.calibrationStateFlow.value.errorMessage
+                ?: "Connect an external speaker to calibrate room acoustics"
+        }
+    }
+
+    fun setLiveMicDivineBedEnabled(enabled: Boolean) {
+        updateLiveMicField { it.copy(divineBedEnabled = enabled) }
+    }
+
+    fun setLiveMicDivineBedPreset(preset: DivineBedPreset) {
+        updateLiveMicField { it.copy(divineBedPreset = preset) }
+    }
+
+    fun setLiveMicDivineBedScale(scale: DivineBedScale) {
+        updateLiveMicField { it.copy(divineBedScale = scale) }
+    }
+
+    fun setLiveMicDivineBedVolume(percent: Float) {
+        updateLiveMicField { it.copy(divineBedVolumePercent = percent.coerceIn(0f, 100f)) }
+    }
+
+    fun setLiveMicDivineBedAutoDuckDepth(depthDb: Float) {
+        updateLiveMicField { it.copy(divineBedAutoDuckDepthDb = depthDb.coerceIn(4f, 18f)) }
+    }
+
+    fun setLiveMicDivineBedIncludeInRecording(include: Boolean) {
+        updateLiveMicField {
+            it.copy(
+                divineBedIncludeInRecording = include,
+                studioRecorderSource = if (include) {
+                    StudioRecorderSource.VOICE_PLUS_DIVINE_BED
+                } else {
+                    StudioRecorderSource.VOICE_ONLY
+                }
+            )
+        }
+    }
+
+    fun importLiveMicCustomDivineTrack(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            val displayName = resolveUriDisplayName(context, uri)
+            updateLiveMicField {
+                it.copy(
+                    divineBedPreset = DivineBedPreset.CUSTOM_LOCAL_TRACK,
+                    divineBedCustomTrackUri = uri.toString(),
+                    divineBedCustomTrackName = displayName,
+                    divineBedEnabled = true
+                )
+            }
+            val result = app.liveMicEngine.loadCustomDivineBedTrack(uri, displayName)
+            _bannerMessage.value = result.fold(
+                onSuccess = { "Stage Bed Track Loaded • ${it.displayName}" },
+                onFailure = { "Track load failed: ${it.message ?: "Unsupported audio format"}" }
+            )
+        }
+    }
+
+    private fun resolveUriDisplayName(context: Context, uri: Uri): String {
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) {
+                            val name = cursor.getString(idx)?.trim()
+                            if (!name.isNullOrBlank()) return name
+                        }
+                    }
+                }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { "Custom Audio Track" }
+            ?: "Custom Audio Track"
+    }
+
+    fun toggleLiveMicRecording() {
+        if (app.liveMicEngine.studioRecorder.isRecording) {
+            app.liveMicEngine.stopStudioRecording()
+            if (app.liveMicEngine.isOnAirActive) {
+                EquiliserDspService.syncLiveMicState(app)
+            }
+            _bannerMessage.value = "Recording saved to Enhanced Voice Vault"
+        } else {
+            if (!app.liveMicEngine.isOnAirActive) {
+                _bannerMessage.value = "Go ON AIR first to record studio-enhanced Live Mic audio"
+                return
+            }
+            val started = app.liveMicEngine.startStudioRecording()
+            if (started) {
+                EquiliserDspService.syncLiveMicState(app)
+                _bannerMessage.value = "REC • Studio Voice Recording active"
+            } else {
+                _bannerMessage.value = "Unable to start Studio Recorder"
+            }
+        }
+    }
+
+    fun setLiveMicRecorderFormat(format: StudioRecorderFormat) {
+        updateLiveMicField { it.copy(studioRecorderFormat = format) }
+    }
+
+    fun setLiveMicRecorderSource(source: StudioRecorderSource) {
+        updateLiveMicField {
+            it.copy(
+                studioRecorderSource = source,
+                divineBedIncludeInRecording = source == StudioRecorderSource.VOICE_PLUS_DIVINE_BED
+            )
+        }
+    }
+
+    fun setLiveMicRecorderVadSilenceSkip(enabled: Boolean) {
+        updateLiveMicField { it.copy(studioRecorderVadSilenceSkip = enabled) }
+    }
+
+    fun setLiveMicRecorderAutoRecordOnLive(enabled: Boolean) {
+        updateLiveMicField { it.copy(studioRecorderAutoRecordOnLive = enabled) }
+    }
+
+    fun setLiveMicRecorderRetention(retention: StudioRecorderRetention) {
+        updateLiveMicField { it.copy(studioRecorderRetention = retention) }
+    }
+
+    fun refreshLiveMicVoiceVault() {
+        app.liveMicEngine.studioRecorder.refreshVault()
+    }
+
+    fun togglePlayVaultRecording(item: StudioRecordingItem) {
+        app.liveMicEngine.studioRecorder.togglePlayRecording(item)
+    }
+
+    fun seekVaultPlayback(positionMs: Long) {
+        app.liveMicEngine.studioRecorder.seekPlaybackTo(positionMs)
+    }
+
+    fun stopVaultPlayback() {
+        app.liveMicEngine.studioRecorder.stopPlayback()
+    }
+
+    fun setVaultStudioPolishEnabled(enabled: Boolean) {
+        app.liveMicEngine.studioRecorder.setStudioPlaybackPolishEnabled(enabled)
+    }
+
+    fun renameVaultRecording(itemId: String, newTitle: String) {
+        app.liveMicEngine.studioRecorder.renameRecording(itemId, newTitle)
+        _bannerMessage.value = "Recording renamed"
+    }
+
+    fun deleteVaultRecording(itemId: String) {
+        app.liveMicEngine.studioRecorder.deleteRecording(itemId)
+        _bannerMessage.value = "Recording deleted from Voice Vault"
+    }
+
+    fun shareVaultRecording(context: Context, item: StudioRecordingItem) {
+        val shareIntent = app.liveMicEngine.studioRecorder.buildShareIntent(context, item)
+        if (shareIntent == null) {
+            _bannerMessage.value = "Recording file is unavailable to share"
+            return
+        }
+        val chooser = Intent.createChooser(shareIntent, "Share ${item.title}").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(chooser) }
     }
 
     private fun updateLiveMicField(transform: (LiveMicConfig) -> LiveMicConfig) {

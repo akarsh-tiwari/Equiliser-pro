@@ -243,6 +243,34 @@ object AppIcons {
         )
     }
 
+    val Pause: ImageVector by lazy {
+        fromSvgPath(
+            name = "Pause",
+            pathData = "M6,19h4V5H6v14zM14,5v14h4V5h-4z"
+        )
+    }
+
+    val FiberManualRecord: ImageVector by lazy {
+        fromSvgPath(
+            name = "FiberManualRecord",
+            pathData = "M12,4c-4.42,0 -8,3.58 -8,8s3.58,8 8,8s8,-3.58 8,-8s-3.58,-8 -8,-8z"
+        )
+    }
+
+    val MusicNote: ImageVector by lazy {
+        fromSvgPath(
+            name = "MusicNote",
+            pathData = "M12,3v10.55c-0.59,-0.34 -1.27,-0.55 -2,-0.55c-2.21,0 -4,1.79 -4,4s1.79,4 4,4s4,-1.79 4,-4V7h4V3h-6z"
+        )
+    }
+
+    val FolderOpen: ImageVector by lazy {
+        fromSvgPath(
+            name = "FolderOpen",
+            pathData = "M20,6h-8l-2,-2H4C2.9,4 2.01,4.9 2.01,6L2,18c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V8C22,6.9 21.1,6 20,6zM20,18H4V8h16v10z"
+        )
+    }
+
     val Apps: ImageVector by lazy {
         fromSvgPath(
             name = "Apps",

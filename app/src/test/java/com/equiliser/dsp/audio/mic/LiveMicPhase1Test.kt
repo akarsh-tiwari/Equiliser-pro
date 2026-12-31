@@ -6,11 +6,17 @@ import com.equiliser.dsp.data.InMemoryEquiliserConfigStorage
 import com.equiliser.dsp.data.StoredConfigSnapshot
 import com.equiliser.dsp.model.AppOperatingMode
 import com.equiliser.dsp.model.ConnectedAudioOutput
+import com.equiliser.dsp.model.DivineBedPreset
+import com.equiliser.dsp.model.DivineBedScale
 import com.equiliser.dsp.model.DspConstants
 import com.equiliser.dsp.model.LiveMicConfig
 import com.equiliser.dsp.model.LiveMicPresetId
 import com.equiliser.dsp.model.LiveMicReverbRoom
+import com.equiliser.dsp.model.LiveMicVolumeButtonMode
 import com.equiliser.dsp.model.OutputDeviceProfile
+import com.equiliser.dsp.model.StudioRecorderFormat
+import com.equiliser.dsp.model.StudioRecorderRetention
+import com.equiliser.dsp.model.StudioRecorderSource
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -358,5 +364,41 @@ class LiveMicPhase1Test {
         assertTrue(migrated.liveMicConfig.subHarmonicVoiceBassPercent >= 40f)
         assertTrue(migrated.liveMicConfig.antiHowlFreqShiftEnabled)
         assertFalse(migrated.liveMicConfig.autoGainLevelerEnabled)
+    }
+
+    @Test
+    fun legacyConfigJsonWithoutPart2Fields_hydratesSafePart2DefaultsCleanly() = runBlocking {
+        val legacyV10JsonWithoutPart2 = """{
+            "dspEnabled": true,
+            "activePresetId": "harman_over_ear_2018",
+            "schemaVersion": 10,
+            "appOperatingMode": "MUSIC_EQ",
+            "liveMicConfig": {
+                "activePresetId": "stage_dynamic_pa",
+                "masterGainDb": 3.0,
+                "noiseGateThresholdDbfs": -37.0
+            }
+        }"""
+        val storage = InMemoryEquiliserConfigStorage(
+            StoredConfigSnapshot(encryptedV5 = "enc:$legacyV10JsonWithoutPart2")
+        )
+        val repo = EquiliserRepository(
+            storage = storage,
+            encryptFn = { "enc:$it" },
+            decryptFn = { it?.removePrefix("enc:") },
+            autoHydrate = false
+        )
+        val loaded = repo.awaitLoadedConfig()
+        val mic = loaded.liveMicConfig
+        assertEquals(DivineBedPreset.SACRED_TANPURA, mic.divineBedPreset)
+        assertEquals(DivineBedScale.C, mic.divineBedScale)
+        assertEquals(22f, mic.divineBedVolumePercent, 0.01f)
+        assertEquals(10f, mic.divineBedAutoDuckDepthDb, 0.01f)
+        assertFalse(mic.divineBedEnabled)
+        assertEquals(LiveMicVolumeButtonMode.UP_ON_DOWN_OFF, mic.volumeButtonMode)
+        assertEquals(StudioRecorderFormat.AAC_M4A, mic.studioRecorderFormat)
+        assertEquals(StudioRecorderSource.VOICE_ONLY, mic.studioRecorderSource)
+        assertEquals(StudioRecorderRetention.KEEP_LAST_50, mic.studioRecorderRetention)
+        assertTrue(mic.part2DefaultsApplied)
     }
 }

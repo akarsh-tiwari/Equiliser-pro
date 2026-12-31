@@ -7,10 +7,16 @@ import com.equiliser.dsp.model.LiveMicConfig
 import com.equiliser.dsp.model.LiveMicMusicDuckMode
 import com.equiliser.dsp.model.LiveMicPresetId
 import com.equiliser.dsp.model.LiveMicReverbRoom
+import com.equiliser.dsp.model.LiveMicVolumeButtonMode
+import com.equiliser.dsp.overlay.LiveMicHudDisplayTarget
+import com.equiliser.dsp.overlay.LiveMicOverlayRouter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
@@ -600,6 +606,241 @@ class LiveMicProV3Test {
         } finally {
             tmpDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun lockFreeSpscAudioRingBuffer_isNonBlockingOnOverflowTracksDroppedFramesAndPreservesFifo() {
+        val ring = LockFreeSpscAudioRingBuffer(minCapacityFrames = 1024)
+        assertEquals(1024, ring.capacityFrames)
+
+        val src = FloatArray(600 * 2) { i -> (i + 1) * 0.001f }
+        val w1 = ring.offerStereoFrames(src, 600, isHumanSpeech = true)
+        assertEquals(600, w1)
+        assertEquals(0L, ring.droppedFrames)
+        assertEquals(600, ring.availableFramesToRead())
+
+        // Overflow write: only 424 free slots remain, 176 must drop cleanly without blocking
+        val src2 = FloatArray(600 * 2) { i -> -((i + 1) * 0.001f) }
+        val w2 = ring.offerStereoFrames(src2, 600, isHumanSpeech = false)
+        assertEquals(424, w2)
+        assertEquals(176L, ring.droppedFrames)
+        assertEquals(1024, ring.availableFramesToRead())
+
+        // Drain FIFO in two reads and verify exact sample + speech-flag order
+        val dst = FloatArray(1024 * 2)
+        val flags = ByteArray(1024)
+        val r1 = ring.drainStereoFrames(dst, 600, flags)
+        assertEquals(600, r1)
+        assertEquals(src[0], dst[0], 1e-6f)
+        assertEquals(src[1199], dst[1199], 1e-6f)
+        assertEquals(1.toByte(), flags[0])
+        assertEquals(1.toByte(), flags[599])
+
+        val r2 = ring.drainStereoFrames(dst, 600, flags)
+        assertEquals(424, r2)
+        assertEquals(src2[0], dst[0], 1e-6f)
+        assertEquals(src2[423 * 2 + 1], dst[423 * 2 + 1], 1e-6f)
+        assertEquals(0.toByte(), flags[0])
+        assertEquals(0, ring.availableFramesToRead())
+    }
+
+    @Test
+    fun vadSilenceSkipPreRollGate_pausesAfterSilenceAndFlushesChronologicalPreRollOnSpeechResume() {
+        val sr = 1_000 // 1 kHz for crisp exact frame math (300 ms = 300 frames, 2.5s = 2500 frames)
+        val gate = VadSilenceSkipPreRollGate(
+            sampleRateHz = sr,
+            preRollMs = 300,
+            silencePauseThresholdMs = 2_500
+        )
+        assertEquals(300, gate.preRollCapacityFrames)
+
+        val emittedChunks = mutableListOf<Pair<Float, Int>>() // (firstSampleL, frameCount)
+        val block = 100
+        val buf = FloatArray(block * 2)
+
+        // 1. 2.5s of silence (25 blocks) -> stays unpaused until > 2500 frames
+        repeat(25) { b ->
+            for (i in 0 until block) {
+                buf[i * 2] = b.toFloat()
+                buf[i * 2 + 1] = b.toFloat()
+            }
+            gate.processBlock(buf, block, isSpeech = false, silenceSkipEnabled = true) { out, frames ->
+                emittedChunks.add(out[0] to frames)
+            }
+        }
+        assertFalse("Should not pause before exceeding 2.5s threshold", gate.isPausedForSilence)
+        assertEquals(25, emittedChunks.size)
+
+        // 2. Next 5 blocks (500 ms) of silence -> pauses and rotates the 300 ms circular pre-roll buffer
+        // Blocks 25, 26, 27, 28, 29 -> last 300 frames in pre-roll must be blocks 27, 28, 29 chronologically!
+        for (b in 25..29) {
+            for (i in 0 until block) {
+                val tag = (b * 100 + i).toFloat()
+                buf[i * 2] = tag
+                buf[i * 2 + 1] = tag
+            }
+            gate.processBlock(buf, block, isSpeech = false, silenceSkipEnabled = true) { out, frames ->
+                emittedChunks.add(out[0] to frames)
+            }
+        }
+        assertTrue("Gate must pause after >2.5s of continuous non-speech", gate.isPausedForSilence)
+        assertEquals("No audio should be emitted while paused", 25, emittedChunks.size)
+
+        // 3. Speech resumes! Must flush 300 frames of chronological pre-roll (starting at 2700f) BEFORE new speech block
+        val resumed = mutableListOf<FloatArray>()
+        for (i in 0 until block) {
+            buf[i * 2] = (9000 + i).toFloat()
+            buf[i * 2 + 1] = (9000 + i).toFloat()
+        }
+        gate.processBlock(buf, block, isSpeech = true, silenceSkipEnabled = true) { out, frames ->
+            resumed.add(out.copyOf(frames * 2))
+        }
+        assertFalse("Gate must resume immediately on speech", gate.isPausedForSilence)
+        assertEquals("Expected pre-roll flush + current speech block", 2, resumed.size)
+        assertEquals(300 * 2, resumed[0].size)
+        assertEquals(2700f, resumed[0][0], 1e-4f)
+        assertEquals(2999f, resumed[0][(299) * 2], 1e-4f)
+        assertEquals(9000f, resumed[1][0], 1e-4f)
+    }
+
+    @Test
+    fun wavPcmFileWriter_finalizesValidRiffWaveHeaderAndExactDataSize() {
+        val tmpFile = File.createTempFile("studio_recorder_test_", ".wav")
+        try {
+            val sr = 48_000
+            val framesToWrite = 1_024
+            val stereo = FloatArray(framesToWrite * 2) { i ->
+                (0.5 * sin(2.0 * PI * 440.0 * (i / 2) / sr)).toFloat()
+            }
+            val writer = WavPcmFileWriter(file = tmpFile, sampleRateHz = sr, channels = 2)
+            writer.writeStereoFloatFrames(stereo, framesToWrite)
+            assertTrue("finalizeFile() must succeed", writer.finalizeFile())
+            assertEquals(framesToWrite.toLong(), writer.totalFramesWritten)
+
+            val bytes = tmpFile.readBytes()
+            val expectedDataBytes = framesToWrite * 2 * 2 // 2 channels * 2 bytes/sample
+            assertEquals(44 + expectedDataBytes, bytes.size)
+
+            val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            val riff = String(bytes, 0, 4, Charsets.US_ASCII)
+            val riffSize = bb.getInt(4)
+            val wave = String(bytes, 8, 4, Charsets.US_ASCII)
+            val fmt = String(bytes, 12, 4, Charsets.US_ASCII)
+            val audioFmt = bb.getShort(20).toInt()
+            val numChannels = bb.getShort(22).toInt()
+            val sampleRate = bb.getInt(24)
+            val bitsPerSample = bb.getShort(34).toInt()
+            val dataTag = String(bytes, 36, 4, Charsets.US_ASCII)
+            val dataSize = bb.getInt(40)
+
+            assertEquals("RIFF", riff)
+            assertEquals(36 + expectedDataBytes, riffSize)
+            assertEquals("WAVE", wave)
+            assertEquals("fmt ", fmt)
+            assertEquals(1, audioFmt)
+            assertEquals(2, numChannels)
+            assertEquals(sr, sampleRate)
+            assertEquals(16, bitsPerSample)
+            assertEquals("data", dataTag)
+            assertEquals(expectedDataBytes, dataSize)
+        } finally {
+            tmpFile.delete()
+        }
+    }
+
+    @Test
+    fun hardwareButtonActionResolver_supportsBothModesIgnoresRepeatsAndEnforces280MsDebounce() {
+        val resolver = HardwareButtonActionResolver(debounceMs = 280L)
+
+        // Default mode: Vol+ = ACTIVATE_MIC_ON, Vol- = DEACTIVATE_MIC_OFF
+        assertEquals(
+            HardwareMicCommand.ACTIVATE_MIC_ON,
+            resolver.resolveKeyCode(KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.ACTION_DOWN, nowMs = 1_000L, repeatCount = 0, mode = LiveMicVolumeButtonMode.UP_ON_DOWN_OFF)
+        )
+        // Duplicate within 280 ms debounce window must be blocked
+        assertEquals(
+            HardwareMicCommand.NONE,
+            resolver.resolveKeyCode(KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.ACTION_DOWN, nowMs = 1_200L, repeatCount = 0, mode = LiveMicVolumeButtonMode.UP_ON_DOWN_OFF)
+        )
+        // Long-press key repeats (repeatCount > 0) must always be ignored
+        assertEquals(
+            HardwareMicCommand.NONE,
+            resolver.resolveKeyCode(KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.ACTION_DOWN, nowMs = 1_500L, repeatCount = 1, mode = LiveMicVolumeButtonMode.UP_ON_DOWN_OFF)
+        )
+        // Opposite command (Vol- OFF) is accepted immediately
+        assertEquals(
+            HardwareMicCommand.DEACTIVATE_MIC_OFF,
+            resolver.resolveKeyCode(KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.ACTION_DOWN, nowMs = 1_550L, repeatCount = 0, mode = LiveMicVolumeButtonMode.UP_ON_DOWN_OFF)
+        )
+
+        // Toggle mode: Either Vol+ or Vol- resolves to TOGGLE_MIC with 280 ms debounce
+        resolver.reset()
+        assertEquals(
+            HardwareMicCommand.TOGGLE_MIC,
+            resolver.resolveVolumeDirection(+1, nowMs = 2_000L, mode = LiveMicVolumeButtonMode.EITHER_KEY_TOGGLES)
+        )
+        assertEquals(
+            HardwareMicCommand.NONE,
+            resolver.resolveVolumeDirection(-1, nowMs = 2_180L, mode = LiveMicVolumeButtonMode.EITHER_KEY_TOGGLES)
+        )
+        assertEquals(
+            HardwareMicCommand.TOGGLE_MIC,
+            resolver.resolveVolumeDirection(-1, nowMs = 2_300L, mode = LiveMicVolumeButtonMode.EITHER_KEY_TOGGLES)
+        )
+    }
+
+    @Test
+    fun liveMicOverlayRouter_routesLockedAndScreenOffToLockScreenActivityAndUnlockedToOverlay() {
+        // Animation disabled -> NONE regardless of lock state
+        assertEquals(
+            LiveMicHudDisplayTarget.NONE,
+            LiveMicOverlayRouter.resolveTarget(
+                animationEnabled = false,
+                isKeyguardLocked = true,
+                isScreenInteractive = false,
+                canDrawOverlays = true
+            )
+        )
+        // Locked keyguard -> always LOCK_SCREEN_ACTIVITY (even when overlay permission is granted)
+        assertEquals(
+            LiveMicHudDisplayTarget.LOCK_SCREEN_ACTIVITY,
+            LiveMicOverlayRouter.resolveTarget(
+                animationEnabled = true,
+                isKeyguardLocked = true,
+                isScreenInteractive = true,
+                canDrawOverlays = true
+            )
+        )
+        // Screen off -> always LOCK_SCREEN_ACTIVITY so lock-screen HUD wakes cleanly
+        assertEquals(
+            LiveMicHudDisplayTarget.LOCK_SCREEN_ACTIVITY,
+            LiveMicOverlayRouter.resolveTarget(
+                animationEnabled = true,
+                isKeyguardLocked = false,
+                isScreenInteractive = false,
+                canDrawOverlays = true
+            )
+        )
+        // Unlocked + overlay granted -> FLOATING_OVERLAY
+        assertEquals(
+            LiveMicHudDisplayTarget.FLOATING_OVERLAY,
+            LiveMicOverlayRouter.resolveTarget(
+                animationEnabled = true,
+                isKeyguardLocked = false,
+                isScreenInteractive = true,
+                canDrawOverlays = true
+            )
+        )
+        // Unlocked + overlay denied -> NONE (no crash / graceful fallback)
+        assertEquals(
+            LiveMicHudDisplayTarget.NONE,
+            LiveMicOverlayRouter.resolveTarget(
+                animationEnabled = true,
+                isKeyguardLocked = false,
+                isScreenInteractive = true,
+                canDrawOverlays = false
+            )
+        )
     }
 }
 

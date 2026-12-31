@@ -3,6 +3,8 @@ package com.equiliser.dsp.audio.mic
 import com.equiliser.dsp.data.EquiliserRepository
 import com.equiliser.dsp.data.InMemoryEquiliserConfigStorage
 import com.equiliser.dsp.model.AppOperatingMode
+import com.equiliser.dsp.model.DivineBedPreset
+import com.equiliser.dsp.model.DivineBedScale
 import com.equiliser.dsp.model.LiveMicBufferProfile
 import com.equiliser.dsp.model.LiveMicCapsulePreference
 import com.equiliser.dsp.model.LiveMicConfig
@@ -815,6 +817,226 @@ class LiveMicDspProcessorTest {
         assertEquals(blockFrames * 10, tappedFrames)
         assertTrue(output.all { it.isFinite() && it in -1f..1f })
         processor.setPostDspFrameTap(null)
+    }
+
+    @Test
+    fun divineBedSynth_allSixPresetsRenderFiniteStereoAudio_andAutoDucksAndBloomsWithVad() {
+        val bed = LiveMicDivineBedEngine(sampleRateHz = sampleRateHz)
+        val builtInPresets = listOf(
+            DivineBedPreset.SACRED_TANPURA,
+            DivineBedPreset.DIVINE_BANSURI_TEMPLE_PAD,
+            DivineBedPreset.VEDIC_OM_MEDITATIVE_DRONE,
+            DivineBedPreset.DEVOTIONAL_SANTOOR_SHIMMER,
+            DivineBedPreset.GRAND_STAGE_KEYNOTE_PAD,
+            DivineBedPreset.SOFT_PIANO_STORY_BED
+        )
+        val stereo = FloatArray(blockFrames * 2)
+
+        for (p in builtInPresets) {
+            bed.reset()
+            bed.enabled = true
+            bed.preset = p
+            bed.scale = DivineBedScale.C_SHARP
+            bed.volumePercent = 50f
+            bed.autoDuckDepthDb = 10f
+
+            // Render 2.0 seconds so 1.5s cinematic fade-in reaches full bloom
+            val blocks = (2.0 * sampleRateHz / blockFrames).toInt()
+            var energySum = 0.0
+            for (b in 0 until blocks) {
+                val active = bed.renderStereoBlock(stereo, blockFrames, isHumanSpeech = false)
+                assertTrue("Expected preset $p to render active audio", active)
+                for (i in stereo.indices) {
+                    assertTrue("Non-finite sample in preset $p", stereo[i].isFinite())
+                    assertTrue("Out-of-bounds sample in preset $p: ${stereo[i]}", stereo[i] in -0.95f..0.95f)
+                }
+                if (b >= blocks - 40) {
+                    for (s in stereo) energySum += (s * s).toDouble()
+                }
+            }
+            val rms = sqrt(energySum / (40.0 * stereo.size))
+            assertTrue("Expected preset $p to produce audible RMS > 0.002 (got $rms)", rms > 0.002)
+        }
+
+        // Verify VAD Auto-Ducking (-10 dB depth, ~120 ms attack) and Bloom (>1.1s pause, ~900 ms release)
+        bed.reset()
+        bed.enabled = true
+        bed.preset = DivineBedPreset.SACRED_TANPURA
+        bed.scale = DivineBedScale.C
+        bed.volumePercent = 45f
+        bed.autoDuckDepthDb = 10f
+
+        // 1. Let fade-in finish completely (2.0s silence)
+        repeat((2.0 * sampleRateHz / blockFrames).toInt()) {
+            bed.renderStereoBlock(stereo, blockFrames, isHumanSpeech = false)
+        }
+        val unDuckedDb = bed.currentDuckGainDb
+        assertTrue("Expected near 0 dB ducking before speech (got $unDuckedDb)", unDuckedDb > -0.8f)
+
+        // 2. Active human speech for 0.6s -> must duck substantially towards -10 dB
+        repeat((0.6 * sampleRateHz / blockFrames).toInt()) {
+            bed.renderStereoBlock(stereo, blockFrames, isHumanSpeech = true)
+        }
+        val duckedDb = bed.currentDuckGainDb
+        assertTrue("Expected VAD ducking to drop <= -7.5 dB (got $duckedDb)", duckedDb <= -7.5f)
+        assertTrue("Expected isDuckingActive = true during speech", bed.isDuckingActive)
+
+        // 3. Silence for 2.8s (>1.1s hold + ~900ms bloom release) -> must bloom back near 0 dB
+        repeat((2.8 * sampleRateHz / blockFrames).toInt()) {
+            bed.renderStereoBlock(stereo, blockFrames, isHumanSpeech = false)
+        }
+        val bloomedDb = bed.currentDuckGainDb
+        assertFalse("Expected isDuckingActive = false after >1.1s silence", bed.isDuckingActive)
+        assertTrue("Expected bed to bloom back above -2.5 dB (got $bloomedDb)", bloomedDb > -2.5f)
+    }
+
+    @Test
+    fun divineBedPreLimiterMixing_preservesVoiceOnlyTapAndRespectsBrickwallCeilingAndCompositeAec() {
+        val processor = LiveMicDspProcessor(sampleRateHz = sampleRateHz).apply {
+            updateConfig(
+                LiveMicPresetId.STAGE_DYNAMIC_PA.toLiveMicConfig().copy(
+                    noiseGateThresholdDbfs = -80f,
+                    masterGainDb = 0f,
+                    reverbRoom = LiveMicReverbRoom.OFF,
+                    reverbMixPercent = 0f,
+                    echoEnabled = false
+                )
+            )
+            setOutputActive(true)
+        }
+
+        val bed = LiveMicDivineBedEngine(sampleRateHz = sampleRateHz).apply {
+            enabled = true
+            preset = DivineBedPreset.VEDIC_OM_MEDITATIVE_DRONE
+            scale = DivineBedScale.C
+            volumePercent = 85f
+            autoDuckDepthDb = 6f
+        }
+        val bedStereo = FloatArray(blockFrames * 2)
+        // Warm up bed fade-in to full level
+        repeat((1.8 * sampleRateHz / blockFrames).toInt()) {
+            bed.renderStereoBlock(bedStereo, blockFrames, isHumanSpeech = false)
+        }
+
+        var voiceOnlyEnergy = 0.0
+        var compositeEnergy = 0.0
+        var tapCalls = 0
+        processor.setPostDspVoiceOnlyTap(LiveMicPostDspFrameTap { stereo, frames, _ ->
+            for (i in 0 until frames * 2) {
+                assertTrue(stereo[i].isFinite())
+                voiceOnlyEnergy += (stereo[i] * stereo[i]).toDouble()
+            }
+        })
+        processor.setPostDspFrameTap(LiveMicPostDspFrameTap { stereo, frames, _ ->
+            tapCalls++
+            for (i in 0 until frames * 2) {
+                assertTrue(stereo[i].isFinite())
+                assertTrue("Composite output exceeded ceiling: ${stereo[i]}", abs(stereo[i]) <= 0.99f)
+                compositeEnergy += (stereo[i] * stereo[i]).toDouble()
+            }
+        })
+
+        // Silence on mic input + loud Divine Bed -> voice-only tap stays near-silent while composite carries bed!
+        val silentMic = FloatArray(blockFrames)
+        val outStereo = FloatArray(blockFrames * 2)
+        repeat(20) {
+            bed.renderStereoBlock(bedStereo, blockFrames, isHumanSpeech = false)
+            processor.setExternalBgmStereoForNextBlock(bedStereo, blockFrames)
+            processor.processMonoToStereoBlock(silentMic, outStereo, blockFrames)
+        }
+
+        assertEquals(20, tapCalls)
+        assertTrue("Composite output must contain Divine Bed audio (energy=$compositeEnergy)", compositeEnergy > 0.5)
+        assertTrue(
+            "Voice-only tap must exclude Divine Bed audio (voiceOnly=$voiceOnlyEnergy, composite=$compositeEnergy)",
+            voiceOnlyEnergy < compositeEnergy * 0.02
+        )
+
+        // Verify direct mixWithVoiceAndFeedAecReference helper clamps safely and feeds AEC reference
+        val aec = LiveMicAcousticEchoCanceler(sampleRateHz)
+        val hotVoice = FloatArray(blockFrames * 2) { 0.92f }
+        val monoScratch = FloatArray(blockFrames)
+        bed.mixWithVoiceAndFeedAecReference(hotVoice, bedStereo, blockFrames, aec, monoScratch)
+        assertTrue("Mixed stereo must stay clamped inside [-0.98, +0.98]", hotVoice.all { it.isFinite() && it in -0.98f..0.98f })
+        assertTrue("Mono composite scratch must stay finite", monoScratch.all { it.isFinite() && it in -0.98f..0.98f })
+
+        processor.setPostDspVoiceOnlyTap(null)
+        processor.setPostDspFrameTap(null)
+    }
+
+    @Test
+    fun roomCalibrator_measuresNoiseFloorEchoDelayAndRoomResonanceAccurately() {
+        val calibrator = LiveMicRoomCalibrator(sampleRateHz = sampleRateHz)
+        calibrator.start()
+        assertTrue(calibrator.isRunning)
+
+        val rng = java.util.Random(42L)
+        val simulatedDelayMs = 60.0
+        val delaySamples = ((simulatedDelayMs / 1000.0) * sampleRateHz).toInt()
+        val delayRing = FloatArray(delaySamples + blockFrames)
+        var ringWrite = 0
+        var sampleIdx = 0L
+
+        val micIn = FloatArray(blockFrames)
+        val spkOut = FloatArray(blockFrames * 2)
+        val ambientAmp = 10.0.pow(-46.0 / 20.0).toFloat() // ~ -46 dBFS noise floor
+        var completed = false
+
+        val maxBlocks = (calibrator.totalSamples / blockFrames) + 4
+        for (b in 0 until maxBlocks) {
+            for (i in 0 until blockFrames) {
+                val noise = (rng.nextFloat() * 2f - 1f) * ambientAmp * 1.732f
+                val readIdx = (ringWrite - delaySamples + delayRing.size) % delayRing.size
+                val echoedSpk = delayRing[readIdx] * 0.65f
+                // Inject a prominent 1220 Hz speaker/room resonance whenever chirp audio returns
+                val resonance = if (abs(echoedSpk) > 0.002f) {
+                    (0.065 * sin(2.0 * PI * 1220.0 * sampleIdx / sampleRateHz)).toFloat()
+                } else {
+                    0f
+                }
+                micIn[i] = noise + echoedSpk + resonance
+                sampleIdx++
+                ringWrite = (ringWrite + 1) % delayRing.size
+            }
+            val done = calibrator.processBlock(micIn, spkOut, blockFrames)
+            // Feed emitted speaker chirp into simulated room delay line for subsequent blocks
+            val writeStart = (ringWrite - blockFrames + delayRing.size) % delayRing.size
+            for (i in 0 until blockFrames) {
+                val s = spkOut[i * 2]
+                assertTrue("Calibration chirp output must remain finite and gentle", s.isFinite() && abs(s) <= 0.12f)
+                delayRing[(writeStart + i) % delayRing.size] = s
+            }
+            if (done) {
+                completed = true
+                break
+            }
+        }
+
+        assertTrue("3-second room calibration must complete cleanly", completed)
+        assertFalse(calibrator.isRunning)
+
+        val result = calibrator.computeResult()
+        assertTrue(
+            "Expected measured noise floor near -46 dBFS (got ${result.noiseFloorDbfs})",
+            result.noiseFloorDbfs in -53f..-38f
+        )
+        assertTrue(
+            "Expected measured echo delay near 60 ms (got ${result.measuredEchoDelayMs})",
+            result.measuredEchoDelayMs in 48f..74f
+        )
+        assertTrue(
+            "Expected 1220 Hz room resonance to be detected (got ${result.resonantFrequenciesHz})",
+            result.resonantFrequenciesHz.any { abs(it - 1220f) < 5f }
+        )
+
+        // Verify applying calibration result to processor seeds AEC delay & standby notches without throwing
+        val processor = LiveMicDspProcessor(sampleRateHz = sampleRateHz).apply {
+            updateConfig(LiveMicPresetId.STAGE_DYNAMIC_PA.toLiveMicConfig())
+        }
+        val resArr = FloatArray(result.resonantFrequenciesHz.size) { result.resonantFrequenciesHz[it] }
+        processor.applyAutoCalibrationResult(result.measuredEchoDelayMs, resArr, resArr.size)
+        val telemetry = processor.readAiTelemetrySnapshot("Test PA")
+        assertTrue("Expected calibrated AEC delay > 35 ms (got ${telemetry.aecDelayMs})", telemetry.aecDelayMs > 35f)
     }
 
     private fun goertzelMagnitude(samples: FloatArray, targetFreqHz: Double, sampleRate: Int): Double {

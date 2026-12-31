@@ -350,13 +350,21 @@ class LiveMicDspProcessor(
     // Stage 4: Fast 8-Slot Cascading Feedback Notch Bank (4 sticky room + 4 dynamic roaming) + Layer D Runaway Guard
     private val feedbackNotchBank = LiveMicFeedbackNotchBank(sampleRate)
 
-    // Part 2 Hooks: Optional composite BGM AEC reference buffer & post-DSP stereo audio tap
+    // Part 2 Hooks: Optional composite BGM AEC reference buffer, pre-limiter stereo Divine Bed buffer,
+    // and post-DSP stereo audio taps (composite master & voice-only). All pre-allocated for zero GC.
     @Volatile
     private var externalBgmRefBuffer: FloatArray? = null
     @Volatile
     private var externalBgmRefLength: Int = 0
     @Volatile
+    private var externalBgmStereoBuffer: FloatArray? = null
+    @Volatile
+    private var externalBgmStereoFrames: Int = 0
+    @Volatile
     private var postDspFrameTap: LiveMicPostDspFrameTap? = null
+    @Volatile
+    private var postDspVoiceOnlyTap: LiveMicPostDspFrameTap? = null
+    private val voiceOnlyScratch = FloatArray(4096 * 2)
 
     // Pro Auto AI Adaptive Vocal, 4-Condition VAD & Continuous Self-Learning Engine (zero alloc)
     private val aiAdaptive = LiveMicAiAdaptiveEngine(sampleRate)
@@ -553,6 +561,8 @@ class LiveMicDspProcessor(
     private val limiterLookaheadSamples = ((0.0015f * srFloat).toInt()).coerceIn(16, 160)
     private val limDelayL = FloatArray(limiterLookaheadSamples)
     private val limDelayR = FloatArray(limiterLookaheadSamples)
+    private val limVoiceDelayL = FloatArray(limiterLookaheadSamples)
+    private val limVoiceDelayR = FloatArray(limiterLookaheadSamples)
     private val limPeakRing = FloatArray(limiterLookaheadSamples)
     private var limWriteIdx = 0
     private var limGain = 1f
@@ -716,10 +726,55 @@ class LiveMicDspProcessor(
     }
 
     /**
-     * Part 2 Hook: Registers a lock-free post-DSP stereo audio frame tap for Studio Background Recording.
+     * Part 2 Hook: Supplies a pre-allocated stereo interleaved Divine Bed buffer to be mixed cleanly
+     * with post-DSP voice BEFORE the final brickwall limiter so the exact composite speaker output
+     * feeds the AEC reference ring with zero clipping and zero allocations.
+     */
+    fun setExternalBgmStereoForNextBlock(
+        bgmInterleavedStereo: FloatArray?,
+        frameCount: Int = (bgmInterleavedStereo?.size ?: 0) / 2
+    ) {
+        externalBgmStereoBuffer = bgmInterleavedStereo
+        externalBgmStereoFrames = if (bgmInterleavedStereo != null) {
+            min(frameCount.coerceAtLeast(0), bgmInterleavedStereo.size / 2)
+        } else {
+            0
+        }
+    }
+
+    /**
+     * Part 2 Hook: Registers a lock-free post-DSP composite stereo audio frame tap (Voice + Divine Bed).
      */
     fun setPostDspFrameTap(tap: LiveMicPostDspFrameTap?) {
         postDspFrameTap = tap
+    }
+
+    /**
+     * Part 2 Hook: Registers a lock-free post-DSP voice-only stereo audio frame tap (excludes Divine Bed).
+     */
+    fun setPostDspVoiceOnlyTap(tap: LiveMicPostDspFrameTap?) {
+        postDspVoiceOnlyTap = tap
+    }
+
+    /**
+     * Part 2 Hook: Applies 3-Second "Auto-Calibrate Speaker & Room" wizard measurements directly
+     * to AEC delay estimation and standby resonant feedback notches.
+     */
+    fun applyAutoCalibrationResult(
+        measuredEchoDelayMs: Float,
+        resonantFreqsHz: FloatArray,
+        resonantCount: Int
+    ) {
+        if (measuredEchoDelayMs.isFinite() && measuredEchoDelayMs in 12f..800f) {
+            aec.seedEstimatedDelayMs(measuredEchoDelayMs)
+        }
+        if (resonantCount > 0 && resonantFreqsHz.isNotEmpty()) {
+            feedbackNotchBank.preArmStandbyNotches(
+                resonantFreqsHz,
+                min(resonantCount, resonantFreqsHz.size)
+            )
+            syncPublishedNotchesFromBank()
+        }
     }
 
     /**
@@ -881,6 +936,8 @@ class LiveMicDspProcessor(
         widenerWriteIdx = 0
         limDelayL.fill(0f)
         limDelayR.fill(0f)
+        limVoiceDelayL.fill(0f)
+        limVoiceDelayR.fill(0f)
         limPeakRing.fill(0f)
         limWriteIdx = 0
         limGain = 1f
@@ -1107,6 +1164,9 @@ class LiveMicDspProcessor(
         val bleedCap = if (safetyCap || inFrontOfSpeakerMode) 0.19f else 0.095f
         val bgmRefBuf = externalBgmRefBuffer
         val bgmRefLen = externalBgmRefLength
+        val bgmStereoBuf = externalBgmStereoBuffer
+        val bgmStereoFrames = externalBgmStereoFrames
+        val voiceTap = postDspVoiceOnlyTap
 
         var inSumSq = 0f
         var outSumSq = 0f
@@ -1513,15 +1573,23 @@ class LiveMicDspProcessor(
                 0.5f - 0.5f * cos(PI.toFloat() * muteRampProgress)
             }
 
-            // ---- Stage 10C: Master Gain + -1.0 dBFS Lookahead True-Peak Brickwall Limiter ----
+            // ---- Stage 10C: Master Gain + Pre-Limiter Divine Bed Mix + -1.0 dBFS Lookahead Brickwall Limiter ----
             currentMasterGainLinear += (targetMasterGainLinear - currentMasterGainLinear) * masterGainSmoothCoeff
-            val preLimL = sanitize(outL * currentMasterGainLinear * muteEnv)
-            val preLimR = sanitize(outR * currentMasterGainLinear * muteEnv)
+            val voicePreLimL = sanitize(outL * currentMasterGainLinear * muteEnv)
+            val voicePreLimR = sanitize(outR * currentMasterGainLinear * muteEnv)
+            val outIdx = i * 2
+            val hasBedFrame = bgmStereoBuf != null && i < bgmStereoFrames && (outIdx + 1) < bgmStereoBuf.size
+            val preLimL = if (hasBedFrame) sanitize(voicePreLimL + bgmStereoBuf!![outIdx]) else voicePreLimL
+            val preLimR = if (hasBedFrame) sanitize(voicePreLimR + bgmStereoBuf!![outIdx + 1]) else voicePreLimR
 
             val delayedL = limDelayL[limWriteIdx]
             val delayedR = limDelayR[limWriteIdx]
+            val delayedVoiceL = limVoiceDelayL[limWriteIdx]
+            val delayedVoiceR = limVoiceDelayR[limWriteIdx]
             limDelayL[limWriteIdx] = preLimL
             limDelayR[limWriteIdx] = preLimR
+            limVoiceDelayL[limWriteIdx] = voicePreLimL
+            limVoiceDelayR[limWriteIdx] = voicePreLimR
             limPeakRing[limWriteIdx] = max(abs(preLimL), abs(preLimR))
             limWriteIdx++
             if (limWriteIdx >= limiterLookaheadSamples) limWriteIdx = 0
@@ -1554,12 +1622,22 @@ class LiveMicDspProcessor(
             if (finalR > HARD_CLAMP_LINEAR) finalR = HARD_CLAMP_LINEAR
             else if (finalR < -HARD_CLAMP_LINEAR) finalR = -HARD_CLAMP_LINEAR
 
-            val outIdx = i * 2
             outInterleavedStereo[outIdx] = finalL
             outInterleavedStereo[outIdx + 1] = finalR
 
+            if (voiceTap != null && (outIdx + 1) < voiceOnlyScratch.size) {
+                var vL = sanitize(delayedVoiceL * limGain)
+                var vR = sanitize(delayedVoiceR * limGain)
+                if (vL > HARD_CLAMP_LINEAR) vL = HARD_CLAMP_LINEAR
+                else if (vL < -HARD_CLAMP_LINEAR) vL = -HARD_CLAMP_LINEAR
+                if (vR > HARD_CLAMP_LINEAR) vR = HARD_CLAMP_LINEAR
+                else if (vR < -HARD_CLAMP_LINEAR) vR = -HARD_CLAMP_LINEAR
+                voiceOnlyScratch[outIdx] = vL
+                voiceOnlyScratch[outIdx + 1] = vR
+            }
+
             val monoOut = 0.5f * (finalL + finalR)
-            // Feed composite speaker signal (Processed Mic + optional Part 2 BGM Bed) into 840 ms AEC reference ring
+            // Feed exact composite speaker signal (Processed Mic + Divine Stage Bed) into 840 ms AEC reference ring
             if (bgmRefBuf != null && i < bgmRefLen) {
                 aec.pushCompositeReferenceSample(monoOut, bgmRefBuf[i])
             } else {
@@ -1594,11 +1672,16 @@ class LiveMicDspProcessor(
             }
         }
 
-        // Clear single-block external BGM reference pointer after consumption
+        // Clear single-block external BGM pointers after consumption
         externalBgmRefBuffer = null
         externalBgmRefLength = 0
+        externalBgmStereoBuffer = null
+        externalBgmStereoFrames = 0
 
-        // Part 2 Hook: Post-DSP stereo frame tap (zero-alloc, lock-free)
+        // Part 2 Hooks: Post-DSP stereo frame taps (zero-alloc, lock-free)
+        if (voiceTap != null && maxFrames <= voiceOnlyScratch.size / 2) {
+            voiceTap.onPostDspStereoFrame(voiceOnlyScratch, maxFrames, sampleRate)
+        }
         postDspFrameTap?.onPostDspStereoFrame(outInterleavedStereo, maxFrames, sampleRate)
 
         // Publish scalar telemetry (zero allocations)

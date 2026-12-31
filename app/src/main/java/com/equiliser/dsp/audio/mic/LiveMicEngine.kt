@@ -16,6 +16,7 @@ import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -34,6 +35,8 @@ import com.equiliser.dsp.model.LiveMicCapsulePreference
 import com.equiliser.dsp.model.LiveMicConfig
 import com.equiliser.dsp.model.LiveMicInputSource
 import com.equiliser.dsp.model.LiveMicMusicDuckMode
+import com.equiliser.dsp.model.LiveMicPresetId
+import com.equiliser.dsp.model.StudioRecorderSource
 import com.equiliser.dsp.model.VisualizerFrame
 import com.google.gson.annotations.SerializedName
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -80,7 +83,9 @@ data class LiveMicHudEvent(
     val triggerSource: String = "ui",
     val venueLabel: String = LiveMicAiAdaptiveEngine.VENUE_HOME_SPEAKER,
     val outputRouteLabel: String = "",
-    val echoShieldActive: Boolean = true
+    val echoShieldActive: Boolean = true,
+    val isRecording: Boolean = false,
+    val divineBedActive: Boolean = false
 )
 
 data class LiveMicRuntimeSnapshot(
@@ -398,9 +403,45 @@ class LiveMicEngine(
     @Volatile
     private var postDspFrameTap: LiveMicPostDspFrameTap? = null
     @Volatile
+    private var hardwareButtonControllerRef: LiveMicHardwareButtonController? = null
+    @Volatile
+    private var pendingCalibrationStart: Boolean = false
+    @Volatile
+    private var stopOnAirAfterCalibration: Boolean = false
+    @Volatile
     private var deviceCallbackRegistered: Boolean = false
     @Volatile
     private var lastDeviceHotplugRestartMs: Long = 0L
+
+    // Part 2 Engines: Zero-GC Divine & Stage Background Bed + Lock-Free Studio Voice Recorder
+    val divineBedEngine: LiveMicDivineBedEngine = LiveMicDivineBedEngine(sampleRateHz = queryNativeSampleRate())
+    val studioRecorder: LiveMicStudioRecorder = LiveMicStudioRecorder(appContext, sampleRateHz = queryNativeSampleRate())
+
+    // Pre-allocated zero-GC recorder frame taps wired into LiveMicDspProcessor
+    private val internalCompositeFrameTap = LiveMicPostDspFrameTap { interleavedStereo, frameCount, sampleRateHz ->
+        postDspFrameTap?.onPostDspStereoFrame(interleavedStereo, frameCount, sampleRateHz)
+        if (studioRecorder.isRecording) {
+            val cfg = currentConfig
+            val includeBed = cfg.studioRecorderSource == StudioRecorderSource.VOICE_PLUS_DIVINE_BED ||
+                cfg.divineBedIncludeInRecording
+            if (includeBed) {
+                val speech = activeProcessor?.isHumanSpeech == true
+                studioRecorder.pushStereoFramesFromAudioThread(interleavedStereo, frameCount, speech)
+            }
+        }
+    }
+
+    private val internalVoiceOnlyFrameTap = LiveMicPostDspFrameTap { interleavedStereo, frameCount, _ ->
+        if (studioRecorder.isRecording) {
+            val cfg = currentConfig
+            val includeBed = cfg.studioRecorderSource == StudioRecorderSource.VOICE_PLUS_DIVINE_BED ||
+                cfg.divineBedIncludeInRecording
+            if (!includeBed) {
+                val speech = activeProcessor?.isHumanSpeech == true
+                studioRecorder.pushStereoFramesFromAudioThread(interleavedStereo, frameCount, speech)
+            }
+        }
+    }
 
     private val hotplugDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
@@ -791,17 +832,186 @@ class LiveMicEngine(
     private val _vadStateFlow = MutableStateFlow(LiveMicVadState.SILENCE)
     val vadStateFlow: StateFlow<LiveMicVadState> = _vadStateFlow.asStateFlow()
 
+    private val _divineBedStateFlow = MutableStateFlow(DivineBedRuntimeState())
+    val divineBedStateFlow: StateFlow<DivineBedRuntimeState> = _divineBedStateFlow.asStateFlow()
+
+    private val _calibrationStateFlow = MutableStateFlow(RoomCalibrationState())
+    val calibrationStateFlow: StateFlow<RoomCalibrationState> = _calibrationStateFlow.asStateFlow()
+
     init {
         refreshConnectedAudioDevices()
+        syncPart2EnginesFromConfig(currentConfig)
     }
 
     /**
-     * Part 2 hook: registers an optional zero-allocation post-DSP mono frame tap (e.g., for Studio
-     * Background Recorder). Invoked directly on the audio thread after the final limiter stage.
+     * Links the active service [LiveMicHardwareButtonController] so lock-screen activity key events,
+     * standby silent PCM heartbeat, volume button mode, and haptic feedback share one debounced owner.
+     */
+    fun attachHardwareButtonController(controller: LiveMicHardwareButtonController?) {
+        hardwareButtonControllerRef = controller
+        controller?.volumeButtonMode = currentConfig.volumeButtonMode
+        syncStandbyHeartbeatState()
+    }
+
+    /**
+     * Shared 280 ms debounced volume key entry point invoked from `LockScreenMicActivity.dispatchKeyEvent`.
+     */
+    fun handleLockScreenVolumeKeyEvent(
+        keyCode: Int,
+        action: Int,
+        repeatCount: Int,
+        nowMs: Long = SystemClock.elapsedRealtime()
+    ): Boolean {
+        val controller = hardwareButtonControllerRef ?: return false
+        return controller.handleActivityKeyEvent(keyCode, action, repeatCount, nowMs)
+    }
+
+    private fun syncStandbyHeartbeatState() {
+        val standbyMuted = isOnAirDesired &&
+            isMutedFlag &&
+            currentConfig.hardwareButtonControlEnabled &&
+            !divineBedEngine.isAudiblyActive()
+        hardwareButtonControllerRef?.setStandbyMutedState(standbyMuted)
+    }
+
+    private fun syncPart2EnginesFromConfig(cfg: LiveMicConfig) {
+        divineBedEngine.enabled = cfg.divineBedEnabled
+        divineBedEngine.preset = cfg.divineBedPreset
+        divineBedEngine.scale = cfg.divineBedScale
+        divineBedEngine.volumePercent = cfg.divineBedVolumePercent
+        divineBedEngine.autoDuckDepthDb = cfg.divineBedAutoDuckDepthDb
+
+        studioRecorder.preferredFormat = cfg.studioRecorderFormat
+        studioRecorder.preferredSource = cfg.studioRecorderSource
+        studioRecorder.vadSilenceSkipEnabled = cfg.studioRecorderVadSilenceSkip
+        studioRecorder.retentionPolicy = cfg.studioRecorderRetention
+
+        hardwareButtonControllerRef?.volumeButtonMode = cfg.volumeButtonMode
+
+        val curBed = _divineBedStateFlow.value
+        _divineBedStateFlow.value = curBed.copy(
+            enabled = cfg.divineBedEnabled,
+            preset = cfg.divineBedPreset,
+            scale = cfg.divineBedScale,
+            volumePercent = cfg.divineBedVolumePercent,
+            autoDuckDepthDb = cfg.divineBedAutoDuckDepthDb,
+            customTrackLoaded = divineBedEngine.hasCustomTrackLoaded(),
+            customTrackName = divineBedEngine.currentCustomTrackName().ifBlank { cfg.divineBedCustomTrackName }
+        )
+    }
+
+    /**
+     * Decodes a SAF-picked local audio file into a seamless crossfaded stereo loop buffer off the
+     * real-time audio thread and swaps it atomically into [divineBedEngine].
+     */
+    suspend fun loadCustomDivineBedTrack(uri: Uri, displayName: String): Result<DecodedStereoLoopBuffer> {
+        _divineBedStateFlow.value = _divineBedStateFlow.value.copy(
+            customTrackLoading = true,
+            customTrackError = null
+        )
+        val result = divineBedEngine.loadCustomLocalTrack(appContext, uri, displayName)
+        result.onSuccess { decoded ->
+            _divineBedStateFlow.value = _divineBedStateFlow.value.copy(
+                customTrackLoaded = true,
+                customTrackName = decoded.displayName,
+                customTrackLoading = false,
+                customTrackError = null
+            )
+        }.onFailure { err ->
+            _divineBedStateFlow.value = _divineBedStateFlow.value.copy(
+                customTrackLoading = false,
+                customTrackError = err.message ?: "Unable to decode selected audio file"
+            )
+        }
+        return result
+    }
+
+    /**
+     * Starts Studio Background Voice Recording capturing the live post-DSP stream (Voice Only or
+     * Voice + Divine Bed) through the lock-free SPSC ring buffer.
+     */
+    fun startStudioRecording(): Boolean {
+        val cfg = currentConfig
+        val snap = _runtimeStateFlow.value
+        val speakerTag = snap.activeOutputRouteName.ifBlank {
+            resolveEffectiveOutputForSafety(currentOutput, cfg).deviceName
+        }
+        val modeTag = LiveMicPresetId.fromId(cfg.activePresetId).title
+        val includeBed = cfg.studioRecorderSource == StudioRecorderSource.VOICE_PLUS_DIVINE_BED ||
+            cfg.divineBedIncludeInRecording
+        val started = studioRecorder.startRecording(
+            speakerTag = speakerTag,
+            modeTag = modeTag,
+            format = cfg.studioRecorderFormat,
+            source = cfg.studioRecorderSource,
+            vadSilenceSkip = cfg.studioRecorderVadSilenceSkip,
+            retention = cfg.studioRecorderRetention,
+            includesDivineBed = includeBed
+        )
+        if (started) {
+            synchronized(stateLock) { acquireWakeLockLocked() }
+        }
+        return started
+    }
+
+    fun stopStudioRecording() {
+        studioRecorder.stopRecording()
+        if (!isOnAirDesired) {
+            synchronized(stateLock) { releaseWakeLockLocked() }
+        }
+    }
+
+    /**
+     * Triggers the 3-Second "Auto-Calibrate Speaker & Room" Wizard:
+     *  - Phase 1 (1.5s): Scans ambient room noise floor.
+     *  - Phase 2 (1.5s): Plays gentle -22 dBFS diagnostic pulse/chirp to measure speaker echo delay
+     *    and dominant room resonance frequencies, seeding AEC & standby feedback notches + AI profile.
+     */
+    fun startRoomAutoCalibration(): Boolean {
+        if (_calibrationStateFlow.value.isRunning) return true
+        val cfg = currentConfig
+        val effectiveOutput = resolveEffectiveOutputForSafety(currentOutput, cfg)
+        val (safety, safetyMsg) = evaluateSafetyStatus(effectiveOutput, cfg, hasRecordAudioPermission())
+        if (isBlockedSafetyStatus(safety)) {
+            _calibrationStateFlow.value = RoomCalibrationState(
+                isRunning = false,
+                errorMessage = safetyMsg
+            )
+            return false
+        }
+
+        val wasOffAir = !isOnAirDesired
+        stopOnAirAfterCalibration = wasOffAir
+        pendingCalibrationStart = true
+        _calibrationStateFlow.value = RoomCalibrationState(
+            isRunning = true,
+            phaseLabel = "Scanning ambient room noise floor…",
+            progressFraction = 0.02f
+        )
+
+        if (wasOffAir) {
+            val started = startOnAir()
+            if (!started) {
+                pendingCalibrationStart = false
+                stopOnAirAfterCalibration = false
+                _calibrationStateFlow.value = RoomCalibrationState(
+                    isRunning = false,
+                    errorMessage = _runtimeStateFlow.value.safetyMessage
+                )
+                return false
+            }
+        } else if (isMutedFlag) {
+            setMuted(false)
+        }
+        return true
+    }
+
+    /**
+     * Part 2 hook: registers an optional zero-allocation post-DSP mono/stereo frame tap.
+     * Invoked directly on the audio thread after the final limiter stage.
      */
     fun setPostDspFrameTap(tap: LiveMicPostDspFrameTap?) {
         postDspFrameTap = tap
-        activeProcessor?.setPostDspFrameTap(tap)
     }
 
     /**
@@ -939,6 +1149,8 @@ class LiveMicEngine(
 
         val safetyCap = safety == LiveMicSafetyStatus.PHONE_SPEAKER_OVERRIDE_ACTIVE
         activeProcessor?.updateConfig(sanitized, phoneSpeakerSafetyCap = safetyCap)
+        syncPart2EnginesFromConfig(sanitized)
+        syncStandbyHeartbeatState()
         syncVisualizerPowerSavingState()
         syncOutputTransmissionFlag()
 
@@ -1020,6 +1232,10 @@ class LiveMicEngine(
                 isMutedFlag = false
                 _isOnAirFlow.value = true
                 syncOutputTransmissionFlag()
+                syncStandbyHeartbeatState()
+                if (cfg.studioRecorderAutoRecordOnLive && !studioRecorder.isRecording && !pendingCalibrationStart) {
+                    startStudioRecording()
+                }
                 return true
             }
             isOnAirDesired = true
@@ -1030,13 +1246,17 @@ class LiveMicEngine(
             _isOnAirFlow.value = true
             startPipelineLocked()
         }
+        syncStandbyHeartbeatState()
+        if (cfg.studioRecorderAutoRecordOnLive && !studioRecorder.isRecording && !pendingCalibrationStart) {
+            startStudioRecording()
+        }
         return true
     }
 
     /**
      * Hardware-button action (Volume UP / headset button): activates live voice immediately from
-     * lock screen or while minimized and emits the "SPEAK • MIC ON" HUD. Music ducking/pausing
-     * remains strictly gated on confirmed human speech VAD.
+     * lock screen or while minimized, triggers crisp double-tick haptic feedback, auto-starts Studio
+     * Recorder if configured, and emits the "MIC LIVE" HUD.
      */
     fun activateMicFromHardwareButton(triggerSource: String = "volume_up"): Boolean {
         val started = if (!isOnAirDesired || audioThread?.isAlive != true) {
@@ -1049,6 +1269,11 @@ class LiveMicEngine(
             true
         }
         if (started) {
+            hardwareButtonControllerRef?.triggerTransitionHaptic(isMicOn = true)
+            syncStandbyHeartbeatState()
+            if (currentConfig.studioRecorderAutoRecordOnLive && !studioRecorder.isRecording) {
+                startStudioRecording()
+            }
             val snap = _runtimeStateFlow.value
             _runtimeStateFlow.value = snap.copy(
                 isOnAir = true,
@@ -1063,10 +1288,12 @@ class LiveMicEngine(
 
     /**
      * Hardware-button action (Volume DOWN / headset button): transitions live mic into ultra-low-power
-     * muted standby (keeping Android 14+ microphone FGS token legally alive for instant Volume UP wake),
-     * immediately resumes paused background music, and emits the "MIC OFF" closing HUD animation.
+     * muted standby (keeping Android 14+ microphone FGS token legally alive and silent MediaSession
+     * heartbeat active for instant Volume UP wake), triggers soft single-pulse haptic feedback,
+     * immediately resumes paused background music, and emits the "MIC MUTED" closing HUD animation.
      */
     fun deactivateMicFromHardwareButton(triggerSource: String = "volume_down") {
+        hardwareButtonControllerRef?.triggerTransitionHaptic(isMicOn = false)
         if (!isOnAirDesired) {
             emitHudEvent(LiveMicHudMode.MIC_OFF, triggerSource)
             return
@@ -1074,6 +1301,7 @@ class LiveMicEngine(
         isMutedFlag = true
         musicDuckStateMachine.reset()
         syncOutputTransmissionFlag()
+        syncStandbyHeartbeatState()
         if (currentConfig.mixWithBackgroundMusic) {
             synchronized(stateLock) {
                 abandonAudioFocusLocked()
@@ -1090,7 +1318,8 @@ class LiveMicEngine(
     }
 
     /**
-     * Toggles between active voice and ultra-low-power standby (for single-button headset inline remotes).
+     * Toggles between active voice and ultra-low-power standby (for single-button headset inline
+     * remotes or `Either Key Toggles` Volume Button Mode).
      */
     fun toggleMicFromHardwareButton(triggerSource: String = "headset_button"): Boolean {
         return if (!isOnAirDesired || isMutedFlag) {
@@ -1109,7 +1338,9 @@ class LiveMicEngine(
             triggerSource = triggerSource,
             venueLabel = snap.aiDetectedVenue,
             outputRouteLabel = snap.activeOutputRouteName,
-            echoShieldActive = currentConfig.concertAntiEchoEnabled
+            echoShieldActive = currentConfig.concertAntiEchoEnabled,
+            isRecording = studioRecorder.isRecording,
+            divineBedActive = divineBedEngine.isAudiblyActive()
         )
     }
 
@@ -1145,6 +1376,7 @@ class LiveMicEngine(
             }
         }
         syncOutputTransmissionFlag()
+        syncStandbyHeartbeatState()
         if (!isOnAirDesired) {
             _runtimeStateFlow.value = buildIdleSnapshot()
         } else {
@@ -1179,6 +1411,7 @@ class LiveMicEngine(
 
     fun release() {
         stopOnAir()
+        studioRecorder.release()
     }
 
     private fun isTransmissionUnmutedNow(): Boolean {
@@ -1202,6 +1435,11 @@ class LiveMicEngine(
         safetyOverride: LiveMicSafetyStatus?,
         messageOverride: String?
     ) {
+        if (studioRecorder.isRecording) {
+            studioRecorder.stopRecording()
+        }
+        pendingCalibrationStart = false
+        stopOnAirAfterCalibration = false
         synchronized(stateLock) {
             isOnAirDesired = false
             isPttHeldFlag = false
@@ -1213,6 +1451,7 @@ class LiveMicEngine(
             abandonAudioFocusLocked()
             releaseWakeLockLocked()
         }
+        hardwareButtonControllerRef?.setStandbyMutedState(false)
         emitHudEvent(LiveMicHudMode.HIDDEN, "stop")
         _runtimeStateFlow.value = buildIdleSnapshot(
             safetyOverride = safetyOverride,
@@ -1976,7 +2215,8 @@ class LiveMicEngine(
         aiProfileStore.getProfile(activeDeviceKey)?.let { learned ->
             processor.applyLearnedDeviceProfile(learned)
         }
-        processor.setPostDspFrameTap(postDspFrameTap)
+        processor.setPostDspFrameTap(internalCompositeFrameTap)
+        processor.setPostDspVoiceOnlyTap(internalVoiceOnlyFrameTap)
         processor.setVisualizerComputationEnabled(uiVisible && screenInteractive)
         processor.setOutputActive(isTransmissionUnmutedNow())
         activeProcessor = processor
@@ -1986,7 +2226,9 @@ class LiveMicEngine(
         val monoShortBuf = if (recHandle.useFloat) null else ShortArray(blockFrames)
         val stereoFloatBuf = FloatArray(blockFrames * 2)
         val stereoShortBuf = if (trackHandle.useFloat) null else ShortArray(blockFrames * 2)
+        val divineBedStereoBuf = FloatArray(blockFrames * 2)
         val notchScratch = FloatArray(LiveMicDspProcessor.MAX_FEEDBACK_NOTCHES)
+        val roomCalibrator = LiveMicRoomCalibrator(sampleRateHz = activeSr)
 
         val basePipelineLatencyMs = ((trackHandle.bufferFrames.toFloat() * 1000f) / activeSr.toFloat()) + 1.5f
 
@@ -2020,11 +2262,20 @@ class LiveMicEngine(
                 val liveCfg = currentConfig
 
                 // Ultra-Low-Power Hardware-Button Standby (5-Hour Marathon Endurance):
-                // When muted via Volume DOWN while armed, pause+flush AudioTrack AND stop AudioRecord ADC
-                // (~0 mW idle capture power, <0.2% CPU) while keeping Android 14+ mic FGS legally alive!
-                if (isMutedFlag && liveCfg.hardwareButtonControlEnabled && processor.isOutputFullyMuted()) {
+                // When muted via Volume DOWN while armed (and neither Divine Bed nor Studio Recorder
+                // needs live audio), pause+flush AudioTrack AND stop AudioRecord ADC (~0 mW capture)
+                // while keeping Android 14+ mic FGS token + silent MediaSession heartbeat alive!
+                val canEnterStandby = isMutedFlag &&
+                    liveCfg.hardwareButtonControlEnabled &&
+                    processor.isOutputFullyMuted() &&
+                    !divineBedEngine.isAudiblyActive() &&
+                    !studioRecorder.isRecording &&
+                    !pendingCalibrationStart &&
+                    !roomCalibrator.isRunning
+                if (canEnterStandby) {
                     if (!inStandbyPause) {
                         inStandbyPause = true
+                        hardwareButtonControllerRef?.setStandbyMutedState(true)
                         runCatching {
                             track.pause()
                             track.flush()
@@ -2070,6 +2321,7 @@ class LiveMicEngine(
                 // Instant <20 ms wake from Standby when Volume UP turns Mic ON
                 if (inStandbyPause) {
                     inStandbyPause = false
+                    hardwareButtonControllerRef?.setStandbyMutedState(false)
                     if (recordStoppedInStandby) {
                         recordStoppedInStandby = false
                         val restarted = runCatching {
@@ -2166,6 +2418,88 @@ class LiveMicEngine(
                     }
                 }
 
+                // 3-Second "Auto-Calibrate Speaker & Room" Wizard handling (zero allocations in hot loop)
+                if (pendingCalibrationStart) {
+                    pendingCalibrationStart = false
+                    roomCalibrator.start()
+                }
+                if (roomCalibrator.isRunning) {
+                    val finished = roomCalibrator.processBlock(monoFloatBuf, stereoFloatBuf, framesRead)
+                    writeStereoBlockZeroAlloc(
+                        track = track,
+                        useFloat = trackHandle.useFloat,
+                        inStereoFloat = stereoFloatBuf,
+                        scratchShort = stereoShortBuf,
+                        frameCount = framesRead
+                    )
+                    if (isTelemetryTick || finished) {
+                        lastEmitMs = nowMs
+                        if (finished) {
+                            val calRes = roomCalibrator.computeResult()
+                            val resArr = FloatArray(calRes.resonantFrequenciesHz.size) { calRes.resonantFrequenciesHz[it] }
+                            processor.applyAutoCalibrationResult(
+                                measuredEchoDelayMs = calRes.measuredEchoDelayMs,
+                                resonantFreqsHz = resArr,
+                                resonantCount = resArr.size
+                            )
+                            val updatedLearned = processor.exportLearnedDeviceProfile(
+                                deviceKey = activeDeviceKey,
+                                deviceLabel = verifiedOutputRouteLabel
+                            ).copy(
+                                measuredEchoDelayMs = calRes.measuredEchoDelayMs,
+                                knownFeedbackFreqsHz = calRes.resonantFrequenciesHz
+                            )
+                            aiProfileIoExecutor.execute {
+                                aiProfileStore.saveProfile(updatedLearned)
+                            }
+                            val resSummary = if (calRes.resonantFrequenciesHz.isEmpty()) {
+                                "Clean room"
+                            } else {
+                                "${calRes.resonantFrequenciesHz.size} room resonances locked"
+                            }
+                            _calibrationStateFlow.value = RoomCalibrationState(
+                                isRunning = false,
+                                phaseLabel = "Calibration Complete",
+                                progressFraction = 1f,
+                                measuredNoiseFloorDbfs = calRes.noiseFloorDbfs,
+                                measuredEchoDelayMs = calRes.measuredEchoDelayMs,
+                                lockedResonancesHz = calRes.resonantFrequenciesHz,
+                                completedSummary = "Floor ${calRes.noiseFloorDbfs.roundToInt()} dBFS • Echo ${calRes.measuredEchoDelayMs.roundToInt()} ms • $resSummary",
+                                errorMessage = null
+                            )
+                            if (stopOnAirAfterCalibration) {
+                                stopOnAirAfterCalibration = false
+                                mainHandler.post { stopOnAir() }
+                                break
+                            }
+                        } else {
+                            val label = if (roomCalibrator.isInPhase1NoiseScan) {
+                                "Phase 1/2 • Measuring ambient room noise floor…"
+                            } else {
+                                "Phase 2/2 • Locking speaker echo delay & room resonances…"
+                            }
+                            _calibrationStateFlow.value = _calibrationStateFlow.value.copy(
+                                isRunning = true,
+                                phaseLabel = label,
+                                progressFraction = roomCalibrator.progressFraction
+                            )
+                        }
+                    }
+                    continue
+                }
+
+                // Render Divine & Auditorium Stage Background Bed (zero allocations) and mix pre-limiter
+                // so composite speaker output (Voice + Divine Bed) feeds AEC reference cleanly.
+                val hasBed = divineBedEngine.renderStereoBlock(
+                    outStereo = divineBedStereoBuf,
+                    frameCount = framesRead,
+                    isHumanSpeech = processor.isHumanSpeech
+                )
+                processor.setExternalBgmStereoForNextBlock(
+                    bgmInterleavedStereo = if (hasBed) divineBedStereoBuf else null,
+                    frameCount = if (hasBed) framesRead else 0
+                )
+
                 processor.processMonoToStereoBlock(monoFloatBuf, stereoFloatBuf, framesRead)
 
                 // Continuous, uninterrupted, zero-allocation blocking stereo write (no mid-speech drops or flushes!)
@@ -2211,6 +2545,19 @@ class LiveMicEngine(
                         isMusicDuckedOrPaused = currentFocusMode == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT ||
                             currentFocusMode == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK,
                         isPocketModeActive = isPocketModeActive
+                    )
+                    val curBedState = _divineBedStateFlow.value
+                    _divineBedStateFlow.value = curBedState.copy(
+                        enabled = liveCfg.divineBedEnabled,
+                        preset = liveCfg.divineBedPreset,
+                        scale = liveCfg.divineBedScale,
+                        volumePercent = liveCfg.divineBedVolumePercent,
+                        autoDuckDepthDb = liveCfg.divineBedAutoDuckDepthDb,
+                        currentDuckGainDb = divineBedEngine.currentDuckGainDb,
+                        isDucking = divineBedEngine.isDuckingActive && divineBedEngine.isAudiblyActive(),
+                        isBlooming = !divineBedEngine.isDuckingActive && divineBedEngine.isAudiblyActive() && divineBedEngine.currentDuckGainDb < -0.5f,
+                        customTrackLoaded = divineBedEngine.hasCustomTrackLoaded(),
+                        customTrackName = divineBedEngine.currentCustomTrackName().ifBlank { liveCfg.divineBedCustomTrackName }
                     )
                     if ((nowMs - lastAiProfileSaveMs) >= 15_000L && processor.consumeLearnedProfileDirty()) {
                         lastAiProfileSaveMs = nowMs

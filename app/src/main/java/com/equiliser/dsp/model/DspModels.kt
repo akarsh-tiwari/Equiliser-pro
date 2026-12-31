@@ -1123,6 +1123,170 @@ enum class LiveMicPresetId(
     }
 }
 
+enum class DivineBedPreset(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val supportsScale: Boolean
+) {
+    SACRED_TANPURA(
+        id = "sacred_tanpura",
+        title = "Sacred Tanpura (Sa-Pa-Sa)",
+        subtitle = "Rich jawari shimmer drone for bhajan, katha & meditation",
+        supportsScale = true
+    ),
+    DIVINE_BANSURI_TEMPLE_PAD(
+        id = "divine_bansuri_temple_pad",
+        title = "Divine Bansuri & Temple Pad",
+        subtitle = "Raag Yaman / Bhupali flute pad with soft distant temple bell",
+        supportsScale = true
+    ),
+    VEDIC_OM_MEDITATIVE_DRONE(
+        id = "vedic_om_meditative_drone",
+        title = "Vedic Om & Meditative Drone",
+        subtitle = "136.1 Hz / 432 Hz warm resonant harmonic chord pad",
+        supportsScale = true
+    ),
+    DEVOTIONAL_SANTOOR_SHIMMER(
+        id = "devotional_santoor_shimmer",
+        title = "Devotional Santoor Shimmer",
+        subtitle = "Delicate plucked-harmonic resonance over velvety pad",
+        supportsScale = true
+    ),
+    GRAND_STAGE_KEYNOTE_PAD(
+        id = "grand_stage_keynote_pad",
+        title = "Grand Stage / Keynote Pad",
+        subtitle = "Warm orchestral string pad for speeches & assemblies",
+        supportsScale = false
+    ),
+    SOFT_PIANO_STORY_BED(
+        id = "soft_piano_story_bed",
+        title = "Soft Piano / Story Bed",
+        subtitle = "Minimalist warm acoustic chord atmosphere for narration",
+        supportsScale = false
+    ),
+    CUSTOM_LOCAL_TRACK(
+        id = "custom_local_track",
+        title = "Custom Local Track",
+        subtitle = "Seamless crossfaded local instrumental loop",
+        supportsScale = false
+    );
+
+    companion object {
+        val BUILT_IN_SYNTH_PRESETS: List<DivineBedPreset> = listOf(
+            SACRED_TANPURA,
+            DIVINE_BANSURI_TEMPLE_PAD,
+            VEDIC_OM_MEDITATIVE_DRONE,
+            DEVOTIONAL_SANTOOR_SHIMMER,
+            GRAND_STAGE_KEYNOTE_PAD,
+            SOFT_PIANO_STORY_BED
+        )
+
+        fun fromId(id: String?): DivineBedPreset {
+            if (id.isNullOrBlank()) return SACRED_TANPURA
+            return entries.firstOrNull {
+                it.id.equals(id, ignoreCase = true) || it.name.equals(id, ignoreCase = true)
+            } ?: SACRED_TANPURA
+        }
+    }
+}
+
+enum class DivineBedScale(
+    val label: String,
+    val tonicHz: Float
+) {
+    C("C", 130.81f),
+    C_SHARP("C#", 138.59f),
+    D("D", 146.83f),
+    G("G", 196.00f)
+}
+
+enum class LiveMicVolumeButtonMode(
+    val title: String,
+    val subtitle: String
+) {
+    UP_ON_DOWN_OFF(
+        title = "Vol+ ON / Vol− OFF",
+        subtitle = "Volume Up activates mic, Volume Down mutes mic"
+    ),
+    EITHER_KEY_TOGGLES(
+        title = "Either Key Toggles",
+        subtitle = "Pressing either Volume Up or Volume Down toggles mic ON/OFF"
+    )
+}
+
+enum class LiveMicSmartMode(
+    val id: String,
+    val title: String,
+    val badge: String,
+    val subtitle: String
+) {
+    IN_FRONT_OF_SPEAKER(
+        id = "in_front_of_speaker",
+        title = "In Front of Speaker",
+        badge = "MAX ANTI-FEEDBACK",
+        subtitle = "8-slot fast notch bank + strong AEC + tight gate for standing near PA"
+    ),
+    STUDIO_VOICE_PA(
+        id = "studio_voice_pa",
+        title = "Studio Voice / Clear PA",
+        badge = "BROADCAST PA",
+        subtitle = "Rich chest warmth, 230 Hz de-mud & crisp 3.5 kHz vocal clarity"
+    ),
+    KARAOKE_SING_ALONG(
+        id = "karaoke_sing_along",
+        title = "Karaoke / Sing-Along",
+        badge = "STAGE HALL",
+        subtitle = "Lush concert hall reverb, warm vocal glow & smooth backing mix"
+    ),
+    SOFT_VOICE_WHISPER(
+        id = "soft_voice_whisper",
+        title = "Soft Voice / Whisper Boost",
+        badge = "FAR-FIELD AGC",
+        subtitle = "High-sensitivity speech-gated AGC lift without amplifying room hiss"
+    )
+}
+
+enum class StudioRecorderFormat(
+    val title: String,
+    val extension: String,
+    val mimeType: String
+) {
+    AAC_M4A(
+        title = "AAC (.m4a)",
+        extension = "m4a",
+        mimeType = "audio/mp4"
+    ),
+    LOSSLESS_WAV(
+        title = "Lossless (.wav)",
+        extension = "wav",
+        mimeType = "audio/wav"
+    )
+}
+
+enum class StudioRecorderSource(
+    val title: String,
+    val subtitle: String
+) {
+    VOICE_ONLY(
+        title = "Studio Enhanced Voice Only",
+        subtitle = "Captures clean post-DSP voice without background bed"
+    ),
+    VOICE_PLUS_DIVINE_BED(
+        title = "Voice + Divine Stage Bed",
+        subtitle = "Captures full stage master mix with ducked divine bed"
+    )
+}
+
+enum class StudioRecorderRetention(
+    val title: String,
+    val maxSessions: Int
+) {
+    KEEP_LAST_20("Keep Last 20", 20),
+    KEEP_LAST_50("Keep Last 50", 50),
+    UNLIMITED("Unlimited", 0)
+}
+
 data class LiveMicConfig(
     @SerializedName("activePresetId") val activePresetId: String = LiveMicPresetId.STAGE_DYNAMIC_PA.id,
     @SerializedName("masterGainDb") val masterGainDb: Float = 5.0f,
@@ -1175,8 +1339,24 @@ data class LiveMicConfig(
     @SerializedName("preferredOutputDeviceKey") val preferredOutputDeviceKey: String = "",
     @SerializedName("vadSensitivity") val vadSensitivity: LiveMicVadSensitivity = LiveMicVadSensitivity.BALANCED,
     @SerializedName("inFrontOfSpeakerMaxAntiFeedback") val inFrontOfSpeakerMaxAntiFeedback: Boolean = false,
+    // Part 2: Divine Stage Background Bed, Studio Voice Recorder & Enhanced Lock-Screen Volume Control
+    @SerializedName("divineBedEnabled") val divineBedEnabled: Boolean = false,
+    @SerializedName("divineBedPreset") val divineBedPreset: DivineBedPreset = DivineBedPreset.SACRED_TANPURA,
+    @SerializedName("divineBedScale") val divineBedScale: DivineBedScale = DivineBedScale.C,
+    @SerializedName("divineBedVolumePercent") val divineBedVolumePercent: Float = 22f,
+    @SerializedName("divineBedAutoDuckDepthDb") val divineBedAutoDuckDepthDb: Float = 10f,
+    @SerializedName("divineBedCustomTrackUri") val divineBedCustomTrackUri: String = "",
+    @SerializedName("divineBedCustomTrackName") val divineBedCustomTrackName: String = "",
+    @SerializedName("divineBedIncludeInRecording") val divineBedIncludeInRecording: Boolean = false,
+    @SerializedName("studioRecorderFormat") val studioRecorderFormat: StudioRecorderFormat = StudioRecorderFormat.AAC_M4A,
+    @SerializedName("studioRecorderSource") val studioRecorderSource: StudioRecorderSource = StudioRecorderSource.VOICE_ONLY,
+    @SerializedName("studioRecorderVadSilenceSkip") val studioRecorderVadSilenceSkip: Boolean = false,
+    @SerializedName("studioRecorderAutoRecordOnLive") val studioRecorderAutoRecordOnLive: Boolean = false,
+    @SerializedName("studioRecorderRetention") val studioRecorderRetention: StudioRecorderRetention = StudioRecorderRetention.KEEP_LAST_50,
+    @SerializedName("volumeButtonMode") val volumeButtonMode: LiveMicVolumeButtonMode = LiveMicVolumeButtonMode.UP_ON_DOWN_OFF,
     @SerializedName("proV2DefaultsApplied") val proV2DefaultsApplied: Boolean = true,
-    @SerializedName("proV3DefaultsApplied") val proV3DefaultsApplied: Boolean = true
+    @SerializedName("proV3DefaultsApplied") val proV3DefaultsApplied: Boolean = true,
+    @SerializedName("part2DefaultsApplied") val part2DefaultsApplied: Boolean = true
 ) {
     @Suppress("SENSELESS_COMPARISON", "UNCHECKED_CAST")
     fun sanitized(): LiveMicConfig {
@@ -1203,15 +1383,24 @@ data class LiveMicConfig(
             defaults
         }
 
-        // Legacy JSON created before Pro V2/V3 lacks defaults-applied flags (Gson sets missing primitive Boolean to false)
+        // Legacy JSON created before Pro V2/V3/Part 2 lacks defaults-applied flags (Gson sets missing primitive Boolean to false)
         val upgradeLegacyProV2 = !proV2DefaultsApplied
         val upgradeLegacyProV3 = !proV3DefaultsApplied
+        val upgradeLegacyPart2 = !part2DefaultsApplied
         val isDryRef = cleanPresetId == LiveMicPresetId.STUDIO_DRY_REFERENCE.id
         val cleanMusicDuckMode = (musicDuckMode as LiveMicMusicDuckMode?) ?: LiveMicMusicDuckMode.VOICE_DUCK_SMOOTH
         val cleanBufferProfile = (bufferProfile as LiveMicBufferProfile?) ?: LiveMicBufferProfile.ULTRA_LOW_LATENCY
         val cleanVadSensitivity = (vadSensitivity as LiveMicVadSensitivity?) ?: LiveMicVadSensitivity.BALANCED
         val cleanInputKey = (preferredInputDeviceKey as String?)?.trim().orEmpty()
         val cleanOutputKey = (preferredOutputDeviceKey as String?)?.trim().orEmpty()
+        val cleanDivinePreset = (divineBedPreset as DivineBedPreset?) ?: DivineBedPreset.SACRED_TANPURA
+        val cleanDivineScale = (divineBedScale as DivineBedScale?) ?: DivineBedScale.C
+        val cleanCustomUri = (divineBedCustomTrackUri as String?)?.trim().orEmpty()
+        val cleanCustomName = (divineBedCustomTrackName as String?)?.trim().orEmpty()
+        val cleanRecFormat = (studioRecorderFormat as StudioRecorderFormat?) ?: StudioRecorderFormat.AAC_M4A
+        val cleanRecSource = (studioRecorderSource as StudioRecorderSource?) ?: StudioRecorderSource.VOICE_ONLY
+        val cleanRecRetention = (studioRecorderRetention as StudioRecorderRetention?) ?: StudioRecorderRetention.KEEP_LAST_50
+        val cleanVolBtnMode = (volumeButtonMode as LiveMicVolumeButtonMode?) ?: LiveMicVolumeButtonMode.UP_ON_DOWN_OFF
 
         return copy(
             activePresetId = cleanPresetId,
@@ -1247,14 +1436,29 @@ data class LiveMicConfig(
             hardwareButtonControlEnabled = if (upgradeLegacyProV2) true else hardwareButtonControlEnabled,
             lockScreenAnimationEnabled = if (upgradeLegacyProV2) true else lockScreenAnimationEnabled,
             musicDuckMode = cleanMusicDuckMode,
-            musicResumeDelayMs = if (upgradeLegacyProV2) 1500f else musicResumeDelayMs.safeRange(800f, 3000f, 1500f),
+            musicResumeDelayMs = if (upgradeLegacyProV2) 1500f else musicResumeDelayMs.safeRange(800f, 3500f, 1500f),
             ultraBatterySaverEnabled = if (upgradeLegacyProV2) true else ultraBatterySaverEnabled,
             preferredInputDeviceKey = cleanInputKey,
             preferredOutputDeviceKey = cleanOutputKey,
             vadSensitivity = cleanVadSensitivity,
             inFrontOfSpeakerMaxAntiFeedback = inFrontOfSpeakerMaxAntiFeedback,
+            divineBedEnabled = if (upgradeLegacyPart2) false else divineBedEnabled,
+            divineBedPreset = cleanDivinePreset,
+            divineBedScale = cleanDivineScale,
+            divineBedVolumePercent = if (upgradeLegacyPart2) 22f else divineBedVolumePercent.safeRange(0f, 100f, 22f),
+            divineBedAutoDuckDepthDb = if (upgradeLegacyPart2) 10f else divineBedAutoDuckDepthDb.safeRange(4f, 18f, 10f),
+            divineBedCustomTrackUri = cleanCustomUri,
+            divineBedCustomTrackName = cleanCustomName,
+            divineBedIncludeInRecording = if (upgradeLegacyPart2) false else divineBedIncludeInRecording,
+            studioRecorderFormat = cleanRecFormat,
+            studioRecorderSource = cleanRecSource,
+            studioRecorderVadSilenceSkip = if (upgradeLegacyPart2) false else studioRecorderVadSilenceSkip,
+            studioRecorderAutoRecordOnLive = if (upgradeLegacyPart2) false else studioRecorderAutoRecordOnLive,
+            studioRecorderRetention = cleanRecRetention,
+            volumeButtonMode = cleanVolBtnMode,
             proV2DefaultsApplied = true,
-            proV3DefaultsApplied = true
+            proV3DefaultsApplied = true,
+            part2DefaultsApplied = true
         )
     }
 

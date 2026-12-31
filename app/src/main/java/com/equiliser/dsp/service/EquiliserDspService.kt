@@ -39,8 +39,11 @@ import com.equiliser.dsp.audio.mic.LiveMicRuntimeSnapshot
 import com.equiliser.dsp.crash.CrashReporter
 import com.equiliser.dsp.model.AppOperatingMode
 import com.equiliser.dsp.model.LiveMicPresetId
+import com.equiliser.dsp.model.LiveMicVolumeButtonMode
 import com.equiliser.dsp.model.PersistedDspConfig
 import com.equiliser.dsp.overlay.EdgeLightingOverlayController
+import com.equiliser.dsp.overlay.LiveMicHudDisplayTarget
+import com.equiliser.dsp.overlay.LiveMicOverlayRouter
 import com.equiliser.dsp.overlay.LiveMicStatusOverlayController
 import com.equiliser.dsp.overlay.LockScreenMicActivity
 import com.equiliser.dsp.preset.BuiltInPresets
@@ -428,7 +431,7 @@ class EquiliserDspService : Service() {
             CrashReporter.recordNonFatal(this, "liveMicHudOverlayController.init", it)
         }
         runCatching {
-            liveMicHardwareButtonController = LiveMicHardwareButtonController(
+            val controller = LiveMicHardwareButtonController(
                 context = this,
                 onActivateMicOn = { src ->
                     app.liveMicEngine.activateMicFromHardwareButton(src)
@@ -440,6 +443,8 @@ class EquiliserDspService : Service() {
                     app.liveMicEngine.toggleMicFromHardwareButton(src)
                 }
             )
+            liveMicHardwareButtonController = controller
+            app.liveMicEngine.attachHardwareButtonController(controller)
         }.onFailure {
             CrashReporter.recordNonFatal(this, "liveMicHardwareButtonController.init", it)
         }
@@ -577,9 +582,10 @@ class EquiliserDspService : Service() {
             }.collect { st ->
                 val cfg = st.config
                 val liveMicActive = app.liveMicEngine.isOnAirActive || st.liveMicNotif.isOnAir
-                liveMicHardwareButtonController?.setArmed(
-                    liveMicActive && cfg.liveMicConfig.hardwareButtonControlEnabled
-                )
+                liveMicHardwareButtonController?.let { hw ->
+                    hw.volumeButtonMode = cfg.liveMicConfig.volumeButtonMode
+                    hw.setArmed(liveMicActive && cfg.liveMicConfig.hardwareButtonControlEnabled)
+                }
                 val callActiveForNotif = cfg.callClarityEnabled && st.isCallActive
                 val keepForegroundForCall = cfg.dspEnabled && callActiveForNotif
                 if (callActiveForNotif) {
@@ -655,30 +661,75 @@ class EquiliserDspService : Service() {
                 }
                 val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
                 val power = getSystemService(Context.POWER_SERVICE) as? PowerManager
-                val isLockedOrScreenOff = (km?.isKeyguardLocked == true) || (power?.isInteractive == false)
+                val isKeyguardLocked = km?.isKeyguardLocked == true
+                val isScreenInteractive = power?.isInteractive != false
+                val canDrawOverlays = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this@EquiliserDspService)
+                val target = LiveMicOverlayRouter.resolveTarget(
+                    animationEnabled = true,
+                    isKeyguardLocked = isKeyguardLocked,
+                    isScreenInteractive = isScreenInteractive,
+                    canDrawOverlays = canDrawOverlays
+                )
                 when (evt.mode) {
                     LiveMicHudMode.MIC_ON -> {
-                        if (isLockedOrScreenOff) {
-                            liveMicHudOverlayController?.dismiss()
-                            launchLockScreenMicHud(
-                                mode = LiveMicHudMode.MIC_ON,
-                                venueLabel = evt.venueLabel,
-                                echoShieldActive = evt.echoShieldActive
-                            )
-                        } else {
-                            liveMicHudOverlayController?.showMicOn(evt.venueLabel, evt.echoShieldActive)
+                        when (target) {
+                            LiveMicHudDisplayTarget.LOCK_SCREEN_ACTIVITY -> {
+                                liveMicHudOverlayController?.dismiss()
+                                launchLockScreenMicHud(
+                                    mode = LiveMicHudMode.MIC_ON,
+                                    venueLabel = evt.venueLabel,
+                                    echoShieldActive = evt.echoShieldActive,
+                                    isRecording = evt.isRecording,
+                                    divineBedActive = evt.divineBedActive
+                                )
+                            }
+                            LiveMicHudDisplayTarget.FLOATING_OVERLAY -> {
+                                liveMicHudOverlayController?.showMicOn(
+                                    venueLabel = evt.venueLabel,
+                                    echoShieldActive = evt.echoShieldActive,
+                                    isRecording = evt.isRecording,
+                                    divineBedActive = evt.divineBedActive
+                                )
+                            }
+                            LiveMicHudDisplayTarget.NONE -> {
+                                liveMicHudOverlayController?.dismiss()
+                                launchLockScreenMicHud(
+                                    mode = LiveMicHudMode.MIC_ON,
+                                    venueLabel = evt.venueLabel,
+                                    echoShieldActive = evt.echoShieldActive,
+                                    isRecording = evt.isRecording,
+                                    divineBedActive = evt.divineBedActive,
+                                    notificationOnly = true
+                                )
+                            }
                         }
                     }
                     LiveMicHudMode.MIC_OFF -> {
-                        if (isLockedOrScreenOff) {
-                            liveMicHudOverlayController?.dismiss()
-                            launchLockScreenMicHud(
-                                mode = LiveMicHudMode.MIC_OFF,
-                                venueLabel = evt.venueLabel,
-                                echoShieldActive = evt.echoShieldActive
-                            )
-                        } else {
-                            liveMicHudOverlayController?.showMicOff()
+                        when (target) {
+                            LiveMicHudDisplayTarget.LOCK_SCREEN_ACTIVITY -> {
+                                liveMicHudOverlayController?.dismiss()
+                                launchLockScreenMicHud(
+                                    mode = LiveMicHudMode.MIC_OFF,
+                                    venueLabel = evt.venueLabel,
+                                    echoShieldActive = evt.echoShieldActive,
+                                    isRecording = evt.isRecording,
+                                    divineBedActive = evt.divineBedActive
+                                )
+                            }
+                            LiveMicHudDisplayTarget.FLOATING_OVERLAY -> {
+                                liveMicHudOverlayController?.showMicOff()
+                            }
+                            LiveMicHudDisplayTarget.NONE -> {
+                                liveMicHudOverlayController?.dismiss()
+                                launchLockScreenMicHud(
+                                    mode = LiveMicHudMode.MIC_OFF,
+                                    venueLabel = evt.venueLabel,
+                                    echoShieldActive = evt.echoShieldActive,
+                                    isRecording = evt.isRecording,
+                                    divineBedActive = evt.divineBedActive,
+                                    notificationOnly = true
+                                )
+                            }
                         }
                     }
                     LiveMicHudMode.HIDDEN -> {
@@ -699,7 +750,9 @@ class EquiliserDspService : Service() {
                         inputDbfs = snap.inputDbfs,
                         isSpeaking = snap.isSpeechDetected || snap.noiseGateOpen,
                         venueLabel = snap.aiDetectedVenue,
-                        echoShieldActive = app.liveMicEngine.activeConfig.concertAntiEchoEnabled
+                        echoShieldActive = app.liveMicEngine.activeConfig.concertAntiEchoEnabled,
+                        isRecording = app.liveMicEngine.studioRecorder.isRecording,
+                        divineBedActive = app.liveMicEngine.divineBedEngine.isAudiblyActive()
                     )
                 }
             }
@@ -1048,6 +1101,7 @@ class EquiliserDspService : Service() {
         pillOverlayJob?.cancel()
         liveMicHudJob?.cancel()
         liveMicTelemetryHudJob?.cancel()
+        (application as? EquiliserApp)?.liveMicEngine?.attachHardwareButtonController(null)
         liveMicHardwareButtonController?.release()
         liveMicHardwareButtonController = null
         liveMicHudOverlayController?.dismiss()
@@ -1485,17 +1539,22 @@ class EquiliserDspService : Service() {
     private fun launchLockScreenMicHud(
         mode: LiveMicHudMode,
         venueLabel: String,
-        echoShieldActive: Boolean
+        echoShieldActive: Boolean,
+        isRecording: Boolean = false,
+        divineBedActive: Boolean = false,
+        notificationOnly: Boolean = false
     ) {
         // Briefly wake the screen so the lock-screen animation lights up immediately on Vol+/Vol-
-        runCatching {
-            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
-            if (pm != null && !pm.isInteractive) {
-                val screenWake = pm.newWakeLock(
-                    PowerManager.SCREEN_DIM_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
-                    "EquiliserPro:LiveMicHudWake"
-                )
-                screenWake.acquire(2_400L)
+        if (!notificationOnly) {
+            runCatching {
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                if (pm != null && !pm.isInteractive) {
+                    val screenWake = pm.newWakeLock(
+                        PowerManager.SCREEN_DIM_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                        "EquiliserPro:LiveMicHudWake"
+                    )
+                    screenWake.acquire(2_400L)
+                }
             }
         }
 
@@ -1503,48 +1562,50 @@ class EquiliserDspService : Service() {
             context = this,
             mode = mode,
             venueLabel = venueLabel,
-            echoShieldActive = echoShieldActive
+            echoShieldActive = echoShieldActive,
+            isRecording = isRecording,
+            divineBedActive = divineBedActive
         )
 
-        // Direct launch succeeds whenever SYSTEM_ALERT_WINDOW is granted or app has BAL exemption
-        val directLaunched = runCatching {
-            startActivity(hudIntent)
-            true
-        }.getOrDefault(false)
+        // Post high-priority Full-Screen Intent notification FIRST (Android 10-15+ BAL compliant)
+        runCatching {
+            ensureNotificationChannels()
+            val fullScreenPending = PendingIntent.getActivity(
+                this,
+                112,
+                hudIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val recBadge = if (isRecording) " • REC" else ""
+            val title = if (mode == LiveMicHudMode.MIC_ON) "MIC LIVE$recBadge" else "MIC MUTED"
+            val bedTag = if (divineBedActive) " • Divine Bed" else ""
+            val sub = if (mode == LiveMicHudMode.MIC_ON) {
+                "Zero-Echo • $venueLabel$bedTag • Vol − to Mute"
+            } else {
+                "Standby Armed • Press Vol + anytime to Speak"
+            }
+            val builder = NotificationCompat.Builder(this, CHANNEL_ID_LIVE_MIC_HUD)
+                .setSmallIcon(R.drawable.ic_equalizer_notif)
+                .setContentTitle(title)
+                .setContentText(sub)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setSilent(true)
+                .setAutoCancel(true)
+                .setTimeoutAfter(if (mode == LiveMicHudMode.MIC_ON) 4_000L else 1_800L)
+                .setContentIntent(fullScreenPending)
+            if (!notificationOnly) {
+                builder.setFullScreenIntent(fullScreenPending, true)
+            }
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.notify(LIVE_MIC_HUD_NOTIFICATION_ID, builder.build())
+        }
 
-        // Also provide a silent full-screen-intent notification fallback on Android 10-16 when
-        // overlay permission is not granted so lock-screen animations still appear reliably.
-        val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
-        if (!canOverlay || !directLaunched) {
+        // Direct activity launch fallback for OEM ROMs where overlay/BAL exemption allows instant draw
+        if (!notificationOnly) {
             runCatching {
-                ensureNotificationChannels()
-                val fullScreenPending = PendingIntent.getActivity(
-                    this,
-                    112,
-                    hudIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                val title = if (mode == LiveMicHudMode.MIC_ON) "SPEAK • MIC ON" else "MIC OFF"
-                val sub = if (mode == LiveMicHudMode.MIC_ON) {
-                    "Zero-Echo • $venueLabel • Press Vol − for OFF"
-                } else {
-                    "Standby Armed • Press Vol + anytime to Speak"
-                }
-                val notif = NotificationCompat.Builder(this, CHANNEL_ID_LIVE_MIC_HUD)
-                    .setSmallIcon(R.drawable.ic_equalizer_notif)
-                    .setContentTitle(title)
-                    .setContentText(sub)
-                    .setPriority(NotificationCompat.PRIORITY_HIGH)
-                    .setCategory(NotificationCompat.CATEGORY_STATUS)
-                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                    .setSilent(true)
-                    .setAutoCancel(true)
-                    .setTimeoutAfter(2_000L)
-                    .setFullScreenIntent(fullScreenPending, true)
-                    .setContentIntent(fullScreenPending)
-                    .build()
-                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                nm?.notify(LIVE_MIC_HUD_NOTIFICATION_ID, notif)
+                startActivity(hudIntent)
             }
         }
     }
@@ -1578,13 +1639,16 @@ class EquiliserDspService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val app = application as? EquiliserApp
+        val isRec = app?.liveMicEngine?.studioRecorder?.isRecording == true
+        val recSuffix = if (isRec) " • REC" else ""
         val title = when {
             runtime.isMuted && cfg.liveMicConfig.hardwareButtonControlEnabled ->
-                "Equiliser Pro • Mic Standby (Vol+ Speak)"
+                "Equiliser Pro • Mic Standby (Vol+ Speak)$recSuffix"
             runtime.isMuted ->
-                "Equiliser Pro • Live Mic Muted"
+                "Equiliser Pro • Live Mic Muted$recSuffix"
             else ->
-                "Equiliser Pro • SPEAK ON AIR"
+                "Equiliser Pro • MIC LIVE$recSuffix"
         }
         val presetName = LiveMicPresetId.fromId(cfg.liveMicConfig.activePresetId).title
         val outputName = runtime.activeOutputRouteName.ifBlank { "External Speaker" }
@@ -1593,7 +1657,15 @@ class EquiliserDspService : Service() {
         } else {
             "Low Latency"
         }
-        val btnHint = if (cfg.liveMicConfig.hardwareButtonControlEnabled) " • Vol+ ON / Vol− OFF" else ""
+        val btnHint = if (cfg.liveMicConfig.hardwareButtonControlEnabled) {
+            if (cfg.liveMicConfig.volumeButtonMode == LiveMicVolumeButtonMode.EITHER_KEY_TOGGLES) {
+                " • Vol± Toggle"
+            } else {
+                " • Vol+ ON / Vol− OFF"
+            }
+        } else {
+            ""
+        }
         val subtitle = "$presetName • $outputName • $latencyLabel$btnHint"
         val muteLabel = if (runtime.isMuted) "Speak (ON)" else "Mic Off"
 

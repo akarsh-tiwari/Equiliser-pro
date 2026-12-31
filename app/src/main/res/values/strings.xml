@@ -380,4 +380,44 @@
     <string name="live_mic_badge_hdmi">HDMI</string>
     <string name="live_mic_badge_selected">SELECTED</string>
     <string name="live_mic_badge_active">ACTIVE</string>
+
+    <!-- Part 2: Divine Stage Bed, Studio Voice Recorder, Enhanced Voice Vault, Smart Modes & Calibration -->
+    <string name="live_mic_perm_strip_title">LOCK-SCREEN &amp; OVERLAY PERMISSIONS</string>
+    <string name="live_mic_perm_overlay_btn">Enable Overlay</string>
+    <string name="live_mic_perm_fullscreen_btn">Enable Lock-Screen HUD</string>
+    <string name="live_mic_telemetry_header">LIVE AI &amp; ACOUSTIC TELEMETRY</string>
+    <string name="live_mic_reset_ai_memory_btn">Reset Mic AI Memory</string>
+    <string name="live_mic_smart_modes_header">SMART MIC MODES &amp; ROOM CALIBRATION</string>
+    <string name="live_mic_auto_calibrate_btn">Auto-Calibrate Speaker &amp; Room (3s)</string>
+    <string name="live_mic_calibrating_btn">Calibrating Room…</string>
+    <string name="live_mic_vol_btn_mode_label">VOLUME BUTTON MODE</string>
+    <string name="live_mic_divine_bed_header">STAGE DIVINE BED</string>
+    <string name="live_mic_divine_bed_enable">Stage Background Music Bed</string>
+    <string name="live_mic_divine_bed_desc">Zero-copyright offline divine &amp; stage synth • Auto-ducks when you speak, blooms on pause</string>
+    <string name="live_mic_divine_bed_volume">Bed Volume</string>
+    <string name="live_mic_divine_bed_duck_depth">Voice Auto-Duck Depth</string>
+    <string name="live_mic_divine_bed_scale_label">TONIC SCALE (SA)</string>
+    <string name="live_mic_divine_bed_pick_track">Import Custom Audio Track</string>
+    <string name="live_mic_divine_bed_include_rec">Include Bed in Studio Recording</string>
+    <string name="live_mic_divine_bed_include_rec_desc">OFF records Studio Enhanced Voice Only; ON records Voice + Divine Stage Bed</string>
+    <string name="live_mic_recorder_header">STUDIO VOICE RECORDER &amp; VAULT</string>
+    <string name="live_mic_recorder_start">Start Studio REC</string>
+    <string name="live_mic_recorder_stop">Stop REC</string>
+    <string name="live_mic_recorder_open_vault">Voice Vault (%1$d)</string>
+    <string name="live_mic_recorder_source_label">CAPTURE SOURCE</string>
+    <string name="live_mic_recorder_format_label">RECORDING FORMAT</string>
+    <string name="live_mic_recorder_vad_skip_title">Smart VAD Silence-Skip</string>
+    <string name="live_mic_recorder_vad_skip_desc">Pauses recording after 2.5s of silence with 300 ms pre-roll so words are never clipped</string>
+    <string name="live_mic_recorder_auto_rec_title">Auto-Record When Mic Goes Live</string>
+    <string name="live_mic_recorder_auto_rec_desc">Starts studio capture automatically on ON AIR or Lock-Screen Volume Up</string>
+    <string name="live_mic_recorder_retention_label">VAULT RETENTION</string>
+    <string name="live_mic_vault_title">Enhanced Voice Vault</string>
+    <string name="live_mic_vault_subtitle">Studio-processed recordings saved to Music/EquiliserPro/MicRecordings</string>
+    <string name="live_mic_vault_polish_title">Studio Playback Polish</string>
+    <string name="live_mic_vault_polish_desc">Adds gentle broadcast warmth &amp; vocal clarity during Vault playback</string>
+    <string name="live_mic_vault_empty">No studio voice recordings yet. Go ON AIR and tap Start Studio REC to capture enhanced voice.</string>
+    <string name="live_mic_vault_rename_title">Rename Recording</string>
+    <string name="live_mic_vault_rename_save">Save</string>
+    <string name="live_mic_vault_delete_title">Delete Recording?</string>
+    <string name="live_mic_vault_delete_confirm">Delete</string>
 </resources>
