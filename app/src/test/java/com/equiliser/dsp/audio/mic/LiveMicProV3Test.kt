@@ -375,7 +375,11 @@ class LiveMicProV3Test {
 
         val earlyRms = sqrt(earlySq / earlyCount)
         val lateRms = sqrt(lateSq / lateCount)
-        assertTrue("Early speech (0.3-0.7s) must project clearly, got $earlyRms", earlyRms > 0.08)
+        val diagTel = processor.readTelemetrySnapshot()
+        assertTrue(
+            "Early speech (0.3-0.7s) must project clearly, got $earlyRms (gateOpen=${diagTel.noiseGateOpen}, vad=${diagTel.vadState}, speech=${diagTel.isHumanSpeech}, agcDb=${diagTel.agcBoostDb}, echoSuppDb=${diagTel.echoSuppressionDb}, delayMs=${diagTel.estimatedEchoDelayMs}, erleDb=${diagTel.erleDb}, notches=${diagTel.activeFeedbackNotchesHz.size}, runaway=${diagTel.runawayGuardActive}, inDb=${diagTel.inputDbfs}, outDb=${diagTel.outputPeakDbfs}, crowdDb=${diagTel.crowdSuppressionDb})",
+            earlyRms > 0.08
+        )
         assertTrue(
             "Late speech (1.1-1.7s) must NOT cut off after 1 second (early=$earlyRms, late=$lateRms)",
             lateRms > earlyRms * 0.55 && lateRms > 0.07
