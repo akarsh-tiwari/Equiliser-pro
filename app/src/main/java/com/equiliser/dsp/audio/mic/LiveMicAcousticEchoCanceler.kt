@@ -104,6 +104,7 @@ class LiveMicAcousticEchoCanceler(
     private var hopMicSumSq: Float = 0f
     private var hopPeakOut: Float = 0f
     private var delaySearchCooldownHops: Int = 0
+    private var resMutedCooldownHops: Int = 0
 
     // Short-window sub-hop ring for fine 0.67 ms delay alignment
     private val fineHistoryLen = 256
@@ -232,6 +233,7 @@ class LiveMicAcousticEchoCanceler(
         echoCoherenceNorm = 0f
         isSpeakerBleedDominant = false
         isDelayLocked = false
+        resMutedCooldownHops = 0
     }
 
     /**
@@ -617,6 +619,12 @@ class LiveMicAcousticEchoCanceler(
 
         // Run zero-allocation 2-stage acoustic delay + coupling estimator every 2 hops (~10.7 ms)
         // so genuine returning echo locks rapidly without falsely latching during silence.
+        if (resGainSmooth < 0.50f) {
+            resMutedCooldownHops = CORR_WINDOW_HOPS
+        } else if (resMutedCooldownHops > 0) {
+            resMutedCooldownHops--
+        }
+
         delaySearchCooldownHops--
         if (maxPeak <= 0.008f || micRms <= 0.002f) {
             delayedEchoLocked = false
@@ -686,15 +694,20 @@ class LiveMicAcousticEchoCanceler(
         val measuredRatio = if (bestRefEnergy > 1e-6f) sqrt(micEnergy / bestRefEnergy) else 0f
         val currentDelayHops = estimatedDelaySamples / HOP_SIZE
         val isNearLockedDelay = delayedEchoLocked && abs(bestLag - currentDelayHops) <= 4
-        val allowSpeakerSilentLock = resGainSmooth >= 0.35f || isNearLockedDelay
+        val aecRecoveredFromMute = resGainSmooth >= 0.50f && resMutedCooldownHops == 0
+        val allowSpeakerSilentLock = aecRecoveredFromMute || isNearLockedDelay
         val speakerMostlySilentNow = allowSpeakerSilentLock &&
             bestRefEnergy > 1e-6f &&
             zeroRefEnergy < bestRefEnergy * 0.16f
+        val distinctNonSilentPeak = aecRecoveredFromMute && (
+            bestCorr > zeroLagCorr + 0.16f ||
+                (zeroLagCorr < 0.65f && bestCorr > zeroLagCorr + 0.08f)
+            )
         val hasDistinctDelayedPeak = bestLag >= MIN_DELAY_HOPS &&
             bestCorr >= 0.48f &&
             measuredRatio >= 0.06f &&
-            (bestCorr > zeroLagCorr + 0.08f || speakerMostlySilentNow) &&
-            (resGainSmooth >= 0.35f || isNearLockedDelay)
+            (distinctNonSilentPeak || speakerMostlySilentNow) &&
+            (aecRecoveredFromMute || isNearLockedDelay)
 
         delayedEchoLocked = hasDistinctDelayedPeak
 
