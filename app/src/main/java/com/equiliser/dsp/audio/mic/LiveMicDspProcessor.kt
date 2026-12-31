@@ -1193,7 +1193,10 @@ class LiveMicDspProcessor(
                     aiAdaptive.isNonVoiceTransient &&
                     !aiAdaptive.isHumanSpeech
 
-                val echoActive = aec.echoRiskNorm >= 0.45f || aec.isSpeakerBleedDominant
+                // Only let speaker-bleed override force-close the gate when safetyCap / verified echo risk is high
+                // or the gate is already closed — never chop continuous near-end speech on borderline coherence.
+                val hardBleedOverride = aec.isSpeakerBleedDominant && (safetyCap || aec.echoRiskNorm >= 0.52f || !gateWasOpen)
+                val echoActive = aec.echoRiskNorm >= 0.45f || hardBleedOverride
                 val guardSpeakerPeak = if (safetyCap || echoActive) {
                     max(recentSpeakerPeak, aec.recentSpeakerPeak)
                 } else {
@@ -1219,7 +1222,7 @@ class LiveMicDspProcessor(
                     baseThresh
                 }
                 val effectiveGateThreshold = max(whisperSoftenedThreshold, bleedThreshold)
-                val aboveThreshold = gateEnv >= effectiveGateThreshold && !isScratchBlocked && !aec.isSpeakerBleedDominant
+                val aboveThreshold = gateEnv >= effectiveGateThreshold && !isScratchBlocked && !hardBleedOverride
 
                 val targetGateGain: Float
                 if (aboveThreshold && (gateWasOpen || !rejectClicks || aiAdaptive.isHumanSpeech)) {
@@ -1238,7 +1241,7 @@ class LiveMicDspProcessor(
                     } else {
                         targetGateGain = 0.05f
                     }
-                } else if (gateHoldSamplesRemaining > 0 && !aec.isSpeakerBleedDominant) {
+                } else if (gateHoldSamplesRemaining > 0 && !hardBleedOverride) {
                     gateConfirmCounter = 0
                     gateHoldSamplesRemaining--
                     gateWasOpen = true
@@ -1248,7 +1251,7 @@ class LiveMicDspProcessor(
                     gateConfirmCounter = 0
                     // Smooth soft-knee downward expansion (ratio ~3.0:1, deeper 4:1 on speaker bleed)
                     val ratio = (gateEnv / max(effectiveGateThreshold, 1e-6f)).coerceIn(0f, 1f)
-                    val expanded = if (bleedThreshold > whisperSoftenedThreshold || aec.isSpeakerBleedDominant) {
+                    val expanded = if (bleedThreshold > whisperSoftenedThreshold || hardBleedOverride) {
                         ratio * ratio * ratio * ratio
                     } else {
                         // Soft-knee 3:1 downward expander (natural decay without hard brick-wall chop)
