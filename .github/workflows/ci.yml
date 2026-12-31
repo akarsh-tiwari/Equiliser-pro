@@ -3,8 +3,7 @@ name: Equiliser Pro CI
 on:
   push:
     branches:
-      - main
-      - "release/**"
+      - "**"
   pull_request:
     branches:
       - main

@@ -40,7 +40,7 @@ internal class LiveMicFeedbackNotchBank(
 
         private const val FFT_SIZE = 512
         private const val HALF_FFT = FFT_SIZE / 2
-        private const val MIN_HOWL_HZ = 220f
+        private const val MIN_HOWL_HZ = 260f
         private const val MAX_HOWL_HZ = 9_600f
         private const val FREQ_MERGE_RATIO = 0.045f // +/- 4.5% considered same mode
 
@@ -53,7 +53,7 @@ internal class LiveMicFeedbackNotchBank(
 
     private val srD = sampleRate.toDouble().coerceAtLeast(16_000.0)
     private val binHz = (srD / FFT_SIZE.toDouble()).toFloat()
-    private val minBin = (MIN_HOWL_HZ / binHz).toInt().coerceIn(2, HALF_FFT - 4)
+    private val minBin = (MIN_HOWL_HZ / binHz).toInt().coerceIn(3, HALF_FFT - 4)
     private val maxBin = (MAX_HOWL_HZ / binHz).toInt().coerceIn(minBin + 2, HALF_FFT - 3)
 
     // Pre-allocated FFT ring & workspace
@@ -460,20 +460,39 @@ internal class LiveMicFeedbackNotchBank(
             val h4 = max(magDb[bin4x], max(magDb[bin4x - 1], magDb[bin4x + 1]))
             if (h4 > peakDb - 22f && h4 > localMedianDb + 4f) harmonicHits++
         }
-        val bin15x = (peakBin * 3) / 2
-        if (peakBin >= 4 && bin15x in minBin until (HALF_FFT - 2)) {
+        val bin15x = (peakBin * 3 + 1) / 2
+        if (peakBin >= 3 && bin15x in minBin until (HALF_FFT - 2)) {
             val h15 = max(magDb[bin15x], max(magDb[bin15x - 1], magDb[bin15x + 1]))
             if (h15 > peakDb - 18f && h15 > localMedianDb + 5f) harmonicHits++
         }
         val binTwoThirds = (peakBin * 2) / 3
-        if (peakBin >= 5 && binTwoThirds >= 2) {
+        if (peakBin >= 4 && binTwoThirds >= 2) {
             val h23 = max(magDb[binTwoThirds], max(magDb[binTwoThirds - 1], magDb[binTwoThirds + 1]))
             if (h23 > peakDb - 18f && h23 > localMedianDb + 5f) harmonicHits++
         }
         val binHalf = peakBin / 2
-        if (binHalf >= 2) {
-            val hSub = max(magDb[binHalf], max(magDb[binHalf - 1], magDb[binHalf + 1]))
+        if (binHalf >= 1) {
+            val hSub = max(
+                magDb[binHalf],
+                max(magDb[(binHalf - 1).coerceAtLeast(1)], magDb[(binHalf + 1).coerceAtMost(HALF_FFT - 1)])
+            )
             if (hSub > peakDb - 14f && hSub > localMedianDb + 5f) harmonicHits++
+        }
+        val binThird = peakBin / 3
+        if (peakBin in 5..14 && binThird >= 1) {
+            val hThird = max(
+                magDb[binThird],
+                max(magDb[(binThird - 1).coerceAtLeast(1)], magDb[(binThird + 1).coerceAtMost(HALF_FFT - 1)])
+            )
+            if (hThird > peakDb - 10f && hThird > localMedianDb + 6f) harmonicHits += 2
+        }
+        val binQuarter = peakBin / 4
+        if (peakBin in 6..16 && binQuarter >= 1) {
+            val hQuarter = max(
+                magDb[binQuarter],
+                max(magDb[(binQuarter - 1).coerceAtLeast(1)], magDb[(binQuarter + 1).coerceAtMost(HALF_FFT - 1)])
+            )
+            if (hQuarter > peakDb - 10f && hQuarter > localMedianDb + 6f) harmonicHits += 2
         }
         // Check skirt width: voice formants are wider than 1-bin pure sinusoids
         val skirtAvg = 0.5f * (magDb[(peakBin - 2).coerceAtLeast(1)] + magDb[(peakBin + 2).coerceAtMost(HALF_FFT - 1)])

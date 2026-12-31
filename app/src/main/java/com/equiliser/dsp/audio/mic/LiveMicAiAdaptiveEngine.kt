@@ -550,7 +550,8 @@ class LiveMicAiAdaptiveEngine(
 
         val cond3HarmonicPass = !isKnockOrClick && (
             (vocalHarmonicityNorm >= 0.26f && spectralFlatness <= 0.78f) ||
-                (pitchVoicingScore >= 0.36f && vocalVsOutOfBand >= 0.52f)
+                (pitchVoicingScore >= 0.36f && vocalVsOutOfBand >= 0.52f) ||
+                (tonalityNorm >= 0.30f && vocalVsOutOfBand >= 0.72f && vocalBandShare >= 0.65f)
             )
 
         // Condition 4: Speaker Music Bleed Rejection via AEC residual/ERLE/coherence
