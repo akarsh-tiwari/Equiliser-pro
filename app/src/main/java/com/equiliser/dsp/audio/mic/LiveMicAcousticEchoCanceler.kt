@@ -680,12 +680,21 @@ class LiveMicAcousticEchoCanceler(
         latestPeakCorrelation = bestCorr
         // A true acoustic echo produces a distinctly higher correlation at physical delay lag >= 16 ms
         // than at zero lag AND a physically plausible coupling ratio (at least -24 dB relative to speaker).
+        // Guard against self-muting death spirals: when RES is already suppressing output (resGainSmooth < 0.35f),
+        // zeroRefEnergy drops solely because WE muted the reference buffer. A real physical speaker echo stays
+        // at a fixed round-trip delay (±4 hops); do not chase a stale speech burst forward through the ring.
         val measuredRatio = if (bestRefEnergy > 1e-6f) sqrt(micEnergy / bestRefEnergy) else 0f
-        val speakerMostlySilentNow = bestRefEnergy > 1e-6f && zeroRefEnergy < bestRefEnergy * 0.16f
+        val currentDelayHops = estimatedDelaySamples / HOP_SIZE
+        val isNearLockedDelay = delayedEchoLocked && abs(bestLag - currentDelayHops) <= 4
+        val allowSpeakerSilentLock = resGainSmooth >= 0.35f || isNearLockedDelay
+        val speakerMostlySilentNow = allowSpeakerSilentLock &&
+            bestRefEnergy > 1e-6f &&
+            zeroRefEnergy < bestRefEnergy * 0.16f
         val hasDistinctDelayedPeak = bestLag >= MIN_DELAY_HOPS &&
             bestCorr >= 0.48f &&
             measuredRatio >= 0.06f &&
-            (bestCorr > zeroLagCorr + 0.08f || speakerMostlySilentNow)
+            (bestCorr > zeroLagCorr + 0.08f || speakerMostlySilentNow) &&
+            (resGainSmooth >= 0.35f || isNearLockedDelay)
 
         delayedEchoLocked = hasDistinctDelayedPeak
 

@@ -342,7 +342,6 @@ class LiveMicProV3Test {
         var lateCount = 0
         var sampleIdx = 0
         var phase = 0.0
-        val timeline = StringBuilder()
         val totalNormalBlocks = (1.8 * sr / block).toInt()
         for (b in 0 until totalNormalBlocks) {
             for (i in 0 until block) {
@@ -361,10 +360,6 @@ class LiveMicProV3Test {
             }
             processor.processMonoToStereoBlock(inBuf, outBuf, block)
             val timeSec = (b * block).toDouble() / sr
-            if (b % 30 == 0) {
-                val dt = processor.readTelemetrySnapshot()
-                timeline.append("t=${"%.2f".format(timeSec)} gate=${dt.noiseGateOpen} vad=${dt.vadState} sp=${dt.isHumanSpeech} agc=${dt.agcBoostDb} echo=${dt.echoSuppressionDb} dly=${dt.estimatedEchoDelayMs} erle=${dt.erleDb} n=${dt.activeFeedbackNotchesHz.size} run=${dt.runawayGuardActive} in=${dt.inputDbfs} out=${dt.outputPeakDbfs} | ")
-            }
             for (i in 0 until block) {
                 val out = outBuf[i * 2].toDouble()
                 assertTrue("Continuous speech sample must be finite", out.isFinite())
@@ -380,11 +375,7 @@ class LiveMicProV3Test {
 
         val earlyRms = sqrt(earlySq / earlyCount)
         val lateRms = sqrt(lateSq / lateCount)
-        val diagTel = processor.readTelemetrySnapshot()
-        assertTrue(
-            "Early speech (0.3-0.7s) must project clearly, got $earlyRms\ntimeline:\n$timeline",
-            earlyRms > 0.08
-        )
+        assertTrue("Early speech (0.3-0.7s) must project clearly, got $earlyRms", earlyRms > 0.08)
         assertTrue(
             "Late speech (1.1-1.7s) must NOT cut off after 1 second (early=$earlyRms, late=$lateRms)",
             lateRms > earlyRms * 0.55 && lateRms > 0.07
