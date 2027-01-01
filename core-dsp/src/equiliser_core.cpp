@@ -17,7 +17,7 @@
 
 namespace equiliser::core {
 
-static constexpr const char* kVersionString = "1.1.8";
+static constexpr const char* kVersionString = "1.1.9";
 
 class EqCoreEngine {
 public:
