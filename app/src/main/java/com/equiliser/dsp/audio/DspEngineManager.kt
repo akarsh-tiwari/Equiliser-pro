@@ -37,7 +37,6 @@ import com.equiliser.dsp.audio.dsp.telemetry.BroadcastTelemetryEngine
 import com.equiliser.dsp.audio.dsp.telemetry.SignalChainTelemetry
 import com.equiliser.dsp.model.ActiveSessionInfo
 import com.equiliser.dsp.model.AppEqProfile
-import com.equiliser.dsp.model.AppOperatingMode
 import com.equiliser.dsp.model.ConnectedAudioOutput
 import com.equiliser.dsp.model.DspConstants
 import com.equiliser.dsp.model.EngineRuntimeState
@@ -199,7 +198,7 @@ class DspEngineManager(context: Context) {
         for (i in 0 until 10) {
             maxDiff = max(maxDiff, abs(next[i] - stemCinemaOffsetsDb[i]))
         }
-        if (maxDiff < 0.08f) return
+        if (maxDiff < 0.25f) return
         stemCinemaOffsetsDb = next
         if (!sessionSuspended && latestConfig.dspEnabled && !_isIdleAutoSuspendedFlow.value) {
             dspScope.launch {
@@ -252,6 +251,14 @@ class DspEngineManager(context: Context) {
         var lastVirtStrength: Int = 0
         var lastBassStrength: Int = 0
         var lastFallbackMb: IntArray? = null
+        var lastEnabled: Boolean? = null
+        var lastMbcSignature: Int? = null
+        var lastLimiterSignature: Int? = null
+        var lastVirtMode: Int = -1
+        var lastInputGainL: Float = Float.NaN
+        var lastInputGainR: Float = Float.NaN
+        var scratchPreGains: FloatArray? = null
+        var scratchPostGains: FloatArray? = null
 
         fun releaseSafe() {
             runCatching {
@@ -1222,8 +1229,16 @@ class DspEngineManager(context: Context) {
                 runCatching {
                     val dp = bundle.dynamics
                     if (dp != null) {
-                        dp.setInputGainbyChannel(0, targetInputGain + leftOffDb)
-                        dp.setInputGainbyChannel(1, targetInputGain + rightOffDb)
+                        val gainL = targetInputGain + leftOffDb
+                        val gainR = targetInputGain + rightOffDb
+                        if (bundle.lastInputGainL.isNaN() || abs(gainL - bundle.lastInputGainL) >= 0.02f) {
+                            dp.setInputGainbyChannel(0, gainL)
+                            bundle.lastInputGainL = gainL
+                        }
+                        if (bundle.lastInputGainR.isNaN() || abs(gainR - bundle.lastInputGainR) >= 0.02f) {
+                            dp.setInputGainbyChannel(1, gainR)
+                            bundle.lastInputGainR = gainR
+                        }
                         bundle.lastPreampDb = targetInputGain
                     } else if (bundle.fallbackEqualizer != null) {
                         applyParametersToBundle(bundle, latestConfig)
@@ -1290,6 +1305,9 @@ class DspEngineManager(context: Context) {
 
         lastOrbitTickMs = android.os.SystemClock.elapsedRealtime()
         orbitJob = dspScope.launch {
+            var lastOrbitCfg: PersistedDspConfig? = null
+            var cachedEffPreamp = 0f
+            var cachedBasePostGains: FloatArray? = null
             while (isActive && !sessionSuspended) {
                 val curCfg = latestConfig
                 val callNow = _isCallActiveFlow.value && curCfg.callClarityEnabled
@@ -1299,49 +1317,57 @@ class DspEngineManager(context: Context) {
                     break
                 }
                 val now = android.os.SystemClock.elapsedRealtime()
-                val dtSec = ((now - lastOrbitTickMs).coerceIn(10L, 120L)) / 1000.0
+                val dtSec = ((now - lastOrbitTickMs).coerceIn(10L, 140L)) / 1000.0
                 lastOrbitTickMs = now
                 val speedHz = curCfg.orbit3dSpeedHz.coerceIn(0.05f, 0.50f).toDouble()
                 orbitPhaseRad = (orbitPhaseRad + 2.0 * PI * speedHz * dtSec) % (2.0 * PI)
 
                 val (runtimeCfg, powerModifier, morphUnityTrimDb) = resolveModulatedRuntimeConfig(curCfg, isCallVoice = false)
-                val maxAllowedBoost = if (runtimeCfg.earHealthMaxDbLockEnabled) {
-                    runtimeCfg.earHealthMaxBoostDb.coerceIn(0f, DspConstants.SAFE_VOLUME_BOOST_THRESHOLD_DB)
+                val basePostGains = if (curCfg !== lastOrbitCfg || cachedBasePostGains == null) {
+                    val maxAllowedBoost = if (runtimeCfg.earHealthMaxDbLockEnabled) {
+                        runtimeCfg.earHealthMaxBoostDb.coerceIn(0f, DspConstants.SAFE_VOLUME_BOOST_THRESHOLD_DB)
+                    } else {
+                        DspConstants.MAX_VOLUME_BOOST_DB
+                    }
+                    val safeBoostDb = runtimeCfg.volumeBoostDb.coerceIn(0f, maxAllowedBoost)
+                    val mbcOnForBoost = runtimeCfg.mbcEnabled || runtimeCfg.nightModeEnabled ||
+                        runtimeCfg.subBassPunchPercent > 0.01f || runtimeCfg.fidelityEnhancerPercent > 0.01f ||
+                        safeBoostDb > 0.05f
+                    val boostInputDb = if (mbcOnForBoost) safeBoostDb * 0.65f else safeBoostDb
+                    cachedEffPreamp = BiquadMath.effectivePreampDb(
+                        manualPreampDb = runtimeCfg.preampDb,
+                        autoPreamp = runtimeCfg.autoPreamp,
+                        bands = runtimeCfg.effectiveEqBands(),
+                        bassBoostPercent = runtimeCfg.bassBoostPercent,
+                        autoEqProfileId = runtimeCfg.autoEqProfileId,
+                        subBassPunchPercent = runtimeCfg.subBassPunchPercent,
+                        fidelityEnhancerPercent = runtimeCfg.fidelityEnhancerPercent,
+                        nightModeEnabled = runtimeCfg.nightModeEnabled,
+                        highPassHz = runtimeCfg.speakerHighPassHz
+                    ) + boostInputDb + morphUnityTrimDb + powerModifier.preampTrimDb + sleepFadeAttenuationDb
+                    val (_, synthesizedPost) = BiquadMath.synthesizeStageGains(
+                        preCenters = preCenters,
+                        postCenters = postCenters,
+                        bands = runtimeCfg.effectiveEqBands(),
+                        bassBoostPercent = runtimeCfg.bassBoostPercent,
+                        stageMode = runtimeCfg.stageMode,
+                        autoEqProfileId = runtimeCfg.autoEqProfileId,
+                        subBassPunchPercent = runtimeCfg.subBassPunchPercent,
+                        fidelityEnhancerPercent = runtimeCfg.fidelityEnhancerPercent,
+                        nightModeEnabled = runtimeCfg.nightModeEnabled,
+                        karaokeVocalRemoverEnabled = runtimeCfg.karaokeVocalRemoverEnabled,
+                        karaokeStrengthPercent = runtimeCfg.karaokeStrengthPercent,
+                        highPassHz = runtimeCfg.speakerHighPassHz
+                    )
+                    lastOrbitCfg = curCfg
+                    cachedBasePostGains = synthesizedPost
+                    synthesizedPost
                 } else {
-                    DspConstants.MAX_VOLUME_BOOST_DB
+                    cachedBasePostGains
                 }
-                val safeBoostDb = runtimeCfg.volumeBoostDb.coerceIn(0f, maxAllowedBoost)
-                val mbcOnForBoost = runtimeCfg.mbcEnabled || runtimeCfg.nightModeEnabled ||
-                    runtimeCfg.subBassPunchPercent > 0.01f || runtimeCfg.fidelityEnhancerPercent > 0.01f ||
-                    safeBoostDb > 0.05f
-                val boostInputDb = if (mbcOnForBoost) safeBoostDb * 0.65f else safeBoostDb
-                val effPreamp = BiquadMath.effectivePreampDb(
-                    manualPreampDb = runtimeCfg.preampDb,
-                    autoPreamp = runtimeCfg.autoPreamp,
-                    bands = runtimeCfg.effectiveEqBands(),
-                    bassBoostPercent = runtimeCfg.bassBoostPercent,
-                    autoEqProfileId = runtimeCfg.autoEqProfileId,
-                    subBassPunchPercent = runtimeCfg.subBassPunchPercent,
-                    fidelityEnhancerPercent = runtimeCfg.fidelityEnhancerPercent,
-                    nightModeEnabled = runtimeCfg.nightModeEnabled,
-                    highPassHz = runtimeCfg.speakerHighPassHz
-                ) + boostInputDb + morphUnityTrimDb + powerModifier.preampTrimDb + sleepFadeAttenuationDb
+                val effPreamp = cachedEffPreamp
                 val (leftOffDb, rightOffDb, pan) = computeChannelSpatialOffsets(runtimeCfg, orbitPhaseRad, false)
                 val frontBack = cos(orbitPhaseRad).toFloat()
-                val (_, basePostGains) = BiquadMath.synthesizeStageGains(
-                    preCenters = preCenters,
-                    postCenters = postCenters,
-                    bands = runtimeCfg.effectiveEqBands(),
-                    bassBoostPercent = runtimeCfg.bassBoostPercent,
-                    stageMode = runtimeCfg.stageMode,
-                    autoEqProfileId = runtimeCfg.autoEqProfileId,
-                    subBassPunchPercent = runtimeCfg.subBassPunchPercent,
-                    fidelityEnhancerPercent = runtimeCfg.fidelityEnhancerPercent,
-                    nightModeEnabled = runtimeCfg.nightModeEnabled,
-                    karaokeVocalRemoverEnabled = runtimeCfg.karaokeVocalRemoverEnabled,
-                    karaokeStrengthPercent = runtimeCfg.karaokeStrengthPercent,
-                    highPassHz = runtimeCfg.speakerHighPassHz
-                )
 
                 for (bundle in activeBundles.values) {
                     val dp = bundle.dynamics ?: continue
@@ -1357,9 +1383,17 @@ class DspEngineManager(context: Context) {
                     } else {
                         effPreamp
                     }
+                    val gainL = effectiveIn + leftOffDb
+                    val gainR = effectiveIn + rightOffDb
                     runCatching {
-                        dp.setInputGainbyChannel(0, effectiveIn + leftOffDb)
-                        dp.setInputGainbyChannel(1, effectiveIn + rightOffDb)
+                        if (bundle.lastInputGainL.isNaN() || abs(gainL - bundle.lastInputGainL) >= 0.02f) {
+                            dp.setInputGainbyChannel(0, gainL)
+                            bundle.lastInputGainL = gainL
+                        }
+                        if (bundle.lastInputGainR.isNaN() || abs(gainR - bundle.lastInputGainR) >= 0.02f) {
+                            dp.setInputGainbyChannel(1, gainR)
+                            bundle.lastInputGainR = gainR
+                        }
                         applySpatialPostEqChannels(
                             dp = dp,
                             postEqLeft = postEqL,
@@ -1372,7 +1406,7 @@ class DspEngineManager(context: Context) {
                         )
                     }
                 }
-                delay(40L)
+                delay(70L)
             }
         }
     }
@@ -1400,7 +1434,7 @@ class DspEngineManager(context: Context) {
             return
         }
 
-        if (cfg.attachGlobalMix && cfg.appOperatingMode != AppOperatingMode.PRO_LIVE_MIC) {
+        if (cfg.attachGlobalMix) {
             if (!activeBundles.containsKey(GLOBAL_SESSION_ID)) {
                 attachOrUpdateSessionInternal(GLOBAL_SESSION_ID, "System Global Mix")
             }
@@ -1463,7 +1497,7 @@ class DspEngineManager(context: Context) {
                 DspConstants.POST_EQ_BAND_COUNT,
                 true
             )
-                .setPreferredFrameDuration(10.0f)
+                .setPreferredFrameDuration(20.0f)
                 .build()
 
             val preEq = DynamicsProcessing.Eq(true, true, DspConstants.PRE_EQ_BAND_COUNT)
@@ -1555,7 +1589,9 @@ class DspEngineManager(context: Context) {
         val fallbackMinMb: Int,
         val fallbackMaxMb: Int,
         val safeBoostDb: Float,
-        val isCallVoice: Boolean
+        val isCallVoice: Boolean,
+        val mbcSignature: Int,
+        val limiterSignature: Int
     )
 
     private data class BundleRampStart(
@@ -1585,8 +1621,21 @@ class DspEngineManager(context: Context) {
 
         var maxDelta = 0f
         var allHavePreviousState = true
+        var allStagesUnchanged = true
         for (t in targets) {
             val b = t.bundle
+            val desiredVirtMode = if (t.runtimeConfig.binaural3dEnabled && !t.isCallVoice) {
+                Virtualizer.VIRTUALIZATION_MODE_BINAURAL
+            } else {
+                Virtualizer.VIRTUALIZATION_MODE_AUTO
+            }
+            if (b.lastEnabled != t.enabled ||
+                b.lastMbcSignature != t.mbcSignature ||
+                b.lastLimiterSignature != t.limiterSignature ||
+                ((t.enabled && t.virtualizerStrength > 0) && b.lastVirtMode != desiredVirtMode)
+            ) {
+                allStagesUnchanged = false
+            }
             maxDelta = max(maxDelta, abs(t.virtualizerStrength.toInt() - b.lastVirtStrength) / 100f)
             maxDelta = max(maxDelta, abs(t.bassBoostStrength.toInt() - b.lastBassStrength) / 100f)
             if (b.dynamics != null) {
@@ -1615,6 +1664,10 @@ class DspEngineManager(context: Context) {
                     maxDelta = max(maxDelta, abs(targetMb[i] - prevMb[i]) / 100f)
                 }
             }
+        }
+
+        if (allHavePreviousState && allStagesUnchanged && maxDelta < 0.001f) {
+            return
         }
 
         if (!allHavePreviousState || maxDelta < 0.001f) {
@@ -1831,6 +1884,21 @@ class DspEngineManager(context: Context) {
             }
         }
 
+        var mbcSignature = if (config.mbcEnabled) 1 else 0
+        mbcSignature = 31 * mbcSignature + (if (config.nightModeEnabled) 1 else 0)
+        mbcSignature = 31 * mbcSignature + (config.subBassPunchPercent * 10f).roundToInt()
+        mbcSignature = 31 * mbcSignature + (config.fidelityEnhancerPercent * 10f).roundToInt()
+        mbcSignature = 31 * mbcSignature + (if (isCallVoice) 1 else 0)
+        mbcSignature = 31 * mbcSignature + (boostMbcDb * 100f).roundToInt()
+        mbcSignature = 31 * mbcSignature + powerModifier.hashCode()
+
+        var limiterSignature = if (config.limiterEnabled) 1 else 0
+        limiterSignature = 31 * limiterSignature + (if (isCallVoice) 1 else 0)
+        limiterSignature = 31 * limiterSignature + (safeBoostDb * 100f).roundToInt()
+        limiterSignature = 31 * limiterSignature + (if (config.earHealthMaxDbLockEnabled) 1 else 0)
+        limiterSignature = 31 * limiterSignature + (config.earHealthMaxBoostDb * 10f).roundToInt()
+        limiterSignature = 31 * limiterSignature + powerModifier.hashCode()
+
         return ComputedBundleTarget(
             bundle = bundle,
             runtimeConfig = config,
@@ -1846,7 +1914,9 @@ class DspEngineManager(context: Context) {
             fallbackMinMb = fallbackMinMb,
             fallbackMaxMb = fallbackMaxMb,
             safeBoostDb = safeBoostDb,
-            isCallVoice = isCallVoice
+            isCallVoice = isCallVoice,
+            mbcSignature = mbcSignature,
+            limiterSignature = limiterSignature
         )
     }
 
@@ -1870,6 +1940,7 @@ class DspEngineManager(context: Context) {
         return runCatching {
             val dp = bundle.dynamics
             if (dp != null && bundle.preEq != null && bundle.postEqLeft != null && bundle.postEqRight != null) {
+                val enabledChanged = bundle.lastEnabled != enabled
                 bundle.preEq.isEnabled = enabled
                 bundle.postEqLeft.isEnabled = enabled
                 bundle.postEqRight.isEnabled = enabled
@@ -1878,26 +1949,55 @@ class DspEngineManager(context: Context) {
                 }
 
                 val (leftOffDb, rightOffDb, pan) = computeChannelSpatialOffsets(runtimeConfig, orbitPhaseRad, isCallVoice)
-                dp.setInputGainbyChannel(0, interpPreamp + leftOffDb)
-                dp.setInputGainbyChannel(1, interpPreamp + rightOffDb)
+                val gainL = interpPreamp + leftOffDb
+                val gainR = interpPreamp + rightOffDb
+                if (enabledChanged || bundle.lastInputGainL.isNaN() || abs(gainL - bundle.lastInputGainL) >= 0.02f) {
+                    dp.setInputGainbyChannel(0, gainL)
+                    bundle.lastInputGainL = gainL
+                }
+                if (enabledChanged || bundle.lastInputGainR.isNaN() || abs(gainR - bundle.lastInputGainR) >= 0.02f) {
+                    dp.setInputGainbyChannel(1, gainR)
+                    bundle.lastInputGainR = gainR
+                }
 
-                val stepPre = FloatArray(target.preGains.size) { i ->
-                    val s = startPreGains.getOrElse(i) { target.preGains[i] }
-                    s + (target.preGains[i] - s) * t
+                val preSize = target.preGains.size
+                val stepPre = bundle.scratchPreGains?.takeIf { it.size == preSize }
+                    ?: FloatArray(preSize).also { bundle.scratchPreGains = it }
+                val prevPre = bundle.lastPreGains
+                var preDeltaMax = if (prevPre == null || prevPre.size != preSize || enabledChanged) Float.MAX_VALUE else 0f
+                for (i in 0 until preSize) {
+                    val s = if (i < startPreGains.size) startPreGains[i] else target.preGains[i]
+                    val v = s + (target.preGains[i] - s) * t
+                    stepPre[i] = v
+                    if (prevPre != null && i < prevPre.size) {
+                        val d = abs(v - prevPre[i])
+                        if (d > preDeltaMax) preDeltaMax = d
+                    }
                 }
-                for (i in stepPre.indices) {
-                    bundle.preEq.setBand(i, DynamicsProcessing.EqBand(true, preCutoffs[i], stepPre[i]))
+                if (preDeltaMax >= 0.02f) {
+                    for (i in 0 until preSize) {
+                        bundle.preEq.setBand(i, DynamicsProcessing.EqBand(true, preCutoffs[i], stepPre[i]))
+                    }
+                    dp.setPreEqAllChannelsTo(bundle.preEq)
                 }
-                dp.setPreEqAllChannelsTo(bundle.preEq)
 
                 if (applyDynamicsStages) {
-                    dp.setMbcAllChannelsTo(target.mbc)
-                    dp.setLimiterAllChannelsTo(target.limiter)
+                    if (bundle.lastMbcSignature != target.mbcSignature) {
+                        dp.setMbcAllChannelsTo(target.mbc)
+                        bundle.lastMbcSignature = target.mbcSignature
+                    }
+                    if (bundle.lastLimiterSignature != target.limiterSignature) {
+                        dp.setLimiterAllChannelsTo(target.limiter)
+                        bundle.lastLimiterSignature = target.limiterSignature
+                    }
                 }
 
-                val stepPost = FloatArray(target.postGains.size) { i ->
-                    val s = startPostGains.getOrElse(i) { target.postGains[i] }
-                    s + (target.postGains[i] - s) * t
+                val postSize = target.postGains.size
+                val stepPost = bundle.scratchPostGains?.takeIf { it.size == postSize }
+                    ?: FloatArray(postSize).also { bundle.scratchPostGains = it }
+                for (i in 0 until postSize) {
+                    val s = if (i < startPostGains.size) startPostGains[i] else target.postGains[i]
+                    stepPost[i] = s + (target.postGains[i] - s) * t
                 }
                 applySpatialPostEqChannels(
                     dp = dp,
@@ -1910,9 +2010,14 @@ class DspEngineManager(context: Context) {
                     isCallVoice = isCallVoice
                 )
 
-                bundle.lastPreGains = stepPre
-                bundle.lastPostGains = stepPost
+                val savedPre = bundle.lastPreGains?.takeIf { it.size == preSize }
+                    ?: FloatArray(preSize).also { bundle.lastPreGains = it }
+                System.arraycopy(stepPre, 0, savedPre, 0, preSize)
+                val savedPost = bundle.lastPostGains?.takeIf { it.size == postSize }
+                    ?: FloatArray(postSize).also { bundle.lastPostGains = it }
+                System.arraycopy(stepPost, 0, savedPost, 0, postSize)
                 bundle.lastPreampDb = interpPreamp
+                bundle.lastEnabled = enabled
             } else if (bundle.fallbackEqualizer != null) {
                 val eq = bundle.fallbackEqualizer
                 if (eq.enabled != enabled) {
@@ -1928,6 +2033,7 @@ class DspEngineManager(context: Context) {
                 }
                 bundle.lastFallbackMb = stepMb
                 bundle.lastPreampDb = interpPreamp
+                bundle.lastEnabled = enabled
 
                 bundle.fallbackLoudness?.let { le ->
                     runCatching {
@@ -1950,20 +2056,23 @@ class DspEngineManager(context: Context) {
             bundle.virtualizer?.let { virt ->
                 runCatching {
                     val useVirt = enabled && interpVirt > 0
-                    if (virt.enabled != useVirt) {
+                    val virtToggled = virt.enabled != useVirt
+                    if (virtToggled) {
                         virt.enabled = useVirt
                     }
                     if (useVirt) {
-                        if (runtimeConfig.binaural3dEnabled && !isCallVoice) {
-                            runCatching {
-                                virt.forceVirtualizationMode(Virtualizer.VIRTUALIZATION_MODE_BINAURAL)
-                            }
+                        val desiredMode = if (runtimeConfig.binaural3dEnabled && !isCallVoice) {
+                            Virtualizer.VIRTUALIZATION_MODE_BINAURAL
                         } else {
-                            runCatching {
-                                virt.forceVirtualizationMode(Virtualizer.VIRTUALIZATION_MODE_AUTO)
-                            }
+                            Virtualizer.VIRTUALIZATION_MODE_AUTO
                         }
-                        if (virt.strengthSupported) {
+                        if (bundle.lastVirtMode != desiredMode) {
+                            runCatching {
+                                virt.forceVirtualizationMode(desiredMode)
+                            }
+                            bundle.lastVirtMode = desiredMode
+                        }
+                        if (virt.strengthSupported && (virtToggled || bundle.lastVirtStrength != interpVirt)) {
                             virt.setStrength(interpVirt.toShort())
                         }
                     }
@@ -1975,10 +2084,11 @@ class DspEngineManager(context: Context) {
             bundle.bassBoost?.let { bb ->
                 runCatching {
                     val useBass = enabled && interpBass > 0
-                    if (bb.enabled != useBass) {
+                    val bassToggled = bb.enabled != useBass
+                    if (bassToggled) {
                         bb.enabled = useBass
                     }
-                    if (useBass && bb.strengthSupported) {
+                    if (useBass && bb.strengthSupported && (bassToggled || bundle.lastBassStrength != interpBass)) {
                         bb.setStrength(interpBass.toShort())
                     }
                 }

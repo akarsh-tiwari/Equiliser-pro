@@ -70,14 +70,6 @@
     public static ** valueOf(java.lang.String);
 }
 
-# Keep Pro Live Mic Mode DSP state, telemetry, safety enums, and runtime models intact under R8
--keep class com.equiliser.dsp.audio.mic.** { *; }
--keepclassmembers enum com.equiliser.dsp.audio.mic.** {
-    @com.google.gson.annotations.SerializedName <fields>;
-    public static **[] values();
-    public static ** valueOf(java.lang.String);
-}
-
 # TensorFlow Lite / Google AI Edge LiteRT & JNI native methods
 -keep class org.tensorflow.lite.** { *; }
 -keep class com.google.ai.edge.litert.** { *; }

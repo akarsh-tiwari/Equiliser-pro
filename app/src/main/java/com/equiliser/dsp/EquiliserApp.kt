@@ -36,9 +36,7 @@ import com.equiliser.dsp.audio.calibration.HeadTrackingSpatialController
 import com.equiliser.dsp.audio.calibration.MicAcousticCalibrationEngine
 import com.equiliser.dsp.audio.calibration.ReferenceTrackMatchEqEngine
 import com.equiliser.dsp.audio.dsp.ai.AiRuntimeCoordinator
-import com.equiliser.dsp.audio.mic.LiveMicEngine
 import com.equiliser.dsp.model.AiControlMode
-import com.equiliser.dsp.model.AppOperatingMode
 import com.equiliser.dsp.model.AudioContentCategory
 import com.equiliser.dsp.model.AutoEqHeadphoneProfile
 import com.equiliser.dsp.model.EqBandConfig
@@ -163,15 +161,6 @@ class EquiliserApp : Application() {
 
     lateinit var cloudSyncManager: com.equiliser.dsp.ecosystem.EncryptedCloudSyncManager
         private set
-
-    lateinit var liveMicEngine: LiveMicEngine
-        private set
-
-    @Volatile
-    private var liveMicBypassedMusicEq: Boolean = false
-
-    @Volatile
-    private var lastOperatingMode: AppOperatingMode = AppOperatingMode.MUSIC_EQ
 
     private val _btAutoEqSuggestion = MutableStateFlow<AutoEqHeadphoneProfile?>(null)
     val btAutoEqSuggestion: StateFlow<AutoEqHeadphoneProfile?> = _btAutoEqSuggestion.asStateFlow()
@@ -391,7 +380,6 @@ class EquiliserApp : Application() {
             }
         )
         visualizerEngine = AudioVisualizerEngine(this, dspEngine)
-        liveMicEngine = LiveMicEngine(this)
         uiSoundController = UiSoundAndPreviewController(this)
         sleepTimerController = SleepTimerController(
             context = this,
@@ -408,7 +396,6 @@ class EquiliserApp : Application() {
         )
         deviceMonitor = AudioDeviceMonitor(this) { previousOutput, newOutput ->
             dspEngine.setConnectedOutput(newOutput)
-            liveMicEngine.onOutputRouteChanged(newOutput)
             val hwState = hardwareAudioLockController.refresh(newOutput)
             dspEngine.setHardwareAudioLockState(hwState)
             updateBluetoothAutoEqSuggestion(newOutput)
@@ -429,8 +416,6 @@ class EquiliserApp : Application() {
         runCatching {
             val initialOut = deviceMonitor.currentOutput.value
             dspEngine.setConnectedOutput(initialOut)
-            liveMicEngine.onOutputRouteChanged(initialOut)
-            liveMicEngine.updateConfig(repository.configFlow.value.liveMicConfig)
             dspEngine.setHardwareAudioLockState(hardwareAudioLockController.refresh(initialOut))
             updateBluetoothAutoEqSuggestion(initialOut)
         }.onFailure {
@@ -485,7 +470,7 @@ class EquiliserApp : Application() {
                     dspEngine.isAudioPlayingFlow.value &&
                     frame.isAudioActive
                 if (cinemaOn) {
-                    if (now - lastCinemaEvalMs >= 250L) {
+                    if (now - lastCinemaEvalMs >= 450L) {
                         lastCinemaEvalMs = now
                         val spec = frame.spectrum
                         val subEnergy = ((spec.getOrElse(0) { 0f } + spec.getOrElse(1) { 0f }) * 0.5f).coerceIn(0f, 1f)
@@ -534,9 +519,7 @@ class EquiliserApp : Application() {
                     cfg.dspEnabled &&
                     cfg.adaptiveNoiseCompensationOptIn &&
                     hasMicPerm &&
-                    !dspEngine.isCallActiveFlow.value &&
-                    !liveMicEngine.isOnAirFlow.value &&
-                    cfg.appOperatingMode != AppOperatingMode.PRO_LIVE_MIC
+                    !dspEngine.isCallActiveFlow.value
 
                 if (!shouldSample) {
                     if (lastAmbientActive) {
@@ -590,27 +573,6 @@ class EquiliserApp : Application() {
             }
         }
 
-        // Phone call auto-stop safety: cellular or VoIP calls always reclaim microphone access immediately
-        appScope.launch {
-            dspEngine.isCallActiveFlow.collect { inCall ->
-                if (inCall && liveMicEngine.isOnAirActive) {
-                    liveMicEngine.stopLiveMic()
-                    EquiliserDspService.syncLiveMicState(this@EquiliserApp)
-                }
-            }
-        }
-
-        // Sync Foreground Service whenever Live Mic ON-AIR state transitions (start, stop, safety-guard drop)
-        appScope.launch {
-            var prevOnAir = false
-            liveMicEngine.isOnAirFlow.collect { onAir ->
-                if (onAir != prevOnAir) {
-                    prevOnAir = onAir
-                    EquiliserDspService.syncLiveMicState(this@EquiliserApp)
-                }
-            }
-        }
-
         appScope.launch {
             deviceMonitor.currentOutput.collect { output ->
                 personalizationEngine.refreshLearningStatus(output)
@@ -629,31 +591,6 @@ class EquiliserApp : Application() {
                 ambientSoundMixer.setState(cfg.ambientMixer)
                 earHealthTracker.setMaxDbSafetyLock(cfg.earHealthMaxDbLockEnabled, cfg.earHealthMaxBoostDb)
                 adaptiveNoiseCompensator.isOptInEnabled = cfg.adaptiveNoiseCompensationOptIn
-                liveMicEngine.updateConfig(cfg.liveMicConfig)
-
-                // Zero Mic & Music DSP Conflict Orchestration
-                val prevMode = lastOperatingMode
-                lastOperatingMode = cfg.appOperatingMode
-                if (cfg.appOperatingMode == AppOperatingMode.PRO_LIVE_MIC) {
-                    uiSoundController.stopPreview(dspEngine)
-                    if (!cfg.liveMicConfig.mixWithBackgroundMusic) {
-                        if (!liveMicBypassedMusicEq) {
-                            liveMicBypassedMusicEq = true
-                            dspEngine.setHoldBypassActive(true)
-                        }
-                    } else if (liveMicBypassedMusicEq) {
-                        liveMicBypassedMusicEq = false
-                        dspEngine.setHoldBypassActive(false)
-                    }
-                } else {
-                    if (prevMode == AppOperatingMode.PRO_LIVE_MIC || liveMicEngine.isOnAirActive) {
-                        liveMicEngine.stopLiveMic()
-                    }
-                    if (liveMicBypassedMusicEq) {
-                        liveMicBypassedMusicEq = false
-                        dspEngine.setHoldBypassActive(false)
-                    }
-                }
 
                 val effectiveMode = when {
                     cfg.aiControlMode != AiControlMode.MANUAL_CUSTOM -> cfg.aiControlMode
@@ -680,9 +617,7 @@ class EquiliserApp : Application() {
                     visualizerEngine.setSessionSuspended(true)
                     dspEngine.bypassAndReleaseAllImmediate()
                     visualizerEngine.onConfigChanged(cfg)
-                    if (!liveMicEngine.isOnAirActive) {
-                        EquiliserDspService.requestStop(this@EquiliserApp)
-                    }
+                    EquiliserDspService.requestStop(this@EquiliserApp)
                     return@collect
                 }
                 if (cfg.permanentBackgroundMode && !isSessionActive) {
@@ -1308,13 +1243,6 @@ class EquiliserApp : Application() {
     @Synchronized
     fun onSwipedFromRecents() {
         isSessionActive = false
-        if (!liveMicEngine.isOnAirActive) {
-            liveMicEngine.stopLiveMic()
-        }
-        if (liveMicBypassedMusicEq) {
-            liveMicBypassedMusicEq = false
-            dspEngine.setHoldBypassActive(false)
-        }
         sleepTimerController.cancel()
         ambientSoundMixer.stop()
         lanStudioController.release()
@@ -1329,8 +1257,6 @@ class EquiliserApp : Application() {
         liteRtClassifier.release()
         personalizationEngine.flushAsync()
         dspEngine.stopAndReleaseAllImmediate()
-        if (!liveMicEngine.isOnAirActive) {
-            deviceMonitor.stop()
-        }
+        deviceMonitor.stop()
     }
 }

@@ -8,7 +8,6 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
-import com.equiliser.dsp.model.AppOperatingMode
 import com.equiliser.dsp.model.DspConstants
 import com.equiliser.dsp.model.PersistedDspConfig
 import com.equiliser.dsp.model.VisualizerFrame
@@ -69,7 +68,8 @@ class AudioVisualizerEngine(
         private const val DECAY_TO_ZERO_DURATION_MS = 300L
         private const val MUSIC_ACTIVE_POLL_INTERVAL_MS = 200L
         private const val SESSION_FALLBACK_PROBE_MS = 1_200L
-        private const val RECONNECT_FLAT_TIMEOUT_MS = 1_500L
+        private const val RECONNECT_FLAT_TIMEOUT_MS = 4_000L
+        private const val HW_SILENT_CHECK_INTERVAL_MS = 150L
         private const val RECONNECT_BACKOFF_INITIAL_MS = 1_500L
         private const val RECONNECT_BACKOFF_MAX_MS = 12_000L
         private const val UI_IDLE_WATCHDOG_MS = 500L
@@ -160,6 +160,10 @@ class AudioVisualizerEngine(
     private val measurementPeakRms = Visualizer.MeasurementPeakRms()
     @Volatile
     private var measurementModeEnabled: Boolean = false
+    @Volatile
+    private var cachedHwSilent: Boolean = false
+    @Volatile
+    private var lastHwSilentCheckMs: Long = 0L
     private var attachedSessionId: Int = -999
     private var attachedNeedWaveform: Boolean = false
     private var attachedRateMhz: Int = 0
@@ -334,7 +338,6 @@ class AudioVisualizerEngine(
     }
 
     private fun shouldRunVisualizer(cfg: PersistedDspConfig): Boolean {
-        if (cfg.appOperatingMode == AppOperatingMode.PRO_LIVE_MIC) return false
         if (sessionSuspended || !cfg.dspEnabled) return false
         val nowMs = SystemClock.elapsedRealtime()
         val hasFreshPcm = (nowMs - lastRealSignalTimeMs) < PCM_FRESH_WINDOW_MS
@@ -431,7 +434,11 @@ class AudioVisualizerEngine(
     private fun isCurrentCaptureHardwareSilent(): Boolean {
         if (!measurementModeEnabled) return false
         val vis = visualizer ?: return false
-        return runCatching {
+        val nowMs = SystemClock.elapsedRealtime()
+        if (lastHwSilentCheckMs > 0L && (nowMs - lastHwSilentCheckMs) < HW_SILENT_CHECK_INTERVAL_MS) {
+            return cachedHwSilent
+        }
+        val silent = runCatching {
             synchronized(measurementPeakRms) {
                 val status = vis.getMeasurementPeakRms(measurementPeakRms)
                 if (status == Visualizer.SUCCESS) {
@@ -441,6 +448,9 @@ class AudioVisualizerEngine(
                 }
             }
         }.getOrDefault(false)
+        cachedHwSilent = silent
+        lastHwSilentCheckMs = nowMs
+        return silent
     }
 
     private fun clearRawCaptureBuffers() {
@@ -529,6 +539,8 @@ class AudioVisualizerEngine(
         val old = visualizer
         visualizer = null
         measurementModeEnabled = false
+        cachedHwSilent = false
+        lastHwSilentCheckMs = 0L
         attachedSessionId = -999
         attachedNeedWaveform = false
         attachedRateMhz = 0

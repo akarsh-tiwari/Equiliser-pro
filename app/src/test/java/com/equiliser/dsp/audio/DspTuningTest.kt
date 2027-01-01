@@ -52,8 +52,8 @@ class DspTuningTest {
     }
 
     @Test
-    fun builtInPresetsHave28CanonicalProfilesAndHdCallClarity() {
-        assertEquals(28, BuiltInPresets.ALL.size)
+    fun builtInPresetsHave43CanonicalProfilesAndHdCallClarity() {
+        assertEquals(43, BuiltInPresets.ALL.size)
         assertTrue(BuiltInPresets.findById("gaming_esports_battle_royale") != null)
 
         val callClarity = requireNotNull(BuiltInPresets.findById(BuiltInPresets.CALL_VOICE_PRESET_ID))

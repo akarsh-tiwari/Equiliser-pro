@@ -8,9 +8,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Strictly optional: only requested after user rationale dialog for Outside-App Edge Glow / Floating Mini Pill; gracefully degrades to in-app UI when denied -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -110,20 +108,11 @@
             android:process=":crash"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
 
-        <activity
-            android:name=".overlay.LockScreenMicActivity"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:launchMode="singleTop"
-            android:showWhenLocked="true"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar"
-            android:turnScreenOn="true" />
-
         <service
             android:name=".service.EquiliserDspService"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="mediaPlayback|mediaProjection|microphone"
+            android:foregroundServiceType="mediaPlayback|mediaProjection"
             android:stopWithTask="false" />
 
         <receiver

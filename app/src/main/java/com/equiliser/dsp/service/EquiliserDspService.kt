@@ -1,8 +1,6 @@
 package com.equiliser.dsp.service
 
-import android.Manifest
 import android.app.AlarmManager
-import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -14,7 +12,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
@@ -25,7 +22,6 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
-import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -33,19 +29,9 @@ import com.equiliser.dsp.EquiliserApp
 import com.equiliser.dsp.MainActivity
 import com.equiliser.dsp.R
 import com.equiliser.dsp.audio.BluetoothPresetController
-import com.equiliser.dsp.audio.mic.LiveMicHardwareButtonController
-import com.equiliser.dsp.audio.mic.LiveMicHudMode
-import com.equiliser.dsp.audio.mic.LiveMicRuntimeSnapshot
 import com.equiliser.dsp.crash.CrashReporter
-import com.equiliser.dsp.model.AppOperatingMode
-import com.equiliser.dsp.model.LiveMicPresetId
-import com.equiliser.dsp.model.LiveMicVolumeButtonMode
 import com.equiliser.dsp.model.PersistedDspConfig
 import com.equiliser.dsp.overlay.EdgeLightingOverlayController
-import com.equiliser.dsp.overlay.LiveMicHudDisplayTarget
-import com.equiliser.dsp.overlay.LiveMicOverlayRouter
-import com.equiliser.dsp.overlay.LiveMicStatusOverlayController
-import com.equiliser.dsp.overlay.LockScreenMicActivity
 import com.equiliser.dsp.preset.BuiltInPresets
 import com.equiliser.dsp.receiver.InternalAlarmReceiver
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -55,10 +41,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 /**
  * Resilient Audio DSP & Edge Overlay Foreground Service (`mediaPlayback`):
@@ -74,24 +57,17 @@ class EquiliserDspService : Service() {
     companion object {
         const val CHANNEL_ID_PERSISTENT_SILENT = "equiliser_dsp_persistent_silent_v2"
         const val CHANNEL_ID_CALL_PRIORITY = "equiliser_dsp_call_priority_v1"
-        const val CHANNEL_ID_LIVE_MIC = "equiliser_dsp_live_mic_v1"
-        private const val CHANNEL_ID_LIVE_MIC_HUD = "equiliser_dsp_live_mic_hud_v1"
         private const val LEGACY_CHANNEL_ID_STANDARD = "equiliser_dsp_foreground_channel"
         private const val LEGACY_CHANNEL_ID_STEALTH = "equiliser_dsp_stealth_channel"
         private const val LEGACY_CHANNEL_ID_NONE = "equiliser_dsp_silent_none_channel"
         const val NOTIFICATION_ID = 4102
         const val CALL_NOTIFICATION_ID = 4104
-        const val LIVE_MIC_NOTIFICATION_ID = 4106
-        private const val LIVE_MIC_HUD_NOTIFICATION_ID = 4107
 
         const val ACTION_START_OR_SYNC = "com.equiliser.dsp.action.START_OR_SYNC"
         const val ACTION_STOP_SERVICE = "com.equiliser.dsp.action.STOP_SERVICE"
         const val ACTION_SESSION_OPENED = "com.equiliser.dsp.action.SESSION_OPENED"
         const val ACTION_SESSION_CLOSED = "com.equiliser.dsp.action.SESSION_CLOSED"
         const val ACTION_SET_MEDIA_PROJECTION = "com.equiliser.dsp.action.SET_MEDIA_PROJECTION"
-        const val ACTION_LIVE_MIC_SYNC = "com.equiliser.dsp.action.LIVE_MIC_SYNC"
-        const val ACTION_TOGGLE_LIVE_MIC_MUTE = "com.equiliser.dsp.action.TOGGLE_LIVE_MIC_MUTE"
-        const val ACTION_STOP_LIVE_MIC = "com.equiliser.dsp.action.STOP_LIVE_MIC"
 
         const val EXTRA_SESSION_ID = "extra_session_id"
         const val EXTRA_PACKAGE_NAME = "extra_package_name"
@@ -102,25 +78,12 @@ class EquiliserDspService : Service() {
         @Volatile
         private var mediaProjectionModeActive: Boolean = false
 
-        /**
-         * Pure Android 14-16 FGS type resolver.
-         * Never includes [ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE] unless:
-         * 1) API >= 30 (Android R),
-         * 2) Live Mic is actively ON AIR, and
-         * 3) `RECORD_AUDIO` runtime permission is currently granted.
-         */
         fun resolveForegroundServiceType(
-            sdkInt: Int,
-            isLiveMicOnAir: Boolean,
-            hasRecordAudioPermission: Boolean,
             isMediaProjectionActive: Boolean
         ): Int {
             var fgType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
             if (isMediaProjectionActive) {
                 fgType = fgType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-            }
-            if (sdkInt >= Build.VERSION_CODES.R && isLiveMicOnAir && hasRecordAudioPermission) {
-                fgType = fgType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             }
             return fgType
         }
@@ -143,37 +106,6 @@ class EquiliserDspService : Service() {
             }
         }
 
-        fun syncLiveMicState(context: Context) {
-            val appCtx = context.applicationContext
-            val app = appCtx as? EquiliserApp
-            val liveMicOnAir = app?.liveMicEngine?.isOnAirActive == true
-            val intent = Intent(appCtx, EquiliserDspService::class.java).apply {
-                action = ACTION_LIVE_MIC_SYNC
-                putExtra(EXTRA_STARTED_AS_FOREGROUND, liveMicOnAir)
-            }
-            if (liveMicOnAir) {
-                startTracker.onForegroundStartQueued()
-                val fgOk = runCatching {
-                    ContextCompat.startForegroundService(appCtx, intent)
-                    true
-                }.getOrDefault(false)
-                if (!fgOk) {
-                    startTracker.onForegroundStartFailed()
-                }
-            } else {
-                cancelLiveMicNotification(appCtx)
-                val cfg = app?.repository?.configFlow?.value
-                val callActive = app?.dspEngine?.isCallActiveFlow?.value == true
-                if (cfg != null && (cfg.dspEnabled && (cfg.permanentBackgroundMode || callActive))) {
-                    runCatching { appCtx.startService(intent) }
-                } else if (cfg != null && !cfg.dspEnabled && !callActive) {
-                    requestStop(appCtx)
-                } else {
-                    runCatching { appCtx.startService(intent) }
-                }
-            }
-        }
-
         internal val startTracker = ForegroundStartTracker()
 
         fun ensureRunning(
@@ -184,8 +116,7 @@ class EquiliserDspService : Service() {
             val appCtx = context.applicationContext
             (appCtx as? EquiliserApp)?.let { app ->
                 val cfg = app.repository.configFlow.value
-                val liveMicActive = app.liveMicEngine.isOnAirActive
-                if (!cfg.dspEnabled && !app.dspEngine.isCallActiveFlow.value && !liveMicActive) {
+                if (!cfg.dspEnabled && !app.dspEngine.isCallActiveFlow.value) {
                     requestStop(appCtx)
                     return
                 }
@@ -245,21 +176,11 @@ class EquiliserDspService : Service() {
             }
         }
 
-        fun cancelLiveMicNotification(context: Context) {
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-            runCatching {
-                nm.cancel(LIVE_MIC_NOTIFICATION_ID)
-                nm.cancel(LIVE_MIC_HUD_NOTIFICATION_ID)
-            }
-        }
-
         fun clearAllNotifications(context: Context) {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             runCatching {
-                // Cancel only DSP/call/live-mic/service notifications — never wipe update notification ID 4105
+                // Cancel only DSP/call/service notifications — never wipe update notification ID 4105
                 nm.cancel(CALL_NOTIFICATION_ID)
-                nm.cancel(LIVE_MIC_NOTIFICATION_ID)
-                nm.cancel(LIVE_MIC_HUD_NOTIFICATION_ID)
                 nm.cancel(NOTIFICATION_ID)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     nm.deleteNotificationChannel(LEGACY_CHANNEL_ID_STANDARD)
@@ -279,8 +200,6 @@ class EquiliserDspService : Service() {
     private var configSyncJob: Job? = null
     private var overlayJob: Job? = null
     private var pillOverlayJob: Job? = null
-    private var liveMicHudJob: Job? = null
-    private var liveMicTelemetryHudJob: Job? = null
     private var callSafetyWatchdogJob: Job? = null
     private var receiverRegistered = false
     private var screenReceiverRegistered = false
@@ -293,9 +212,6 @@ class EquiliserDspService : Service() {
     private var pendingStopRunnable: Runnable? = null
     private lateinit var edgeOverlayController: EdgeLightingOverlayController
     private lateinit var floatingMiniPillController: com.equiliser.dsp.overlay.FloatingMiniEqPillController
-    private var liveMicHardwareButtonController: LiveMicHardwareButtonController? = null
-    private var liveMicHudOverlayController: LiveMicStatusOverlayController? = null
-    private var lastHandledHudEventId: Long = 0L
 
     private val delayedModeNormalCheckRunnable = Runnable {
         val app = application as EquiliserApp
@@ -349,11 +265,6 @@ class EquiliserDspService : Service() {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     app.visualizerEngine.setScreenInteractive(false)
-                    app.liveMicEngine.setScreenInteractive(false)
-                    val cfg = app.repository.configFlow.value
-                    if (app.liveMicEngine.isOnAirActive && cfg.liveMicConfig.hardwareButtonControlEnabled) {
-                        liveMicHardwareButtonController?.reassertSessionFocus()
-                    }
                     if (::edgeOverlayController.isInitialized) {
                         edgeOverlayController.detach()
                     }
@@ -363,7 +274,6 @@ class EquiliserDspService : Service() {
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     app.visualizerEngine.setScreenInteractive(true)
-                    app.liveMicEngine.setScreenInteractive(true)
                     val cfg = app.repository.configFlow.value
                     if (cfg.dspEnabled && (cfg.permanentBackgroundMode || app.dspEngine.isCallActiveFlow.value)) {
                         app.dspEngine.verifyAndReattachActiveSessions()
@@ -395,8 +305,7 @@ class EquiliserDspService : Service() {
                 AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION -> {
                     val sessionId = intent.getIntExtra(AudioEffect.EXTRA_AUDIO_SESSION, -1)
                     val pkg = intent.getStringExtra(AudioEffect.EXTRA_PACKAGE_NAME)
-                    val liveMicSid = app.liveMicEngine.activeAudioTrackSessionId
-                    if (sessionId > 0 && (liveMicSid <= 0 || sessionId != liveMicSid)) {
+                    if (sessionId > 0) {
                         app.dspEngine.onAppAudioSessionOpened(sessionId, pkg)
                         app.visualizerEngine.refreshCaptureSession()
                     }
@@ -424,30 +333,6 @@ class EquiliserDspService : Service() {
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
         val isInteractiveNow = pm?.isInteractive ?: true
         app.visualizerEngine.setScreenInteractive(isInteractiveNow)
-        app.liveMicEngine.setScreenInteractive(isInteractiveNow)
-        runCatching {
-            liveMicHudOverlayController = LiveMicStatusOverlayController(this)
-        }.onFailure {
-            CrashReporter.recordNonFatal(this, "liveMicHudOverlayController.init", it)
-        }
-        runCatching {
-            val controller = LiveMicHardwareButtonController(
-                context = this,
-                onActivateMicOn = { src ->
-                    app.liveMicEngine.activateMicFromHardwareButton(src)
-                },
-                onDeactivateMicOff = { src ->
-                    app.liveMicEngine.deactivateMicFromHardwareButton(src)
-                },
-                onToggleMic = { src ->
-                    app.liveMicEngine.toggleMicFromHardwareButton(src)
-                }
-            )
-            liveMicHardwareButtonController = controller
-            app.liveMicEngine.attachHardwareButtonController(controller)
-        }.onFailure {
-            CrashReporter.recordNonFatal(this, "liveMicHardwareButtonController.init", it)
-        }
         runCatching {
             edgeOverlayController = EdgeLightingOverlayController(this)
         }.onFailure {
@@ -524,21 +409,10 @@ class EquiliserDspService : Service() {
         val mustPromoteInOnCreate = startTracker.onServiceCreated()
         val initialCfg = app.repository.configFlow.value
         val initialCallActive = initialCfg.callClarityEnabled && app.dspEngine.isCallActiveFlow.value
-        val initialLiveMic = app.liveMicEngine.runtimeStateFlow.value
-        val initialLiveMicActive = app.liveMicEngine.isOnAirActive
         if (initialCfg.dspEnabled) {
             app.dspEngine.startCallbacks()
         }
-        if (initialLiveMicActive && !startTracker.isStopRequested()) {
-            ensureNotificationChannels()
-            promoteForeground(
-                notification = buildLiveMicNotification(initialCfg, initialLiveMic),
-                notifId = LIVE_MIC_NOTIFICATION_ID
-            )
-            if (initialCfg.dspEnabled) {
-                app.ensureSessionActive()
-            }
-        } else if (initialCfg.dspEnabled && !startTracker.isStopRequested() && (initialCfg.permanentBackgroundMode || initialCallActive)) {
+        if (initialCfg.dspEnabled && !startTracker.isStopRequested() && (initialCfg.permanentBackgroundMode || initialCallActive)) {
             ensureNotificationChannels()
             val targetNotifId = if (initialCallActive) CALL_NOTIFICATION_ID else NOTIFICATION_ID
             promoteForeground(
@@ -560,32 +434,15 @@ class EquiliserDspService : Service() {
             clearAllNotifications(this)
         }
 
-        val liveMicNotifFlow = app.liveMicEngine.runtimeStateFlow
-            .map { snap ->
-                LiveMicNotifSnapshot(
-                    isOnAir = snap.isOnAir,
-                    isMuted = snap.isMuted,
-                    activeOutputRouteName = snap.activeOutputRouteName,
-                    latencyRoundedMs = snap.estimatedLatencyMs.roundToInt()
-                )
-            }
-            .distinctUntilChanged()
-
         configSyncJob = serviceScope.launch {
             combine(
                 app.repository.configFlow,
                 app.dspEngine.isIdleAutoSuspendedFlow,
-                app.dspEngine.isCallActiveFlow,
-                liveMicNotifFlow
-            ) { cfg, idleSuspended, isCallActive, liveMicNotif ->
-                ServiceNotificationState(cfg, idleSuspended, isCallActive, liveMicNotif)
+                app.dspEngine.isCallActiveFlow
+            ) { cfg, idleSuspended, isCallActive ->
+                ServiceNotificationState(cfg, idleSuspended, isCallActive)
             }.collect { st ->
                 val cfg = st.config
-                val liveMicActive = app.liveMicEngine.isOnAirActive || st.liveMicNotif.isOnAir
-                liveMicHardwareButtonController?.let { hw ->
-                    hw.volumeButtonMode = cfg.liveMicConfig.volumeButtonMode
-                    hw.setArmed(liveMicActive && cfg.liveMicConfig.hardwareButtonControlEnabled)
-                }
                 val callActiveForNotif = cfg.callClarityEnabled && st.isCallActive
                 val keepForegroundForCall = cfg.dspEnabled && callActiveForNotif
                 if (callActiveForNotif) {
@@ -593,28 +450,10 @@ class EquiliserDspService : Service() {
                 } else {
                     stopCallSafetyWatchdog()
                     if (wasCallNotificationShown) {
-                        clearEndedCallNotification(keepSilentForeground = cfg.dspEnabled && !startTracker.isStopRequested() && cfg.permanentBackgroundMode && !liveMicActive)
+                        clearEndedCallNotification(keepSilentForeground = cfg.dspEnabled && !startTracker.isStopRequested() && cfg.permanentBackgroundMode)
                     } else {
                         cancelCallNotification(this@EquiliserDspService)
                     }
-                }
-                if (liveMicActive && !startTracker.isStopRequested()) {
-                    cancelPendingStop()
-                    ensureNotificationChannels()
-                    val latestSnap = app.liveMicEngine.runtimeStateFlow.value
-                    promoteForeground(
-                        notification = buildLiveMicNotification(cfg, latestSnap),
-                        notifId = LIVE_MIC_NOTIFICATION_ID
-                    )
-                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                    runCatching {
-                        nm?.cancel(NOTIFICATION_ID)
-                        if (!callActiveForNotif) nm?.cancel(CALL_NOTIFICATION_ID)
-                    }
-                    return@collect
-                } else {
-                    cancelLiveMicNotification(this@EquiliserDspService)
-                    liveMicHudOverlayController?.dismiss()
                 }
 
                 if (!cfg.dspEnabled) {
@@ -649,139 +488,20 @@ class EquiliserDspService : Service() {
             }
         }
 
-        lastHandledHudEventId = app.liveMicEngine.liveMicHudEventFlow.value.eventId
-        liveMicHudJob = serviceScope.launch {
-            app.liveMicEngine.liveMicHudEventFlow.collect { evt ->
-                if (evt.eventId <= 0L || evt.eventId == lastHandledHudEventId) return@collect
-                lastHandledHudEventId = evt.eventId
-                val liveCfg = app.repository.configFlow.value.liveMicConfig
-                if (!liveCfg.lockScreenAnimationEnabled) {
-                    liveMicHudOverlayController?.dismiss()
-                    return@collect
-                }
-                val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-                val power = getSystemService(Context.POWER_SERVICE) as? PowerManager
-                val isKeyguardLocked = km?.isKeyguardLocked == true
-                val isScreenInteractive = power?.isInteractive != false
-                val canDrawOverlays = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this@EquiliserDspService)
-                val target = LiveMicOverlayRouter.resolveTarget(
-                    animationEnabled = true,
-                    isKeyguardLocked = isKeyguardLocked,
-                    isScreenInteractive = isScreenInteractive,
-                    canDrawOverlays = canDrawOverlays
-                )
-                when (evt.mode) {
-                    LiveMicHudMode.MIC_ON -> {
-                        when (target) {
-                            LiveMicHudDisplayTarget.LOCK_SCREEN_ACTIVITY -> {
-                                liveMicHudOverlayController?.dismiss()
-                                launchLockScreenMicHud(
-                                    mode = LiveMicHudMode.MIC_ON,
-                                    venueLabel = evt.venueLabel,
-                                    echoShieldActive = evt.echoShieldActive,
-                                    isRecording = evt.isRecording,
-                                    divineBedActive = evt.divineBedActive
-                                )
-                            }
-                            LiveMicHudDisplayTarget.FLOATING_OVERLAY -> {
-                                liveMicHudOverlayController?.showMicOn(
-                                    venueLabel = evt.venueLabel,
-                                    echoShieldActive = evt.echoShieldActive,
-                                    isRecording = evt.isRecording,
-                                    divineBedActive = evt.divineBedActive
-                                )
-                            }
-                            LiveMicHudDisplayTarget.NONE -> {
-                                liveMicHudOverlayController?.dismiss()
-                                launchLockScreenMicHud(
-                                    mode = LiveMicHudMode.MIC_ON,
-                                    venueLabel = evt.venueLabel,
-                                    echoShieldActive = evt.echoShieldActive,
-                                    isRecording = evt.isRecording,
-                                    divineBedActive = evt.divineBedActive,
-                                    notificationOnly = true
-                                )
-                            }
-                        }
-                    }
-                    LiveMicHudMode.MIC_OFF -> {
-                        when (target) {
-                            LiveMicHudDisplayTarget.LOCK_SCREEN_ACTIVITY -> {
-                                liveMicHudOverlayController?.dismiss()
-                                launchLockScreenMicHud(
-                                    mode = LiveMicHudMode.MIC_OFF,
-                                    venueLabel = evt.venueLabel,
-                                    echoShieldActive = evt.echoShieldActive,
-                                    isRecording = evt.isRecording,
-                                    divineBedActive = evt.divineBedActive
-                                )
-                            }
-                            LiveMicHudDisplayTarget.FLOATING_OVERLAY -> {
-                                liveMicHudOverlayController?.showMicOff()
-                            }
-                            LiveMicHudDisplayTarget.NONE -> {
-                                liveMicHudOverlayController?.dismiss()
-                                launchLockScreenMicHud(
-                                    mode = LiveMicHudMode.MIC_OFF,
-                                    venueLabel = evt.venueLabel,
-                                    echoShieldActive = evt.echoShieldActive,
-                                    isRecording = evt.isRecording,
-                                    divineBedActive = evt.divineBedActive,
-                                    notificationOnly = true
-                                )
-                            }
-                        }
-                    }
-                    LiveMicHudMode.HIDDEN -> {
-                        liveMicHudOverlayController?.dismiss()
-                        runCatching {
-                            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                            nm?.cancel(LIVE_MIC_HUD_NOTIFICATION_ID)
-                        }
-                    }
-                }
-            }
-        }
-
-        liveMicTelemetryHudJob = serviceScope.launch {
-            app.liveMicEngine.runtimeStateFlow.collect { snap ->
-                if (snap.isOnAir && !snap.isMuted) {
-                    liveMicHudOverlayController?.updateLiveAudio(
-                        inputDbfs = snap.inputDbfs,
-                        isSpeaking = snap.isSpeechDetected || snap.noiseGateOpen,
-                        venueLabel = snap.aiDetectedVenue,
-                        echoShieldActive = app.liveMicEngine.activeConfig.concertAntiEchoEnabled,
-                        isRecording = app.liveMicEngine.studioRecorder.isRecording,
-                        divineBedActive = app.liveMicEngine.divineBedEngine.isAudiblyActive()
-                    )
-                }
-            }
-        }
-
         overlayJob = serviceScope.launch {
-            val framesCombined = combine(
-                app.visualizerEngine.frameFlow,
-                app.liveMicEngine.visualizerFrameFlow,
-                app.liveMicEngine.isOnAirFlow
-            ) { musicFrame, micFrame, micOnAir ->
-                Triple(musicFrame, micFrame, micOnAir)
-            }
             combine(
                 app.repository.configFlow,
-                framesCombined,
+                app.visualizerEngine.frameFlow,
                 app.visualizerEngine.uiVisibleFlow,
                 app.visualizerEngine.screenInteractiveFlow,
                 app.dspEngine.isAudioPlayingFlow
-            ) { cfg, (musicFrame, micFrame, micOnAir), uiVisible, screenInteractive, isAudioPlaying ->
-                val useLiveMicOverlay = cfg.appOperatingMode == AppOperatingMode.PRO_LIVE_MIC && micOnAir
-                val activeFrame = if (useLiveMicOverlay) micFrame else musicFrame
+            ) { cfg, musicFrame, uiVisible, screenInteractive, isAudioPlaying ->
                 OverlaySyncState(
                     config = cfg,
-                    frame = activeFrame,
+                    frame = musicFrame,
                     uiVisible = uiVisible,
                     screenInteractive = screenInteractive,
-                    isAudioActuallyPlaying = if (useLiveMicOverlay) activeFrame.isAudioActive else (isAudioPlaying && activeFrame.isAudioActive),
-                    sessionActiveOverride = useLiveMicOverlay
+                    isAudioActuallyPlaying = isAudioPlaying && musicFrame.isAudioActive
                 )
             }.collect { st ->
                 if (::edgeOverlayController.isInitialized) {
@@ -790,7 +510,7 @@ class EquiliserDspService : Service() {
                             config = st.config,
                             frame = st.frame,
                             uiVisible = st.uiVisible,
-                            sessionActive = app.isSessionActive || st.sessionActiveOverride,
+                            sessionActive = app.isSessionActive,
                             screenInteractive = st.screenInteractive,
                             isAudioActuallyPlaying = st.isAudioActuallyPlaying
                         )
@@ -831,18 +551,10 @@ class EquiliserDspService : Service() {
         }
     }
 
-    private data class LiveMicNotifSnapshot(
-        val isOnAir: Boolean,
-        val isMuted: Boolean,
-        val activeOutputRouteName: String,
-        val latencyRoundedMs: Int
-    )
-
     private data class ServiceNotificationState(
         val config: PersistedDspConfig,
         val idleSuspended: Boolean,
-        val isCallActive: Boolean,
-        val liveMicNotif: LiveMicNotifSnapshot
+        val isCallActive: Boolean
     )
 
     private data class OverlaySyncState(
@@ -850,8 +562,7 @@ class EquiliserDspService : Service() {
         val frame: com.equiliser.dsp.model.VisualizerFrame,
         val uiVisible: Boolean,
         val screenInteractive: Boolean,
-        val isAudioActuallyPlaying: Boolean,
-        val sessionActiveOverride: Boolean = false
+        val isAudioActuallyPlaying: Boolean
     )
 
     private data class PillOverlaySyncState(
@@ -867,33 +578,9 @@ class EquiliserDspService : Service() {
         val startedAsFg = intent?.getBooleanExtra(EXTRA_STARTED_AS_FOREGROUND, false) == true
         val mustPromoteForContract = startTracker.onStartCommand(startedAsFg)
 
-        // Handle explicit notification actions for Live Mic before evaluating FGS promotion state
-        when (intent?.action) {
-            ACTION_TOGGLE_LIVE_MIC_MUTE -> {
-                if (app.liveMicEngine.isOnAirActive) {
-                    app.liveMicEngine.toggleMuted()
-                }
-            }
-            ACTION_STOP_LIVE_MIC -> {
-                app.liveMicEngine.stopLiveMic()
-                cancelLiveMicNotification(this)
-            }
-        }
-
         val isCallActive = cfg.callClarityEnabled && app.dspEngine.isCallActiveFlow.value
-        val isLiveMicActive = app.liveMicEngine.isOnAirActive
 
-        if (isLiveMicActive && !startTracker.isStopRequested()) {
-            ensureNotificationChannels()
-            promoteForeground(
-                notification = buildLiveMicNotification(cfg, app.liveMicEngine.runtimeStateFlow.value),
-                notifId = LIVE_MIC_NOTIFICATION_ID
-            )
-            if (cfg.dspEnabled) {
-                app.ensureSessionActive()
-            }
-        } else if (cfg.dspEnabled && !startTracker.isStopRequested() && (cfg.permanentBackgroundMode || isCallActive)) {
-            cancelLiveMicNotification(this)
+        if (cfg.dspEnabled && !startTracker.isStopRequested() && (cfg.permanentBackgroundMode || isCallActive)) {
             ensureNotificationChannels()
             val targetNotifId = if (isCallActive) CALL_NOTIFICATION_ID else NOTIFICATION_ID
             promoteForeground(
@@ -914,8 +601,8 @@ class EquiliserDspService : Service() {
             promoteForeground(buildFallbackNotification(), NOTIFICATION_ID)
         }
 
-        val shouldStayAlive = isLiveMicActive ||
-            (cfg.dspEnabled && !startTracker.isStopRequested() && (app.isSessionActive || cfg.permanentBackgroundMode || isCallActive || mediaProjectionModeActive))
+        val shouldStayAlive = cfg.dspEnabled && !startTracker.isStopRequested() &&
+            (app.isSessionActive || cfg.permanentBackgroundMode || isCallActive || mediaProjectionModeActive)
         if (!shouldStayAlive || startTracker.isStopRequested()) {
             if (::edgeOverlayController.isInitialized) {
                 edgeOverlayController.detach()
@@ -933,8 +620,7 @@ class EquiliserDspService : Service() {
             ACTION_SESSION_OPENED -> {
                 val sid = intent.getIntExtra(EXTRA_SESSION_ID, -1)
                 val pkg = intent.getStringExtra(EXTRA_PACKAGE_NAME)
-                val liveMicSid = app.liveMicEngine.activeAudioTrackSessionId
-                if (sid > 0 && (liveMicSid <= 0 || sid != liveMicSid)) {
+                if (sid > 0) {
                     app.dspEngine.onAppAudioSessionOpened(sid, pkg)
                     app.visualizerEngine.refreshCaptureSession()
                 }
@@ -949,80 +635,16 @@ class EquiliserDspService : Service() {
             ACTION_SET_MEDIA_PROJECTION -> {
                 mediaProjectionModeActive = intent.getBooleanExtra(EXTRA_MEDIA_PROJECTION_ACTIVE, false)
                 ensureNotificationChannels()
-                if (isLiveMicActive) {
-                    promoteForeground(
-                        notification = buildLiveMicNotification(cfg, app.liveMicEngine.runtimeStateFlow.value),
-                        notifId = LIVE_MIC_NOTIFICATION_ID
-                    )
-                } else {
-                    promoteForeground(
-                        notification = buildServiceNotification(
-                            cfg = cfg,
-                            idleSuspended = false,
-                            isCallActive = isCallActive
-                        ),
-                        notifId = if (isCallActive) CALL_NOTIFICATION_ID else NOTIFICATION_ID
-                    )
-                }
-            }
-            ACTION_LIVE_MIC_SYNC, ACTION_TOGGLE_LIVE_MIC_MUTE -> {
-                if (isLiveMicActive) {
-                    ensureNotificationChannels()
-                    promoteForeground(
-                        notification = buildLiveMicNotification(cfg, app.liveMicEngine.runtimeStateFlow.value),
-                        notifId = LIVE_MIC_NOTIFICATION_ID
-                    )
-                } else if (cfg.dspEnabled && (cfg.permanentBackgroundMode || isCallActive || mediaProjectionModeActive)) {
-                    cancelLiveMicNotification(this)
-                    ensureNotificationChannels()
-                    promoteForeground(
-                        notification = buildServiceNotification(
-                            cfg = cfg,
-                            idleSuspended = app.dspEngine.isIdleAutoSuspendedFlow.value && !isCallActive,
-                            isCallActive = isCallActive
-                        ),
-                        notifId = if (isCallActive) CALL_NOTIFICATION_ID else NOTIFICATION_ID
-                    )
-                } else if (cfg.dspEnabled && app.isSessionActive) {
-                    demoteForegroundAndClearNotifications()
-                    return START_NOT_STICKY
-                } else {
-                    if (mustPromoteForContract) {
-                        scheduleSafeStop(startId = startId, demoteBeforeStop = false)
-                    } else {
-                        demoteForegroundAndClearNotifications()
-                        stopSelf(startId)
-                    }
-                    return START_NOT_STICKY
-                }
-            }
-            ACTION_STOP_LIVE_MIC -> {
-                if (cfg.dspEnabled && (cfg.permanentBackgroundMode || isCallActive || mediaProjectionModeActive)) {
-                    cancelLiveMicNotification(this)
-                    ensureNotificationChannels()
-                    promoteForeground(
-                        notification = buildServiceNotification(
-                            cfg = cfg,
-                            idleSuspended = app.dspEngine.isIdleAutoSuspendedFlow.value && !isCallActive,
-                            isCallActive = isCallActive
-                        ),
-                        notifId = if (isCallActive) CALL_NOTIFICATION_ID else NOTIFICATION_ID
-                    )
-                } else if (cfg.dspEnabled && app.isSessionActive) {
-                    demoteForegroundAndClearNotifications()
-                    return START_NOT_STICKY
-                } else {
-                    if (mustPromoteForContract) {
-                        scheduleSafeStop(startId = startId, demoteBeforeStop = false)
-                    } else {
-                        demoteForegroundAndClearNotifications()
-                        stopSelf(startId)
-                    }
-                    return START_NOT_STICKY
-                }
+                promoteForeground(
+                    notification = buildServiceNotification(
+                        cfg = cfg,
+                        idleSuspended = false,
+                        isCallActive = isCallActive
+                    ),
+                    notifId = if (isCallActive) CALL_NOTIFICATION_ID else NOTIFICATION_ID
+                )
             }
             ACTION_STOP_SERVICE -> {
-                app.liveMicEngine.stopLiveMic()
                 if (mustPromoteForContract) {
                     configSyncJob?.cancel()
                     overlayJob?.cancel()
@@ -1042,8 +664,7 @@ class EquiliserDspService : Service() {
             }
         }
 
-        val sticky = isLiveMicActive ||
-            ((cfg.permanentBackgroundMode || isCallActive || mediaProjectionModeActive) && cfg.dspEnabled)
+        val sticky = (cfg.permanentBackgroundMode || isCallActive || mediaProjectionModeActive) && cfg.dspEnabled
         return if (sticky) START_STICKY else START_NOT_STICKY
     }
 
@@ -1051,16 +672,6 @@ class EquiliserDspService : Service() {
         val app = application as EquiliserApp
         val cfg = app.repository.configFlow.value
         val isCallActive = cfg.callClarityEnabled && app.dspEngine.isCallActiveFlow.value
-        val isLiveMicActive = app.liveMicEngine.isOnAirActive
-        if (isLiveMicActive) {
-            ensureNotificationChannels()
-            promoteForeground(
-                notification = buildLiveMicNotification(cfg, app.liveMicEngine.runtimeStateFlow.value),
-                notifId = LIVE_MIC_NOTIFICATION_ID
-            )
-            super.onTaskRemoved(rootIntent)
-            return
-        }
         if ((!cfg.permanentBackgroundMode && !isCallActive) || !cfg.dspEnabled) {
             shutdownCompletely()
         } else {
@@ -1099,13 +710,6 @@ class EquiliserDspService : Service() {
         configSyncJob?.cancel()
         overlayJob?.cancel()
         pillOverlayJob?.cancel()
-        liveMicHudJob?.cancel()
-        liveMicTelemetryHudJob?.cancel()
-        (application as? EquiliserApp)?.liveMicEngine?.attachHardwareButtonController(null)
-        liveMicHardwareButtonController?.release()
-        liveMicHardwareButtonController = null
-        liveMicHudOverlayController?.dismiss()
-        liveMicHudOverlayController = null
         if (::edgeOverlayController.isInitialized) {
             edgeOverlayController.detach()
         }
@@ -1144,15 +748,10 @@ class EquiliserDspService : Service() {
         val app = application as EquiliserApp
         val cfg = app.repository.configFlow.value
         val callActiveForNotif = cfg.callClarityEnabled && app.dspEngine.isCallActiveFlow.value
-        val liveMicActive = app.liveMicEngine.isOnAirActive
         if (!callActiveForNotif) {
             cancelCallNotification(this)
         }
-        if (!liveMicActive) {
-            cancelLiveMicNotification(this)
-        }
-        if (!liveMicActive &&
-            !startTracker.hasPendingForegroundStarts() &&
+        if (!startTracker.hasPendingForegroundStarts() &&
             ((!cfg.permanentBackgroundMode && !callActiveForNotif) || !cfg.dspEnabled)
         ) {
             app.liteRtClassifier.release()
@@ -1176,15 +775,12 @@ class EquiliserDspService : Service() {
             val app = application as EquiliserApp
             val cfg = app.repository.configFlow.value
             val isCallActive = cfg.callClarityEnabled && app.dspEngine.isCallActiveFlow.value
-            val isLiveMicActive = app.liveMicEngine.isOnAirActive
             if (startTracker.hasPendingForegroundStarts()) {
                 return@Runnable
             }
-            val shouldStop = !isLiveMicActive && (
-                startTracker.isStopRequested() ||
-                    !cfg.dspEnabled ||
-                    (!app.isSessionActive && !cfg.permanentBackgroundMode && !isCallActive)
-                )
+            val shouldStop = startTracker.isStopRequested() ||
+                !cfg.dspEnabled ||
+                (!app.isSessionActive && !cfg.permanentBackgroundMode && !isCallActive)
             if (!shouldStop) {
                 return@Runnable
             }
@@ -1370,18 +966,9 @@ class EquiliserDspService : Service() {
     }
 
     private fun promoteForeground(notification: Notification, notifId: Int = NOTIFICATION_ID) {
-        val app = application as EquiliserApp
-        val hasRecordPerm = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
-        val liveMicOnAir = app.liveMicEngine.isOnAirActive
         val primaryResult = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val fgType = resolveForegroundServiceType(
-                    sdkInt = Build.VERSION.SDK_INT,
-                    isLiveMicOnAir = liveMicOnAir,
-                    hasRecordAudioPermission = hasRecordPerm,
                     isMediaProjectionActive = mediaProjectionModeActive
                 )
                 ServiceCompat.startForeground(
@@ -1501,191 +1088,12 @@ class EquiliserDspService : Service() {
                     setSound(null, null)
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 }
-                val liveMicChannel = NotificationChannel(
-                    CHANNEL_ID_LIVE_MIC,
-                    "Pro Live Mic ON AIR",
-                    NotificationManager.IMPORTANCE_DEFAULT
-                ).apply {
-                    description = "Keeps real-time Pro Live Mic active in the background with quick Mute and Stop controls"
-                    setShowBadge(false)
-                    enableVibration(false)
-                    enableLights(false)
-                    setSound(null, null)
-                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                }
-                val liveMicHudChannel = NotificationChannel(
-                    CHANNEL_ID_LIVE_MIC_HUD,
-                    "Lock-Screen Live Mic Animation",
-                    NotificationManager.IMPORTANCE_HIGH
-                ).apply {
-                    description = "Displays the silent SPEAK • MIC ON / MIC OFF visual HUD over the lock screen"
-                    setShowBadge(false)
-                    enableVibration(false)
-                    enableLights(false)
-                    setSound(null, null)
-                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                }
                 nm.createNotificationChannel(silentChannel)
                 nm.createNotificationChannel(callPriorityChannel)
-                nm.createNotificationChannel(liveMicChannel)
-                nm.createNotificationChannel(liveMicHudChannel)
             }
         }.onFailure {
             CrashReporter.recordNonFatal(this, "ensureNotificationChannels", it)
         }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun launchLockScreenMicHud(
-        mode: LiveMicHudMode,
-        venueLabel: String,
-        echoShieldActive: Boolean,
-        isRecording: Boolean = false,
-        divineBedActive: Boolean = false,
-        notificationOnly: Boolean = false
-    ) {
-        // Briefly wake the screen so the lock-screen animation lights up immediately on Vol+/Vol-
-        if (!notificationOnly) {
-            runCatching {
-                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
-                if (pm != null && !pm.isInteractive) {
-                    val screenWake = pm.newWakeLock(
-                        PowerManager.SCREEN_DIM_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
-                        "EquiliserPro:LiveMicHudWake"
-                    )
-                    screenWake.acquire(2_400L)
-                }
-            }
-        }
-
-        val hudIntent = LockScreenMicActivity.createIntent(
-            context = this,
-            mode = mode,
-            venueLabel = venueLabel,
-            echoShieldActive = echoShieldActive,
-            isRecording = isRecording,
-            divineBedActive = divineBedActive
-        )
-
-        // Post high-priority Full-Screen Intent notification FIRST (Android 10-15+ BAL compliant)
-        runCatching {
-            ensureNotificationChannels()
-            val fullScreenPending = PendingIntent.getActivity(
-                this,
-                112,
-                hudIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            val recBadge = if (isRecording) " • REC" else ""
-            val title = if (mode == LiveMicHudMode.MIC_ON) "MIC LIVE$recBadge" else "MIC MUTED"
-            val bedTag = if (divineBedActive) " • Divine Bed" else ""
-            val sub = if (mode == LiveMicHudMode.MIC_ON) {
-                "Zero-Echo • $venueLabel$bedTag • Vol − to Mute"
-            } else {
-                "Standby Armed • Press Vol + anytime to Speak"
-            }
-            val builder = NotificationCompat.Builder(this, CHANNEL_ID_LIVE_MIC_HUD)
-                .setSmallIcon(R.drawable.ic_equalizer_notif)
-                .setContentTitle(title)
-                .setContentText(sub)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_CALL)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setSilent(true)
-                .setAutoCancel(true)
-                .setTimeoutAfter(if (mode == LiveMicHudMode.MIC_ON) 4_000L else 1_800L)
-                .setContentIntent(fullScreenPending)
-            if (!notificationOnly) {
-                builder.setFullScreenIntent(fullScreenPending, true)
-            }
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            nm?.notify(LIVE_MIC_HUD_NOTIFICATION_ID, builder.build())
-        }
-
-        // Direct activity launch fallback for OEM ROMs where overlay/BAL exemption allows instant draw
-        if (!notificationOnly) {
-            runCatching {
-                startActivity(hudIntent)
-            }
-        }
-    }
-
-    private fun buildLiveMicNotification(
-        cfg: PersistedDspConfig,
-        runtime: LiveMicRuntimeSnapshot
-    ): Notification {
-        val openAppPending = PendingIntent.getActivity(
-            this,
-            106,
-            Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val muteTogglePending = PendingIntent.getService(
-            this,
-            107,
-            Intent(this, EquiliserDspService::class.java).apply {
-                action = ACTION_TOGGLE_LIVE_MIC_MUTE
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val stopMicPending = PendingIntent.getService(
-            this,
-            108,
-            Intent(this, EquiliserDspService::class.java).apply {
-                action = ACTION_STOP_LIVE_MIC
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val app = application as? EquiliserApp
-        val isRec = app?.liveMicEngine?.studioRecorder?.isRecording == true
-        val recSuffix = if (isRec) " • REC" else ""
-        val title = when {
-            runtime.isMuted && cfg.liveMicConfig.hardwareButtonControlEnabled ->
-                "Equiliser Pro • Mic Standby (Vol+ Speak)$recSuffix"
-            runtime.isMuted ->
-                "Equiliser Pro • Live Mic Muted$recSuffix"
-            else ->
-                "Equiliser Pro • MIC LIVE$recSuffix"
-        }
-        val presetName = LiveMicPresetId.fromId(cfg.liveMicConfig.activePresetId).title
-        val outputName = runtime.activeOutputRouteName.ifBlank { "External Speaker" }
-        val latencyLabel = if (runtime.estimatedLatencyMs > 0.1f) {
-            "${runtime.estimatedLatencyMs.roundToInt()} ms"
-        } else {
-            "Low Latency"
-        }
-        val btnHint = if (cfg.liveMicConfig.hardwareButtonControlEnabled) {
-            if (cfg.liveMicConfig.volumeButtonMode == LiveMicVolumeButtonMode.EITHER_KEY_TOGGLES) {
-                " • Vol± Toggle"
-            } else {
-                " • Vol+ ON / Vol− OFF"
-            }
-        } else {
-            ""
-        }
-        val subtitle = "$presetName • $outputName • $latencyLabel$btnHint"
-        val muteLabel = if (runtime.isMuted) "Speak (ON)" else "Mic Off"
-
-        return NotificationCompat.Builder(this, CHANNEL_ID_LIVE_MIC)
-            .setSmallIcon(R.drawable.ic_equalizer_notif)
-            .setContentTitle(title)
-            .setContentText(subtitle)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(subtitle))
-            .setShowWhen(false)
-            .setContentIntent(openAppPending)
-            .addAction(0, muteLabel, muteTogglePending)
-            .addAction(0, "Stop Mic", stopMicPending)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .build()
     }
 
     private fun buildServiceNotification(
