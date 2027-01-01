@@ -746,7 +746,7 @@ internal fun StageDivineBedCard(
                 }
             }
 
-            // Bed Volume Slider (default 22%)
+            // Bed Volume Slider (0-100%, default 22%)
             StudioPrecisionSlider(
                 label = stringResource(R.string.live_mic_divine_bed_volume),
                 value = config.divineBedVolumePercent,
@@ -757,6 +757,41 @@ internal fun StageDivineBedCard(
                 accentEnd = tokens.accentPrimary,
                 sliderTestTag = "live_mic_divine_bed_volume_slider"
             )
+
+            // 3-Second Solo "Test bed" Preview Button
+            OutlinedButton(
+                onClick = {
+                    viewModel.playUiTap(view)
+                    viewModel.runLiveMicDivineBedTest3s()
+                },
+                enabled = !bedState.isBedTestRunning,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("live_mic_divine_bed_test_btn"),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.65f)),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = if (bedState.isBedTestRunning) AccentAmber.copy(alpha = 0.16f) else Color.Transparent,
+                    contentColor = AccentAmber
+                )
+            ) {
+                Icon(
+                    imageVector = AppIcons.MusicNote,
+                    contentDescription = null,
+                    tint = AccentAmber,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(
+                        if (bedState.isBedTestRunning) R.string.live_mic_testing_bed_btn
+                        else R.string.live_mic_test_bed_btn
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
 
             // Auto-Ducking Depth Slider (-4 dB to -18 dB, default -10 dB)
             StudioPrecisionSlider(

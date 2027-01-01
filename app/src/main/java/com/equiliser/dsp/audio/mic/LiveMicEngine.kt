@@ -11,6 +11,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioTimestamp
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
@@ -117,7 +118,15 @@ data class LiveMicRuntimeSnapshot(
     val isPocketModeActive: Boolean = false,
     val isStandbyArmed: Boolean = false,
     val sessionUptimeSec: Long = 0L,
-    val crowdSuppressionDb: Float = 0f
+    val crowdSuppressionDb: Float = 0f,
+    val captureToRenderLatencyMs: Float = 0f,
+    val droppedStaleBlocks: Long = 0L,
+    val stageCaptureMs: Float = 0f,
+    val stageAecMs: Float = 0f,
+    val stageIsolatorMs: Float = 0f,
+    val stageDspMs: Float = 0f,
+    val stageWriteMs: Float = 0f,
+    val erleDb: Float = 0f
 )
 
 enum class LiveMicDeviceRoleBadge {
@@ -409,9 +418,27 @@ class LiveMicEngine(
     @Volatile
     private var stopOnAirAfterCalibration: Boolean = false
     @Volatile
+    private var pendingEchoTestStart: Boolean = false
+    @Volatile
+    private var bedTestSoloUntilElapsedMs: Long = 0L
+    @Volatile
     private var deviceCallbackRegistered: Boolean = false
     @Volatile
     private var lastDeviceHotplugRestartMs: Long = 0L
+
+    // Real-time zero-alloc per-stage latency tracker & >80 ms stale-buffer drop controller
+    val latencyController: LiveMicLatencyController = LiveMicLatencyController()
+
+    // Standalone Divine Bed playback worker (so Divine Bed plays audibly even while OFF AIR or on phone speaker)
+    private val bedOnlyLock = Any()
+    private val bedOnlyStopRequested = AtomicBoolean(false)
+    private val bedOnlyGenCounter = AtomicLong(0L)
+    private var bedOnlyThread: Thread? = null
+    @Volatile
+    private var bedOnlyTestMode: Boolean = false
+    @Volatile
+    private var bedOnlyTestEndMs: Long = 0L
+    private var standaloneEchoTestThread: Thread? = null
 
     // Part 2 Engines: Zero-GC Divine & Stage Background Bed + Lock-Free Studio Voice Recorder
     val divineBedEngine: LiveMicDivineBedEngine = LiveMicDivineBedEngine(sampleRateHz = queryNativeSampleRate())
@@ -838,6 +865,9 @@ class LiveMicEngine(
     private val _calibrationStateFlow = MutableStateFlow(RoomCalibrationState())
     val calibrationStateFlow: StateFlow<RoomCalibrationState> = _calibrationStateFlow.asStateFlow()
 
+    private val _echoTestStateFlow = MutableStateFlow(EchoTestState())
+    val echoTestStateFlow: StateFlow<EchoTestState> = _echoTestStateFlow.asStateFlow()
+
     init {
         refreshConnectedAudioDevices()
         syncPart2EnginesFromConfig(currentConfig)
@@ -875,10 +905,15 @@ class LiveMicEngine(
     }
 
     private fun syncPart2EnginesFromConfig(cfg: LiveMicConfig) {
-        divineBedEngine.enabled = cfg.divineBedEnabled
+        val isTestingBed = bedOnlyTestMode ||
+            (bedTestSoloUntilElapsedMs > SystemClock.elapsedRealtime())
+        if (!isTestingBed) {
+            divineBedEngine.enabled = cfg.divineBedEnabled
+            divineBedEngine.volumePercent = cfg.divineBedVolumePercent
+            divineBedEngine.bypassDuckingForTest = false
+        }
         divineBedEngine.preset = cfg.divineBedPreset
         divineBedEngine.scale = cfg.divineBedScale
-        divineBedEngine.volumePercent = cfg.divineBedVolumePercent
         divineBedEngine.autoDuckDepthDb = cfg.divineBedAutoDuckDepthDb
 
         studioRecorder.preferredFormat = cfg.studioRecorderFormat
@@ -896,8 +931,10 @@ class LiveMicEngine(
             volumePercent = cfg.divineBedVolumePercent,
             autoDuckDepthDb = cfg.divineBedAutoDuckDepthDb,
             customTrackLoaded = divineBedEngine.hasCustomTrackLoaded(),
-            customTrackName = divineBedEngine.currentCustomTrackName().ifBlank { cfg.divineBedCustomTrackName }
+            customTrackName = divineBedEngine.currentCustomTrackName().ifBlank { cfg.divineBedCustomTrackName },
+            isBedTestRunning = isTestingBed
         )
+        syncStandaloneDivineBedPlayback()
     }
 
     /**
@@ -1004,6 +1041,310 @@ class LiveMicEngine(
             setMuted(false)
         }
         return true
+    }
+
+    /**
+     * Plays a short ~300 ms diagnostic chirp and measures returning acoustic echo in dB + delay in ms.
+     * Works both while ON AIR (inline inside the live audio loop) and while OFF AIR (via a dedicated
+     * 1-second capture+playback worker) without risking howling feedback.
+     */
+    fun startEchoTest(): Boolean {
+        if (_echoTestStateFlow.value.isRunning) return true
+        if (!hasRecordAudioPermission()) {
+            _echoTestStateFlow.value = EchoTestState(
+                isRunning = false,
+                errorMessage = "Grant Microphone permission to run Echo Test."
+            )
+            return false
+        }
+
+        _echoTestStateFlow.value = EchoTestState(
+            isRunning = true,
+            summary = "Playing chirp & measuring echo…"
+        )
+
+        if (isOnAirDesired && audioThread?.isAlive == true) {
+            pendingEchoTestStart = true
+            return true
+        }
+
+        // OFF AIR quick standalone chirp test
+        stopStandaloneDivineBedPlayback(waitForJoin = true)
+        val worker = Thread(
+            { runStandaloneEchoTest() },
+            "EquiliserEchoTest"
+        ).apply { isDaemon = true }
+        standaloneEchoTestThread = worker
+        worker.start()
+        return true
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun runStandaloneEchoTest() {
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
+        val cfg = currentConfig
+        val effectiveOutput = resolveEffectiveOutputForSafety(currentOutput, cfg)
+        val preferredOutput = if (isBuiltInPhoneSpeaker(effectiveOutput)) {
+            null
+        } else {
+            resolvePreferredOutputDevice(effectiveOutput, cfg)
+        }
+        val (preferredInput, _) = resolvePreferredInputDevice(
+            preference = cfg.capsulePreference,
+            pocketMode = cfg.pocketEarphoneToBtSpeakerEnabled,
+            preferredInputDeviceKey = cfg.preferredInputDeviceKey
+        )
+        val isBluetoothOutput = OutputRoutePresetResolver.isBluetoothMediaOutputType(
+            preferredOutput?.type ?: effectiveOutput.rawDeviceType
+        )
+        val activeSr = queryNativeSampleRate()
+        val blockFrames = queryNativeFramesPerBuffer().coerceIn(128, 256)
+
+        val recHandle = openAudioRecord(activeSr, cfg, preferredInput, blockFrames, isBluetoothOutput)
+        val trackHandle = if (recHandle != null) {
+            openAudioTrack(activeSr, cfg, blockFrames, preferredOutput, isBluetoothOutput)
+        } else {
+            null
+        }
+        if (recHandle == null || trackHandle == null) {
+            recHandle?.record?.let { runCatching { it.release() } }
+            trackHandle?.track?.let { runCatching { it.release() } }
+            _echoTestStateFlow.value = EchoTestState(
+                isRunning = false,
+                errorMessage = "Unable to access mic/speaker for Echo Test."
+            )
+            syncStandaloneDivineBedPlayback()
+            return
+        }
+
+        val record = recHandle.record
+        val track = trackHandle.track
+        val monoBuf = FloatArray(blockFrames)
+        val monoShort = if (recHandle.useFloat) null else ShortArray(blockFrames)
+        val stereoBuf = FloatArray(blockFrames * 2)
+        val stereoShort = if (trackHandle.useFloat) null else ShortArray(blockFrames * 2)
+        val calibrator = LiveMicRoomCalibrator(sampleRateHz = activeSr)
+        calibrator.startQuickEchoTest()
+
+        try {
+            record.startRecording()
+            track.play()
+            drainStaleRecordBuffers(record, recHandle.useFloat, monoBuf, monoShort, blockFrames, maxAttempts = 6)
+
+            val deadlineMs = SystemClock.elapsedRealtime() + 2_200L
+            while (calibrator.isRunning && SystemClock.elapsedRealtime() < deadlineMs) {
+                val read = readMonoBlockZeroAlloc(record, recHandle.useFloat, monoBuf, monoShort, blockFrames)
+                if (read <= 0) break
+                val finished = calibrator.processBlock(monoBuf, stereoBuf, read)
+                writeStereoBlockZeroAlloc(track, trackHandle.useFloat, stereoBuf, stereoShort, read)
+                if (finished) break
+            }
+            val result = calibrator.computeEchoTestResult()
+            _echoTestStateFlow.value = EchoTestState(
+                isRunning = false,
+                measuredEchoDb = result.measuredEchoDb,
+                measuredDelayMs = result.measuredDelayMs,
+                summary = result.summary,
+                errorMessage = null
+            )
+            Log.i(TAG, "EchoTest result: ${result.summary}")
+        } catch (t: Throwable) {
+            _echoTestStateFlow.value = EchoTestState(
+                isRunning = false,
+                errorMessage = "Echo Test interrupted: ${t.message ?: "audio error"}"
+            )
+        } finally {
+            runCatching { record.stop(); record.release() }
+            runCatching { track.pause(); track.flush(); track.stop(); track.release() }
+            syncStandaloneDivineBedPlayback()
+        }
+    }
+
+    /**
+     * Plays 3 seconds of the selected Divine Background Bed alone (unducked) so the user can
+     * verify audio output and level immediately—works both while ON AIR and while OFF AIR.
+     */
+    fun startDivineBedTest3Seconds(): Boolean {
+        val cfg = currentConfig
+        val previewVol = if (cfg.divineBedVolumePercent <= 1f) 45f else cfg.divineBedVolumePercent
+        val endMs = SystemClock.elapsedRealtime() + 3_000L
+
+        if (isOnAirDesired && audioThread?.isAlive == true) {
+            divineBedEngine.volumePercent = previewVol
+            divineBedEngine.enabled = true
+            divineBedEngine.bypassDuckingForTest = true
+            bedTestSoloUntilElapsedMs = endMs
+            _divineBedStateFlow.value = _divineBedStateFlow.value.copy(isBedTestRunning = true)
+            return true
+        }
+
+        divineBedEngine.volumePercent = previewVol
+        divineBedEngine.enabled = true
+        divineBedEngine.bypassDuckingForTest = true
+        bedOnlyTestMode = true
+        bedOnlyTestEndMs = endMs
+        _divineBedStateFlow.value = _divineBedStateFlow.value.copy(isBedTestRunning = true)
+        syncStandaloneDivineBedPlayback()
+        return true
+    }
+
+    private fun syncStandaloneDivineBedPlayback() {
+        val shouldRunStandalone = !isOnAirDesired && (currentConfig.divineBedEnabled || bedOnlyTestMode)
+        if (shouldRunStandalone) {
+            startStandaloneDivineBedPlayback()
+        } else if (!isOnAirDesired && !bedOnlyTestMode) {
+            // Let bed fade out smoothly (~450 ms) inside the worker if currently running
+            if (bedOnlyThread?.isAlive != true) {
+                divineBedEngine.enabled = false
+            }
+        }
+    }
+
+    private fun startStandaloneDivineBedPlayback() {
+        synchronized(bedOnlyLock) {
+            if (bedOnlyThread?.isAlive == true && !bedOnlyStopRequested.get()) {
+                return
+            }
+            val gen = bedOnlyGenCounter.incrementAndGet()
+            bedOnlyStopRequested.set(false)
+            val worker = Thread(
+                { runStandaloneDivineBedLoop(gen) },
+                "EquiliserDivineBed-$gen"
+            ).apply { isDaemon = true }
+            bedOnlyThread = worker
+            worker.start()
+        }
+    }
+
+    private fun stopStandaloneDivineBedPlayback(waitForJoin: Boolean) {
+        val threadToJoin: Thread?
+        synchronized(bedOnlyLock) {
+            bedOnlyGenCounter.incrementAndGet()
+            bedOnlyStopRequested.set(true)
+            bedOnlyTestMode = false
+            bedOnlyTestEndMs = 0L
+            threadToJoin = bedOnlyThread
+            bedOnlyThread = null
+        }
+        divineBedEngine.bypassDuckingForTest = false
+        if (waitForJoin && threadToJoin != null && threadToJoin !== Thread.currentThread()) {
+            runCatching { threadToJoin.join(350L) }
+        }
+        if (_divineBedStateFlow.value.isBedTestRunning && bedTestSoloUntilElapsedMs <= SystemClock.elapsedRealtime()) {
+            _divineBedStateFlow.value = _divineBedStateFlow.value.copy(isBedTestRunning = false)
+        }
+    }
+
+    private fun runStandaloneDivineBedLoop(expectedGen: Long) {
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
+        val activeSr = queryNativeSampleRate()
+        val blockFrames = queryNativeFramesPerBuffer().coerceIn(256, 512)
+        val cfg = currentConfig
+        val effectiveOutput = resolveEffectiveOutputForSafety(currentOutput, cfg)
+        val preferredOutput = if (isBuiltInPhoneSpeaker(effectiveOutput)) {
+            null
+        } else {
+            resolvePreferredOutputDevice(effectiveOutput, cfg)
+        }
+        val isBluetoothOutput = OutputRoutePresetResolver.isBluetoothMediaOutputType(
+            preferredOutput?.type ?: effectiveOutput.rawDeviceType
+        )
+
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .build()
+        val encodings = intArrayOf(AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_16BIT)
+        var track: AudioTrack? = null
+        var useFloat = true
+
+        for (encoding in encodings) {
+            val bytesPerFrame = (if (encoding == AudioFormat.ENCODING_PCM_FLOAT) 4 else 2) * 2
+            val minBytes = AudioTrack.getMinBufferSize(activeSr, AudioFormat.CHANNEL_OUT_STEREO, encoding)
+            if (minBytes <= 0) continue
+            val desiredBytes = max(minBytes, blockFrames * bytesPerFrame * (if (isBluetoothOutput) 4 else 3))
+            val alignedBytes = ((desiredBytes + bytesPerFrame - 1) / bytesPerFrame) * bytesPerFrame
+            val created = runCatching {
+                val fmt = AudioFormat.Builder()
+                    .setEncoding(encoding)
+                    .setSampleRate(activeSr)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                    .build()
+                val t = AudioTrack.Builder()
+                    .setAudioAttributes(attrs)
+                    .setAudioFormat(fmt)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .setBufferSizeInBytes(alignedBytes)
+                    .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_NONE)
+                    .build()
+                if (t.state == AudioTrack.STATE_INITIALIZED) {
+                    if (preferredOutput != null) {
+                        runCatching { t.setPreferredDevice(preferredOutput) }
+                    }
+                    runCatching { t.setVolume(1.0f) }
+                    t
+                } else {
+                    t.release()
+                    null
+                }
+            }.getOrNull()
+            if (created != null) {
+                track = created
+                useFloat = encoding == AudioFormat.ENCODING_PCM_FLOAT
+                break
+            }
+        }
+
+        if (track == null) {
+            bedOnlyTestMode = false
+            divineBedEngine.bypassDuckingForTest = false
+            _divineBedStateFlow.value = _divineBedStateFlow.value.copy(isBedTestRunning = false)
+            return
+        }
+
+        val stereoBuf = FloatArray(blockFrames * 2)
+        val stereoShort = if (useFloat) null else ShortArray(blockFrames * 2)
+
+        try {
+            track.play()
+            while (!bedOnlyStopRequested.get() && bedOnlyGenCounter.get() == expectedGen && !isOnAirDesired) {
+                val nowMs = SystemClock.elapsedRealtime()
+                if (bedOnlyTestMode && nowMs >= bedOnlyTestEndMs) {
+                    bedOnlyTestMode = false
+                    divineBedEngine.bypassDuckingForTest = false
+                    divineBedEngine.volumePercent = currentConfig.divineBedVolumePercent
+                    divineBedEngine.enabled = currentConfig.divineBedEnabled
+                    _divineBedStateFlow.value = _divineBedStateFlow.value.copy(isBedTestRunning = false)
+                }
+
+                val hasAudio = divineBedEngine.renderStereoBlock(
+                    outStereo = stereoBuf,
+                    frameCount = blockFrames,
+                    isHumanSpeech = false
+                )
+                if (!hasAudio && !currentConfig.divineBedEnabled && !bedOnlyTestMode) {
+                    break
+                }
+                writeStereoBlockZeroAlloc(
+                    track = track,
+                    useFloat = useFloat,
+                    inStereoFloat = stereoBuf,
+                    scratchShort = stereoShort,
+                    frameCount = blockFrames
+                )
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Standalone Divine Bed playback stopped: ${t.message}")
+        } finally {
+            runCatching { track.pause(); track.flush(); track.stop(); track.release() }
+            if (bedOnlyGenCounter.get() == expectedGen) {
+                bedOnlyTestMode = false
+                divineBedEngine.bypassDuckingForTest = false
+                divineBedEngine.volumePercent = currentConfig.divineBedVolumePercent
+                divineBedEngine.enabled = currentConfig.divineBedEnabled
+                _divineBedStateFlow.value = _divineBedStateFlow.value.copy(isBedTestRunning = false)
+            }
+        }
     }
 
     /**
@@ -1125,6 +1466,7 @@ class LiveMicEngine(
                 prev.inputSource != sanitized.inputSource ||
                     prev.capsulePreference != sanitized.capsulePreference ||
                     prev.bufferProfile != sanitized.bufferProfile ||
+                    prev.lowLatencyMode != sanitized.lowLatencyMode ||
                     prev.pocketEarphoneToBtSpeakerEnabled != sanitized.pocketEarphoneToBtSpeakerEnabled ||
                     prev.preferredInputDeviceKey != sanitized.preferredInputDeviceKey ||
                     prev.preferredOutputDeviceKey != sanitized.preferredOutputDeviceKey
@@ -1346,10 +1688,12 @@ class LiveMicEngine(
 
     fun stopOnAir() {
         stopOnAirInternal(safetyOverride = null, messageOverride = null)
+        syncStandaloneDivineBedPlayback()
     }
 
     fun stopLiveMic() {
-        stopOnAir()
+        stopStandaloneDivineBedPlayback(waitForJoin = true)
+        stopOnAirInternal(safetyOverride = null, messageOverride = null)
     }
 
     fun toggleOnAir(): Boolean {
@@ -1410,7 +1754,7 @@ class LiveMicEngine(
     }
 
     fun release() {
-        stopOnAir()
+        stopLiveMic()
         studioRecorder.release()
     }
 
@@ -1489,6 +1833,8 @@ class LiveMicEngine(
     }
 
     private fun startPipelineLocked() {
+        // Hand off Divine Bed cleanly from standalone player into composite live mic loop (no double playback)
+        stopStandaloneDivineBedPlayback(waitForJoin = true)
         val gen = generationCounter.incrementAndGet()
         stopRequested.set(false)
         registerHotplugCallbackLocked()
@@ -1911,8 +2257,9 @@ class LiveMicEngine(
             if (minBytes <= 0) continue
 
             // Tight glitch-free capture ring buffer (prevents 1-3s stale audio buildup when BT AudioTrack stalls)
-            val minSafeBytes = (minBytes * 1.25f).roundToInt()
-            val desiredBytes = max(minSafeBytes, targetBlockFrames * bytesPerSample * 4)
+            val minSafeBytes = (minBytes * (if (cfg.lowLatencyMode) 1.0f else 1.15f)).roundToInt()
+            val captureBlocks = if (cfg.lowLatencyMode) 2 else 3
+            val desiredBytes = max(minSafeBytes, targetBlockFrames * bytesPerSample * captureBlocks)
             val alignedBytes = ((desiredBytes + bytesPerSample - 1) / bytesPerSample) * bytesPerSample
 
             for (source in sources) {
@@ -1984,9 +2331,13 @@ class LiveMicEngine(
             .getOrDefault(AudioManager.ERROR)
             .takeIf { it > 0 }
 
-        // Low-latency glitch-free playback buffer sizing: 4 blocks for BT A2DP, 3 blocks for Wired/USB/HDMI
+        // Tight low-latency playback buffer sizing: 2 blocks for Wired/Low-Latency, 3 blocks for BT A2DP
         // (always clamped safely to HAL minFrames so OEM ROMs cannot inflate buffers to 1-2+ seconds).
-        val targetActiveBlocks = if (isBluetoothOutput) 4 else 3
+        val targetActiveBlocks = when {
+            cfg.lowLatencyMode -> 2
+            isBluetoothOutput -> 3
+            else -> 2
+        }
 
         for (encoding in encodings) {
             val bytesPerFrame = (if (encoding == AudioFormat.ENCODING_PCM_FLOAT) 4 else 2) * 2 // stereo
@@ -2098,9 +2449,13 @@ class LiveMicEngine(
 
         val nativeSr = queryNativeSampleRate()
         val nativeBlock = queryNativeFramesPerBuffer()
-        val blockFrames = (nativeBlock * cfg.bufferProfile.blockMultiplier)
-            .roundToInt()
-            .coerceIn(96, 512)
+        val blockFrames = if (cfg.lowLatencyMode) {
+            nativeBlock.coerceIn(96, 192)
+        } else {
+            (nativeBlock * cfg.bufferProfile.blockMultiplier)
+                .roundToInt()
+                .coerceIn(96, 384)
+        }
 
         val pocketModeRequested = cfg.pocketEarphoneToBtSpeakerEnabled
         val (preferredInput, capsuleLabel) = resolvePreferredInputDevice(
@@ -2176,19 +2531,18 @@ class LiveMicEngine(
         val track = trackHandle.track
         activeAudioTrackSessionId = runCatching { track.audioSessionId }.getOrDefault(0)
 
-        // Layer A Hardware AEC: safely attach when available on non-BT routes (wired/AUX/USB/HDMI)
-        // where hardware AEC won't degrade BT A2DP or trigger SCO fallback. Disable hardware AGC/NS
-        // so our speech-gated studio expander/AGC/denoiser maintain broadcast clarity without pumping.
+        // Single AEC Authority: ALWAYS disable Android platform AcousticEchoCanceler so it never
+        // fights or destabilizes our custom LiveMicAcousticEchoCanceler (which has the true composite
+        // Voice + Divine Bed far-end reference and AudioTrack playback-delay time alignment).
+        // Also disable hardware AGC/NS to prevent pumping and keep studio clarity.
         var hardwareAec: AcousticEchoCanceler? = null
         var disabledAgc: AutomaticGainControl? = null
         var disabledNs: NoiseSuppressor? = null
-        val enableSafeHardwareAec = !isBluetoothOutput &&
-            (cfg.concertAntiEchoEnabled || cfg.inFrontOfSpeakerMaxAntiFeedback)
         runCatching {
             if (AcousticEchoCanceler.isAvailable()) {
                 val aec = AcousticEchoCanceler.create(record.audioSessionId)
                 if (aec != null) {
-                    aec.enabled = enableSafeHardwareAec
+                    aec.enabled = false
                     hardwareAec = aec
                 }
             }
@@ -2233,6 +2587,8 @@ class LiveMicEngine(
         val divineBedStereoBuf = FloatArray(blockFrames * 2)
         val notchScratch = FloatArray(LiveMicDspProcessor.MAX_FEEDBACK_NOTCHES)
         val roomCalibrator = LiveMicRoomCalibrator(sampleRateHz = activeSr)
+        val audioTimestamp = AudioTimestamp()
+        latencyController.reset()
 
         val basePipelineLatencyMs = ((trackHandle.bufferFrames.toFloat() * 1000f) / activeSr.toFloat()) + 1.5f
 
@@ -2263,12 +2619,13 @@ class LiveMicEngine(
             var lastPostedDuckMusic: Boolean? = null
             var trackWrittenFramesTotal = 0L
             var measuredLatencyMs = basePipelineLatencyMs
-            val stallDrainThresholdMs = if (isBluetoothOutput) 85L else 55L
-            val maxSafeQueuedFrames = (activeSr * (if (isBluetoothOutput) 0.42f else 0.18f)).toLong()
-            var lastWatchdogDrainMs = 0L
+            var runningQuickEchoTest = false
+            var bedSoloActiveInLoop = false
+            val stallDrainThresholdNs = (if (isBluetoothOutput) 45_000_000L else 28_000_000L)
 
             while (!stopRequested.get() && generationCounter.get() == expectedGen) {
                 val liveCfg = currentConfig
+                val loopNowMs = SystemClock.elapsedRealtime()
 
                 // Ultra-Low-Power Hardware-Button Standby (5-Hour Marathon Endurance):
                 // When muted via Volume DOWN while armed (and neither Divine Bed nor Studio Recorder
@@ -2280,7 +2637,9 @@ class LiveMicEngine(
                     !divineBedEngine.isAudiblyActive() &&
                     !studioRecorder.isRecording &&
                     !pendingCalibrationStart &&
-                    !roomCalibrator.isRunning
+                    !pendingEchoTestStart &&
+                    !roomCalibrator.isRunning &&
+                    loopNowMs >= bedTestSoloUntilElapsedMs
                 if (canEnterStandby) {
                     if (!inStandbyPause) {
                         inStandbyPause = true
@@ -2350,6 +2709,7 @@ class LiveMicEngine(
                     processor.setOutputActive(isTransmissionUnmutedNow())
                     drainStaleRecordBuffers(record, recHandle.useFloat, monoFloatBuf, monoShortBuf, blockFrames)
                     trackWrittenFramesTotal = 0L
+                    latencyController.reset()
                     measuredLatencyMs = basePipelineLatencyMs
                     runCatching {
                         track.flush()
@@ -2361,6 +2721,7 @@ class LiveMicEngine(
                     drainStaleRecordBuffers(record, recHandle.useFloat, monoFloatBuf, monoShortBuf, blockFrames)
                 }
 
+                val captureStartNs = System.nanoTime()
                 val framesRead = readMonoBlockZeroAlloc(
                     record = record,
                     useFloat = recHandle.useFloat,
@@ -2368,6 +2729,7 @@ class LiveMicEngine(
                     scratchShort = monoShortBuf,
                     frameCount = blockFrames
                 )
+                val captureEndNs = System.nanoTime()
                 if (framesRead <= 0) {
                     if (framesRead < 0) {
                         Log.w(TAG, "AudioRecord read error: $framesRead")
@@ -2429,61 +2791,87 @@ class LiveMicEngine(
                     }
                 }
 
-                // 3-Second "Auto-Calibrate Speaker & Room" Wizard handling (zero allocations in hot loop)
+                // 3-Second Room Auto-Calibration OR 1-Second Quick Echo Chirp Test (zero alloc in hot loop)
                 if (pendingCalibrationStart) {
                     pendingCalibrationStart = false
+                    runningQuickEchoTest = false
                     roomCalibrator.start()
+                } else if (pendingEchoTestStart && !roomCalibrator.isRunning) {
+                    pendingEchoTestStart = false
+                    runningQuickEchoTest = true
+                    roomCalibrator.startQuickEchoTest()
                 }
                 if (roomCalibrator.isRunning) {
                     val finished = roomCalibrator.processBlock(monoFloatBuf, stereoFloatBuf, framesRead)
-                    writeStereoBlockZeroAlloc(
+                    val calWritten = writeStereoBlockZeroAlloc(
                         track = track,
                         useFloat = trackHandle.useFloat,
                         inStereoFloat = stereoFloatBuf,
                         scratchShort = stereoShortBuf,
                         frameCount = framesRead
                     )
+                    if (calWritten > 0) {
+                        trackWrittenFramesTotal += (calWritten / 2).toLong()
+                    }
                     if (isTelemetryTick || finished) {
                         lastEmitMs = nowMs
                         if (finished) {
-                            val calRes = roomCalibrator.computeResult()
-                            val resArr = FloatArray(calRes.resonantFrequenciesHz.size) { calRes.resonantFrequenciesHz[it] }
-                            processor.applyAutoCalibrationResult(
-                                measuredEchoDelayMs = calRes.measuredEchoDelayMs,
-                                resonantFreqsHz = resArr,
-                                resonantCount = resArr.size
-                            )
-                            val updatedLearned = processor.exportLearnedDeviceProfile(
-                                deviceKey = activeDeviceKey,
-                                deviceLabel = verifiedOutputRouteLabel
-                            ).copy(
-                                measuredEchoDelayMs = calRes.measuredEchoDelayMs,
-                                knownFeedbackFreqsHz = calRes.resonantFrequenciesHz
-                            )
-                            aiProfileIoExecutor.execute {
-                                aiProfileStore.saveProfile(updatedLearned)
-                            }
-                            val resSummary = if (calRes.resonantFrequenciesHz.isEmpty()) {
-                                "Clean room"
+                            if (runningQuickEchoTest) {
+                                runningQuickEchoTest = false
+                                val echoRes = roomCalibrator.computeEchoTestResult()
+                                processor.applyAutoCalibrationResult(
+                                    measuredEchoDelayMs = echoRes.measuredDelayMs,
+                                    resonantFreqsHz = FloatArray(0),
+                                    resonantCount = 0
+                                )
+                                _echoTestStateFlow.value = EchoTestState(
+                                    isRunning = false,
+                                    measuredEchoDb = echoRes.measuredEchoDb,
+                                    measuredDelayMs = echoRes.measuredDelayMs,
+                                    summary = echoRes.summary,
+                                    errorMessage = null
+                                )
+                                Log.i(TAG, "EchoTest (live) result: ${echoRes.summary}")
                             } else {
-                                "${calRes.resonantFrequenciesHz.size} room resonances locked"
+                                val calRes = roomCalibrator.computeResult()
+                                val resArr = FloatArray(calRes.resonantFrequenciesHz.size) { calRes.resonantFrequenciesHz[it] }
+                                processor.applyAutoCalibrationResult(
+                                    measuredEchoDelayMs = calRes.measuredEchoDelayMs,
+                                    resonantFreqsHz = resArr,
+                                    resonantCount = resArr.size
+                                )
+                                val updatedLearned = processor.exportLearnedDeviceProfile(
+                                    deviceKey = activeDeviceKey,
+                                    deviceLabel = verifiedOutputRouteLabel
+                                ).copy(
+                                    measuredEchoDelayMs = calRes.measuredEchoDelayMs,
+                                    knownFeedbackFreqsHz = calRes.resonantFrequenciesHz
+                                )
+                                aiProfileIoExecutor.execute {
+                                    aiProfileStore.saveProfile(updatedLearned)
+                                }
+                                val resSummary = if (calRes.resonantFrequenciesHz.isEmpty()) {
+                                    "Clean room"
+                                } else {
+                                    "${calRes.resonantFrequenciesHz.size} room resonances locked"
+                                }
+                                _calibrationStateFlow.value = RoomCalibrationState(
+                                    isRunning = false,
+                                    phaseLabel = "Calibration Complete",
+                                    progressFraction = 1f,
+                                    measuredNoiseFloorDbfs = calRes.noiseFloorDbfs,
+                                    measuredEchoDelayMs = calRes.measuredEchoDelayMs,
+                                    lockedResonancesHz = calRes.resonantFrequenciesHz,
+                                    completedSummary = "Floor ${calRes.noiseFloorDbfs.roundToInt()} dBFS • Echo ${calRes.measuredEchoDelayMs.roundToInt()} ms • $resSummary",
+                                    errorMessage = null
+                                )
+                                if (stopOnAirAfterCalibration) {
+                                    stopOnAirAfterCalibration = false
+                                    mainHandler.post { stopOnAir() }
+                                    break
+                                }
                             }
-                            _calibrationStateFlow.value = RoomCalibrationState(
-                                isRunning = false,
-                                phaseLabel = "Calibration Complete",
-                                progressFraction = 1f,
-                                measuredNoiseFloorDbfs = calRes.noiseFloorDbfs,
-                                measuredEchoDelayMs = calRes.measuredEchoDelayMs,
-                                lockedResonancesHz = calRes.resonantFrequenciesHz,
-                                completedSummary = "Floor ${calRes.noiseFloorDbfs.roundToInt()} dBFS • Echo ${calRes.measuredEchoDelayMs.roundToInt()} ms • $resSummary",
-                                errorMessage = null
-                            )
-                            if (stopOnAirAfterCalibration) {
-                                stopOnAirAfterCalibration = false
-                                mainHandler.post { stopOnAir() }
-                                break
-                            }
-                        } else {
+                        } else if (!runningQuickEchoTest) {
                             val label = if (roomCalibrator.isInPhase1NoiseScan) {
                                 "Phase 1/2 • Measuring ambient room noise floor…"
                             } else {
@@ -2499,12 +2887,41 @@ class LiveMicEngine(
                     continue
                 }
 
+                // 3-Second Solo Divine Bed Test handling while ON AIR (mutes mic voice output only for 3s)
+                val isBedSoloNow = nowMs < bedTestSoloUntilElapsedMs
+                if (isBedSoloNow && !bedSoloActiveInLoop) {
+                    bedSoloActiveInLoop = true
+                    processor.setOutputActive(false)
+                } else if (!isBedSoloNow && bedSoloActiveInLoop) {
+                    bedSoloActiveInLoop = false
+                    bedTestSoloUntilElapsedMs = 0L
+                    divineBedEngine.bypassDuckingForTest = false
+                    divineBedEngine.volumePercent = liveCfg.divineBedVolumePercent
+                    divineBedEngine.enabled = liveCfg.divineBedEnabled
+                    syncOutputTransmissionFlag()
+                    _divineBedStateFlow.value = _divineBedStateFlow.value.copy(isBedTestRunning = false)
+                }
+
+                // Estimate true AudioTrack queued render backlog BEFORE DSP so AEC time-aligns its far-end
+                // reference and the freshness controller can drop stale blocks BEFORE writing them.
+                val renderedHeadPos = if (track.getTimestamp(audioTimestamp) && audioTimestamp.framePosition >= 0L) {
+                    audioTimestamp.framePosition
+                } else {
+                    track.playbackHeadPosition.toLong() and 0xFFFF_FFFFL
+                }
+                if (renderedHeadPos > trackWrittenFramesTotal) {
+                    trackWrittenFramesTotal = renderedHeadPos
+                }
+                val preWriteQueuedFrames = (trackWrittenFramesTotal - renderedHeadPos).coerceIn(0L, activeSr * 4L)
+                val preWriteQueuedMs = (preWriteQueuedFrames.toFloat() * 1000f) / activeSr.toFloat()
+                processor.updateHardwarePlaybackDelayMs(preWriteQueuedMs)
+
                 // Render Divine & Auditorium Stage Background Bed (zero allocations) and mix pre-limiter
                 // so composite speaker output (Voice + Divine Bed) feeds AEC reference cleanly.
                 val hasBed = divineBedEngine.renderStereoBlock(
                     outStereo = divineBedStereoBuf,
                     frameCount = framesRead,
-                    isHumanSpeech = processor.isHumanSpeech
+                    isHumanSpeech = if (bedSoloActiveInLoop) false else processor.isVoiceActiveForBedDuck()
                 )
                 processor.setExternalBgmStereoForNextBlock(
                     bgmInterleavedStereo = if (hasBed) divineBedStereoBuf else null,
@@ -2512,33 +2929,25 @@ class LiveMicEngine(
                 )
 
                 processor.processMonoToStereoBlock(monoFloatBuf, stereoFloatBuf, framesRead)
+                val postDspNs = System.nanoTime()
 
-                // Continuous, uninterrupted, zero-allocation blocking stereo write (no mid-speech drops or flushes!)
-                val writeStartMs = SystemClock.elapsedRealtime()
-                val writtenSamples = writeStereoBlockZeroAlloc(
-                    track = track,
-                    useFloat = trackHandle.useFloat,
-                    inStereoFloat = stereoFloatBuf,
-                    scratchShort = stereoShortBuf,
-                    frameCount = framesRead
+                // BUG 1 FIX: Hard stale-buffer drop rule (>80 ms age) + render-queue flush guard.
+                // NEVER play stale audio older than 80 ms or let Bluetooth stalls accumulate a 1-2s backlog!
+                val freshnessAction = latencyController.evaluateBlockFreshness(
+                    captureTimestampNs = captureEndNs,
+                    nowNs = postDspNs,
+                    queuedRenderMs = preWriteQueuedMs,
+                    isBluetoothOutput = isBluetoothOutput,
+                    lowLatencyMode = liveCfg.lowLatencyMode
                 )
-                val writeElapsedMs = SystemClock.elapsedRealtime() - writeStartMs
-                if (writtenSamples > 0) {
-                    trackWrittenFramesTotal += (writtenSamples / 2).toLong()
-                }
-
-                // Real-time stale-capture latency watchdog (prevents 1-3s backlog on Bluetooth A2DP stalls)
-                val playbackHeadUnsigned = runCatching {
-                    track.playbackHeadPosition.toLong() and 0xFFFF_FFFFL
-                }.getOrDefault(trackWrittenFramesTotal)
-                val queuedFrames = (trackWrittenFramesTotal - playbackHeadUnsigned).coerceAtLeast(0L)
-                val liveQueuedMs = (queuedFrames.toFloat() * 1000f) / activeSr.toFloat()
-                measuredLatencyMs = max(basePipelineLatencyMs, liveQueuedMs).coerceIn(4f, 2500f)
-
-                if ((writeElapsedMs >= stallDrainThresholdMs || queuedFrames > maxSafeQueuedFrames) &&
-                    (nowMs - lastWatchdogDrainMs) >= 350L
-                ) {
-                    val drainedSamples = drainStaleRecordBuffers(
+                if (freshnessAction == LiveMicLatencyAction.DROP_AND_FLUSH_TRACK) {
+                    runCatching {
+                        track.pause()
+                        track.flush()
+                        track.play()
+                    }
+                    trackWrittenFramesTotal = 0L
+                    drainStaleRecordBuffers(
                         record = record,
                         useFloat = recHandle.useFloat,
                         monoFloatBuf = monoFloatBuf,
@@ -2546,9 +2955,77 @@ class LiveMicEngine(
                         blockFrames = blockFrames,
                         maxAttempts = 16
                     )
-                    if (drainedSamples > 0) {
-                        lastWatchdogDrainMs = nowMs
-                    }
+                    continue
+                } else if (freshnessAction == LiveMicLatencyAction.DROP_STALE) {
+                    drainStaleRecordBuffers(
+                        record = record,
+                        useFloat = recHandle.useFloat,
+                        monoFloatBuf = monoFloatBuf,
+                        monoShortBuf = monoShortBuf,
+                        blockFrames = blockFrames,
+                        maxAttempts = 8
+                    )
+                    continue
+                }
+
+                val writeStartNs = System.nanoTime()
+                val writtenSamples = writeStereoBlockZeroAlloc(
+                    track = track,
+                    useFloat = trackHandle.useFloat,
+                    inStereoFloat = stereoFloatBuf,
+                    scratchShort = stereoShortBuf,
+                    frameCount = framesRead
+                )
+                val writeEndNs = System.nanoTime()
+                val writeElapsedNs = writeEndNs - writeStartNs
+                if (writtenSamples > 0) {
+                    trackWrittenFramesTotal += (writtenSamples / 2).toLong()
+                }
+
+                // If AudioTrack.write blocked on a Bluetooth A2DP stall, drain any stale capture frames
+                // that piled up in AudioRecord during the stall immediately so latency snaps back cleanly.
+                if (writeElapsedNs >= stallDrainThresholdNs) {
+                    drainStaleRecordBuffers(
+                        record = record,
+                        useFloat = recHandle.useFloat,
+                        monoFloatBuf = monoFloatBuf,
+                        monoShortBuf = monoShortBuf,
+                        blockFrames = blockFrames,
+                        maxAttempts = 12
+                    )
+                }
+
+                val postQueuedFrames = (trackWrittenFramesTotal - renderedHeadPos).coerceIn(0L, activeSr * 4L)
+                val postQueuedMs = (postQueuedFrames.toFloat() * 1000f) / activeSr.toFloat()
+                latencyController.recordStageTimingsNs(
+                    captureNs = captureEndNs - captureStartNs,
+                    aecNs = processor.lastBlockAecNs,
+                    voiceIsolatorNs = processor.lastBlockVoiceIsolatorNs,
+                    dspRestNs = processor.lastBlockDspRestNs,
+                    trackWriteNs = writeElapsedNs,
+                    queuedRenderMs = postQueuedMs,
+                    baseHardwareLatencyMs = basePipelineLatencyMs
+                )
+                measuredLatencyMs = latencyController.captureToRenderMs.coerceIn(4f, 2500f)
+
+                if (latencyController.shouldEmitDiagnosticLog(nowMs, intervalMs = 2_000L)) {
+                    Log.i(
+                        "LiveMicLatency",
+                        latencyController.formatDiagnosticLog(
+                            routeLabel = verifiedOutputRouteLabel,
+                            sampleRateHz = activeSr,
+                            blockFrames = blockFrames,
+                            lowLatencyMode = liveCfg.lowLatencyMode
+                        )
+                    )
+                    Log.i(
+                        "LiveMicAec",
+                        "erle=${(processor.aecErleDb * 10f).toInt() / 10f}dB " +
+                            "supp=${(processor.aecSuppressionDb * 10f).toInt() / 10f}dB " +
+                            "delay=${processor.aecDelayMs.roundToInt()}ms " +
+                            "loopGain=${(processor.lastMeasuredLoopGain * 100f).toInt() / 100f} " +
+                            "echoCtrl=${liveCfg.echoSuppressionPercent.roundToInt()}%"
+                    )
                 }
 
                 // Smart Speech-Triggered Background Music Auto-Pause / Auto-Duck
@@ -2597,7 +3074,8 @@ class LiveMicEngine(
                         isDucking = divineBedEngine.isDuckingActive && divineBedEngine.isAudiblyActive(),
                         isBlooming = !divineBedEngine.isDuckingActive && divineBedEngine.isAudiblyActive() && divineBedEngine.currentDuckGainDb < -0.5f,
                         customTrackLoaded = divineBedEngine.hasCustomTrackLoaded(),
-                        customTrackName = divineBedEngine.currentCustomTrackName().ifBlank { liveCfg.divineBedCustomTrackName }
+                        customTrackName = divineBedEngine.currentCustomTrackName().ifBlank { liveCfg.divineBedCustomTrackName },
+                        isBedTestRunning = bedSoloActiveInLoop
                     )
                     if ((nowMs - lastAiProfileSaveMs) >= 15_000L && processor.consumeLearnedProfileDirty()) {
                         lastAiProfileSaveMs = nowMs
@@ -2795,6 +3273,7 @@ class LiveMicEngine(
             0L
         }
 
+        val latSnap = latencyController.snapshot()
         _runtimeStateFlow.value = LiveMicRuntimeSnapshot(
             isOnAir = true,
             isMuted = isMutedFlag,
@@ -2824,7 +3303,15 @@ class LiveMicEngine(
             isPocketModeActive = isPocketModeActive,
             isStandbyArmed = isMutedFlag && cfg.hardwareButtonControlEnabled,
             sessionUptimeSec = uptimeSec,
-            crowdSuppressionDb = tel.crowdSuppressionDb
+            crowdSuppressionDb = tel.crowdSuppressionDb,
+            captureToRenderLatencyMs = latSnap.captureToRenderMs.takeIf { it > 0f } ?: estimatedLatencyMs,
+            droppedStaleBlocks = latSnap.droppedStaleBlocks,
+            stageCaptureMs = latSnap.captureMs,
+            stageAecMs = latSnap.aecMs,
+            stageIsolatorMs = latSnap.voiceIsolatorMs,
+            stageDspMs = latSnap.dspRestMs,
+            stageWriteMs = latSnap.trackWriteMs,
+            erleDb = processor.aecErleDb
         )
         if (uiVisible && screenInteractive) {
             _visualizerFrameFlow.value = processor.buildVisualizerFrame(isOnAir = transmitting)

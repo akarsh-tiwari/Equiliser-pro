@@ -565,8 +565,29 @@ class LiveMicDspProcessor(
     private val limVoiceDelayR = FloatArray(limiterLookaheadSamples)
     private val limPeakRing = FloatArray(limiterLookaheadSamples)
     private var limWriteIdx = 0
+    private var limWindowPeak = 0f
+    private var limWindowPeakIdx = -1
     private var limGain = 1f
     private val limReleaseCoeff = 1f - exp(-1.0 / (0.055 * srFloat)).toFloat()
+
+    // Loop-gain howling/feedback instantaneous ducking guard (0-alloc)
+    private var loopGuardGain = 1f
+    private val loopGuardAtkCoeff = 1f - exp(-1.0 / (0.004 * srFloat)).toFloat()
+    private val loopGuardRelCoeff = 1f - exp(-1.0 / (0.350 * srFloat)).toFloat()
+    private var echoMicTrimLinear = 1f
+    private var echoSpeakerCapLinear = 1f
+
+    // Per-stage latency instrumentation (sampled every 32nd block for near-zero overhead)
+    private var stageTimingBlockCounter = 0
+    @Volatile var lastBlockAecNs: Long = 0L
+        private set
+    @Volatile var lastBlockVoiceIsolatorNs: Long = 0L
+        private set
+    @Volatile var lastBlockDspRestNs: Long = 0L
+        private set
+    @Volatile var lastMeasuredLoopGain: Float = 0f
+        private set
+    private var lastCrowdAvgGain = 1f
 
     // Telemetry & Visualizer pre-allocated lock-free state
     private val binEdgeFrequencies = FloatArray(DspConstants.VISUALIZER_BIN_COUNT + 1)
@@ -704,9 +725,32 @@ class LiveMicDspProcessor(
     val agcBoostDb: Float
         get() = telAgcBoostDb
 
-    /** True when Layer D Runaway Oscillation Safety Guard is actively attenuating. */
+    /** True when Layer D Runaway Oscillation Safety Guard or Loop-Gain Guard is actively attenuating. */
     val runawayGuardActive: Boolean
-        get() = feedbackNotchBank.runawayGuardActive
+        get() = feedbackNotchBank.runawayGuardActive || loopGuardGain < 0.85f
+
+    /** True when user is actively speaking (used for responsive Divine Bed auto-ducking). */
+    fun isVoiceActiveForBedDuck(): Boolean {
+        return aiAdaptive.isHumanSpeech ||
+            (telNoiseGateOpen && aiAdaptive.isImmediateVocalExpanderOpen && !aec.isSpeakerBleedDominant)
+    }
+
+    /** Updates AEC with current AudioTrack render queue delay (ms) for accurate reference time alignment. */
+    fun updateHardwarePlaybackDelayMs(queuedPlaybackMs: Float) {
+        aec.updateHardwarePlaybackDelayMs(queuedPlaybackMs)
+    }
+
+    /** Current AEC Echo Return Loss Enhancement in dB (lock-free read). */
+    val aecErleDb: Float
+        get() = aec.erleDb
+
+    /** Current AEC estimated echo delay in ms (lock-free read). */
+    val aecDelayMs: Float
+        get() = aec.estimatedEchoDelayMs
+
+    /** Current AEC total suppression in dB (lock-free read). */
+    val aecSuppressionDb: Float
+        get() = aec.echoSuppressionDb
 
     /**
      * Part 2 Hook: Feeds composite speaker reference audio (e.g. Processed Mic + Divine Stage BGM Bed)
@@ -940,7 +984,12 @@ class LiveMicDspProcessor(
         limVoiceDelayR.fill(0f)
         limPeakRing.fill(0f)
         limWriteIdx = 0
+        limWindowPeak = 0f
+        limWindowPeakIdx = -1
         limGain = 1f
+        loopGuardGain = 1f
+        lastMeasuredLoopGain = 0f
+        lastCrowdAvgGain = 1f
         muteRampProgress = if (targetOutputActive) 1f else 0f
         vizBins.fill(0f)
         vizPeakHold.fill(0f)
@@ -1106,7 +1155,28 @@ class LiveMicDspProcessor(
         // Stage 10: Stereo Vocal Widener (disabled under safetyCap)
         widenerAmount = if (safetyCap) 0f else (cfg.stereoWidenerPercent / 100f).coerceIn(0f, 1f) * 0.35f
 
-        // Stage 12: Master Gain (capped safely at -6 dB when Phone Speaker Override is active)
+        // Stage 12: Master Gain + Echo Control Slider (AEC suppression depth + mic trim + speaker cap)
+        val echoNorm = (cfg.echoSuppressionPercent / 100f).coerceIn(0f, 1f)
+        aec.suppressionStrength = if (cfg.concertAntiEchoEnabled || safetyCap || cfg.inFrontOfSpeakerMaxAntiFeedback) {
+            if (safetyCap) max(echoNorm, 0.50f) else echoNorm
+        } else {
+            0f
+        }
+        // Above 75% Echo Control: smoothly apply mic pickup trim (up to -4.0 dB when echo/safety active,
+        // gentle -1.5 dB headroom trim otherwise) & speaker output cap (up to -9 dB when echo/safety active)
+        // to physically guarantee acoustic loop gain < 1.0 when Echo slider is pushed toward max.
+        val extraEchoFactor = ((echoNorm - 0.75f) / 0.25f).coerceIn(0f, 1f)
+        echoMicTrimLinear = if ((cfg.concertAntiEchoEnabled || safetyCap) && extraEchoFactor > 0.01f) {
+            dbToLinear(-4.0f * extraEchoFactor)
+        } else {
+            1f
+        }
+        echoSpeakerCapLinear = if ((cfg.concertAntiEchoEnabled || safetyCap) && extraEchoFactor > 0.01f) {
+            dbToLinear(-9.0f * extraEchoFactor)
+        } else {
+            1f
+        }
+
         val effectiveMasterDb = if (safetyCap) {
             min(cfg.masterGainDb, -6.0f)
         } else {
@@ -1142,6 +1212,7 @@ class LiveMicDspProcessor(
         }
 
         val flatBypass = aiAdaptive.isFlatCalibrationConfig(cfg)
+        val lowLatency = cfg.lowLatencyMode
         val afdEnabled = cfg.feedbackDestroyerEnabled || safetyCap || cfg.inFrontOfSpeakerMaxAntiFeedback
         val afdAggressiveness = ((if (safetyCap || cfg.inFrontOfSpeakerMaxAntiFeedback) {
             max(cfg.feedbackSensitivityPercent, 92f)
@@ -1149,17 +1220,20 @@ class LiveMicDspProcessor(
             cfg.feedbackSensitivityPercent
         }) + aiAdaptive.aiAfdSensitivityBoost).coerceIn(0f, 100f) / 100f
         val inFrontOfSpeakerMode = cfg.inFrontOfSpeakerMaxAntiFeedback || safetyCap
-        val hilbertEnabled = cfg.inFrontOfSpeakerMaxAntiFeedback ||
-            cfg.antiHowlFreqShiftEnabled ||
-            safetyCap ||
-            (afdEnabled && feedbackNotchBank.isHighLoopGainRisk)
-        val aecEnabled = cfg.concertAntiEchoEnabled || safetyCap || cfg.inFrontOfSpeakerMaxAntiFeedback
-        val aecAggressive = cfg.concertAntiEchoEnabled || safetyCap || cfg.inFrontOfSpeakerMaxAntiFeedback
+        val hilbertEnabled = !lowLatency && (
+            cfg.inFrontOfSpeakerMaxAntiFeedback ||
+                cfg.antiHowlFreqShiftEnabled ||
+                safetyCap ||
+                (afdEnabled && feedbackNotchBank.isHighLoopGainRisk)
+            )
+        val echoNorm = (cfg.echoSuppressionPercent / 100f).coerceIn(0f, 1f)
+        val aecEnabled = (cfg.concertAntiEchoEnabled && echoNorm > 0.01f) || safetyCap || cfg.inFrontOfSpeakerMaxAntiFeedback
+        val aecAggressive = (cfg.concertAntiEchoEnabled && echoNorm >= 0.50f) || safetyCap || cfg.inFrontOfSpeakerMaxAntiFeedback
         val gateEnabled = cfg.noiseGateEnabled
-        val fullAgcEnabled = cfg.autoGainLevelerEnabled && !safetyCap && !flatBypass
-        val softSpeechRiderEnabled = !fullAgcEnabled && cfg.whisperSensitivePickupEnabled && !safetyCap && !flatBypass
+        val fullAgcEnabled = cfg.autoGainLevelerEnabled && !safetyCap && !flatBypass && !lowLatency
+        val softSpeechRiderEnabled = !fullAgcEnabled && cfg.whisperSensitivePickupEnabled && !safetyCap && !flatBypass && !lowLatency
         val activeTarget = targetOutputActive
-        val vizEnabled = visualizerComputationEnabled
+        val vizEnabled = visualizerComputationEnabled && !lowLatency
         val bleedScale = if (safetyCap || inFrontOfSpeakerMode) 0.40f else 0.15f
         val bleedCap = if (safetyCap || inFrontOfSpeakerMode) 0.19f else 0.095f
         val bgmRefBuf = externalBgmRefBuffer
@@ -1168,37 +1242,89 @@ class LiveMicDspProcessor(
         val bgmStereoFrames = externalBgmStereoFrames
         val voiceTap = postDspVoiceOnlyTap
 
+        // Hoist per-block constant linear thresholds out of the per-sample hot loop (eliminates 48k/sec Math.pow calls)
+        val blockDynamicFloorThresh = dbToLinear((aiAdaptive.adaptiveNoiseFloorDb + 6.0f).coerceIn(-64f, -24f))
+        val blockBaseThresh = if (!flatBypass) {
+            min(gateThresholdLinear, max(blockDynamicFloorThresh, gateThresholdLinear * 0.45f))
+        } else {
+            gateThresholdLinear
+        }
+        val blockWhisperSoftenedThreshold = if (aiAdaptive.whisperGateSofteningDb > 0.2f && aec.echoRiskNorm < 0.35f) {
+            blockBaseThresh / dbToLinear(aiAdaptive.whisperGateSofteningDb)
+        } else {
+            blockBaseThresh
+        }
+        val blockAgcTargetLinear = if (fullAgcEnabled || softSpeechRiderEnabled) {
+            dbToLinear((-13.0f + aiAdaptive.learnedAgcOffsetDb).coerceIn(-14.0f, -12.0f))
+        } else {
+            0.22387f
+        }
+
+        // Apply speaker output cap & full mic trim when Echo Control slider is high AND acoustic coupling/safetyCap is active
+        val applySpeakerCap = aecEnabled && (safetyCap || aec.isDelayLocked || aec.estimatedLoopGain >= 0.30f)
+        val blockMasterTarget = if (applySpeakerCap) {
+            targetMasterGainLinear * echoSpeakerCapLinear
+        } else {
+            targetMasterGainLinear
+        }
+        val blockMicTrim = if (applySpeakerCap) echoMicTrimLinear else 1f
+
+        // Howling / loop-gain guard: duck speaker output instantaneously ONLY on verified acoustic howling,
+        // runaway oscillation, or locked AEC loop gain approaching 1.0 (never on normal harmonic speech).
+        val aecLoopRisk = if (aecEnabled && aec.isDelayLocked) aec.estimatedLoopGain else 0f
+        val combinedLoopGain = max(
+            aecLoopRisk,
+            if (feedbackNotchBank.runawayGuardActive) 1.15f else if (feedbackNotchBank.isHowlingDetected) 0.92f else 0f
+        )
+        lastMeasuredLoopGain = combinedLoopGain
+        val targetLoopGuardGain = when {
+            combinedLoopGain >= 1.05f -> 0.16f // -16 dB instantaneous howl duck
+            combinedLoopGain >= 0.92f -> 0.32f // -10 dB loop-approaching-1.0 duck
+            combinedLoopGain >= 0.86f -> 0.58f // -4.7 dB early feedback guard
+            else -> 1.0f
+        }
+
         var inSumSq = 0f
         var outSumSq = 0f
         var outPeak = 0f
         var maxCompGrDb = 0f
+        var minLimGainInBlock = 1f
         var blockGateOpen = !gateEnabled
 
         val waveStep = max(1, maxFrames / DspConstants.VISUALIZER_WAVE_POINTS)
+        val measureStages = (stageTimingBlockCounter++ and 15) == 0
+        val blockStartNs = if (measureStages) System.nanoTime() else 0L
+        var accAecNs = 0L
+        var accIsoNs = 0L
+        val runVoiceIsolator = !lowLatency && (denoiseStrength > 0.01f || (crowdIsolationEnabled && gateEnabled))
 
         for (i in 0 until maxFrames) {
             val rawIn = sanitize(inMono[i])
             inSumSq += rawIn * rawIn
             hopInputSumSq += rawIn * rawIn
 
-            // ---- Stage 1: Input Phase Invert & DC Blocker (~23 Hz 1-pole HPF) ----
-            val phased = rawIn * phaseSign
+            // ---- Stage 1: Input Phase Invert, Echo Mic Trim & DC Blocker (~23 Hz 1-pole HPF) ----
+            val phased = rawIn * phaseSign * blockMicTrim
             val dcBlocked = sanitize(phased - dcPrevIn + 0.997f * dcPrevOut)
             dcPrevIn = phased
             dcPrevOut = dcBlocked
 
             // ---- Stage 2: Acoustic Echo Canceler (Dual-Rate NLMS + Delay-Aligned RES) ----
+            val tAec0 = if (measureStages) System.nanoTime() else 0L
             var s = if (aecEnabled) {
                 aec.processMicSample(dcBlocked, enabled = true, aggressiveConcertMode = aecAggressive)
             } else {
                 dcBlocked
             }
+            if (measureStages) accAecNs += (System.nanoTime() - tAec0)
 
             // ---- Stage 3: Subsonic HPF (4th-Order Butterworth) ----
             s = hpfStage2.process(hpfStage1.process(s))
 
             // Feed clean post-HPF sample to zero-alloc pitch autocorrelation & FFT analysis rings
-            aiAdaptive.pushPitchSample(s)
+            if (!lowLatency) {
+                aiAdaptive.pushPitchSample(s)
+            }
             val preGateSample = s
 
             // ---- Stage 4: Fast 8-Slot Dynamic Feedback Notch Bank + Optional Hilbert Shifter + Layer D Guard ----
@@ -1215,46 +1341,54 @@ class LiveMicDspProcessor(
             }
 
             // Run hop-based FFT analysis for 4-Condition Human Speech VAD, Continuous Self-Learning AI, & Visualizer
-            afdRing[afdRingWrite] = preGateSample
-            afdRingWrite++
-            if (afdRingWrite >= FFT_SIZE) afdRingWrite = 0
-            afdSamplesSinceHop++
-            if (afdSamplesSinceHop >= FFT_HOP) {
-                afdSamplesSinceHop = 0
-                val hopInRms = sqrt(hopInputSumSq / FFT_HOP.toFloat())
-                hopInputSumSq = 0f
-                analyzeSpectrumAndFeedback(
-                    afdEnabled = afdEnabled,
-                    sensitivityPercent = afdAggressiveness * 100f,
-                    hopInputRms = hopInRms,
-                    gateOpen = blockGateOpen,
-                    gateGainForViz = if (activeTarget) gateGain else 0f,
-                    cfg = cfg,
-                    safetyCap = safetyCap,
-                    computeVisualizer = vizEnabled
-                )
+            if (!lowLatency) {
+                afdRing[afdRingWrite] = preGateSample
+                afdRingWrite++
+                if (afdRingWrite >= FFT_SIZE) afdRingWrite = 0
+                afdSamplesSinceHop++
+                if (afdSamplesSinceHop >= FFT_HOP) {
+                    afdSamplesSinceHop = 0
+                    val hopInRms = sqrt(hopInputSumSq / FFT_HOP.toFloat())
+                    hopInputSumSq = 0f
+                    analyzeSpectrumAndFeedback(
+                        afdEnabled = afdEnabled,
+                        sensitivityPercent = afdAggressiveness * 100f,
+                        hopInputRms = hopInRms,
+                        gateOpen = blockGateOpen,
+                        gateGainForViz = if (activeTarget) gateGain else 0f,
+                        cfg = cfg,
+                        safetyCap = safetyCap,
+                        computeVisualizer = vizEnabled
+                    )
+                }
+            } else if (afdEnabled) {
+                afdSamplesSinceHop++
+                if (afdSamplesSinceHop >= FFT_HOP) {
+                    afdSamplesSinceHop = 0
+                    hopInputSumSq = 0f
+                    syncPublishedNotchesFromBank()
+                }
             }
 
-            // ---- Stage 5: Light Voice-Preserving Spectral Noise Suppressor (max -12 dB stationary; crowd isolator active) ----
-            val runVoiceIsolator = denoiseStrength > 0.01f || (crowdIsolationEnabled && gateEnabled)
+            // ---- Stage 5: Light Voice-Preserving Spectral Noise Suppressor (bypassed in Low Latency mode) ----
             if (runVoiceIsolator && s != 0f) {
+                val tIso0 = if (measureStages) System.nanoTime() else 0L
                 s = processSubbandVoiceIsolator(s, blockGateOpen)
+                if (measureStages) accIsoNs += (System.nanoTime() - tIso0)
             }
 
-            // ---- Stage 6: Human-Speech VAD & Adaptive Soft-Knee Expander (noiseFloor + 6 dB, 2.5:1..3.5:1, 200 ms release) ----
+            // ---- Stage 6: Human-Speech VAD & Adaptive Soft-Knee Expander ----
             val absS = abs(s)
             gateEnv += (absS - gateEnv) * (if (absS > gateEnv) gateEnvAttackCoeff else gateEnvReleaseCoeff)
             clickSlowEnv += (absS - clickSlowEnv) * clickSlowCoeff
 
             if (gateEnabled) {
-                val rejectClicks = !flatBypass
+                val rejectClicks = !flatBypass && !lowLatency
                 val isScratchBlocked = rejectClicks &&
                     !gateWasOpen &&
                     aiAdaptive.isNonVoiceTransient &&
                     !aiAdaptive.isHumanSpeech
 
-                // Only let speaker-bleed override force-close the gate when safetyCap / verified echo risk is high
-                // or the gate is already closed — never chop continuous near-end speech on borderline coherence.
                 val hardBleedOverride = aec.isSpeakerBleedDominant && (safetyCap || aec.echoRiskNorm >= 0.52f || !gateWasOpen)
                 val echoActive = aec.echoRiskNorm >= 0.45f || hardBleedOverride
                 val guardSpeakerPeak = if (safetyCap || echoActive) {
@@ -1269,19 +1403,7 @@ class LiveMicDspProcessor(
                     0f
                 }
 
-                // Dynamic threshold anchored at adaptive noise floor + 6 dB, respecting user threshold ceiling
-                val dynamicFloorThresh = dbToLinear((aiAdaptive.adaptiveNoiseFloorDb + 6.0f).coerceIn(-64f, -24f))
-                val baseThresh = if (!flatBypass) {
-                    min(gateThresholdLinear, max(dynamicFloorThresh, gateThresholdLinear * 0.45f))
-                } else {
-                    gateThresholdLinear
-                }
-                val whisperSoftenedThreshold = if (aiAdaptive.whisperGateSofteningDb > 0.2f && aec.echoRiskNorm < 0.35f) {
-                    baseThresh / dbToLinear(aiAdaptive.whisperGateSofteningDb)
-                } else {
-                    baseThresh
-                }
-                val effectiveGateThreshold = max(whisperSoftenedThreshold, bleedThreshold)
+                val effectiveGateThreshold = max(blockWhisperSoftenedThreshold, bleedThreshold)
                 val aboveThreshold = gateEnv >= effectiveGateThreshold && !isScratchBlocked && !hardBleedOverride
 
                 val targetGateGain: Float
@@ -1309,12 +1431,10 @@ class LiveMicDspProcessor(
                     blockGateOpen = true
                 } else {
                     gateConfirmCounter = 0
-                    // Smooth soft-knee downward expansion (ratio ~3.0:1, deeper 4:1 on speaker bleed)
                     val ratio = (gateEnv / max(effectiveGateThreshold, 1e-6f)).coerceIn(0f, 1f)
-                    val expanded = if (bleedThreshold > whisperSoftenedThreshold || hardBleedOverride) {
+                    val expanded = if (bleedThreshold > blockWhisperSoftenedThreshold || hardBleedOverride) {
                         ratio * ratio * ratio * ratio
                     } else {
-                        // Soft-knee 3:1 downward expander (natural decay without hard brick-wall chop)
                         ratio * ratio * sqrt(ratio)
                     }
                     targetGateGain = if (expanded < 0.002f) 0f else expanded
@@ -1333,54 +1453,56 @@ class LiveMicDspProcessor(
             }
 
             // ---- Stage 7: Vocal Clarity Parametric EQ + De-Mud + Pro AI + Voice Bass/Sub + 5-Band PEQ ----
-            if (deMudStrength > 0.01f) {
-                val mudSample = abs(mudDetectBp.process(s))
-                val refSample = abs(mudMidRefBp.process(s))
-                mudEnv += (mudSample - mudEnv) * 0.004f
-                mudMidRefEnv += (refSample - mudMidRefEnv) * 0.004f
-                mudCoeffCountdown--
-                if (mudCoeffCountdown <= 0) {
-                    mudCoeffCountdown = 64
-                    val excessRatio = (mudEnv / max(mudMidRefEnv, 0.004f)) - 1.15f
-                    val desiredCut = if (excessRatio > 0f) {
-                        -(min(excessRatio, 1.8f) / 1.8f) * 6.5f * deMudStrength
-                    } else {
-                        0f
+            if (!lowLatency) {
+                if (deMudStrength > 0.01f) {
+                    val mudSample = abs(mudDetectBp.process(s))
+                    val refSample = abs(mudMidRefBp.process(s))
+                    mudEnv += (mudSample - mudEnv) * 0.004f
+                    mudMidRefEnv += (refSample - mudMidRefEnv) * 0.004f
+                    mudCoeffCountdown--
+                    if (mudCoeffCountdown <= 0) {
+                        mudCoeffCountdown = 64
+                        val excessRatio = (mudEnv / max(mudMidRefEnv, 0.004f)) - 1.15f
+                        val desiredCut = if (excessRatio > 0f) {
+                            -(min(excessRatio, 1.8f) / 1.8f) * 6.5f * deMudStrength
+                        } else {
+                            0f
+                        }
+                        mudCurrentCutDb += (desiredCut - mudCurrentCutDb) * 0.25f
+                        if (mudCurrentCutDb < -0.15f) {
+                            mudCutFilter.setPeaking(220f, mudCurrentCutDb, 1.45f, srFloat)
+                        } else {
+                            mudCutFilter.setBypass()
+                        }
                     }
-                    mudCurrentCutDb += (desiredCut - mudCurrentCutDb) * 0.25f
-                    if (mudCurrentCutDb < -0.15f) {
-                        mudCutFilter.setPeaking(220f, mudCurrentCutDb, 1.45f, srFloat)
-                    } else {
-                        mudCutFilter.setBypass()
+                    s = mudCutFilter.process(mudStaticFilter.process(s))
+                }
+
+                if (clarityPeqActive) {
+                    s = clarityAirShelf.process(clarityPresenceFilter.process(clarityMudFilter.process(s)))
+                }
+                if (aiBassFilter.active) s = aiBassFilter.process(s)
+                if (aiMudFilter.active) s = aiMudFilter.process(s)
+                if (aiPresenceFilter.active) s = aiPresenceFilter.process(s)
+
+                // Tight Woofer Voice Bass Boost + Gated Sub-Harmonic Synthesizer
+                var bassShaped = chestPunchFilter.process(bassShelfFilter.process(s))
+                if (subHarmonicBlend > 0.005f) {
+                    val fund = subFundBp.process(s)
+                    if (subFundPrev <= 0f && fund > 0f) {
+                        subFlipSign = -subFlipSign
                     }
+                    subFundPrev = fund
+                    val absFund = abs(fund)
+                    subEnv += (absFund - subEnv) * (if (absFund > subEnv) 0.008f else 0.0012f)
+                    val subRaw = subOutLp.process(subFlipSign * subEnv)
+                    val subSaturated = tanh((subRaw * 1.35f).toDouble()).toFloat()
+                    val lowLevelFade = (subEnv / 0.018f).coerceIn(0f, 1f)
+                    val subGated = subSaturated * gateGain * lowLevelFade
+                    bassShaped = subExcursionHpf.process(bassShaped + subGated * subHarmonicBlend)
                 }
-                s = mudCutFilter.process(mudStaticFilter.process(s))
+                s = bassShaped
             }
-
-            if (clarityPeqActive) {
-                s = clarityAirShelf.process(clarityPresenceFilter.process(clarityMudFilter.process(s)))
-            }
-            if (aiBassFilter.active) s = aiBassFilter.process(s)
-            if (aiMudFilter.active) s = aiMudFilter.process(s)
-            if (aiPresenceFilter.active) s = aiPresenceFilter.process(s)
-
-            // Tight Woofer Voice Bass Boost + Gated Sub-Harmonic Synthesizer
-            var bassShaped = chestPunchFilter.process(bassShelfFilter.process(s))
-            if (subHarmonicBlend > 0.005f) {
-                val fund = subFundBp.process(s)
-                if (subFundPrev <= 0f && fund > 0f) {
-                    subFlipSign = -subFlipSign
-                }
-                subFundPrev = fund
-                val absFund = abs(fund)
-                subEnv += (absFund - subEnv) * (if (absFund > subEnv) 0.008f else 0.0012f)
-                val subRaw = subOutLp.process(subFlipSign * subEnv)
-                val subSaturated = tanh((subRaw * 1.35f).toDouble()).toFloat()
-                val lowLevelFade = (subEnv / 0.018f).coerceIn(0f, 1f)
-                val subGated = subSaturated * gateGain * lowLevelFade
-                bassShaped = subExcursionHpf.process(bassShaped + subGated * subHarmonicBlend)
-            }
-            s = bassShaped
 
             // User 5-Band Dedicated Vocal PEQ + Treble Air Shelf
             s = vocalPeq[0].process(s)
@@ -1390,8 +1512,8 @@ class LiveMicDspProcessor(
             s = vocalPeq[4].process(s)
             s = trebleAirShelf.process(s)
 
-            // ---- Stage 8: Split-Band Dynamic De-Esser (5.5-8.5 kHz) ----
-            if (deEssStrength > 0.01f) {
+            // ---- Stage 8: Split-Band Dynamic De-Esser (5.5-8.5 kHz, bypassed in Low Latency mode) ----
+            if (!lowLatency && deEssStrength > 0.01f) {
                 val sib = deEssBandBp.process(s)
                 val absSib = abs(sib)
                 val absFull = abs(s)
@@ -1400,8 +1522,8 @@ class LiveMicDspProcessor(
                 val sibRatio = deEssSibEnv / max(deEssFullEnv, 0.005f)
                 val targetDuckLinear = if (sibRatio > 0.28f && deEssSibEnv > 0.012f) {
                     val over = ((sibRatio - 0.28f) / 0.55f).coerceIn(0f, 1f)
-                    val duckDb = -over * 8.0f * deEssStrength
-                    dbToLinear(duckDb)
+                    // Fast linear approximation of -0..-8 dB duck avoids per-sample Math.pow
+                    (1f - over * 0.60f * deEssStrength).coerceIn(0.35f, 1f)
                 } else {
                     1f
                 }
@@ -1409,11 +1531,10 @@ class LiveMicDspProcessor(
                 s -= sib * (1f - deEssGainSmooth)
             }
 
-            // ---- Stage 9: Subtle Vocal Harmonic Exciter (< 8% wet, even-order warmth > 2 kHz) ----
-            if (exciterMix > 0.004f) {
+            // ---- Stage 9: Subtle Vocal Harmonic Exciter (< 8% wet, bypassed in Low Latency mode) ----
+            if (!lowLatency && exciterMix > 0.004f) {
                 s = presenceLift.process(s)
                 val presBand = exciterBp.process(s)
-                // Even-order asymmetric soft saturation (> 2 kHz) with DC removal
                 val driven = presBand * exciterDrive
                 val evenWarmth = driven + 0.35f * driven * driven
                 val sat = tanh(evenWarmth.toDouble()).toFloat()
@@ -1422,15 +1543,11 @@ class LiveMicDspProcessor(
                 s += harmonics * exciterMix
             }
 
-            // ---- Stage 10A: Speech-Gated Smart AGC / Vocal Rider (-13 dBFS target, up to +18 dB boost) ----
-            // CRITICAL: Strictly freeze AGC gain whenever Speech VAD reports isHumanSpeech == false
-            // so broadband room noise or silence is NEVER boosted!
+            // ---- Stage 10A: Speech-Gated Smart AGC / Vocal Rider ----
             if (fullAgcEnabled || softSpeechRiderEnabled) {
-                val targetRmsLinear = dbToLinear((-13.0f + aiAdaptive.learnedAgcOffsetDb).coerceIn(-14.0f, -12.0f))
                 if (aiAdaptive.isHumanSpeech && blockGateOpen) {
                     val sampleSq = s * s
                     if (!agcWasSpeechActive) {
-                        // Seed envelope on speech onset so soft voices lift promptly without waiting for stale decay
                         agcRmsSqEnv = max(sampleSq, 1e-6f)
                         agcWasSpeechActive = true
                     } else {
@@ -1438,11 +1555,10 @@ class LiveMicDspProcessor(
                     }
                     val curRms = sqrt(max(agcRmsSqEnv, 1e-8f))
                     val rawDesired = if (fullAgcEnabled) {
-                        (targetRmsLinear / curRms).coerceIn(0.35f, 7.943f) // -9 dB .. +18 dB
+                        (blockAgcTargetLinear / curRms).coerceIn(0.35f, 7.943f)
                     } else {
-                        // Soft-speech/whisper rider: lifts quiet confirmed speech cleanly up to +18 dB
-                        if (curRms < targetRmsLinear) {
-                            (targetRmsLinear / curRms).coerceIn(1.0f, 7.943f)
+                        if (curRms < blockAgcTargetLinear) {
+                            (blockAgcTargetLinear / curRms).coerceIn(1.0f, 7.943f)
                         } else {
                             1.0f
                         }
@@ -1452,7 +1568,6 @@ class LiveMicDspProcessor(
                     s *= agcGain
                 } else {
                     agcWasSpeechActive = false
-                    // Strictly frozen on !isHumanSpeech: never track noise into AGC and never amplify non-speech!
                     if (agcGain < 1.0f) {
                         s *= agcGain
                     }
@@ -1462,18 +1577,20 @@ class LiveMicDspProcessor(
                 agcGain = 1f
             }
 
-            // Smooth whisper boost contribution (already strictly gated by isHumanSpeech inside aiAdaptive)
-            val targetWhisper = if (aiAdaptive.isHumanSpeech && softSpeechRiderEnabled && agcGain < 2.0f) {
-                1f + (min(aiAdaptive.whisperGainLinear, 2.5f) - 1f) * gateGain
-            } else {
-                1f
-            }
-            whisperGainSmooth += (targetWhisper - whisperGainSmooth) * 0.008f
-            if (whisperGainSmooth > 1.005f) {
-                s *= whisperGainSmooth
+            // Smooth whisper boost contribution
+            if (!lowLatency) {
+                val targetWhisper = if (aiAdaptive.isHumanSpeech && softSpeechRiderEnabled && agcGain < 2.0f) {
+                    1f + (min(aiAdaptive.whisperGainLinear, 2.5f) - 1f) * gateGain
+                } else {
+                    1f
+                }
+                whisperGainSmooth += (targetWhisper - whisperGainSmooth) * 0.008f
+                if (whisperGainSmooth > 1.005f) {
+                    s *= whisperGainSmooth
+                }
             }
 
-            // ---- Stage 10B: Soft-Knee Studio Vocal Compressor (-20 dBFS, 3.5:1, 8 ms atk, 90 ms rel) ----
+            // ---- Stage 10B: Soft-Knee Studio Vocal Compressor ----
             if (compActive) {
                 val level = abs(s)
                 compEnv += (level - compEnv) * (if (level > compEnv) compAtkCoeff else compRelCoeff)
@@ -1490,17 +1607,17 @@ class LiveMicDspProcessor(
                     else -> -(overDb * (1f - 1f / compRatio))
                 }
                 if (grDb < maxCompGrDb) maxCompGrDb = grDb
-                val targetCompLinear = dbToLinear(grDb)
+                val targetCompLinear = if (grDb < -0.05f) dbToLinear(grDb) else 1f
                 compGainLinear += (targetCompLinear - compGainLinear) * 0.25f
                 val gatedMakeup = 1f + (compMakeupLinear - 1f) * gateGain
                 s *= compGainLinear * gatedMakeup
             }
 
-            // ---- Stereo Spatial FX: Velvet Hall Reverb + Damped Stage Echo + Stereo Widener ----
+            // ---- Stereo Spatial FX: Velvet Hall Reverb + Damped Stage Echo + Stereo Widener (bypassed in Low Latency mode) ----
             var outL = s
             var outR = s
 
-            if (widenerAmount > 0.004f) {
+            if (!lowLatency && widenerAmount > 0.004f) {
                 widenerBuf[widenerWriteIdx] = s
                 var readIdx = widenerWriteIdx - widenerDelaySamples
                 if (readIdx < 0) readIdx += widenerMaxSamples
@@ -1511,7 +1628,7 @@ class LiveMicDspProcessor(
                 outR = s - delayed * widenerAmount * 0.45f
             }
 
-            if (reverbActive) {
+            if (!lowLatency && reverbActive) {
                 reverbPreDelayBuf[reverbPreDelayWrite] = s * gateGain
                 var preRead = reverbPreDelayWrite - reverbPreDelaySamples
                 if (preRead < 0) preRead += reverbPreDelayBuf.size
@@ -1534,7 +1651,7 @@ class LiveMicDspProcessor(
                 outR = outR * dryGain + accR * reverbWetMix
             }
 
-            if (echoEnabled) {
+            if (!lowLatency && echoEnabled) {
                 var rL = echoWriteIdx - echoDelaySamplesL
                 if (rL < 0) rL += echoMaxSamples
                 var rR = echoWriteIdx - echoDelaySamplesR
@@ -1573,10 +1690,15 @@ class LiveMicDspProcessor(
                 0.5f - 0.5f * cos(PI.toFloat() * muteRampProgress)
             }
 
-            // ---- Stage 10C: Master Gain + Pre-Limiter Divine Bed Mix + -1.0 dBFS Lookahead Brickwall Limiter ----
-            currentMasterGainLinear += (targetMasterGainLinear - currentMasterGainLinear) * masterGainSmoothCoeff
-            val voicePreLimL = sanitize(outL * currentMasterGainLinear * muteEnv)
-            val voicePreLimR = sanitize(outR * currentMasterGainLinear * muteEnv)
+            // ---- Howling / Loop-Gain Guard instantaneous ducking envelope ----
+            val lgCoeff = if (targetLoopGuardGain < loopGuardGain) loopGuardAtkCoeff else loopGuardRelCoeff
+            loopGuardGain += (targetLoopGuardGain - loopGuardGain) * lgCoeff
+
+            // ---- Stage 10C: Master Gain + Pre-Limiter Divine Bed Mix + O(1) Lookahead Brickwall Limiter ----
+            currentMasterGainLinear += (blockMasterTarget - currentMasterGainLinear) * masterGainSmoothCoeff
+            val voiceGain = currentMasterGainLinear * muteEnv * loopGuardGain
+            val voicePreLimL = sanitize(outL * voiceGain)
+            val voicePreLimR = sanitize(outR * voiceGain)
             val outIdx = i * 2
             val hasBedFrame = bgmStereoBuf != null && i < bgmStereoFrames && (outIdx + 1) < bgmStereoBuf.size
             val preLimL = if (hasBedFrame) sanitize(voicePreLimL + bgmStereoBuf!![outIdx]) else voicePreLimL
@@ -1590,18 +1712,32 @@ class LiveMicDspProcessor(
             limDelayR[limWriteIdx] = preLimR
             limVoiceDelayL[limWriteIdx] = voicePreLimL
             limVoiceDelayR[limWriteIdx] = voicePreLimR
-            limPeakRing[limWriteIdx] = max(abs(preLimL), abs(preLimR))
+
+            val newPeak = max(abs(preLimL), abs(preLimR))
+            val evictedPeakSlot = limWriteIdx == limWindowPeakIdx
+            limPeakRing[limWriteIdx] = newPeak
+            if (newPeak >= limWindowPeak) {
+                limWindowPeak = newPeak
+                limWindowPeakIdx = limWriteIdx
+            } else if (evictedPeakSlot) {
+                // Only rescan the lookahead ring when the previous maximum leaves the window (amortized O(1))
+                var wPeak = 0f
+                var wIdx = 0
+                for (k in 0 until limiterLookaheadSamples) {
+                    val p = limPeakRing[k]
+                    if (p > wPeak) {
+                        wPeak = p
+                        wIdx = k
+                    }
+                }
+                limWindowPeak = wPeak
+                limWindowPeakIdx = wIdx
+            }
             limWriteIdx++
             if (limWriteIdx >= limiterLookaheadSamples) limWriteIdx = 0
 
-            var windowPeak = 0f
-            for (k in 0 until limiterLookaheadSamples) {
-                val p = limPeakRing[k]
-                if (p > windowPeak) windowPeak = p
-            }
-
-            val requiredGain = if (windowPeak > LIMITER_CEILING_LINEAR) {
-                LIMITER_CEILING_LINEAR / windowPeak
+            val requiredGain = if (limWindowPeak > LIMITER_CEILING_LINEAR) {
+                LIMITER_CEILING_LINEAR / limWindowPeak
             } else {
                 1f
             }
@@ -1610,10 +1746,7 @@ class LiveMicDspProcessor(
             } else {
                 limGain += (requiredGain - limGain) * limReleaseCoeff
             }
-            if (limGain < 0.99f) {
-                val limGrDb = (20.0 * log10(max(limGain, 1e-4f).toDouble())).toFloat()
-                if (limGrDb < maxCompGrDb) maxCompGrDb = limGrDb
-            }
+            if (limGain < minLimGainInBlock) minLimGainInBlock = limGain
 
             var finalL = sanitize(delayedL * limGain)
             var finalR = sanitize(delayedR * limGain)
@@ -1637,7 +1770,7 @@ class LiveMicDspProcessor(
             }
 
             val monoOut = 0.5f * (finalL + finalR)
-            // Feed exact composite speaker signal (Processed Mic + Divine Stage Bed) into 840 ms AEC reference ring
+            // Feed exact composite speaker signal (Processed Mic + Divine Stage Bed) into AEC reference ring
             if (bgmRefBuf != null && i < bgmRefLen) {
                 aec.pushCompositeReferenceSample(monoOut, bgmRefBuf[i])
             } else {
@@ -1683,6 +1816,25 @@ class LiveMicDspProcessor(
             voiceTap.onPostDspStereoFrame(voiceOnlyScratch, maxFrames, sampleRate)
         }
         postDspFrameTap?.onPostDspStereoFrame(outInterleavedStereo, maxFrames, sampleRate)
+
+        // Record sampled per-stage timings (zero allocations)
+        if (measureStages) {
+            val totalBlockNs = max(0L, System.nanoTime() - blockStartNs)
+            lastBlockAecNs = accAecNs
+            lastBlockVoiceIsolatorNs = accIsoNs
+            lastBlockDspRestNs = max(0L, totalBlockNs - accAecNs - accIsoNs)
+        }
+
+        // Compute limiter & crowd suppression dB ONCE per block (not per sample!)
+        if (minLimGainInBlock < 0.99f) {
+            val limGrDb = (20.0 * log10(max(minLimGainInBlock, 1e-4f).toDouble())).toFloat()
+            if (limGrDb < maxCompGrDb) maxCompGrDb = limGrDb
+        }
+        if (runVoiceIsolator) {
+            telCrowdSuppressionDb = (-20.0 * log10(lastCrowdAvgGain.coerceIn(0.05f, 1f).toDouble())).toFloat().coerceIn(0f, 26f)
+        } else {
+            telCrowdSuppressionDb = 0f
+        }
 
         // Publish scalar telemetry (zero allocations)
         val inRms = sqrt(inSumSq / maxFrames.toFloat())
@@ -1795,8 +1947,7 @@ class LiveMicDspProcessor(
             gainSum += g
         }
 
-        val avgGain = (gainSum * 0.125f).coerceIn(0.05f, 1f)
-        telCrowdSuppressionDb = (-20.0 * log10(avgGain.toDouble())).toFloat().coerceIn(0f, 26f)
+        lastCrowdAvgGain = (gainSum * 0.125f).coerceIn(0.05f, 1f)
         return reconstructed
     }
 

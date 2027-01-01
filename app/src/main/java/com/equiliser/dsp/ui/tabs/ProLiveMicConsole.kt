@@ -84,6 +84,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.equiliser.dsp.R
 import com.equiliser.dsp.audio.dsp.telemetry.BroadcastMeterSnapshot
 import com.equiliser.dsp.audio.dsp.telemetry.SignalChainTelemetry
+import com.equiliser.dsp.audio.mic.EchoTestState
 import com.equiliser.dsp.audio.mic.LiveMicAudioDeviceOption
 import com.equiliser.dsp.audio.mic.LiveMicDeviceRoleBadge
 import com.equiliser.dsp.audio.mic.LiveMicEngine
@@ -146,6 +147,7 @@ fun ProLiveMicConsole(
     val recordings by viewModel.liveMicRecordings.collectAsStateWithLifecycle()
     val vaultPlaybackState by viewModel.liveMicVaultPlaybackState.collectAsStateWithLifecycle()
     val calibrationState by viewModel.liveMicCalibrationState.collectAsStateWithLifecycle()
+    val echoTestState by viewModel.liveMicEchoTestState.collectAsStateWithLifecycle()
     var manualProRackExpanded by remember { mutableStateOf(false) }
     val showProRack = !isSimpleMode || manualProRackExpanded
 
@@ -237,6 +239,7 @@ fun ProLiveMicConsole(
         ProAiAndZeroEchoCard(
             config = config,
             runtime = runtime,
+            echoTestState = echoTestState,
             viewModel = viewModel,
             view = view
         )
@@ -399,10 +402,15 @@ private fun LiveMicRouteAndSafetyCard(
         runtime.safetyStatus == LiveMicSafetyStatus.PHONE_SPEAKER_OVERRIDE_ACTIVE
     val showSafetyGuardCard = isBuiltInSpeaker || isBtCallOnly
     val sampleRateKhz = (runtime.sampleRateHz / 1000f)
-    val latencyLabel = if (runtime.isOnAir && runtime.estimatedLatencyMs > 0.1f) {
-        String.format(Locale.US, "%.1f ms", runtime.estimatedLatencyMs)
+    val effectiveLatencyMs = if (runtime.captureToRenderLatencyMs > 0.1f) {
+        runtime.captureToRenderLatencyMs
     } else {
-        stringResource(R.string.live_mic_badge_off_air)
+        runtime.estimatedLatencyMs
+    }
+    val latencyLabel = if (runtime.isOnAir && effectiveLatencyMs > 0.1f) {
+        String.format(Locale.US, "Latency: %.0f ms", effectiveLatencyMs)
+    } else {
+        "Latency: -- ms"
     }
     val statusAccent = when {
         !hasMicPerm -> AccentAmber
@@ -475,13 +483,20 @@ private fun LiveMicRouteAndSafetyCard(
                 RouteTelemetryTile(
                     label = stringResource(R.string.live_mic_dsp_latency),
                     primary = latencyLabel,
-                    secondary = if (runtime.audioBufferUnderrunCount > 0) {
-                        "XRun: ${runtime.audioBufferUnderrunCount}"
-                    } else {
-                        "A2DP Normal"
+                    secondary = when {
+                        runtime.isOnAir && runtime.droppedStaleBlocks > 0L ->
+                            "Dropped: ${runtime.droppedStaleBlocks}"
+                        config.lowLatencyMode -> "Low Latency"
+                        runtime.audioBufferUnderrunCount > 0 -> "XRun: ${runtime.audioBufferUnderrunCount}"
+                        else -> "A2DP Normal"
                     },
-                    accent = if (runtime.isOnAir) AccentEmerald else tokens.accentSecondary,
-                    modifier = Modifier.weight(0.85f)
+                    accent = when {
+                        !runtime.isOnAir -> tokens.accentSecondary
+                        effectiveLatencyMs <= 100f -> AccentEmerald
+                        effectiveLatencyMs <= 350f -> AccentAmber
+                        else -> AccentCoralRed
+                    },
+                    modifier = Modifier.weight(0.95f)
                 )
                 RouteTelemetryTile(
                     label = stringResource(R.string.live_mic_speaker_output),
@@ -492,9 +507,22 @@ private fun LiveMicRouteAndSafetyCard(
                         else -> "External PA"
                     },
                     accent = if (showSafetyGuardCard) AccentAmber else AccentEmerald,
-                    modifier = Modifier.weight(1.1f)
+                    modifier = Modifier.weight(1.05f)
                 )
             }
+
+            // Low Latency mode toggle (bypasses heavy non-essential stages & tightens buffers)
+            StudioToggleRow(
+                title = stringResource(R.string.live_mic_low_latency_title),
+                subtitle = stringResource(R.string.live_mic_low_latency_desc),
+                checked = config.lowLatencyMode,
+                onCheckedChange = { enabled ->
+                    viewModel.playUiTap(view)
+                    viewModel.setLiveMicLowLatencyMode(enabled)
+                },
+                switchTestTag = "live_mic_low_latency_switch",
+                accentColor = AccentEmerald
+            )
 
             // Manual Earphone/Mic (Input) + Speaker (Output) selector buttons
             val selectedInputLabel = remember(config.preferredInputDeviceKey, inputDevices, runtime.activeInputCapsuleName) {
@@ -1454,7 +1482,6 @@ private fun CoreVoicePowerCard(
     view: View
 ) {
     val tokens = LocalEquiliserTokens.current
-    val effectiveEchoQuick = if (config.echoEnabled) config.echoMixPercent else 0f
     val effectiveReverbQuick = if (config.reverbRoom == LiveMicReverbRoom.OFF) 0f else config.reverbMixPercent
 
     StudioCard(modifier = Modifier.testTag("live_mic_core_voice_card")) {
@@ -1546,17 +1573,15 @@ private fun CoreVoicePowerCard(
             )
 
             StudioPrecisionSlider(
-                label = stringResource(R.string.live_mic_quick_echo),
-                value = effectiveEchoQuick,
+                label = stringResource(R.string.live_mic_echo_control_label),
+                value = if (config.concertAntiEchoEnabled) config.echoSuppressionPercent else 0f,
                 valueRange = 0f..100f,
-                valueLabel = "${effectiveEchoQuick.roundToInt()}%",
+                valueLabel = "${(if (config.concertAntiEchoEnabled) config.echoSuppressionPercent else 0f).roundToInt()}%",
                 onValueChange = { pct ->
-                    val shouldEnable = pct > 0.5f
-                    if (config.echoEnabled != shouldEnable) {
-                        viewModel.setLiveMicEchoEnabled(shouldEnable)
-                    }
-                    viewModel.setLiveMicEchoMix(pct)
+                    viewModel.setLiveMicEchoSuppression(pct)
                 },
+                accentStart = AccentEmerald,
+                accentEnd = tokens.accentPrimary,
                 sliderTestTag = "live_mic_quick_echo_slider"
             )
 
@@ -2343,6 +2368,7 @@ private fun openBluetoothSettings(context: Context) {
 private fun ProAiAndZeroEchoCard(
     config: LiveMicConfig,
     runtime: LiveMicRuntimeSnapshot,
+    echoTestState: EchoTestState,
     viewModel: EquiliserViewModel,
     view: View
 ) {
@@ -2375,7 +2401,7 @@ private fun ProAiAndZeroEchoCard(
                 }
             }
 
-            // Live real-time AI, Zero-Echo, Crowd Rejector & Whisper status telemetry chips
+            // Live real-time AI, Zero-Echo, ERLE, Crowd Rejector & Whisper status telemetry chips
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -2407,6 +2433,12 @@ private fun ProAiAndZeroEchoCard(
                     },
                     accent = if (config.concertAntiEchoEnabled) AccentEmerald else AccentCoralRed
                 )
+                if (config.concertAntiEchoEnabled) {
+                    ProTelemetryPill(
+                        label = String.format(Locale.US, "ERLE %.1f dB", runtime.erleDb),
+                        accent = if (runtime.erleDb >= 6f) AccentEmerald else tokens.accentSecondary
+                    )
+                }
                 if (config.crowdVoiceIsolationEnabled) {
                     ProTelemetryPill(
                         label = if (runtime.crowdSuppressionDb >= 1.0f) {
@@ -2454,6 +2486,73 @@ private fun ProAiAndZeroEchoCard(
                 switchTestTag = "live_mic_concert_aec_switch",
                 accentColor = AccentEmerald
             )
+
+            // Echo Control slider: scales AEC suppression depth + mic trim + speaker output cap
+            StudioPrecisionSlider(
+                label = stringResource(R.string.live_mic_echo_control_label),
+                value = if (config.concertAntiEchoEnabled) config.echoSuppressionPercent else 0f,
+                valueRange = 0f..100f,
+                valueLabel = "${(if (config.concertAntiEchoEnabled) config.echoSuppressionPercent else 0f).roundToInt()}%",
+                onValueChange = { pct -> viewModel.setLiveMicEchoSuppression(pct) },
+                accentStart = AccentEmerald,
+                accentEnd = tokens.accentPrimary,
+                sliderTestTag = "live_mic_echo_control_slider"
+            )
+
+            // Quick "Test echo" chirp button + measured echo in dB readout
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        viewModel.playUiTap(view)
+                        viewModel.runLiveMicEchoTest()
+                    },
+                    enabled = !echoTestState.isRunning,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("live_mic_test_echo_btn"),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, AccentEmerald.copy(alpha = 0.60f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = AccentEmerald
+                    )
+                ) {
+                    Icon(
+                        imageVector = AppIcons.GraphicEq,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(
+                            if (echoTestState.isRunning) R.string.live_mic_testing_echo_btn
+                            else R.string.live_mic_test_echo_btn
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                val echoStatus = echoTestState.errorMessage ?: echoTestState.summary.orEmpty()
+                if (echoStatus.isNotBlank()) {
+                    Text(
+                        text = echoStatus,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = if (echoTestState.errorMessage != null) AccentCoralRed else tokens.textSecondary,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("live_mic_echo_test_result"),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
 
             StudioToggleRow(
                 title = stringResource(R.string.live_mic_crowd_iso_title),

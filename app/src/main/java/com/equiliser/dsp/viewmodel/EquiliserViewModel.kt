@@ -49,6 +49,7 @@ import com.equiliser.dsp.audio.dsp.spatial.StudioSpatialFxState
 import com.equiliser.dsp.audio.dsp.telemetry.BroadcastMeterSnapshot
 import com.equiliser.dsp.audio.dsp.telemetry.SignalChainTelemetry
 import com.equiliser.dsp.audio.mic.DivineBedRuntimeState
+import com.equiliser.dsp.audio.mic.EchoTestState
 import com.equiliser.dsp.audio.mic.LiveMicAiTelemetrySnapshot
 import com.equiliser.dsp.audio.mic.LiveMicAudioDeviceOption
 import com.equiliser.dsp.audio.mic.LiveMicEngine
@@ -250,6 +251,7 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
     val liveMicRecordings: StateFlow<List<StudioRecordingItem>> = app.liveMicEngine.studioRecorder.recordingsFlow
     val liveMicVaultPlaybackState: StateFlow<VaultPlaybackState> = app.liveMicEngine.studioRecorder.playbackStateFlow
     val liveMicCalibrationState: StateFlow<RoomCalibrationState> = app.liveMicEngine.calibrationStateFlow
+    val liveMicEchoTestState: StateFlow<EchoTestState> = app.liveMicEngine.echoTestStateFlow
     val musicAiLearningStatusFlow: StateFlow<MusicAiLearningStatus> = app.personalizationEngine.learningStatusFlow
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -3629,6 +3631,40 @@ class EquiliserViewModel(application: Application) : AndroidViewModel(applicatio
             _bannerMessage.value = app.liveMicEngine.calibrationStateFlow.value.errorMessage
                 ?: "Connect an external speaker to calibrate room acoustics"
         }
+    }
+
+    fun setLiveMicLowLatencyMode(enabled: Boolean) {
+        updateLiveMicField { it.copy(lowLatencyMode = enabled) }
+        _bannerMessage.value = if (enabled) {
+            "Low Latency Mode ON • Heavy effects bypassed"
+        } else {
+            "Low Latency Mode OFF • Full Studio DSP restored"
+        }
+    }
+
+    fun setLiveMicEchoSuppression(percent: Float) {
+        val clamped = percent.coerceIn(0f, 100f)
+        updateLiveMicField {
+            it.copy(
+                echoSuppressionPercent = clamped,
+                concertAntiEchoEnabled = clamped > 0.5f
+            )
+        }
+    }
+
+    fun runLiveMicEchoTest() {
+        val ok = app.liveMicEngine.startEchoTest()
+        if (ok) {
+            _bannerMessage.value = "Echo Test • Playing chirp to measure room echo"
+        } else {
+            _bannerMessage.value = app.liveMicEngine.echoTestStateFlow.value.errorMessage
+                ?: "Microphone permission required for Echo Test"
+        }
+    }
+
+    fun runLiveMicDivineBedTest3s() {
+        app.liveMicEngine.startDivineBedTest3Seconds()
+        _bannerMessage.value = "Testing Divine Bed (3s)…"
     }
 
     fun setLiveMicDivineBedEnabled(enabled: Boolean) {

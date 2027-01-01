@@ -420,4 +420,11 @@
     <string name="live_mic_vault_rename_save">Save</string>
     <string name="live_mic_vault_delete_title">Delete Recording?</string>
     <string name="live_mic_vault_delete_confirm">Delete</string>
+    <string name="live_mic_low_latency_title">Low Latency Mode</string>
+    <string name="live_mic_low_latency_desc">Bypasses heavy effects &amp; shrinks buffers for minimal voice delay</string>
+    <string name="live_mic_echo_control_label">Echo Control (AEC + Gain Cap)</string>
+    <string name="live_mic_test_echo_btn">Test echo</string>
+    <string name="live_mic_testing_echo_btn">Testing echo…</string>
+    <string name="live_mic_test_bed_btn">Test bed (3s)</string>
+    <string name="live_mic_testing_bed_btn">Playing bed (3s)…</string>
 </resources>

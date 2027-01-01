@@ -34,7 +34,8 @@ data class DivineBedRuntimeState(
     val customTrackLoaded: Boolean = false,
     val customTrackName: String = "",
     val customTrackLoading: Boolean = false,
-    val customTrackError: String? = null
+    val customTrackError: String? = null,
+    val isBedTestRunning: Boolean = false
 )
 
 /**
@@ -64,6 +65,7 @@ class LiveMicDivineBedEngine(
     @Volatile var scale: DivineBedScale = DivineBedScale.C
     @Volatile var volumePercent: Float = 22f
     @Volatile var autoDuckDepthDb: Float = 10f
+    @Volatile var bypassDuckingForTest: Boolean = false
 
     // Telemetry readbacks updated per block (lock-free volatile primitives)
     @Volatile var currentDuckGainDb: Float = 0f
@@ -115,16 +117,16 @@ class LiveMicDivineBedEngine(
     private val warmthLpfL = PreAllocatedBiquad()
     private val warmthLpfR = PreAllocatedBiquad()
 
-    // Cinematic 1.5s fade-in / fade-out & auto-ducking envelopes
+    // Cinematic 0.45s fade-in / fade-out & auto-ducking envelopes (audible within <0.5s)
     private var fadeEnv: Float = 0f
     private var duckGainLin: Float = 1f
     private var silenceHoldSamples: Int = 0
-    private var smoothedVolumeLin: Float = 0.22f
+    private var smoothedVolumeLin: Float = 0.28f
 
     // Precomputed constants
     private val srD: Double = sampleRateHz.coerceAtLeast(8_000).toDouble()
     private val twoPiOverSr: Double = (2.0 * PI) / srD
-    private val fadeStepPerSample: Float = (1.0 / (1.5 * srD)).toFloat() // 1.5s cinematic fade
+    private val fadeStepPerSample: Float = (1.0 / (0.45 * srD)).toFloat() // 0.45s responsive smooth fade
     private val duckAttackCoeff: Float = (1.0 - exp(-1.0 / (0.120 * srD))).toFloat() // ~120 ms attack
     private val duckReleaseCoeff: Float = (1.0 - exp(-1.0 / (0.900 * srD))).toFloat() // ~900 ms bloom release
     private val silenceBloomThresholdSamples: Int = (1.10 * srD).toInt() // >1.1s pause triggers bloom
@@ -141,10 +143,10 @@ class LiveMicDivineBedEngine(
     )
 
     init {
-        pocketEqL.configurePeaking(sampleRateHz.toDouble(), freqHz = 1150.0, q = 0.55, gainDb = -4.0)
-        pocketEqR.configurePeaking(sampleRateHz.toDouble(), freqHz = 1150.0, q = 0.55, gainDb = -4.0)
-        warmthLpfL.configureLowPass(sampleRateHz.toDouble(), freqHz = 6800.0, q = 0.707)
-        warmthLpfR.configureLowPass(sampleRateHz.toDouble(), freqHz = 6800.0, q = 0.707)
+        pocketEqL.configurePeaking(sampleRateHz.toDouble(), freqHz = 1150.0, q = 0.60, gainDb = -2.5)
+        pocketEqR.configurePeaking(sampleRateHz.toDouble(), freqHz = 1150.0, q = 0.60, gainDb = -2.5)
+        warmthLpfL.configureLowPass(sampleRateHz.toDouble(), freqHz = 7200.0, q = 0.707)
+        warmthLpfR.configureLowPass(sampleRateHz.toDouble(), freqHz = 7200.0, q = 0.707)
     }
 
     fun isAudiblyActive(): Boolean = enabled || fadeEnv > 1e-4f
@@ -219,12 +221,25 @@ class LiveMicDivineBedEngine(
 
         val activePreset = preset
         val tonicHz = scale.tonicHz.toDouble()
-        val targetVol = (volumePercent.coerceIn(0f, 100f) / 100f) * 0.42f // Headroom-safe stage bed ceiling
+        val vNorm = volumePercent.coerceIn(0f, 100f) / 100f
+        // Perceptual stage bed gain curve: 0% -> exact silence, 22% -> clearly audible soft bed (~0.29),
+        // 100% -> 0.88 headroom-safe ceiling so small phone & Bluetooth speakers reproduce the bed cleanly.
+        val targetVol = if (vNorm <= 0.001f) {
+            0f
+        } else {
+            ((0.42f * sqrt(vNorm) + 0.58f * vNorm) * 0.88f).coerceIn(0f, 0.88f)
+        }
+        if (fadeEnv <= 1e-5f && isEnabledNow) {
+            smoothedVolumeLin = targetVol
+        }
         val depthDb = autoDuckDepthDb.coerceIn(4f, 18f)
         val duckTargetLin = 10.0.pow(-depthDb / 20.0).toFloat()
 
-        // Smooth speech/pause ducking target
-        if (isHumanSpeech) {
+        // Smooth speech/pause ducking target (bypassed during solo 3-second Test Bed preview)
+        if (bypassDuckingForTest) {
+            isDuckingActive = false
+            silenceHoldSamples = silenceBloomThresholdSamples
+        } else if (isHumanSpeech) {
             silenceHoldSamples = 0
             isDuckingActive = true
         } else {

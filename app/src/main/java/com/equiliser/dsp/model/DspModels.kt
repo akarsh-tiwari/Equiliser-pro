@@ -1354,9 +1354,12 @@ data class LiveMicConfig(
     @SerializedName("studioRecorderAutoRecordOnLive") val studioRecorderAutoRecordOnLive: Boolean = false,
     @SerializedName("studioRecorderRetention") val studioRecorderRetention: StudioRecorderRetention = StudioRecorderRetention.KEEP_LAST_50,
     @SerializedName("volumeButtonMode") val volumeButtonMode: LiveMicVolumeButtonMode = LiveMicVolumeButtonMode.UP_ON_DOWN_OFF,
+    @SerializedName("lowLatencyMode") val lowLatencyMode: Boolean = false,
+    @SerializedName("echoSuppressionPercent") val echoSuppressionPercent: Float = 75f,
     @SerializedName("proV2DefaultsApplied") val proV2DefaultsApplied: Boolean = true,
     @SerializedName("proV3DefaultsApplied") val proV3DefaultsApplied: Boolean = true,
-    @SerializedName("part2DefaultsApplied") val part2DefaultsApplied: Boolean = true
+    @SerializedName("part2DefaultsApplied") val part2DefaultsApplied: Boolean = true,
+    @SerializedName("v119DefaultsApplied") val v119DefaultsApplied: Boolean = true
 ) {
     @Suppress("SENSELESS_COMPARISON", "UNCHECKED_CAST")
     fun sanitized(): LiveMicConfig {
@@ -1383,10 +1386,11 @@ data class LiveMicConfig(
             defaults
         }
 
-        // Legacy JSON created before Pro V2/V3/Part 2 lacks defaults-applied flags (Gson sets missing primitive Boolean to false)
+        // Legacy JSON created before Pro V2/V3/Part 2/v1.1.9 lacks defaults-applied flags (Gson sets missing primitive Boolean to false)
         val upgradeLegacyProV2 = !proV2DefaultsApplied
         val upgradeLegacyProV3 = !proV3DefaultsApplied
         val upgradeLegacyPart2 = !part2DefaultsApplied
+        val upgradeLegacyV119 = !v119DefaultsApplied
         val isDryRef = cleanPresetId == LiveMicPresetId.STUDIO_DRY_REFERENCE.id
         val cleanMusicDuckMode = (musicDuckMode as LiveMicMusicDuckMode?) ?: LiveMicMusicDuckMode.VOICE_DUCK_SMOOTH
         val cleanBufferProfile = (bufferProfile as LiveMicBufferProfile?) ?: LiveMicBufferProfile.ULTRA_LOW_LATENCY
@@ -1456,9 +1460,12 @@ data class LiveMicConfig(
             studioRecorderAutoRecordOnLive = if (upgradeLegacyPart2) false else studioRecorderAutoRecordOnLive,
             studioRecorderRetention = cleanRecRetention,
             volumeButtonMode = cleanVolBtnMode,
+            lowLatencyMode = if (upgradeLegacyV119) false else lowLatencyMode,
+            echoSuppressionPercent = if (upgradeLegacyV119) 75f else echoSuppressionPercent.safeRange(0f, 100f, 75f),
             proV2DefaultsApplied = true,
             proV3DefaultsApplied = true,
-            part2DefaultsApplied = true
+            part2DefaultsApplied = true,
+            v119DefaultsApplied = true
         )
     }
 
