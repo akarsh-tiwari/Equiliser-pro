@@ -284,7 +284,7 @@ def main() -> int:
     swift_presets = set(extract_preset_ids(mac_presets_src))
 
     speaker_ids = {"speaker_unified", "speaker_home_theater", "speaker_party", "speaker_small_clarity"}
-    assert len(swift_presets) == 28, f"Expected 28 macOS built-in presets, got {len(swift_presets)}"
+    assert len(swift_presets) == 43, f"Expected 43 macOS built-in presets, got {len(swift_presets)}"
     normalized_kt_presets = {
         "speaker_party" if preset_id == "speaker_party_large_dj" else preset_id
         for preset_id in kt_presets

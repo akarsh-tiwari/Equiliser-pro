@@ -521,6 +521,333 @@ public enum MacBuiltInPresets {
             fidelityEnhancerPercent: 22.0,
             stageMode: .DUAL_PRE_POST,
             highPassHz: 70.0
+        ),
+
+        // 29. Dolby Music Spatial Mastering
+        EqPreset(
+            id: "dolby_music_spatial_master",
+            name: "Dolby Music Spatial Mastering",
+            subtitle: "Wide binaural music master with balanced 62 Hz foundation, velvet mids & sparkling 12–16 kHz air",
+            category: "Spatial & Cinema",
+            isBuiltIn: true,
+            bands: bands(
+                gains: [1.8, 2.4, 0.8, -0.6, 0.0, 0.6, 1.4, 2.0, 2.2, 2.8],
+                qs: [0.95, 1.05, 1.25, 1.50, 1.41, 1.35, 1.30, 1.32, 1.40, 0.90]
+            ),
+            preampDb: 0.0,
+            autoPreamp: true,
+            bassBoostPercent: 18,
+            virtualizerPercent: 58,
+            limiterEnabled: true,
+            mbcEnabled: true,
+            subBassPunchPercent: 20.0,
+            fidelityEnhancerPercent: 28.0,
+            stageMode: .DUAL_PRE_POST
+        ),
+
+        // 30. DTS:X Virtual Theater
+        EqPreset(
+            id: "dtsx_virtual_theater",
+            name: "DTS:X Virtual Theater",
+            subtitle: "Object-based surround depth with deep 31–62 Hz LFE slam, anchored center dialogue & overhead ambience",
+            category: "Spatial & Cinema",
+            isBuiltIn: true,
+            bands: bands(
+                gains: [3.8, 3.2, 0.8, -1.6, -0.8, 1.2, 2.6, 2.4, 2.0, 2.4],
+                qs: [0.88, 1.00, 1.30, 1.65, 1.50, 1.28, 1.22, 1.30, 1.42, 0.95]
+            ),
+            preampDb: 0.0,
+            autoPreamp: true,
+            bassBoostPercent: 26,
+            virtualizerPercent: 72,
+            limiterEnabled: true,
+            mbcEnabled: true,
+            subBassPunchPercent: 30.0,
+            fidelityEnhancerPercent: 22.0,
+            stageMode: .DUAL_PRE_POST
+        ),
+
+        // 31. Sony 360 Reality Audio
+        EqPreset(
+            id: "sony_360_reality_audio",
+            name: "Sony 360 Reality Audio",
+            subtitle: "Spherical soundstage profile prioritizing pinpoint instrument separation, open upper mids & airy decay",
+            category: "Spatial & Cinema",
+            isBuiltIn: true,
+            bands: bands(
+                gains: [1.2, 1.8, 0.4, -1.0, 0.2, 1.0, 2.0, 2.6, 2.8, 3.2],
+                qs: [1.00, 1.12, 1.35, 1.60, 1.45, 1.30, 1.25, 1.32, 1.38, 0.88]
+            ),
+            preampDb: 0.0,
+            autoPreamp: true,
+            bassBoostPercent: 12,
+            virtualizerPercent: 68,
+            limiterEnabled: true,
+            mbcEnabled: true,
+            subBassPunchPercent: 14.0,
+            fidelityEnhancerPercent: 30.0,
+            stageMode: .DUAL_PRE_POST
+        ),
+
+        // 32. Apple Spatial Audio (Fixed)
+        EqPreset(
+            id: "apple_spatial_fixed",
+            name: "Apple Spatial Audio (Fixed)",
+            subtitle: "Fixed-stage Apple Music spatial tuning with lush low-mid warmth, clear vocals & refined treble extension",
+            category: "Spatial & Cinema",
+            isBuiltIn: true,
+            bands: bands(
+                gains: [1.5, 2.2, 1.0, -0.8, -0.2, 0.8, 1.8, 1.6, 1.4, 2.0],
+                qs: [0.95, 1.08, 1.28, 1.55, 1.42, 1.32, 1.24, 1.35, 1.48, 0.96]
+            ),
+            preampDb: 0.0,
+            autoPreamp: true,
+            bassBoostPercent: 14,
+            virtualizerPercent: 52,
+            limiterEnabled: true,
+            mbcEnabled: true,
+            subBassPunchPercent: 16.0,
+            fidelityEnhancerPercent: 20.0,
+            stageMode: .DUAL_PRE_POST
+        ),
+
+        // 33. Dirac Live Reference Room
+        EqPreset(
+            id: "dirac_live_reference_room",
+            name: "Dirac Live Reference Room",
+            subtitle: "Phase-aligned audiophile house curve with smooth downward tilt, tight modal control & natural timbre",
+            category: "Audiophile",
+            isBuiltIn: true,
+            bands: bands(
+                gains: [2.4, 2.0, 1.0, -0.6, 0.0, 0.2, 0.0, -0.4, -0.8, -0.6],
+                qs: [0.92, 1.05, 1.30, 1.60, 1.41, 1.41, 1.45, 1.50, 1.42, 1.00]
+            ),
+            preampDb: 0.0,
+            autoPreamp: true,
+            bassBoostPercent: 6,
+            virtualizerPercent: 14,
+            limiterEnabled: true,
+            mbcEnabled: false,
+            fidelityEnhancerPercent: 10.0,
+            stageMode: .POST_EQ_ONLY
+        ),
+
+        // 34. Neumann KH Studio Monitor
+        EqPreset(
+            id: "neumann_kh_studio_monitor",
+            name: "Neumann KH Studio Monitor",
+            subtitle: "Surgical German mastering monitor balance with taut sub extension & zero upper-mid hype",
+            category: "Audiophile",
+            isBuiltIn: true,
+            bands: bands(
+                gains: [0.8, 0.6, 0.0, -0.5, 0.0, 0.2, 0.4, 0.2, 0.6, 0.8],
+                qs: [1.10, 1.20, 1.41, 1.70, 1.50, 1.45, 1.40, 1.50, 1.45, 1.05]
+            ),
+            preampDb: 0.0,
+            autoPreamp: true,
+            bassBoostPercent: 0,
+            virtualizerPercent: 0,
+            limiterEnabled: true,
+            mbcEnabled: false,
+            fidelityEnhancerPercent: 8.0,
+            stageMode: .POST_EQ_ONLY
+        ),
+
+        // 35. Genelec Nearfield Mix
+        EqPreset(
+            id: "genelec_nearfield_mix",
+            name: "Genelec Nearfield Mix",
+            subtitle: "Analytical nearfield studio voicing with fast transient articulation, clean 250 Hz pocket & crisp top end",
+            category: "Audiophile",
+            isBuiltIn: true,
+            bands: bands(
+                gains: [1.2, 0.8, -0.2, -1.0, 0.0, 0.4, 1.0, 1.2, 1.0, 1.4],
+                qs: [1.05, 1.15, 1.38, 1.72, 1.48, 1.40, 1.35, 1.42, 1.45, 1.00]
+            ),
+            preampDb: 0.0,
+            autoPreamp: true,
+            bassBoostPercent: 0,
+            virtualizerPercent: 8,
+            limiterEnabled: true,
+            mbcEnabled: false,
+            fidelityEnhancerPercent: 12.0,
+            stageMode: .POST_EQ_ONLY
+        ),
+
+        // 36. Yamaha NS-10M Mid-Check
+        EqPreset(
+            id: "yamaha_ns10m_mid_check",
+            name: "Yamaha NS-10M Mid-Check",
+            subtitle: "Classic studio translation check highlighting 1–4 kHz vocals, guitars & snare snap with rolled-off sub",
+            category: "Audiophile",
+            isBuiltIn: true,
+            bands: bands(
+                gains: [-4.2, -2.6, -0.8, 0.4, 1.2, 2.2, 3.0, 2.4, 0.6, -1.8],
+                qs: [0.90, 1.08, 1.30, 1.45, 1.35, 1.25, 1.20, 1.30, 1.50, 1.05]
+            ),
+            preampDb: 0.0,
+            autoPreamp: true,
+            bassBoostPercent: 0,
+            virtualizerPercent: 0,
+            limiterEnabled: true,
+            mbcEnabled: false,
+            stageMode: .POST_EQ_ONLY,
+            highPassHz: 65.0
+        ),
+
+        // 37. Focal Utopia Reference
+        EqPreset(
+            id: "focal_utopia_reference",
+            name: "Focal Utopia Reference",
+            subtitle: "Flagship dynamic headphone contour with effortless punch, liquid midrange realism & beryllium detail",
+            category: "Audiophile",
+            isBuiltIn: true,
+            bands: bands(
+                gains: [1.6, 2.0, 0.6, -0.8, 0.2, 1.0, 1.6, 1.2, 1.8, 2.2],
+                qs: [0.96, 1.08, 1.30, 1.58, 1.42, 1.35, 1.28, 1.42, 1.45, 0.92]
+            ),
+            preampDb: 0.0,
+            autoPreamp: true,
+            bassBoostPercent: 8,
+            virtualizerPercent: 24,
+            limiterEnabled: true,
+            mbcEnabled: false,
+            subBassPunchPercent: 12.0,
+            fidelityEnhancerPercent: 22.0,
+            stageMode: .DUAL_PRE_POST
+        ),
+
+        // 38. Hi-Res Planar Magnetic
+        EqPreset(
+            id: "hires_planar_magnetic",
+            name: "Hi-Res Planar Magnetic",
+            subtitle: "Linear sub-bass extension down to 31 Hz with planar speed, intimate vocal presence & effortless air",
+            category: "Audiophile",
+            isBuiltIn: true,
+            bands: bands(
+                gains: [3.0, 2.4, 0.8, -0.4, 0.0, 0.4, 2.2, 1.6, 1.8, 2.6],
+                qs: [0.85, 1.00, 1.28, 1.60, 1.45, 1.38, 1.22, 1.38, 1.45, 0.90]
+            ),
+            preampDb: 0.0,
+            autoPreamp: true,
+            bassBoostPercent: 10,
+            virtualizerPercent: 20,
+            limiterEnabled: true,
+            mbcEnabled: false,
+            subBassPunchPercent: 14.0,
+            fidelityEnhancerPercent: 24.0,
+            stageMode: .DUAL_PRE_POST
+        ),
+
+        // 39. Jazz Lounge & Upright Bass
+        EqPreset(
+            id: "jazz_lounge_upright_bass",
+            name: "Jazz Lounge & Upright Bass",
+            subtitle: "Warm acoustic double-bass bloom, natural brass body, intimate room tone & silky brushed cymbals",
+            category: "Genre Tuning",
+            isBuiltIn: true,
+            bands: bands(
+                gains: [1.6, 2.8, 1.8, -0.6, 0.4, 1.0, 1.2, 0.8, 1.8, 2.2],
+                qs: [0.95, 1.04, 1.22, 1.55, 1.38, 1.32, 1.30, 1.40, 1.42, 0.92]
+            ),
+            preampDb: 0.0,
+            autoPreamp: true,
+            bassBoostPercent: 12,
+            virtualizerPercent: 28,
+            limiterEnabled: true,
+            mbcEnabled: false,
+            subBassPunchPercent: 10.0,
+            fidelityEnhancerPercent: 16.0,
+            stageMode: .DUAL_PRE_POST
+        ),
+
+        // 40. Synthwave / Retrowave Wide
+        EqPreset(
+            id: "synthwave_retrowave_wide",
+            name: "Synthwave / Retrowave Wide",
+            subtitle: "Wide analog stereo field with pulsing 62 Hz bassline, warm lush pads & shimmering 80s snare/synth sparkle",
+            category: "Genre Tuning",
+            isBuiltIn: true,
+            bands: bands(
+                gains: [3.2, 3.6, 1.2, -1.4, -0.6, 0.6, 1.8, 2.8, 3.0, 3.4],
+                qs: [0.88, 1.02, 1.25, 1.62, 1.45, 1.35, 1.25, 1.28, 1.35, 0.88]
+            ),
+            preampDb: 0.0,
+            autoPreamp: true,
+            bassBoostPercent: 24,
+            virtualizerPercent: 54,
+            limiterEnabled: true,
+            mbcEnabled: true,
+            subBassPunchPercent: 26.0,
+            fidelityEnhancerPercent: 26.0,
+            stageMode: .DUAL_PRE_POST
+        ),
+
+        // 41. R&B / Soul Silky Vocals
+        EqPreset(
+            id: "rnb_soul_silky_vocals",
+            name: "R&B / Soul Silky Vocals",
+            subtitle: "Velvety sub-bass groove, rich vocal chest warmth, smooth sibilance-free highs & late-night intimacy",
+            category: "Genre Tuning",
+            isBuiltIn: true,
+            bands: bands(
+                gains: [3.4, 3.0, 1.4, -0.8, 0.6, 1.6, 2.0, 1.0, 1.4, 2.0],
+                qs: [0.88, 1.02, 1.22, 1.55, 1.35, 1.28, 1.24, 1.45, 1.48, 0.94]
+            ),
+            preampDb: 0.0,
+            autoPreamp: true,
+            bassBoostPercent: 22,
+            virtualizerPercent: 26,
+            limiterEnabled: true,
+            mbcEnabled: true,
+            subBassPunchPercent: 24.0,
+            fidelityEnhancerPercent: 18.0,
+            stageMode: .DUAL_PRE_POST
+        ),
+
+        // 42. Punjabi / Bhangra Dhol Punch
+        EqPreset(
+            id: "punjabi_bhangra_dhol_punch",
+            name: "Punjabi / Bhangra Dhol Punch",
+            subtitle: "Explosive dhol & bass drop impact with tight 125 Hz kick chest, forward Punjabi vocals & crisp tumbi/chimta",
+            category: "Bass & Club",
+            isBuiltIn: true,
+            bands: bands(
+                gains: [4.2, 4.8, 2.6, -1.6, -0.4, 1.4, 2.8, 3.2, 2.4, 2.2],
+                qs: [0.85, 0.96, 1.18, 1.65, 1.45, 1.26, 1.20, 1.26, 1.38, 0.96]
+            ),
+            preampDb: 0.0,
+            autoPreamp: true,
+            bassBoostPercent: 34,
+            virtualizerPercent: 30,
+            limiterEnabled: true,
+            mbcEnabled: true,
+            subBassPunchPercent: 38.0,
+            fidelityEnhancerPercent: 24.0,
+            stageMode: .DUAL_PRE_POST
+        ),
+
+        // 43. Heavy Metal / Djent Tight
+        EqPreset(
+            id: "heavy_metal_djent_tight",
+            name: "Heavy Metal / Djent Tight",
+            subtitle: "Fast palm-muted precision with zero 250 Hz mud, aggressive guitar bite, snappy double-kick & clear cymbals",
+            category: "Genre Tuning",
+            isBuiltIn: true,
+            bands: bands(
+                gains: [1.6, 2.8, 1.0, -2.8, -1.4, 0.8, 3.2, 3.6, 2.2, 1.6],
+                qs: [0.96, 1.12, 1.35, 1.80, 1.55, 1.32, 1.22, 1.26, 1.42, 1.00]
+            ),
+            preampDb: 0.0,
+            autoPreamp: true,
+            bassBoostPercent: 14,
+            virtualizerPercent: 16,
+            limiterEnabled: true,
+            mbcEnabled: true,
+            subBassPunchPercent: 22.0,
+            fidelityEnhancerPercent: 20.0,
+            stageMode: .DUAL_PRE_POST,
+            highPassHz: 35.0
         )
     ]
 
