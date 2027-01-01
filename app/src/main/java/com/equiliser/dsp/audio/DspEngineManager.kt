@@ -404,6 +404,12 @@ class DspEngineManager(context: Context) {
     @Volatile
     private var sleepFadeAttenuationDb: Float = 0.0f
 
+    @Volatile
+    private var talkoverDuckingDb: Float = 0.0f
+
+    val isDspOutputActive: Boolean
+        get() = !sessionSuspended && latestConfig.dspEnabled && !_isIdleAutoSuspendedFlow.value && activeBundles.isNotEmpty()
+
     private val _adaptiveBandOffsetsFlow = MutableStateFlow(FloatArray(10))
     val adaptiveBandOffsetsFlow: StateFlow<FloatArray> = _adaptiveBandOffsetsFlow.asStateFlow()
 
@@ -971,6 +977,7 @@ class DspEngineManager(context: Context) {
         val gen = engineGeneration.incrementAndGet()
         latestConfig = config
         sleepFadeAttenuationDb = 0.0f
+        talkoverDuckingDb = 0.0f
         sessionSuspended = false
         _isIdleAutoSuspendedFlow.value = false
         isRecovering.set(false)
@@ -995,6 +1002,7 @@ class DspEngineManager(context: Context) {
 
     fun stopAndReleaseAllImmediate() {
         sleepFadeAttenuationDb = 0.0f
+        talkoverDuckingDb = 0.0f
         sessionSuspended = true
         orbitJob?.cancel()
         orbitJob = null
@@ -1066,6 +1074,7 @@ class DspEngineManager(context: Context) {
         val gen = engineGeneration.incrementAndGet()
         isRecovering.set(false)
         sleepFadeAttenuationDb = 0.0f
+        talkoverDuckingDb = 0.0f
         latestConfig = latestConfig.copy(dspEnabled = false)
         orbitJob?.cancel()
         orbitJob = null
@@ -1188,10 +1197,22 @@ class DspEngineManager(context: Context) {
         _adaptiveModeLabelFlow.value = "Studio Reference Baseline"
     }
 
+    fun setTalkoverDuckingDb(attenuationDb: Float) {
+        val clamped = attenuationDb.coerceIn(-48.0f, 0.0f)
+        if (abs(talkoverDuckingDb - clamped) < 0.05f) return
+        talkoverDuckingDb = clamped
+        pushAttenuationGainUpdate()
+    }
+
     fun setSleepFadeAttenuationDb(attenuationDb: Float) {
         val clamped = attenuationDb.coerceIn(-48.0f, 0.0f)
         if (abs(sleepFadeAttenuationDb - clamped) < 0.05f) return
         sleepFadeAttenuationDb = clamped
+        pushAttenuationGainUpdate()
+    }
+
+    private fun pushAttenuationGainUpdate() {
+        val combinedAttenDb = (sleepFadeAttenuationDb + talkoverDuckingDb).coerceIn(-48.0f, 0.0f)
         if (sessionSuspended || !latestConfig.dspEnabled || _isIdleAutoSuspendedFlow.value) return
         dspScope.launch {
             if (sessionSuspended || !latestConfig.dspEnabled || _isIdleAutoSuspendedFlow.value) return@launch
@@ -1223,7 +1244,7 @@ class DspEngineManager(context: Context) {
                 fidelityEnhancerPercent = runtimeCfg.fidelityEnhancerPercent,
                 nightModeEnabled = runtimeCfg.nightModeEnabled,
                 highPassHz = runtimeCfg.speakerHighPassHz
-            ) + boostInputDb + morphUnityTrimDb + powerModifier.preampTrimDb + sleepFadeAttenuationDb
+            ) + boostInputDb + morphUnityTrimDb + powerModifier.preampTrimDb + combinedAttenDb
             val (leftOffDb, rightOffDb, _) = computeChannelSpatialOffsets(runtimeCfg, orbitPhaseRad, isCallVoice)
             for (bundle in activeBundles.values) {
                 runCatching {
@@ -1344,7 +1365,7 @@ class DspEngineManager(context: Context) {
                         fidelityEnhancerPercent = runtimeCfg.fidelityEnhancerPercent,
                         nightModeEnabled = runtimeCfg.nightModeEnabled,
                         highPassHz = runtimeCfg.speakerHighPassHz
-                    ) + boostInputDb + morphUnityTrimDb + powerModifier.preampTrimDb + sleepFadeAttenuationDb
+                    ) + boostInputDb + morphUnityTrimDb + powerModifier.preampTrimDb + (sleepFadeAttenuationDb + talkoverDuckingDb).coerceIn(-48.0f, 0.0f)
                     val (_, synthesizedPost) = BiquadMath.synthesizeStageGains(
                         preCenters = preCenters,
                         postCenters = postCenters,
@@ -1844,7 +1865,7 @@ class DspEngineManager(context: Context) {
             isCallVoice = isCallVoice,
             safeBoostDb = safeBoostDb,
             boostInputDb = boostInputDb,
-            sleepFadeAttenuationDb = sleepFadeAttenuationDb
+            sleepFadeAttenuationDb = (sleepFadeAttenuationDb + talkoverDuckingDb).coerceIn(-48.0f, 0.0f)
         )
         val preGains = stageResult.preGains
         val postGains = stageResult.postGains
@@ -1879,7 +1900,7 @@ class DspEngineManager(context: Context) {
                     highPassHz = config.speakerHighPassHz
                 )
                 fallbackMb = IntArray(bandCount) { idx ->
-                    ((sampledDb[idx] + sleepFadeAttenuationDb) * 100f).roundToInt().coerceIn(fallbackMinMb, fallbackMaxMb)
+                    ((sampledDb[idx] + (sleepFadeAttenuationDb + talkoverDuckingDb).coerceIn(-48.0f, 0.0f)) * 100f).roundToInt().coerceIn(fallbackMinMb, fallbackMaxMb)
                 }
             }
         }

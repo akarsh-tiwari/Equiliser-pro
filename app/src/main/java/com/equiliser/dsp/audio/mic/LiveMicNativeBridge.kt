@@ -1,0 +1,160 @@
+package com.equiliser.dsp.audio.mic
+
+/**
+ * JNI bridge to Google Oboe (AAudio / OpenSL ES) full-duplex ultra-low-latency Live Mic engine
+ * (`libequiliser_live_mic_jni.so`). Gracefully reports `libraryLoaded == false` when NDK/Oboe
+ * binaries are not bundled in the build so `LiveMicController` seamlessly uses the low-latency
+ * Kotlin `AudioRecord` + `AudioTrack` DSP fallback engine.
+ */
+class LiveMicNativeBridge : AutoCloseable {
+
+    interface SpeakingListener {
+        fun onHumanSpeakingChanged(speaking: Boolean)
+    }
+
+    private var nativeHandle: Long = 0L
+
+    val isAvailable: Boolean
+        get() = libraryLoaded && nativeHandle != 0L
+
+    init {
+        if (libraryLoaded) {
+            nativeHandle = runCatching { nativeCreate() }.getOrDefault(0L)
+        }
+    }
+
+    fun ensureCreated(): Boolean {
+        if (!libraryLoaded) return false
+        if (nativeHandle == 0L) {
+            nativeHandle = runCatching { nativeCreate() }.getOrDefault(0L)
+        }
+        return nativeHandle != 0L
+    }
+
+    fun setSpeakingListener(listener: SpeakingListener?): Boolean {
+        if (!ensureCreated()) return false
+        return runCatching { nativeSetSpeakingListener(nativeHandle, listener) }.getOrDefault(false)
+    }
+
+    fun start(inputDeviceId: Int, outputDeviceId: Int, isBluetoothOutput: Boolean): Boolean {
+        if (!ensureCreated()) return false
+        return nativeStart(nativeHandle, inputDeviceId, outputDeviceId, isBluetoothOutput)
+    }
+
+    fun stop() {
+        if (nativeHandle != 0L) {
+            nativeStop(nativeHandle)
+        }
+    }
+
+    fun setMuted(muted: Boolean) {
+        if (nativeHandle != 0L) {
+            nativeSetMuted(nativeHandle, muted)
+        }
+    }
+
+    fun setSafetyAttenuation(active: Boolean) {
+        if (nativeHandle != 0L) {
+            nativeSetSafetyAttenuation(nativeHandle, active)
+        }
+    }
+
+    fun setRecordingEnabled(enabled: Boolean) {
+        if (nativeHandle != 0L) {
+            nativeSetRecordingEnabled(nativeHandle, enabled)
+        }
+    }
+
+    fun applyParams(params: LiveMicParams) {
+        if (nativeHandle == 0L) return
+        nativeSetParams(
+            handle = nativeHandle,
+            preampGainDb = params.preampGainDb,
+            bassBoostDb = params.bassBoostDb,
+            bassFreqHz = params.bassFreqHz,
+            vocalPresenceDb = params.vocalPresenceDb,
+            vocalPresenceFreqHz = params.vocalPresenceFreqHz,
+            rumbleHpfHz = params.rumbleHpfHz,
+            noiseGateEnabled = params.noiseGateEnabled,
+            noiseGateThresholdDb = params.noiseGateThresholdDb,
+            strictVoiceVadEnabled = params.strictVoiceVadEnabled,
+            dePlosiveEnabled = params.dePlosiveEnabled,
+            dePlosiveStrength = params.dePlosiveStrength,
+            agcEnabled = params.agcEnabled,
+            agcTargetDb = params.agcTargetDb,
+            agcMaxBoostDb = params.agcMaxBoostDb,
+            compThresholdDb = params.compThresholdDb,
+            compRatio = params.compRatio,
+            limiterCeilingDb = params.limiterCeilingDb,
+            freqShiftEnabled = params.freqShiftEnabled,
+            freqShiftHz = params.freqShiftHz,
+            phaseInvertEnabled = params.phaseInvertEnabled,
+            autoNotchEnabled = params.autoNotchEnabled,
+            panicDuckingEnabled = params.panicDuckingEnabled
+        )
+    }
+
+    fun readRecordedPcm(outBuffer: FloatArray, maxSamples: Int): Int {
+        if (nativeHandle == 0L || maxSamples <= 0) return 0
+        return nativeReadRecordedPcm(nativeHandle, outBuffer, maxSamples)
+    }
+
+    fun readTelemetry(outValues27: FloatArray): Boolean {
+        if (nativeHandle == 0L || outValues27.size < 27) return false
+        return nativeReadTelemetry(nativeHandle, outValues27)
+    }
+
+    override fun close() {
+        if (nativeHandle != 0L) {
+            nativeDestroy(nativeHandle)
+            nativeHandle = 0L
+        }
+    }
+
+    private external fun nativeCreate(): Long
+    private external fun nativeDestroy(handle: Long)
+    private external fun nativeSetSpeakingListener(handle: Long, listener: SpeakingListener?): Boolean
+    private external fun nativeStart(handle: Long, inputDeviceId: Int, outputDeviceId: Int, isBluetoothOutput: Boolean): Boolean
+    private external fun nativeStop(handle: Long)
+    private external fun nativeSetMuted(handle: Long, muted: Boolean)
+    private external fun nativeSetSafetyAttenuation(handle: Long, active: Boolean)
+    private external fun nativeSetRecordingEnabled(handle: Long, enabled: Boolean)
+    private external fun nativeSetParams(
+        handle: Long,
+        preampGainDb: Float,
+        bassBoostDb: Float,
+        bassFreqHz: Float,
+        vocalPresenceDb: Float,
+        vocalPresenceFreqHz: Float,
+        rumbleHpfHz: Float,
+        noiseGateEnabled: Boolean,
+        noiseGateThresholdDb: Float,
+        strictVoiceVadEnabled: Boolean,
+        dePlosiveEnabled: Boolean,
+        dePlosiveStrength: Float,
+        agcEnabled: Boolean,
+        agcTargetDb: Float,
+        agcMaxBoostDb: Float,
+        compThresholdDb: Float,
+        compRatio: Float,
+        limiterCeilingDb: Float,
+        freqShiftEnabled: Boolean,
+        freqShiftHz: Float,
+        phaseInvertEnabled: Boolean,
+        autoNotchEnabled: Boolean,
+        panicDuckingEnabled: Boolean
+    )
+    private external fun nativeReadRecordedPcm(handle: Long, outBuffer: FloatArray, maxSamples: Int): Int
+    private external fun nativeReadTelemetry(handle: Long, outValues27: FloatArray): Boolean
+
+    companion object {
+        val libraryLoaded: Boolean = try {
+            System.loadLibrary("equiliser_live_mic_jni")
+            true
+        } catch (_: UnsatisfiedLinkError) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+}

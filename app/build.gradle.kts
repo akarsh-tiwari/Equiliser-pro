@@ -168,6 +168,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        prefab = true
     }
 
     androidResources {
@@ -216,6 +217,8 @@ dependencies {
     implementation(libs.google.ai.edge.litert)
     implementation("com.google.android.play:review-ktx:2.0.2")
     implementation("com.google.android.gms:play-services-wearable:18.2.0")
+    implementation("androidx.media:media:1.7.0")
+    implementation("com.google.oboe:oboe:1.9.3")
 
     debugImplementation(libs.androidx.ui.tooling)
     testImplementation("junit:junit:4.13.2")

@@ -138,6 +138,7 @@ import com.equiliser.dsp.ui.components.VolumeBoostSafetyWarningDialog
 import com.equiliser.dsp.ui.components.WhatsNewUpdate3Sheet
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.equiliser.dsp.ui.livemic.LiveMicTab
 import com.equiliser.dsp.ui.tabs.EqTab
 import com.equiliser.dsp.ui.tabs.FxSpatialTab
 import com.equiliser.dsp.ui.tabs.PresetsAutoEqTab
@@ -157,7 +158,8 @@ private enum class StudioTab(
     val testTagId: String
 ) {
     EQ("EQ", AppIcons.Equalizer, "studio_tab_eq"),
-    FX_SPATIAL("FX & Spatial", AppIcons.SurroundSound, "studio_tab_fx"),
+    FX_SPATIAL("FX", AppIcons.SurroundSound, "studio_tab_fx"),
+    LIVE_MIC("Live Mic", AppIcons.Mic, "studio_tab_live_mic"),
     PRESETS_AUTOEQ("Presets", AppIcons.LibraryMusic, "studio_tab_presets"),
     VISUALS_AUTO("Visuals", AppIcons.AutoAwesome, "studio_tab_visuals")
 }
@@ -176,7 +178,9 @@ fun EquiliserScreen(
     onPickEqProFile: () -> Unit = {},
     onPickAutoEqTxt: () -> Unit,
     onCreateBackupJson: () -> Unit,
-    onOpenBackupJson: () -> Unit
+    onOpenBackupJson: () -> Unit,
+    openLiveMicTabEvent: Boolean = false,
+    onConsumeOpenLiveMicTabEvent: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val app = remember(context) { context.applicationContext as EquiliserApp }
@@ -283,6 +287,13 @@ fun EquiliserScreen(
         if (openUpdateDialogEvent) {
             showUpdateCheckerDialog = true
             viewModel.consumeOpenUpdateDialogEvent()
+        }
+    }
+
+    LaunchedEffect(openLiveMicTabEvent) {
+        if (openLiveMicTabEvent) {
+            activeTab = StudioTab.LIVE_MIC
+            onConsumeOpenLiveMicTabEvent()
         }
     }
 
@@ -641,6 +652,14 @@ fun EquiliserScreen(
                                 viewModel.checkForAppUpdates()
                             },
                             onOpenDiagnosticSuite = { showDiagnosticSheet = true }
+                        )
+                    }
+
+                    StudioTab.LIVE_MIC -> {
+                        LiveMicTab(
+                            hasRecordAudioPermission = state.permissions.hasRecordAudio,
+                            onRequestRecordAudioPermission = onRequestRecordAudioPermission,
+                            onShowBanner = { msg -> viewModel.showBanner(msg) }
                         )
                     }
 
