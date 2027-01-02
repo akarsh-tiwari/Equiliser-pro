@@ -23,12 +23,14 @@ import com.equiliser.dsp.EquiliserApp
 import com.equiliser.dsp.MainActivity
 import com.equiliser.dsp.R
 import com.equiliser.dsp.audio.mic.LiveMicController
+import com.equiliser.dsp.audio.mic.SystemVolumeState
 import com.equiliser.dsp.ui.livemic.LiveMicLockScreenActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
@@ -36,18 +38,27 @@ import kotlinx.coroutines.launch
  * Megaphone DSP engine alive across screen lock and app switches.
  *
  * Hardware Volume Button Control (Play-Store Safe — NO AccessibilityService required):
- * Hosts an active [MediaSessionCompat] with a relative [VolumeProviderCompat]. When
- * *"Enable Volume Button Mic Trigger"* is enabled:
- *   - Pressing **Volume Up** immediately turns Live Mic **ON** (double-tick haptic) and opens
- *     the Lock-Screen Mic HUD.
- *   - Pressing **Volume Down** immediately **MUTES** Live Mic (single long-tick haptic).
+ * Hosts an active [MediaSessionCompat] with lock-screen-safe volume binding:
+ *   - Default mode (ON AIR): attaches `VOLUME_CONTROL_ABSOLUTE` synced with `STREAM_MUSIC` and
+ *     `AudioManager.FLAG_SHOW_UI` so hardware Volume Up/Down on the Lock Screen or with screen off
+ *     smoothly adjusts real output volume and triggers Android's native volume slider HUD.
+ *   - Trigger mode (*"Enable Volume Button Mic Trigger"* ON): attaches `VOLUME_CONTROL_RELATIVE`
+ *     where Volume Up turns Live Mic ON (+ HUD) and Volume Down immediately mutes Live Mic.
  */
 class LiveMicForegroundService : Service() {
+
+    private enum class VolumeProviderMode {
+        LOCAL_STREAM,
+        ABSOLUTE_MEDIA_VOLUME,
+        RELATIVE_MIC_TRIGGER
+    }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var wakeLock: PowerManager.WakeLock? = null
     private var mediaSession: MediaSessionCompat? = null
-    private var volumeProviderAttached = false
+    private var volumeProviderMode = VolumeProviderMode.LOCAL_STREAM
+    private var absoluteVolumeProvider: VolumeProviderCompat? = null
+    private var absoluteProviderMaxVol = -1
 
     private val liveMic: LiveMicController
         get() = (application as EquiliserApp).liveMicController
@@ -58,27 +69,55 @@ class LiveMicForegroundService : Service() {
         super.onCreate()
         ensureChannel(this)
         acquireWakeLock()
+        liveMic.volumeObserver.start()
         setupMediaSession()
 
         serviceScope.launch {
-            liveMic.state.collectLatest { st ->
-                val allowArm = st.isInLiveMicSection || st.keepBroadcastInBackground
-                syncVolumeProvider(st.volumeTriggerEnabled && allowArm)
-                updateMediaSessionState(isLive = st.isLive && !st.isMuted, presetName = st.activePreset.displayName)
-                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                nm.notify(NOTIFICATION_ID, buildNotification(isLive = st.isLive, isMuted = st.isMuted, presetLabel = st.activePreset.displayName))
-            }
+            combine(liveMic.state, liveMic.volumeState) { st, vol -> st to vol }
+                .collectLatest { (st, vol) ->
+                    val allowArm = st.isInLiveMicSection || st.keepBroadcastInBackground
+                    val isOnAir = st.isLive && !st.isMuted
+                    val routeSummary = formatRouteSummary(
+                        inName = st.routeInfo.actualInputDeviceName.ifBlank { st.routeInfo.inputDeviceName },
+                        outName = st.routeInfo.actualOutputDeviceName.ifBlank { st.routeInfo.outputDeviceName }
+                    )
+                    syncVolumeProvider(
+                        enableTrigger = st.volumeTriggerEnabled && allowArm,
+                        isOnAir = st.isLive,
+                        volumeState = vol
+                    )
+                    updateMediaSessionState(
+                        isLive = isOnAir,
+                        presetName = st.activePreset.displayName,
+                        routeSummary = routeSummary
+                    )
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    nm.notify(
+                        NOTIFICATION_ID,
+                        buildNotification(
+                            isLive = st.isLive,
+                            isMuted = st.isMuted,
+                            presetLabel = st.activePreset.displayName,
+                            routeSummary = routeSummary
+                        )
+                    )
+                }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: ACTION_START_ARMED
         val st = liveMic.state.value
+        val routeSummary = formatRouteSummary(
+            inName = st.routeInfo.actualInputDeviceName.ifBlank { st.routeInfo.inputDeviceName },
+            outName = st.routeInfo.actualOutputDeviceName.ifBlank { st.routeInfo.outputDeviceName }
+        )
 
         promoteToForeground(
             isLive = st.isLive,
             isMuted = st.isMuted,
-            presetLabel = st.activePreset.displayName
+            presetLabel = st.activePreset.displayName,
+            routeSummary = routeSummary
         )
 
         when (action) {
@@ -95,8 +134,11 @@ class LiveMicForegroundService : Service() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                // Keep service + MediaSession active only while inside Live Mic or keeping broadcast alive.
-                syncVolumeProvider(st.volumeTriggerEnabled && (st.isInLiveMicSection || st.keepBroadcastInBackground))
+                syncVolumeProvider(
+                    enableTrigger = st.volumeTriggerEnabled && (st.isInLiveMicSection || st.keepBroadcastInBackground),
+                    isOnAir = st.isLive,
+                    volumeState = liveMic.volumeState.value
+                )
             }
             ACTION_TOGGLE_MUTE -> {
                 if (st.isLive) {
@@ -128,8 +170,18 @@ class LiveMicForegroundService : Service() {
         super.onDestroy()
     }
 
-    private fun promoteToForeground(isLive: Boolean, isMuted: Boolean, presetLabel: String) {
-        val notif = buildNotification(isLive = isLive, isMuted = isMuted, presetLabel = presetLabel)
+    private fun promoteToForeground(
+        isLive: Boolean,
+        isMuted: Boolean,
+        presetLabel: String,
+        routeSummary: String
+    ) {
+        val notif = buildNotification(
+            isLive = isLive,
+            isMuted = isMuted,
+            presetLabel = presetLabel,
+            routeSummary = routeSummary
+        )
         val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
         } else {
@@ -151,6 +203,7 @@ class LiveMicForegroundService : Service() {
 
     private fun setupMediaSession() {
         val session = MediaSessionCompat(this, "EquiliserLiveMicSession").apply {
+            setPlaybackToLocal(AudioManager.STREAM_MUSIC)
             setCallback(object : MediaSessionCompat.Callback() {
                 override fun onPlay() {
                     liveMic.startLive(triggerHaptic = true)
@@ -170,45 +223,116 @@ class LiveMicForegroundService : Service() {
             isActive = true
         }
         mediaSession = session
-        syncVolumeProvider(liveMic.state.value.volumeTriggerEnabled)
+        volumeProviderMode = VolumeProviderMode.LOCAL_STREAM
+        val st = liveMic.state.value
+        val routeSummary = formatRouteSummary(
+            inName = st.routeInfo.actualInputDeviceName.ifBlank { st.routeInfo.inputDeviceName },
+            outName = st.routeInfo.actualOutputDeviceName.ifBlank { st.routeInfo.outputDeviceName }
+        )
+        updateMediaSessionState(
+            isLive = st.isLive && !st.isMuted,
+            presetName = st.activePreset.displayName,
+            routeSummary = routeSummary
+        )
+        syncVolumeProvider(
+            enableTrigger = st.volumeTriggerEnabled,
+            isOnAir = st.isLive,
+            volumeState = liveMic.volumeState.value
+        )
     }
 
-    private fun syncVolumeProvider(enableTrigger: Boolean) {
+    private fun syncVolumeProvider(
+        enableTrigger: Boolean,
+        isOnAir: Boolean,
+        volumeState: SystemVolumeState
+    ) {
         val session = mediaSession ?: return
-        if (enableTrigger && !volumeProviderAttached) {
-            val provider = object : VolumeProviderCompat(VOLUME_CONTROL_RELATIVE, 100, 50) {
-                override fun onAdjustVolume(direction: Int) {
-                    if (!liveMic.shouldInterceptVolumeKeys) return
-                    when {
-                        direction > 0 -> {
-                            // Hardware Volume UP -> LIVE MIC ON
-                            val wasAlreadyOn = liveMic.state.value.isLive && !liveMic.state.value.isMuted
-                            if (!wasAlreadyOn) {
-                                liveMic.startLive(triggerHaptic = true)
-                            }
-                            if (liveMic.state.value.lockScreenHudEnabled) {
-                                launchLockScreenHud()
-                            }
+        val desiredMode = when {
+            enableTrigger -> VolumeProviderMode.RELATIVE_MIC_TRIGGER
+            isOnAir -> VolumeProviderMode.ABSOLUTE_MEDIA_VOLUME
+            else -> VolumeProviderMode.LOCAL_STREAM
+        }
+
+        if (desiredMode == VolumeProviderMode.ABSOLUTE_MEDIA_VOLUME) {
+            val maxVol = volumeState.maxVolume.coerceAtLeast(1)
+            val curVol = volumeState.currentVolume.coerceIn(0, maxVol)
+            val needsRecreate = volumeProviderMode != VolumeProviderMode.ABSOLUTE_MEDIA_VOLUME ||
+                absoluteVolumeProvider == null ||
+                absoluteProviderMaxVol != maxVol
+            if (needsRecreate) {
+                val provider = object : VolumeProviderCompat(VOLUME_CONTROL_ABSOLUTE, maxVol, curVol) {
+                    override fun onAdjustVolume(direction: Int) {
+                        if (direction == 0) return
+                        val updated = liveMic.volumeObserver.adjustVolume(direction, showSystemUi = true)
+                        if (currentVolume != updated.currentVolume) {
+                            currentVolume = updated.currentVolume
                         }
-                        direction < 0 -> {
-                            // Hardware Volume DOWN -> LIVE MIC MUTE / OFF
-                            if (liveMic.state.value.isLive && !liveMic.state.value.isMuted) {
-                                liveMic.setMuted(true, triggerHaptic = true)
+                    }
+
+                    override fun onSetVolumeTo(volume: Int) {
+                        val updated = liveMic.volumeObserver.setVolumeIndex(volume, showSystemUi = true)
+                        if (currentVolume != updated.currentVolume) {
+                            currentVolume = updated.currentVolume
+                        }
+                    }
+                }
+                absoluteVolumeProvider = provider
+                absoluteProviderMaxVol = maxVol
+                session.setPlaybackToRemote(provider)
+                session.isActive = true
+                volumeProviderMode = VolumeProviderMode.ABSOLUTE_MEDIA_VOLUME
+            } else {
+                absoluteVolumeProvider?.let { provider ->
+                    if (provider.currentVolume != curVol) {
+                        provider.currentVolume = curVol
+                    }
+                }
+            }
+            return
+        }
+
+        if (desiredMode == VolumeProviderMode.RELATIVE_MIC_TRIGGER) {
+            if (volumeProviderMode != VolumeProviderMode.RELATIVE_MIC_TRIGGER) {
+                val provider = object : VolumeProviderCompat(VOLUME_CONTROL_RELATIVE, 100, 50) {
+                    override fun onAdjustVolume(direction: Int) {
+                        if (!liveMic.shouldInterceptVolumeKeys) return
+                        when {
+                            direction > 0 -> {
+                                val wasAlreadyOn = liveMic.state.value.isLive && !liveMic.state.value.isMuted
+                                if (!wasAlreadyOn) {
+                                    liveMic.startLive(triggerHaptic = true)
+                                }
+                                if (liveMic.state.value.lockScreenHudEnabled) {
+                                    launchLockScreenHud()
+                                }
+                            }
+                            direction < 0 -> {
+                                if (liveMic.state.value.isLive && !liveMic.state.value.isMuted) {
+                                    liveMic.setMuted(true, triggerHaptic = true)
+                                }
                             }
                         }
                     }
                 }
+                absoluteVolumeProvider = null
+                absoluteProviderMaxVol = -1
+                session.setPlaybackToRemote(provider)
+                session.isActive = true
+                volumeProviderMode = VolumeProviderMode.RELATIVE_MIC_TRIGGER
             }
-            session.setPlaybackToRemote(provider)
-            session.isActive = true
-            volumeProviderAttached = true
-        } else if (!enableTrigger && volumeProviderAttached) {
+            return
+        }
+
+        if (volumeProviderMode != VolumeProviderMode.LOCAL_STREAM) {
+            absoluteVolumeProvider = null
+            absoluteProviderMaxVol = -1
             session.setPlaybackToLocal(AudioManager.STREAM_MUSIC)
-            volumeProviderAttached = false
+            session.isActive = true
+            volumeProviderMode = VolumeProviderMode.LOCAL_STREAM
         }
     }
 
-    private fun updateMediaSessionState(isLive: Boolean, presetName: String) {
+    private fun updateMediaSessionState(isLive: Boolean, presetName: String, routeSummary: String) {
         val session = mediaSession ?: return
         val stateCode = if (isLive) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
         val pbState = PlaybackStateCompat.Builder()
@@ -223,10 +347,19 @@ class LiveMicForegroundService : Service() {
         session.setPlaybackState(pbState)
         session.setMetadata(
             MediaMetadataCompat.Builder()
-                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, if (isLive) "LIVE ON AIR • Megaphone" else "Live Mic • Muted Standby")
-                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, "Equalizer Pro • $presetName")
+                .putString(
+                    MediaMetadataCompat.METADATA_KEY_TITLE,
+                    if (isLive) "Equiliser Pro — Live Mic ON AIR" else "Equiliser Pro — Live Mic Standby"
+                )
+                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, "$routeSummary • $presetName")
                 .build()
         )
+    }
+
+    private fun formatRouteSummary(inName: String, outName: String): String {
+        val cleanIn = inName.trim().ifBlank { "Phone Mic" }
+        val cleanOut = outName.trim().ifBlank { "Phone Speaker" }
+        return "$cleanIn → $cleanOut"
     }
 
     private fun releaseMediaSession() {
@@ -235,7 +368,9 @@ class LiveMicForegroundService : Service() {
             mediaSession?.release()
         }
         mediaSession = null
-        volumeProviderAttached = false
+        absoluteVolumeProvider = null
+        absoluteProviderMaxVol = -1
+        volumeProviderMode = VolumeProviderMode.LOCAL_STREAM
     }
 
     private fun launchLockScreenHud() {
@@ -265,7 +400,12 @@ class LiveMicForegroundService : Service() {
         wakeLock = null
     }
 
-    private fun buildNotification(isLive: Boolean, isMuted: Boolean, presetLabel: String): Notification {
+    private fun buildNotification(
+        isLive: Boolean,
+        isMuted: Boolean,
+        presetLabel: String,
+        routeSummary: String
+    ): Notification {
         val openAppIntent = PendingIntent.getActivity(
             this,
             5101,
@@ -302,12 +442,12 @@ class LiveMicForegroundService : Service() {
         val statusTitle = when {
             isLive && !isMuted -> "LIVE ON AIR • $presetLabel"
             isLive && isMuted -> "Live Mic MUTED • Standby"
-            else -> "Live Mic Armed • Vol Up = ON"
+            else -> "Live Mic Armed • Standby"
         }
         val statusText = when {
-            isLive && !isMuted -> "Sub-10ms voice passthrough active • Tap to open HUD"
+            isLive && !isMuted -> "$routeSummary • Lock-screen Vol active"
             liveMic.state.value.volumeTriggerEnabled -> "Press Vol Up to broadcast • Vol Down to mute"
-            else -> "Tap to resume Live Mic / Megaphone"
+            else -> "$routeSummary • Tap to resume"
         }
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)

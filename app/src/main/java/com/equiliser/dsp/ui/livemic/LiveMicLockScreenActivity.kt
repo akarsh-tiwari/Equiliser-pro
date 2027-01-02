@@ -36,6 +36,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -52,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.equiliser.dsp.EquiliserApp
 import com.equiliser.dsp.audio.mic.LiveMicPreset
+import com.equiliser.dsp.audio.mic.SystemVolumeState
 import com.equiliser.dsp.service.LiveMicForegroundService
 import com.equiliser.dsp.ui.theme.AccentCoralRed
 import com.equiliser.dsp.ui.theme.AccentEmerald
@@ -85,7 +87,13 @@ class LiveMicLockScreenActivity : AppCompatActivity() {
         setContent {
             val micState by liveMic.state.collectAsStateWithLifecycle()
             val telemetry by liveMic.telemetry.collectAsStateWithLifecycle()
+            val volumeState by liveMic.volumeState.collectAsStateWithLifecycle()
             val isOnAir = micState.isLive && !micState.isMuted
+
+            DisposableEffect(liveMic) {
+                liveMic.volumeObserver.start()
+                onDispose { }
+            }
 
             LaunchedEffect(isOnAir) {
                 if (isOnAir) {
@@ -95,15 +103,20 @@ class LiveMicLockScreenActivity : AppCompatActivity() {
                 }
             }
 
+            val actualIn = micState.routeInfo.actualInputDeviceName.ifBlank { micState.routeInfo.inputDeviceName }
+            val actualOut = micState.routeInfo.actualOutputDeviceName.ifBlank { micState.routeInfo.outputDeviceName }
+
             EquiliserTheme {
                 LockScreenHudContent(
                     isOnAir = isOnAir,
                     isLive = micState.isLive,
                     isRecording = micState.isRecording,
                     activePreset = micState.activePreset,
-                    routeSummary = "${micState.routeInfo.inputDeviceName} → ${micState.routeInfo.outputDeviceName}",
+                    routeSummary = "Mic: $actualIn  ➜  Out: $actualOut",
+                    routeVerified = micState.routeInfo.isRouteVerified,
                     safetyWarning = micState.safetyWarningActive,
                     volumeTriggerEnabled = micState.volumeTriggerEnabled,
+                    volumeState = volumeState,
                     latencyMs = telemetry.latencyMs,
                     agcBoostDb = telemetry.agcBoostDb,
                     outputRms = telemetry.outputRms,
@@ -112,6 +125,16 @@ class LiveMicLockScreenActivity : AppCompatActivity() {
                     spectrum16 = telemetry.spectrum16,
                     howlingDetected = telemetry.howlingDetected,
                     activeNotches = telemetry.activeNotches,
+                    onVolumePercentChange = { pct ->
+                        liveMic.setSystemVolumePercent(pct, showSystemUi = false)
+                    },
+                    onToggleVolumeMute = {
+                        if (volumeState.isMuted) {
+                            liveMic.volumeObserver.setVolumePercent(0.5f, showSystemUi = true)
+                        } else {
+                            liveMic.volumeObserver.setVolumeIndex(0, showSystemUi = true)
+                        }
+                    },
                     onToggleMic = {
                         if (isOnAir) {
                             liveMic.setMuted(true, triggerHaptic = true)
@@ -155,8 +178,10 @@ private fun LockScreenHudContent(
     isRecording: Boolean,
     activePreset: LiveMicPreset,
     routeSummary: String,
+    routeVerified: Boolean,
     safetyWarning: Boolean,
     volumeTriggerEnabled: Boolean,
+    volumeState: SystemVolumeState,
     latencyMs: Float,
     agcBoostDb: Float,
     outputRms: Float,
@@ -165,6 +190,8 @@ private fun LockScreenHudContent(
     spectrum16: List<Float>,
     howlingDetected: Boolean,
     activeNotches: Int,
+    onVolumePercentChange: (Float) -> Unit,
+    onToggleVolumeMute: () -> Unit,
     onToggleMic: () -> Unit,
     onSelectPreset: (LiveMicPreset) -> Unit,
     onPanicMute: () -> Unit,
@@ -263,13 +290,23 @@ private fun LockScreenHudContent(
                     }
                 }
 
-                Text(
-                    text = routeSummary,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF94A3B8),
-                    textAlign = TextAlign.Center,
-                    maxLines = 1
-                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (routeVerified) Color(0xFF0E2924) else Color(0xFF151C26),
+                    border = BorderStroke(
+                        1.dp,
+                        if (routeVerified) AccentEmerald.copy(alpha = 0.55f) else Color(0xFF283344)
+                    )
+                ) {
+                    Text(
+                        text = if (routeVerified) "✓ $routeSummary" else routeSummary,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = if (routeVerified) Color(0xFF99F6E4) else Color(0xFF94A3B8),
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    )
+                }
 
                 if (safetyWarning) {
                     Surface(
@@ -427,11 +464,18 @@ private fun LockScreenHudContent(
                     }
                 }
 
+                LiveOutputVolumeBar(
+                    volumeState = volumeState,
+                    onVolumePercentChange = onVolumePercentChange,
+                    onToggleMute = onToggleVolumeMute,
+                    title = "LOCK-SCREEN VOLUME"
+                )
+
                 Text(
                     text = if (volumeTriggerEnabled) {
                         "Hardware Trigger Active • Vol UP = ON  |  Vol DOWN = MUTE"
                     } else {
-                        "Tap the glowing ring to toggle Live Mic ON / MUTED"
+                        "Hardware Vol Up/Down controls STREAM_MUSIC smoothly"
                     },
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                     color = Color(0xFF64748B),
@@ -439,6 +483,13 @@ private fun LockScreenHudContent(
                 )
             }
         }
+
+        AnimatedVolumePulseOverlayPill(
+            volumeState = volumeState,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 56.dp)
+        )
     }
 }
 

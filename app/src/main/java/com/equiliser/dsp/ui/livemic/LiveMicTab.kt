@@ -37,6 +37,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -51,8 +52,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.equiliser.dsp.EquiliserApp
-import com.equiliser.dsp.audio.mic.LiveMicInputSource
-import com.equiliser.dsp.audio.mic.LiveMicOutputTarget
 import com.equiliser.dsp.audio.mic.LiveMicPreset
 import com.equiliser.dsp.service.LiveMicForegroundService
 import com.equiliser.dsp.ui.components.StudioCard
@@ -76,6 +75,7 @@ fun LiveMicTab(
     val liveMic = remember(app) { app.liveMicController }
     val state by liveMic.state.collectAsStateWithLifecycle()
     val telemetry by liveMic.telemetry.collectAsStateWithLifecycle()
+    val volumeState by liveMic.volumeState.collectAsStateWithLifecycle()
     val tokens = LocalEquiliserTokens.current
 
     // Strict section lifecycle isolation: only arm mic/routing/volume triggers while inside
@@ -84,6 +84,13 @@ fun LiveMicTab(
         liveMic.enterLiveMicSection()
         onDispose {
             liveMic.exitLiveMicSection()
+        }
+    }
+
+    LaunchedEffect(state.routeFallbackAlert) {
+        state.routeFallbackAlert?.let { alert ->
+            onShowBanner(alert)
+            liveMic.clearRouteFallbackAlert()
         }
     }
 
@@ -472,6 +479,20 @@ fun LiveMicTab(
                         )
                     }
                 }
+                LiveOutputVolumeBar(
+                    volumeState = volumeState,
+                    onVolumePercentChange = { pct ->
+                        liveMic.setSystemVolumePercent(pct, showSystemUi = false)
+                    },
+                    onToggleMute = {
+                        if (volumeState.isMuted) {
+                            liveMic.volumeObserver.setVolumePercent(0.5f, showSystemUi = true)
+                        } else {
+                            liveMic.volumeObserver.setVolumeIndex(0, showSystemUi = true)
+                        }
+                    },
+                    title = "LIVE OUTPUT VOLUME"
+                )
             }
         }
 
@@ -531,88 +552,23 @@ fun LiveMicTab(
             }
         }
 
-        // 3. Smart Audio Routing (Mic Input -> Speaker Output)
-        StudioCard {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "SMART AUDIO ROUTING",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.8.sp
-                        ),
-                        color = tokens.accentPrimary
-                    )
-                    IconButton(
-                        onClick = { liveMic.refreshRoutes() },
-                        modifier = Modifier.testTag("live_mic_refresh_routes_btn")
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Refresh,
-                            contentDescription = "Refresh audio devices",
-                            tint = tokens.textSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                Text(
-                    text = "Input Mic: ${state.routeInfo.inputDeviceName}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = tokens.textPrimary
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    LiveMicInputSource.entries.forEach { src ->
-                        val selected = src == state.inputSource
-                        FilterChip(
-                            selected = selected,
-                            onClick = { liveMic.setInputSource(src) },
-                            label = { Text(src.label, style = MaterialTheme.typography.labelSmall) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = tokens.accentSecondary.copy(alpha = 0.16f),
-                                selectedLabelColor = tokens.accentSecondary
-                            ),
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                        )
-                    }
-                }
-
-                Text(
-                    text = "Output Speaker: ${state.routeInfo.outputDeviceName}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = tokens.textPrimary
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    LiveMicOutputTarget.entries.forEach { target ->
-                        val selected = target == state.outputTarget
-                        FilterChip(
-                            selected = selected,
-                            onClick = { liveMic.setOutputTarget(target) },
-                            label = { Text(target.label, style = MaterialTheme.typography.labelSmall) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = tokens.accentPrimary.copy(alpha = 0.16f),
-                                selectedLabelColor = tokens.accentPrimary
-                            ),
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                        )
-                    }
-                }
-            }
-        }
+        // 3. Independent Input/Output Audio Routing Matrix
+        LiveMicRoutingMatrixCard(
+            routeInfo = state.routeInfo,
+            selectedInputKey = state.selectedInputDeviceKey,
+            selectedOutputKey = state.selectedOutputDeviceKey,
+            inputRmsLevel = telemetry.inputRms,
+            isLive = isOnAir,
+            scoConnecting = state.scoConnecting,
+            safetyAttenuationApplied = state.safetyAttenuationApplied,
+            onSelectInputKey = { key -> liveMic.selectInputDeviceKey(key) },
+            onSelectOutputKey = { key -> liveMic.selectOutputDeviceKey(key) },
+            onRefreshRoutes = { liveMic.refreshRoutes() },
+            onTogglePhoneSpeakerFullGain = { allowFull ->
+                liveMic.overrideSafetyAttenuation(allowFull)
+            },
+            onShowBanner = onShowBanner
+        )
 
         // 4. Vocal Clarity, Whisper-Boost & Bass DSP Sliders
         StudioCard {
@@ -726,7 +682,7 @@ fun LiveMicTab(
 
                 LiveMicToggleRow(
                     title = "Enable Volume Button Mic Trigger",
-                    subtitle = "Vol UP = Live Mic ON • Vol DOWN = Mute. Strictly active ONLY inside Live Mic (or when Keep Broadcast Active is ON).",
+                    subtitle = "OFF (Default): hardware Vol Up/Down smoothly adjusts STREAM_MUSIC output volume on Lock Screen. ON: Vol UP = Live Mic ON • Vol DOWN = Mute.",
                     checked = state.volumeTriggerEnabled,
                     testTag = "live_mic_volume_trigger_switch",
                     onCheckedChange = { enabled ->

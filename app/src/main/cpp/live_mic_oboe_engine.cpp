@@ -112,10 +112,11 @@ bool LiveMicOboeEngine::openStreamsLocked(
     outBuilder.setDirection(oboe::Direction::Output)
         ->setFormat(oboe::AudioFormat::Float)
         ->setChannelCount(oboe::ChannelCount::Stereo)
-        ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
+        // Android HAL rejects LowLatency tracks on BT A2DP and silently routes audio back to speaker.
+        ->setPerformanceMode(isBluetoothOutput ? oboe::PerformanceMode::None : oboe::PerformanceMode::LowLatency)
         ->setSharingMode(isBluetoothOutput ? oboe::SharingMode::Shared : oboe::SharingMode::Exclusive)
         ->setUsage(oboe::Usage::Media)
-        ->setContentType(oboe::ContentType::Speech)
+        ->setContentType(oboe::ContentType::Music)
         ->setSessionId(oboe::SessionId::None)
         ->setDataCallback(this)
         ->setErrorCallback(this);
@@ -136,7 +137,7 @@ bool LiveMicOboeEngine::openStreamsLocked(
 
     const int32_t sampleRate = outputStream_->getSampleRate();
     const int32_t framesPerBurst = std::max<int32_t>(32, outputStream_->getFramesPerBurst());
-    const int32_t targetBursts = isBluetoothOutput ? 3 : 2;
+    const int32_t targetBursts = isBluetoothOutput ? 6 : 2;
     outputStream_->setBufferSizeInFrames(framesPerBurst * targetBursts);
 
     oboe::AudioStreamBuilder inBuilder;
@@ -144,9 +145,10 @@ bool LiveMicOboeEngine::openStreamsLocked(
         ->setFormat(oboe::AudioFormat::Float)
         ->setChannelCount(oboe::ChannelCount::Mono)
         ->setSampleRate(sampleRate)
-        ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
+        ->setPerformanceMode(isBluetoothOutput ? oboe::PerformanceMode::None : oboe::PerformanceMode::LowLatency)
         ->setSharingMode(isBluetoothOutput ? oboe::SharingMode::Shared : oboe::SharingMode::Exclusive)
-        ->setInputPreset(oboe::InputPreset::VoiceCommunication)
+        // Avoid VoiceCommunication preset for non-BT outputs so OEM HALs stay in MODE_NORMAL media routing.
+        ->setInputPreset(isBluetoothOutput ? oboe::InputPreset::VoiceCommunication : oboe::InputPreset::Generic)
         ->setSessionId(oboe::SessionId::Allocate);
 
     if (inputDeviceId > 0) {

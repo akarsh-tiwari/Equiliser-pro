@@ -27,6 +27,7 @@ class LiveMicDspProcessor(
     private var sampleRate = 48000.0
     private var binHz = 187.5f
     private val rumbleHpf = Biquad()
+    private val deMudPeak = Biquad()
     private val dePlosiveLow = Biquad()
     private val bassShelf = Biquad()
     private val vocalPeak = Biquad()
@@ -42,6 +43,15 @@ class LiveMicDspProcessor(
     private var dePlosiveAtk = 0.99f
     private var dePlosiveRel = 0.999f
     private var dePlosiveHighCoeff = 0.998f
+
+    // Fast broadband transient / cable-rub / handling-noise spike tamer
+    private var spikePrev = 0f
+    private var spikeFastEnv = 0f
+    private var spikeSlowEnv = 0.002f
+    private var spikeDuck = 1f
+    private var spikeAtk = 0.85f
+    private var spikeRel = 0.998f
+    private var spikeSlowCoeff = 0.999f
 
     // Formant Human VAD state
     private var vadNoiseFloorRms = 0.0035f
@@ -69,7 +79,16 @@ class LiveMicDspProcessor(
     private var limAtk = 0.95f
     private var limRel = 0.999f
     private var lastGrDb = 0f
-    private var muteSmooth = 1f
+
+    // Click-free 18-20ms smooth gain ramps (mute, safety attenuation, hardware volume)
+    private var muteSmooth = 0f
+    private var safetySmooth = 1f
+    private var volumeSmooth = 1f
+    private var muteRampStep = 0.0012f
+    private var safetyRampCoeff = 0.999f
+    private var volumeRampCoeff = 0.999f
+    @Volatile
+    var targetOutputVolumeGain: Float = 1.0f
 
     private var ringAccum = 0
     private var panicHold = 0
@@ -149,9 +168,18 @@ class LiveMicDspProcessor(
         sampleRate = sampleRateHz.coerceAtLeast(8000).toDouble()
         binHz = (sampleRate / fftSize).toFloat()
         dePlosiveLow.setLowPass(sampleRate, 145.0, 0.707)
+        deMudPeak.setPeaking(sampleRate, 260.0, -2.2, 1.3)
         dePlosiveAtk = exp(-1.0 / (sampleRate * 0.0015)).toFloat()
         dePlosiveRel = exp(-1.0 / (sampleRate * 0.045)).toFloat()
         dePlosiveHighCoeff = exp(-1.0 / (sampleRate * 0.012)).toFloat()
+
+        spikeAtk = exp(-1.0 / (sampleRate * 0.0004)).toFloat()
+        spikeRel = exp(-1.0 / (sampleRate * 0.022)).toFloat()
+        spikeSlowCoeff = exp(-1.0 / (sampleRate * 0.060)).toFloat()
+
+        muteRampStep = (1.0 / (sampleRate * 0.018)).toFloat().coerceIn(0.0002f, 0.02f)
+        safetyRampCoeff = exp(-1.0 / (sampleRate * 0.020)).toFloat()
+        volumeRampCoeff = exp(-1.0 / (sampleRate * 0.018)).toFloat()
 
         vadAtk = exp(-1.0 / (sampleRate * 0.0025)).toFloat()
         vadRel = exp(-1.0 / (sampleRate * 0.028)).toFloat()
@@ -185,8 +213,13 @@ class LiveMicDspProcessor(
         filtersDirty = true
     }
 
+    fun setOutputVolumeGain(gain01: Float) {
+        targetOutputVolumeGain = gain01.coerceIn(0f, 1f)
+    }
+
     fun reset() {
         rumbleHpf.reset()
+        deMudPeak.reset()
         dePlosiveLow.reset()
         bassShelf.reset()
         vocalPeak.reset()
@@ -198,6 +231,10 @@ class LiveMicDspProcessor(
         dePlosiveLowEnv = 0f
         dePlosiveHighEnv = 0f
         dePlosiveDuck = 1f
+        spikePrev = 0f
+        spikeFastEnv = 0f
+        spikeSlowEnv = 0.002f
+        spikeDuck = 1f
         vadNoiseFloorRms = 0.0035f
         vadPrevSample = 0f
         vadHopSqSum = 0.0
@@ -212,6 +249,9 @@ class LiveMicDspProcessor(
         compEnvDb = -60f
         agcGainDb = 0f
         limGain = 1f
+        muteSmooth = 0f
+        safetySmooth = 1f
+        volumeSmooth = targetOutputVolumeGain.coerceIn(0f, 1f)
         ringAccum = 0
         panicHold = 0
         autoDuck = 1f
@@ -246,9 +286,12 @@ class LiveMicDspProcessor(
             vocalPeak.setPeaking(sampleRate, p.vocalPresenceFreqHz.toDouble(), p.vocalPresenceDb.toDouble(), 1.35)
         }
 
-        if (muted) {
+        // Fast exact-zero exit when already fully ramped down while muted or volume=0
+        val targetVolGain = targetOutputVolumeGain.coerceIn(0f, 1f)
+        if ((muted && muteSmooth <= 0.0005f) || (targetVolGain <= 0f && volumeSmooth <= 0.0005f)) {
             for (i in 0 until numFrames) output[i] = 0f
-            muteSmooth = 0f
+            if (muted) muteSmooth = 0f
+            if (targetVolGain <= 0f) volumeSmooth = 0f
             publishSpeaking(false)
             isGateOpen = false
             lastInputRms = 0f
@@ -258,10 +301,13 @@ class LiveMicDspProcessor(
             return
         }
 
-        val safetyGain = if (safetyAttenuation) 0.10f else 1.0f
+        val targetSafetyGain = if (safetyAttenuation) 0.10f else 1.0f
         val preampLin = dbToLin(p.preampGainDb.coerceIn(-12f, 30f))
         val ceilLin = dbToLin(p.limiterCeilingDb.coerceIn(-12f, -0.1f))
         val twoPiOverSr = (2.0 * PI) / sampleRate
+        val targetMute = if (muted) 0f else 1f
+        val rampStep = muteRampStep
+        val safetyCoeff = safetyRampCoeff
 
         var inSq = 0.0
         var outSq = 0.0
@@ -269,17 +315,46 @@ class LiveMicDspProcessor(
         var anyGateOpen = false
 
         for (i in 0 until numFrames) {
+            // Smooth 18ms per-sample linear mute/unmute & volume ramps (zero click/pop, exact 0.0f floor)
+            muteSmooth = when {
+                muteSmooth < targetMute -> min(targetMute, muteSmooth + rampStep)
+                muteSmooth > targetMute -> max(targetMute, muteSmooth - rampStep)
+                else -> muteSmooth
+            }
+            safetySmooth = safetyCoeff * safetySmooth + (1f - safetyCoeff) * targetSafetyGain
+            volumeSmooth = when {
+                volumeSmooth < targetVolGain -> min(targetVolGain, volumeSmooth + rampStep)
+                volumeSmooth > targetVolGain -> max(targetVolGain, volumeSmooth - rampStep)
+                else -> volumeSmooth
+            }
+
             val raw = sanitize(input[i])
             inSq += raw * raw
 
             // 1. Sub-80Hz high-pass rumble cut (kills table bumps & wind thumps before VAD)
             val hpfSig = rumbleHpf.process(raw)
 
-            // 2. De-Plosive & Wind Pop Filter
-            var cleanSig = hpfSig
+            // 2. Transient / scratch / cable-rub spike limiter (high-frequency slew detector)
+            val slew = abs(hpfSig - spikePrev)
+            spikePrev = hpfSig
+            spikeFastEnv = if (slew > spikeFastEnv) {
+                spikeAtk * spikeFastEnv + (1f - spikeAtk) * slew
+            } else {
+                spikeRel * spikeFastEnv + (1f - spikeRel) * slew
+            }
+            spikeSlowEnv = spikeSlowCoeff * spikeSlowEnv + (1f - spikeSlowCoeff) * min(slew, 0.25f)
+            val targetSpikeDuck = if (spikeFastEnv > 0.28f && spikeFastEnv > spikeSlowEnv * 4.5f) {
+                (0.28f / spikeFastEnv).coerceIn(0.18f, 1.0f)
+            } else 1.0f
+            val sc = if (targetSpikeDuck < spikeDuck) spikeAtk else spikeRel
+            spikeDuck = sc * spikeDuck + (1f - sc) * targetSpikeDuck
+            val spikeClean = hpfSig * spikeDuck
+
+            // 3. De-Plosive & Wind Pop Filter
+            var cleanSig = spikeClean
             if (p.dePlosiveEnabled && p.dePlosiveStrength > 0.01f) {
-                val low = dePlosiveLow.process(hpfSig)
-                val high = hpfSig - low
+                val low = dePlosiveLow.process(spikeClean)
+                val high = spikeClean - low
                 val absL = abs(low)
                 val absH = abs(high)
                 dePlosiveLowEnv = if (absL > dePlosiveLowEnv) {
@@ -298,18 +373,17 @@ class LiveMicDspProcessor(
                 cleanSig = low * dePlosiveDuck + high
             }
 
-            // 3. Strict Formant Human Voice Activity Detector (VAD)
+            // 4. Strict Formant Human Voice Activity Detector (VAD)
             pushVadSample(cleanSig, p.noiseGateEnabled, p.noiseGateThresholdDb, p.strictVoiceVadEnabled)
             val gateGain = nextVadGateGain(p.noiseGateEnabled)
-            if (gateGain <= 0f) {
+            if (gateGain <= 0f || muteSmooth <= 0.0005f || volumeSmooth <= 0.0005f) {
                 // Dead-silent zero floor: EXACT 0.0f output, zero AGC pumping, zero visualizer spikes.
                 output[i] = 0f
-                muteSmooth = muteSmooth * 0.96f + 0.04f
                 continue
             }
             anyGateOpen = true
 
-            // 4. Pre-Amp + Whisper-Boost AGC + Soft-Knee Compressor + Limiter
+            // 5. Pre-Amp + Whisper-Boost AGC + Soft-Knee Compressor + Limiter
             var s = cleanSig * gateGain * preampLin
             val sigDb = linToDb(abs(s))
             if (p.agcEnabled) {
@@ -347,11 +421,12 @@ class LiveMicDspProcessor(
             limGain = lc * limGain + (1f - lc) * neededLim
             s *= limGain
 
-            // 5. Bass Boost Low Shelf + Vocal Presence Peak
+            // 6. Voice-band De-Mud + Bass Boost Low Shelf + Vocal Presence Peak
+            s = deMudPeak.process(s)
             s = bassShelf.process(s)
             s = vocalPeak.process(s)
 
-            // 6. Feedback Suppressor
+            // 7. Feedback Suppressor
             if (p.phaseInvertEnabled) s = -s
             if (p.freqShiftEnabled && abs(p.freqShiftHz) > 0.25f) {
                 var iSig = hilbertDelay
@@ -387,9 +462,8 @@ class LiveMicDspProcessor(
                 s *= autoDuck
             }
 
-            // 7. Safety attenuation, smooth unmute & soft clip guard
-            muteSmooth = muteSmooth * 0.985f + 0.015f
-            s = sanitize(s * safetyGain * muteSmooth * gateGain)
+            // 8. Smoothed safety attenuation, hardware volume trim, mute ramp & soft clip guard
+            s = sanitize(s * safetySmooth * volumeSmooth * muteSmooth * gateGain)
             val norm = s / ceilLin
             if (abs(norm) > 0.98f) {
                 s = tanh(norm.toDouble()).toFloat() * ceilLin
@@ -414,19 +488,24 @@ class LiveMicDspProcessor(
             }
         }
 
-        publishSpeaking(vadSpeaking)
+        if (muted) {
+            publishSpeaking(false)
+            isGateOpen = false
+        } else {
+            publishSpeaking(vadSpeaking)
+            isGateOpen = anyGateOpen
+        }
 
         val invN = 1.0 / max(1, numFrames)
         lastInputRms = sqrt(inSq * invN).toFloat()
-        lastOutputRms = if (anyGateOpen) sqrt(outSq * invN).toFloat() else 0f
-        lastOutputPeak = if (anyGateOpen) peak else 0f
-        lastGainReductionDb = if (anyGateOpen) lastGrDb else 0f
-        lastAgcBoostDb = if (anyGateOpen) agcGainDb else 0f
+        lastOutputRms = if (anyGateOpen && !muted) sqrt(outSq * invN).toFloat() else 0f
+        lastOutputPeak = if (anyGateOpen && !muted) peak else 0f
+        lastGainReductionDb = if (anyGateOpen && !muted) lastGrDb else 0f
+        lastAgcBoostDb = if (anyGateOpen && !muted) agcGainDb else 0f
         lastDetectedFeedbackHz = lastFeedbackHz
         isHowling = howlingDetected
-        isGateOpen = anyGateOpen
 
-        if (!anyGateOpen) {
+        if (!anyGateOpen || muted) {
             outRing.fill(0f)
             spectrum16.fill(0f)
         }

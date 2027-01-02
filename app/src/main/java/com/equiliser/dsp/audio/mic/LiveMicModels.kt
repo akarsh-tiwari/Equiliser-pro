@@ -127,18 +127,19 @@ enum class LiveMicPreset(
     )
 }
 
-enum class LiveMicInputSource(val label: String) {
-    AUTO("Auto Mic"),
-    PHONE_BOTTOM("Phone Bottom Mic"),
-    PHONE_TOP("Phone Top Mic"),
-    WIRED_HEADSET("Wired Headset Mic"),
-    BLUETOOTH_MIC("Bluetooth Earphone Mic")
+enum class LiveMicInputSource(val label: String, val labelHi: String) {
+    AUTO("Auto (Smart)", "ऑटो (स्मार्ट)"),
+    PHONE_BOTTOM("Phone Built-in Mic", "फोन इनबिल्ट माइक"),
+    PHONE_TOP("Phone Top Mic", "फोन टॉप माइक"),
+    WIRED_HEADSET("Wired Headset Mic", "वायर्ड हेडसेट माइक"),
+    BLUETOOTH_MIC("Bluetooth Earphone/Headset Mic", "ब्लूटूथ माइक")
 }
 
-enum class LiveMicOutputTarget(val label: String) {
-    AUTO_EXTERNAL("Auto External"),
-    BLUETOOTH_SPEAKER("Bluetooth Speaker"),
-    WIRED_AUX("Wired Speaker / AUX")
+enum class LiveMicOutputTarget(val label: String, val labelHi: String) {
+    AUTO_EXTERNAL("Auto (External First)", "ऑटो (बाहरी पहले)"),
+    BLUETOOTH_SPEAKER("Bluetooth Earphone / Speaker (HQ Media)", "ब्लूटूथ स्पीकर / ईयरफोन (HQ)"),
+    WIRED_AUX("Wired Earphones / AUX", "वायर्ड ईयरफोन / AUX"),
+    PHONE_SPEAKER("Phone Speaker", "फोन स्पीकर")
 }
 
 @Immutable
@@ -186,19 +187,40 @@ data class LiveMicTelemetry(
 @Immutable
 data class LiveMicRouteInfo(
     val inputDeviceId: Int = 0,
-    val inputDeviceName: String = "Built-in Microphone",
+    val inputDeviceType: Int = 0,
+    val inputDeviceName: String = "Phone Built-in Mic",
+    val inputDeviceNameHi: String = "फोन इनबिल्ट माइक",
+    val inputDeviceKey: String = "AUTO",
     val outputDeviceId: Int = 0,
+    val outputDeviceType: Int = 0,
     val outputDeviceName: String = "Phone Speaker",
+    val outputDeviceNameHi: String = "फोन स्पीकर",
+    val outputDeviceKey: String = "AUTO",
+    val actualInputDeviceId: Int = 0,
+    val actualInputDeviceType: Int = 0,
+    val actualInputDeviceName: String = "Phone Built-in Mic",
+    val actualOutputDeviceId: Int = 0,
+    val actualOutputDeviceType: Int = 0,
+    val actualOutputDeviceName: String = "Phone Speaker",
+    val isRouteVerified: Boolean = false,
+    val isRouteHijacked: Boolean = false,
+    val isDualBtRadioConflict: Boolean = false,
+    val isPhoneToPhoneFeedbackGuard: Boolean = false,
+    val routeHintMessage: String? = null,
     val hasExternalSpeaker: Boolean = false,
+    val isBluetoothInput: Boolean = false,
     val isBluetoothOutput: Boolean = false,
     val isWiredOutput: Boolean = false,
     val hasWiredMic: Boolean = false,
     val hasBluetoothMic: Boolean = false,
+    val avoidLowLatencyOutput: Boolean = false,
     val availableInputsSummary: List<LiveMicInputSource> = listOf(
         LiveMicInputSource.AUTO,
         LiveMicInputSource.PHONE_BOTTOM,
         LiveMicInputSource.PHONE_TOP
-    )
+    ),
+    val availableInputEndpoints: List<com.equiliser.dsp.audio.AudioRouteEndpoint> = emptyList(),
+    val availableOutputEndpoints: List<com.equiliser.dsp.audio.AudioRouteEndpoint> = emptyList()
 )
 
 @Immutable
@@ -237,7 +259,11 @@ data class LiveMicUiState(
     val params: LiveMicParams = LiveMicPreset.STAGE_ANNOUNCER.params,
     val inputSource: LiveMicInputSource = LiveMicInputSource.AUTO,
     val outputTarget: LiveMicOutputTarget = LiveMicOutputTarget.AUTO_EXTERNAL,
+    val selectedInputDeviceKey: String = "AUTO",
+    val selectedOutputDeviceKey: String = "AUTO",
     val routeInfo: LiveMicRouteInfo = LiveMicRouteInfo(),
+    val routeFallbackAlert: String? = null,
+    val scoConnecting: Boolean = false,
     val engineBackendLabel: String = "Standby",
     val errorMessage: String? = null,
     val statusNote: String? = null

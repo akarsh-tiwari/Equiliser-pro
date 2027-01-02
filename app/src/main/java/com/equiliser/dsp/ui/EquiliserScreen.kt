@@ -58,6 +58,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -138,6 +139,7 @@ import com.equiliser.dsp.ui.components.VolumeBoostSafetyWarningDialog
 import com.equiliser.dsp.ui.components.WhatsNewUpdate3Sheet
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.equiliser.dsp.ui.livemic.AnimatedVolumePulseOverlayPill
 import com.equiliser.dsp.ui.livemic.LiveMicTab
 import com.equiliser.dsp.ui.tabs.EqTab
 import com.equiliser.dsp.ui.tabs.FxSpatialTab
@@ -193,6 +195,12 @@ fun EquiliserScreen(
     val broadcastTelemetry by viewModel.broadcastTelemetry.collectAsStateWithLifecycle()
     val studioSpatialFx by viewModel.studioSpatialFx.collectAsStateWithLifecycle()
     val targetCurveMorphValue by viewModel.targetCurveMorphValue.collectAsStateWithLifecycle()
+    val liveMicVolumeState by app.liveMicController.volumeState.collectAsStateWithLifecycle()
+
+    DisposableEffect(app.liveMicController) {
+        app.liveMicController.volumeObserver.start()
+        onDispose { }
+    }
 
     var showPresetSheet by remember { mutableStateOf(false) }
     var presetSheetInitialTab by remember { mutableStateOf(PresetCategoryTab.ALL) }
@@ -790,6 +798,14 @@ fun EquiliserScreen(
         ) {
             LaunchLoadingOverlay()
         }
+
+        AnimatedVolumePulseOverlayPill(
+            volumeState = liveMicVolumeState,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 64.dp)
+        )
     }
 
     if (showPresetSheet) {
