@@ -8,7 +8,6 @@ import android.content.Intent
 import android.media.audiofx.AudioEffect
 import android.os.Build
 import android.os.Bundle
-import android.view.KeyEvent
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import androidx.activity.SystemBarStyle
@@ -36,7 +35,6 @@ import com.equiliser.dsp.viewmodel.EquiliserViewModel
 class MainActivity : AppCompatActivity() {
 
     private val viewModel: EquiliserViewModel by viewModels()
-    private var openLiveMicTabEvent by mutableStateOf(false)
 
     private val recordAudioPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -185,8 +183,6 @@ class MainActivity : AppCompatActivity() {
                     state = state,
                     bannerMessage = bannerMessage,
                     viewModel = viewModel,
-                    openLiveMicTabEvent = openLiveMicTabEvent,
-                    onConsumeOpenLiveMicTabEvent = { openLiveMicTabEvent = false },
                     onRequestRecordAudioPermission = {
                         recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                     },
@@ -287,34 +283,7 @@ class MainActivity : AppCompatActivity() {
         handleIncomingIntent(intent)
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        val app = application as EquiliserApp
-        if (app.liveMicController.shouldInterceptVolumeKeys) {
-            when (keyCode) {
-                KeyEvent.KEYCODE_VOLUME_UP -> {
-                    if (app.liveMicController.hasRecordAudioPermission()) {
-                        com.equiliser.dsp.service.LiveMicForegroundService.startLiveService(this)
-                    } else {
-                        recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    }
-                    return true
-                }
-                KeyEvent.KEYCODE_VOLUME_DOWN -> {
-                    if (app.liveMicController.state.value.isLive && !app.liveMicController.state.value.isMuted) {
-                        app.liveMicController.setMuted(true, triggerHaptic = true)
-                    }
-                    return true
-                }
-            }
-        }
-        return super.onKeyDown(keyCode, event)
-    }
-
     private fun handleIncomingIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(com.equiliser.dsp.service.LiveMicForegroundService.EXTRA_OPEN_LIVE_MIC_TAB, false) == true) {
-            intent.removeExtra(com.equiliser.dsp.service.LiveMicForegroundService.EXTRA_OPEN_LIVE_MIC_TAB)
-            openLiveMicTabEvent = true
-        }
         if (intent?.getBooleanExtra(com.equiliser.dsp.update.UpdateNotificationHelper.EXTRA_OPEN_UPDATE_DIALOG, false) == true) {
             val startDownload = intent.getBooleanExtra(
                 com.equiliser.dsp.update.UpdateNotificationHelper.EXTRA_START_UPDATE_DOWNLOAD,

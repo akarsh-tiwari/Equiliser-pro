@@ -139,8 +139,6 @@ import com.equiliser.dsp.ui.components.VolumeBoostSafetyWarningDialog
 import com.equiliser.dsp.ui.components.WhatsNewUpdate3Sheet
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.vector.ImageVector
-import com.equiliser.dsp.ui.livemic.AnimatedVolumePulseOverlayPill
-import com.equiliser.dsp.ui.livemic.LiveMicTab
 import com.equiliser.dsp.ui.tabs.EqTab
 import com.equiliser.dsp.ui.tabs.FxSpatialTab
 import com.equiliser.dsp.ui.tabs.PresetsAutoEqTab
@@ -161,7 +159,6 @@ private enum class StudioTab(
 ) {
     EQ("EQ", AppIcons.Equalizer, "studio_tab_eq"),
     FX_SPATIAL("FX", AppIcons.SurroundSound, "studio_tab_fx"),
-    LIVE_MIC("Live Mic", AppIcons.Mic, "studio_tab_live_mic"),
     PRESETS_AUTOEQ("Presets", AppIcons.LibraryMusic, "studio_tab_presets"),
     VISUALS_AUTO("Visuals", AppIcons.AutoAwesome, "studio_tab_visuals")
 }
@@ -180,9 +177,7 @@ fun EquiliserScreen(
     onPickEqProFile: () -> Unit = {},
     onPickAutoEqTxt: () -> Unit,
     onCreateBackupJson: () -> Unit,
-    onOpenBackupJson: () -> Unit,
-    openLiveMicTabEvent: Boolean = false,
-    onConsumeOpenLiveMicTabEvent: () -> Unit = {}
+    onOpenBackupJson: () -> Unit
 ) {
     val context = LocalContext.current
     val app = remember(context) { context.applicationContext as EquiliserApp }
@@ -195,12 +190,6 @@ fun EquiliserScreen(
     val broadcastTelemetry by viewModel.broadcastTelemetry.collectAsStateWithLifecycle()
     val studioSpatialFx by viewModel.studioSpatialFx.collectAsStateWithLifecycle()
     val targetCurveMorphValue by viewModel.targetCurveMorphValue.collectAsStateWithLifecycle()
-    val liveMicVolumeState by app.liveMicController.volumeState.collectAsStateWithLifecycle()
-
-    DisposableEffect(app.liveMicController) {
-        app.liveMicController.volumeObserver.start()
-        onDispose { }
-    }
 
     var showPresetSheet by remember { mutableStateOf(false) }
     var presetSheetInitialTab by remember { mutableStateOf(PresetCategoryTab.ALL) }
@@ -295,13 +284,6 @@ fun EquiliserScreen(
         if (openUpdateDialogEvent) {
             showUpdateCheckerDialog = true
             viewModel.consumeOpenUpdateDialogEvent()
-        }
-    }
-
-    LaunchedEffect(openLiveMicTabEvent) {
-        if (openLiveMicTabEvent) {
-            activeTab = StudioTab.LIVE_MIC
-            onConsumeOpenLiveMicTabEvent()
         }
     }
 
@@ -663,14 +645,6 @@ fun EquiliserScreen(
                         )
                     }
 
-                    StudioTab.LIVE_MIC -> {
-                        LiveMicTab(
-                            hasRecordAudioPermission = state.permissions.hasRecordAudio,
-                            onRequestRecordAudioPermission = onRequestRecordAudioPermission,
-                            onShowBanner = { msg -> viewModel.showBanner(msg) }
-                        )
-                    }
-
                     StudioTab.PRESETS_AUTOEQ -> {
                         PresetsAutoEqTab(
                             state = state,
@@ -798,14 +772,6 @@ fun EquiliserScreen(
         ) {
             LaunchLoadingOverlay()
         }
-
-        AnimatedVolumePulseOverlayPill(
-            volumeState = liveMicVolumeState,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 64.dp)
-        )
     }
 
     if (showPresetSheet) {

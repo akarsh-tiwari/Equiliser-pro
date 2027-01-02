@@ -162,9 +162,6 @@ class EquiliserApp : Application() {
     lateinit var cloudSyncManager: com.equiliser.dsp.ecosystem.EncryptedCloudSyncManager
         private set
 
-    lateinit var liveMicController: com.equiliser.dsp.audio.mic.LiveMicController
-        private set
-
     private val _btAutoEqSuggestion = MutableStateFlow<AutoEqHeadphoneProfile?>(null)
     val btAutoEqSuggestion: StateFlow<AutoEqHeadphoneProfile?> = _btAutoEqSuggestion.asStateFlow()
 
@@ -340,9 +337,6 @@ class EquiliserApp : Application() {
         }
         hardwareAudioLockController = HardwareAudioLockController(this)
         earHealthTracker = com.equiliser.dsp.audio.power.EarHealthTracker(this)
-        liveMicController = com.equiliser.dsp.audio.mic.LiveMicController(this).also {
-            it.attachDspEngine(dspEngine)
-        }
         cloudSyncManager = com.equiliser.dsp.ecosystem.EncryptedCloudSyncManager(this)
         watchPartyController = com.equiliser.dsp.ecosystem.SilentWatchPartyController(
             onLocalAudioSessionCreated = { sessionId ->
