@@ -41,12 +41,14 @@ import kotlin.math.max
 
 /**
  * Central orchestrator for Equalizer Pro's isolated Live Mic / Megaphone engine.
+ * - Guarantees strictly ONE audio engine runs at a time (either C++ Oboe OR Kotlin fallback).
  * - Enforces deterministic independent Input (Mic) & Output (Speaker/Earphone) routing
  *   (Case A: non-BT mic -> ANY output with MODE_NORMAL & no low-latency on A2DP;
- *    Case B: BT SCO/BLE mic -> ANY output with bounded SCO wait + OnRoutingChangedListener verification).
+ *    Case B: BT SCO/BLE mic -> ANY output with bounded SCO wait + live route verification).
  * - Protects against Phone-to-Phone feedback whenever actual routed input is TYPE_BUILTIN_MIC
- *   AND actual routed output is TYPE_BUILTIN_SPEAKER.
- * - Exposes reactive STREAM_MUSIC volume state with click-free 18ms DSP gain ramps.
+ *   AND actual routed output is TYPE_BUILTIN_SPEAKER (-24 dB cap + gate + anti-howl notches).
+ * - Provides a single idempotent, instant `stopLive()` teardown path used by UI, Lock-Screen HUD,
+ *   Notification Stop action, and tab exit.
  */
 class LiveMicController(context: Context) {
 
@@ -54,6 +56,7 @@ class LiveMicController(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val engineLock = Any()
 
     private val nativeBridge = LiveMicNativeBridge()
     private val duckingController = AudioDuckingController(appCtx) { ducked ->
@@ -104,27 +107,36 @@ class LiveMicController(context: Context) {
     private val recordingFlag = AtomicBoolean(false)
     private val speakerOverrideAttempted = AtomicBoolean(false)
 
+    @Volatile
     private var fallbackThread: Thread? = null
     private var telemetryJob: Job? = null
     private var recorderDrainJob: Job? = null
+    private var restartJob: Job? = null
     private var recordingStartMs: Long = 0L
 
     private val nativeTelemetryBuf = FloatArray(27)
+    private val nativeDeviceIdsBuf = IntArray(2)
     private val nativeRecBuf = FloatArray(2048)
 
+    @Volatile
     private var activeNativeOboe = false
+    @Volatile
     private var currentSampleRate = 48000
+    @Volatile
     private var activeRecordRef: AudioRecord? = null
+    @Volatile
     private var activeTrackRef: AudioTrack? = null
+    @Volatile
     private var recordRoutingListener: AudioRouting.OnRoutingChangedListener? = null
+    @Volatile
     private var trackRoutingListener: AudioRouting.OnRoutingChangedListener? = null
+    @Volatile
     private var userAllowedFullGainPhoneSpeaker = false
 
     /**
-     * Strict section isolation: hardware Volume Up/Down keys are ONLY intercepted as mic
-     * ON/MUTE triggers when the user explicitly enabled that toggle AND is inside Live Mic
-     * (or keeping broadcast active). When disabled (default), hardware buttons control
-     * STREAM_MUSIC volume smoothly on both Main Screen and Lock Screen.
+     * Hardware Volume Up/Down keys are ONLY intercepted as mic ON/MUTE triggers when the user
+     * explicitly enabled that toggle AND is inside Live Mic (or keeping broadcast active).
+     * When disabled (default), hardware buttons adjust STREAM_MUSIC volume smoothly everywhere.
      */
     val shouldInterceptVolumeKeys: Boolean
         get() {
@@ -139,8 +151,6 @@ class LiveMicController(context: Context) {
             duckLevelPercent = _state.value.talkoverDuckLevelPercent,
             streamFallbackEnabled = _state.value.talkoverStreamFallbackEnabled
         )
-        // Observe hardware volume changes smoothly: mute ramp to 0.0 when STREAM_MUSIC is 0
-        // without double-attenuating non-zero STREAM_MUSIC levels already scaled by AudioFlinger.
         scope.launch {
             volumeObserver.state.collect { vol ->
                 val targetGain = if (vol.isMuted) 0f else 1f
@@ -164,7 +174,6 @@ class LiveMicController(context: Context) {
         _state.update { it.copy(isInLiveMicSection = false) }
         if (!_state.value.keepBroadcastInBackground) {
             stopLive(triggerHaptic = false)
-            duckingController.releaseImmediate()
             router.stopMonitoring()
             com.equiliser.dsp.service.LiveMicForegroundService.stopService(appCtx)
         }
@@ -176,6 +185,10 @@ class LiveMicController(context: Context) {
 
     fun setSystemVolumePercent(percent01: Float, showSystemUi: Boolean = false) {
         volumeObserver.setVolumePercent(percent01, showSystemUi = showSystemUi)
+    }
+
+    fun notifyVolumeKeyPulse(direction: Int) {
+        volumeObserver.notifyHardwareKeyPulse(direction)
     }
 
     fun clearRouteFallbackAlert() {
@@ -207,129 +220,183 @@ class LiveMicController(context: Context) {
             return false
         }
 
-        if (_state.value.isLive && !_state.value.isMuted) {
+        if (_state.value.isLive && !_state.value.isMuted && (activeNativeOboe || fallbackRunning.get())) {
             return true
         }
 
-        // If already running but muted, unmute with click-free 18ms ramp.
-        if (_state.value.isLive && _state.value.isMuted) {
+        // If already running cleanly but muted, unmute with smooth 20ms ramp.
+        if (_state.value.isLive && _state.value.isMuted && (activeNativeOboe || fallbackRunning.get())) {
             setMuted(false, triggerHaptic = triggerHaptic)
             return true
         }
 
-        _state.update { it.copy(isStarting = true, errorMessage = null, statusNote = null) }
-        speakerOverrideAttempted.set(false)
-        volumeObserver.start()
+        synchronized(engineLock) {
+            // Ensure zero leftover engines before starting (prevents double-engine feedback!).
+            stopAllEnginesLocked()
 
-        val route = router.resolveCurrentRoute()
-        val targetInput = router.findInputDeviceInfo(_state.value.inputSource, _state.value.selectedInputDeviceKey)
-        val targetOutput = router.findOutputDeviceInfo(_state.value.outputTarget, _state.value.selectedOutputDeviceKey)
+            _state.update { it.copy(isStarting = true, errorMessage = null, statusNote = null) }
+            speakerOverrideAttempted.set(false)
+            volumeObserver.start()
 
-        // Strict Phone-to-Phone feedback guard (allow user override if explicitly chosen)
-        val safetyAtten = shouldApplySafetyAttenuation(route)
-        safetyAttenFlag.set(safetyAtten)
-        mutedFlag.set(false)
+            val route = router.resolveCurrentRoute()
+            val targetInput = router.findInputDeviceInfo(_state.value.inputSource, _state.value.selectedInputDeviceKey)
+            val targetOutput = router.findOutputDeviceInfo(_state.value.outputTarget, _state.value.selectedOutputDeviceKey)
 
-        // Deterministic HAL mode switch (Case A non-BT mic vs Case B BT SCO/BLE mic)
-        router.applyHalRoutingForStart(
-            targetInput = targetInput,
-            targetOutput = targetOutput,
-            onScoStateWaiting = { waiting ->
-                _state.update { it.copy(scoConnecting = waiting) }
-            }
-        )
+            val safetyAtten = shouldApplySafetyAttenuation(route)
+            safetyAttenFlag.set(safetyAtten)
+            mutedFlag.set(false)
 
-        val params = _state.value.params
-        // When routing independent Input/Output (especially BT A2DP/SCO mix), prefer Kotlin AudioRecord/AudioTrack
-        // so we can attach OnRoutingChangedListener verification & avoid OEM AAudio A2DP speaker leaks.
-        val allowOboeNative = _state.value.preferOboeNative &&
-            LiveMicNativeBridge.libraryLoaded &&
-            !route.isBluetoothOutput &&
-            !route.isBluetoothInput
-
-        val started = if (allowOboeNative) {
-            nativeBridge.setSpeakingListener(nativeSpeakingListener)
-            nativeBridge.applyParams(params)
-            nativeBridge.setSafetyAttenuation(safetyAtten)
-            nativeBridge.setMuted(false)
-            val ok = nativeBridge.start(
-                inputDeviceId = route.inputDeviceId,
-                outputDeviceId = route.outputDeviceId,
-                isBluetoothOutput = route.isBluetoothOutput
-            )
-            if (ok) {
-                activeNativeOboe = true
-                true
-            } else {
-                activeNativeOboe = false
-                startFallbackEngine(route, targetInput, targetOutput, params)
-            }
-        } else {
-            activeNativeOboe = false
-            startFallbackEngine(route, targetInput, targetOutput, params)
-        }
-
-        if (!started) {
-            router.releaseBluetoothMicRouting()
-            _state.update {
-                it.copy(
-                    isLive = false,
-                    isStarting = false,
-                    scoConnecting = false,
-                    errorMessage = "Unable to initialize microphone stream. Check if another app is using the mic."
-                )
-            }
-            return false
-        }
-
-        _state.update {
-            it.copy(
-                isLive = true,
-                isMuted = false,
-                isStarting = false,
-                scoConnecting = false,
-                usingOboeNative = activeNativeOboe,
-                routeInfo = route,
-                safetyWarningActive = route.isPhoneToPhoneFeedbackGuard,
-                safetyAttenuationApplied = safetyAtten,
-                engineBackendLabel = if (activeNativeOboe) {
-                    "Oboe C++ • AAudio Low-Latency"
-                } else if (route.isBluetoothOutput) {
-                    "HQ Media Route • BT Anti-Leak"
-                } else {
-                    "Low-Latency DSP • Verified Route"
-                },
-                statusNote = when {
-                    route.isPhoneToPhoneFeedbackGuard && safetyAtten ->
-                        "Phone-to-Phone Feedback Guard active (-20 dB cap + notches)"
-                    route.isDualBtRadioConflict ->
-                        "BT single-radio limitation detected — check verified route"
-                    else ->
-                        "ON AIR • ${route.inputDeviceName} → ${route.outputDeviceName}"
+            // Apply deterministic HAL mode routing (Case A MODE_NORMAL vs Case B BT SCO/BLE mic).
+            router.applyHalRoutingForStart(
+                targetInput = targetInput,
+                targetOutput = targetOutput,
+                onScoStateWaiting = { waiting ->
+                    _state.update { it.copy(scoConnecting = waiting) }
                 }
             )
-        }
 
-        startTelemetryLoop()
-        if (triggerHaptic) playHapticMicOn()
-        return true
+            // Arm strict feedback guard DSP settings automatically when Phone Mic -> Phone Speaker.
+            val effectiveParams = if (safetyAtten) {
+                _state.value.params.copy(
+                    noiseGateEnabled = true,
+                    strictVoiceVadEnabled = true,
+                    autoNotchEnabled = true,
+                    panicDuckingEnabled = true,
+                    freqShiftEnabled = true
+                )
+            } else {
+                _state.value.params
+            }
+
+            // Use Oboe C++ engine when available & preferred (now supports BT A2DP safely via
+            // PerformanceMode::None + Shared + Usage::Media + separate isBluetoothInput flag).
+            val tryOboeNative = _state.value.preferOboeNative && LiveMicNativeBridge.libraryLoaded
+
+            val started = if (tryOboeNative) {
+                nativeBridge.setSpeakingListener(nativeSpeakingListener)
+                nativeBridge.applyParams(effectiveParams)
+                nativeBridge.setSafetyAttenuation(safetyAtten)
+                nativeBridge.setMuted(false)
+                val ok = nativeBridge.start(
+                    inputDeviceId = route.inputDeviceId,
+                    outputDeviceId = route.outputDeviceId,
+                    isBluetoothInput = route.isBluetoothInput,
+                    isBluetoothOutput = route.isBluetoothOutput
+                )
+                if (ok) {
+                    activeNativeOboe = true
+                    // Verify real hardware route IDs reported by Oboe streams.
+                    verifyOboeHardwareRouting()
+                    true
+                } else {
+                    nativeBridge.stop()
+                    nativeBridge.setSpeakingListener(null)
+                    activeNativeOboe = false
+                    startFallbackEngine(route, targetInput, targetOutput, effectiveParams)
+                }
+            } else {
+                activeNativeOboe = false
+                startFallbackEngine(route, targetInput, targetOutput, effectiveParams)
+            }
+
+            if (!started) {
+                stopAllEnginesLocked()
+                router.releaseBluetoothMicRouting(restorePreviousMode = true)
+                _state.update {
+                    it.copy(
+                        isLive = false,
+                        isMuted = false,
+                        isStarting = false,
+                        scoConnecting = false,
+                        usingOboeNative = false,
+                        engineBackendLabel = "Standby",
+                        errorMessage = "Unable to initialize microphone stream. Check if another app is using the mic."
+                    )
+                }
+                return false
+            }
+
+            _state.update {
+                it.copy(
+                    isLive = true,
+                    isMuted = false,
+                    isStarting = false,
+                    scoConnecting = false,
+                    usingOboeNative = activeNativeOboe,
+                    routeInfo = it.routeInfo.copy(
+                        inputDeviceId = route.inputDeviceId,
+                        inputDeviceType = route.inputDeviceType,
+                        inputDeviceName = route.inputDeviceName,
+                        inputDeviceNameHi = route.inputDeviceNameHi,
+                        inputDeviceKey = route.inputDeviceKey,
+                        outputDeviceId = route.outputDeviceId,
+                        outputDeviceType = route.outputDeviceType,
+                        outputDeviceName = route.outputDeviceName,
+                        outputDeviceNameHi = route.outputDeviceNameHi,
+                        outputDeviceKey = route.outputDeviceKey,
+                        hasExternalSpeaker = route.hasExternalSpeaker,
+                        isBluetoothInput = route.isBluetoothInput,
+                        isBluetoothOutput = route.isBluetoothOutput,
+                        isWiredOutput = route.isWiredOutput,
+                        hasWiredMic = route.hasWiredMic,
+                        hasBluetoothMic = route.hasBluetoothMic,
+                        avoidLowLatencyOutput = route.avoidLowLatencyOutput,
+                        availableInputsSummary = route.availableInputsSummary,
+                        availableInputEndpoints = route.availableInputEndpoints,
+                        availableOutputEndpoints = route.availableOutputEndpoints
+                    ),
+                    safetyWarningActive = route.isPhoneToPhoneFeedbackGuard,
+                    safetyAttenuationApplied = safetyAtten,
+                    engineBackendLabel = if (activeNativeOboe) {
+                        if (route.isBluetoothOutput) "Oboe C++ • BT A2DP Media Route" else "Oboe C++ • AAudio Low-Latency"
+                    } else if (route.isBluetoothOutput) {
+                        "HQ Media Route • BT Anti-Leak"
+                    } else {
+                        "Low-Latency DSP • Verified Route"
+                    },
+                    statusNote = when {
+                        route.isPhoneToPhoneFeedbackGuard && safetyAtten ->
+                            "Phone-Speaker Feedback Guard active (-24 dB cap + gate + notches)"
+                        route.isDualBtRadioConflict ->
+                            "BT single-radio limitation detected — check verified route"
+                        else ->
+                            "ON AIR • ${route.inputDeviceName} → ${route.outputDeviceName}"
+                    }
+                )
+            }
+
+            startTelemetryLoop()
+            if (triggerHaptic) playHapticMicOn()
+            return true
+        }
     }
 
+    /**
+     * Authoritative, idempotent, instant teardown path used by:
+     * LiveMicTab Stop button, LiveMicLockScreenActivity Stop button,
+     * Notification Stop action, and tab-exit cleanup.
+     */
     fun stopLive(triggerHaptic: Boolean = true) {
+        restartJob?.cancel()
+        restartJob = null
+
         if (recordingFlag.get()) {
             stopRecording()
         }
         telemetryJob?.cancel()
         telemetryJob = null
+        recorderDrainJob?.cancel()
+        recorderDrainJob = null
 
-        if (activeNativeOboe) {
-            nativeBridge.setSpeakingListener(null)
-            nativeBridge.stop()
-            activeNativeOboe = false
+        mutedFlag.set(true)
+
+        synchronized(engineLock) {
+            stopAllEnginesLocked()
         }
-        stopFallbackEngine()
+
         duckingController.releaseImmediate()
-        router.releaseBluetoothMicRouting()
+        router.releaseBluetoothMicRouting(restorePreviousMode = true)
+        dspProcessor.reset()
 
         mutedFlag.set(false)
         _telemetry.value = LiveMicTelemetry()
@@ -345,10 +412,22 @@ class LiveMicController(context: Context) {
                 isHumanSpeaking = false,
                 isMusicDucked = false,
                 engineBackendLabel = "Standby",
-                statusNote = "MUTED • Engine stopped"
+                statusNote = "STOPPED • Engine off"
             )
         }
         if (triggerHaptic) playHapticMicOff()
+    }
+
+    private fun stopAllEnginesLocked() {
+        // 1. Unconditionally stop native Oboe engine (atomic flag flip first = instant silence).
+        nativeBridge.setMuted(true)
+        nativeBridge.setRecordingEnabled(false)
+        nativeBridge.setSpeakingListener(null)
+        nativeBridge.stop()
+        activeNativeOboe = false
+
+        // 2. Immediately stop and unblock Kotlin fallback AudioRecord/AudioTrack BEFORE joining thread.
+        stopFallbackEngineLocked()
     }
 
     fun setMuted(muted: Boolean, triggerHaptic: Boolean = false) {
@@ -403,9 +482,19 @@ class LiveMicController(context: Context) {
     }
 
     private fun pushParams(params: LiveMicParams) {
-        dspProcessor.updateParams(params)
+        val effective = if (safetyAttenFlag.get()) {
+            params.copy(
+                noiseGateEnabled = true,
+                autoNotchEnabled = true,
+                panicDuckingEnabled = true,
+                freqShiftEnabled = true
+            )
+        } else {
+            params
+        }
+        dspProcessor.updateParams(effective)
         if (activeNativeOboe) {
-            nativeBridge.applyParams(params)
+            nativeBridge.applyParams(effective)
         }
     }
 
@@ -414,6 +503,9 @@ class LiveMicController(context: Context) {
         val route = router.setExplicitDeviceKeys(deviceKey, _state.value.selectedOutputDeviceKey)
         val safetyAtten = shouldApplySafetyAttenuation(route)
         safetyAttenFlag.set(safetyAtten)
+        if (activeNativeOboe) {
+            nativeBridge.setSafetyAttenuation(safetyAtten)
+        }
         _state.update {
             it.copy(
                 selectedInputDeviceKey = deviceKey,
@@ -493,10 +585,14 @@ class LiveMicController(context: Context) {
     private fun restartLiveSmoothlyIfRunning() {
         if (!_state.value.isLive) return
         val wasMuted = _state.value.isMuted
-        // Briefly mute & allow 20ms DSP fade-out before tearing down stream to eliminate route-switch pops
+        restartJob?.cancel()
         mutedFlag.set(true)
-        scope.launch(Dispatchers.Main.immediate) {
+        if (activeNativeOboe) {
+            nativeBridge.setMuted(true)
+        }
+        restartJob = scope.launch(Dispatchers.Main.immediate) {
             delay(28L)
+            if (!isActive) return@launch
             stopLive(triggerHaptic = false)
             startLive(triggerHaptic = false)
             if (wasMuted) setMuted(true, triggerHaptic = false)
@@ -510,6 +606,7 @@ class LiveMicController(context: Context) {
         if (activeNativeOboe) {
             nativeBridge.setSafetyAttenuation(applyAtten)
         }
+        pushParams(_state.value.params)
         _state.update { it.copy(safetyAttenuationApplied = applyAtten) }
     }
 
@@ -683,13 +780,22 @@ class LiveMicController(context: Context) {
             )
         }
 
-        // If the active explicit route disconnected while ON AIR, gracefully rebind streams safely
         if (fallbackNote != null && prevState.isLive) {
             if (fellBackToPhoneLoop) {
-                // Immediately drop output to safe muted/attenuated guard before any howl can blast
                 setMuted(true, triggerHaptic = true)
             }
             restartLiveSmoothlyIfRunning()
+        }
+    }
+
+    private fun verifyOboeHardwareRouting() {
+        if (!activeNativeOboe) return
+        if (nativeBridge.getActualDeviceIds(nativeDeviceIdsBuf)) {
+            val actualInDev = router.findDeviceById(nativeDeviceIdsBuf[0], isInput = true)
+            val actualOutDev = router.findDeviceById(nativeDeviceIdsBuf[1], isInput = false)
+            if (actualInDev != null || actualOutDev != null) {
+                updateVerifiedHardwareRouting(actualInDev, actualOutDev)
+            }
         }
     }
 
@@ -713,8 +819,6 @@ class LiveMicController(context: Context) {
             actualOutputType = actOutType
         )
 
-        // If user selected BT Mic + Phone Speaker and OEM HAL hijacked output back to BT earpiece,
-        // try a single speakerphone override.
         if (hijacked &&
             current.isBluetoothInput &&
             current.outputDeviceType == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER &&
@@ -724,7 +828,6 @@ class LiveMicController(context: Context) {
             router.applySpeakerphoneOverride(true)
         }
 
-        // Acoustic Feedback Safety Guard: ALWAYS engage when actual hardware is Phone Mic + Phone Speaker
         if (phoneToPhone) {
             val applyAtten = !userAllowedFullGainPhoneSpeaker
             safetyAttenFlag.set(applyAtten)
@@ -735,7 +838,7 @@ class LiveMicController(context: Context) {
 
         val hint = when {
             hijacked -> "HAL overrode output to $actOutName (requested ${current.outputDeviceName})."
-            phoneToPhone -> "Phone-to-Phone Feedback Guard Active: output gain capped & anti-howl notches armed."
+            phoneToPhone -> "Phone-to-Phone Feedback Guard Active: -24 dB cap + gate + anti-howl notches armed."
             else -> current.routeHintMessage
         }
 
@@ -790,18 +893,17 @@ class LiveMicController(context: Context) {
         val inBufBytes = if (isBtOut) max(minInBytes, burstFrames * 4 * 4) else max(minInBytes, burstFrames * 4 * 2)
         val outBufBytes = if (isBtOut) max(minOutBytes, burstFrames * 8 * 6) else max(minOutBytes, burstFrames * 8 * 2)
 
-        // Case A (non-BT mic): use MIC (fallback VOICE_RECOGNITION) so OEM HAL never activates
-        // the telephony/call audio path and leaks playback to the phone speaker!
-        // Case B (BT SCO/BLE mic): use VOICE_COMMUNICATION (fallback MIC) for BT mic capture.
+        // Case A (non-BT mic): VOICE_RECOGNITION (fallback MIC) keeps HAL in MODE_NORMAL media routing.
+        // Case B (BT SCO/BLE mic): VOICE_COMMUNICATION (fallback MIC).
         val primarySource = if (route.isBluetoothInput) {
             MediaRecorder.AudioSource.VOICE_COMMUNICATION
         } else {
-            MediaRecorder.AudioSource.MIC
+            MediaRecorder.AudioSource.VOICE_RECOGNITION
         }
         val fallbackSource = if (route.isBluetoothInput) {
             MediaRecorder.AudioSource.MIC
         } else {
-            MediaRecorder.AudioSource.VOICE_RECOGNITION
+            MediaRecorder.AudioSource.MIC
         }
 
         val recorder = buildAudioRecord(primarySource, sr, inBufBytes)
@@ -813,14 +915,10 @@ class LiveMicController(context: Context) {
             return false
         }
 
-        // Immediately bind preferred input microphone device.
         targetInput?.let { dev ->
             runCatching { recorder.setPreferredDevice(dev) }
         }
 
-        // Attach Hardware Acoustic Echo Canceler & Noise Suppressor only when useful.
-        // For Case A with external earphones/speaker, keeping AEC off avoids metallic artifacts
-        // while keeping our DSP anti-howl & spike limiter clean; for Phone-to-Phone / BT-mic keep AEC on.
         var aec: AcousticEchoCanceler? = null
         var ns: NoiseSuppressor? = null
         var hwAgc: AutomaticGainControl? = null
@@ -847,15 +945,12 @@ class LiveMicController(context: Context) {
         }
         runCatching {
             if (AutomaticGainControl.isAvailable()) {
-                // Disable OS AGC so our custom whisper-boost AGC+compressor controls gain smoothly.
                 hwAgc = AutomaticGainControl.create(recorder.audioSessionId)?.also {
                     it.enabled = false
                 }
             }
         }
 
-        // Dedicated isolated session ID so Equalizer Pro's global Session 0 DynamicsProcessing
-        // does not add latency or double-boost the Live Mic voice.
         val isolatedSessionId = am.generateAudioSessionId()
         val trackBuilder = AudioTrack.Builder()
             .setAudioAttributes(
@@ -875,8 +970,7 @@ class LiveMicController(context: Context) {
             .setTransferMode(AudioTrack.MODE_STREAM)
             .setSessionId(isolatedSessionId)
 
-        // CRITICAL: Avoid PERFORMANCE_MODE_LOW_LATENCY when output is Bluetooth A2DP/BLE/SCO!
-        // Android HAL rejects low-latency tracks on A2DP and silently dumps audio onto Phone Speaker.
+        // CRITICAL: Never force PERFORMANCE_MODE_LOW_LATENCY on Bluetooth A2DP/LE/SCO.
         if (!route.avoidLowLatencyOutput) {
             trackBuilder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
         } else {
@@ -884,7 +978,6 @@ class LiveMicController(context: Context) {
         }
 
         val track = runCatching { trackBuilder.build() }.getOrNull()
-
         if (track == null || track.state != AudioTrack.STATE_INITIALIZED) {
             runCatching { aec?.release() }
             runCatching { ns?.release() }
@@ -894,12 +987,10 @@ class LiveMicController(context: Context) {
             return false
         }
 
-        // Immediately bind preferred output sink device.
         targetOutput?.let { dev ->
             runCatching { track.setPreferredDevice(dev) }
         }
 
-        // Attach real-time OnRoutingChangedListener to BOTH AudioRecord and AudioTrack.
         activeRecordRef = recorder
         activeTrackRef = track
         val inListener = AudioRouting.OnRoutingChangedListener { routing ->
@@ -938,15 +1029,20 @@ class LiveMicController(context: Context) {
 
         fallbackThread = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
-            // Zero-allocation pre-allocated primitive buffers strictly outside the audio loop
             val inMono = FloatArray(burstFrames)
             val outMono = FloatArray(burstFrames)
             val outStereo = FloatArray(burstFrames * 2)
 
             runCatching {
                 recorder.startRecording()
+                // Drain stale initial buffer frames non-blocking before playback starts.
+                repeat(2) {
+                    val drained = recorder.read(inMono, 0, burstFrames, AudioRecord.READ_NON_BLOCKING)
+                    if (drained <= 0) return@repeat
+                }
+                inMono.fill(0f)
                 track.play()
-                // Kick off initial route verification slightly after start on main handler
+
                 mainHandler.postDelayed({
                     if (fallbackRunning.get()) {
                         updateVerifiedHardwareRouting(
@@ -958,7 +1054,15 @@ class LiveMicController(context: Context) {
 
                 while (fallbackRunning.get()) {
                     val read = recorder.read(inMono, 0, burstFrames, AudioRecord.READ_BLOCKING)
-                    if (read <= 0) continue
+                    if (!fallbackRunning.get()) break
+                    if (read <= 0) {
+                        // Zero-fill on underrun / error so stale audio is never replayed.
+                        outStereo.fill(0f)
+                        continue
+                    }
+                    if (read < burstFrames) {
+                        inMono.fill(0f, read, burstFrames)
+                    }
 
                     dspProcessor.processBlock(
                         input = inMono,
@@ -974,23 +1078,30 @@ class LiveMicController(context: Context) {
                         outStereo[dst++] = s
                         outStereo[dst++] = s
                     }
-                    track.write(outStereo, 0, read * 2, writeMode)
+                    if (fallbackRunning.get()) {
+                        track.write(outStereo, 0, read * 2, writeMode)
+                    }
 
-                    if (recordingFlag.get()) {
+                    if (recordingFlag.get() && fallbackRunning.get()) {
                         wavRecorder.writeFloatSamples(outMono, read)
                     }
                 }
             }.onFailure { err ->
-                _state.update {
-                    it.copy(errorMessage = "Audio thread stopped: ${err.message ?: "device error"}")
+                if (fallbackRunning.get()) {
+                    _state.update {
+                        it.copy(errorMessage = "Audio thread stopped: ${err.message ?: "device error"}")
+                    }
                 }
             }.also {
+                fallbackRunning.set(false)
                 recordRoutingListener?.let { l -> runCatching { recorder.removeOnRoutingChangedListener(l) } }
                 trackRoutingListener?.let { l -> runCatching { track.removeOnRoutingChangedListener(l) } }
                 recordRoutingListener = null
                 trackRoutingListener = null
-                activeRecordRef = null
-                activeTrackRef = null
+                if (activeRecordRef === recorder) activeRecordRef = null
+                if (activeTrackRef === track) activeTrackRef = null
+                runCatching { track.pause() }
+                runCatching { track.flush() }
                 runCatching { track.stop() }
                 runCatching { track.release() }
                 runCatching { recorder.stop() }
@@ -998,7 +1109,6 @@ class LiveMicController(context: Context) {
                 runCatching { aec?.release() }
                 runCatching { ns?.release() }
                 runCatching { hwAgc?.release() }
-                fallbackRunning.set(false)
             }
         }, "LiveMic-LowLatency-DSP").apply {
             isDaemon = true
@@ -1025,17 +1135,28 @@ class LiveMicController(context: Context) {
         }.getOrNull()
     }
 
-    private fun stopFallbackEngine() {
+    private fun stopFallbackEngineLocked() {
         fallbackRunning.set(false)
+        // Immediately stop active AudioRecord/AudioTrack to unblock READ_BLOCKING / WRITE_BLOCKING.
+        activeTrackRef?.let { tr ->
+            runCatching { tr.pause() }
+            runCatching { tr.flush() }
+            runCatching { tr.stop() }
+        }
+        activeRecordRef?.let { rec ->
+            runCatching { rec.stop() }
+        }
         val t = fallbackThread
         fallbackThread = null
-        if (t != null && t.isAlive) {
-            runCatching { t.join(550L) }
+        if (t != null && t.isAlive && Thread.currentThread() !== t) {
+            runCatching { t.interrupt() }
+            runCatching { t.join(600L) }
         }
     }
 
     private fun startTelemetryLoop() {
         telemetryJob?.cancel()
+        var routeVerifyTick = 0
         telemetryJob = scope.launch {
             while (isActive && _state.value.isLive) {
                 if (activeNativeOboe) {
@@ -1059,6 +1180,10 @@ class LiveMicController(context: Context) {
                                 List(16) { 0f }
                             }
                         )
+                    }
+                    if (++routeVerifyTick >= 30) {
+                        routeVerifyTick = 0
+                        verifyOboeHardwareRouting()
                     }
                 } else {
                     val speaking = dspProcessor.isHumanSpeaking && !_state.value.isMuted
@@ -1087,7 +1212,7 @@ class LiveMicController(context: Context) {
                         _state.update { it.copy(recordingElapsedSec = elapsedSec) }
                     }
                 }
-                delay(16L) // ~60fps visualizer & telemetry cadence
+                delay(16L)
             }
         }
     }

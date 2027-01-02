@@ -37,9 +37,11 @@ class SpscRingBuffer {
 public:
     SpscRingBuffer() noexcept = default;
 
+    // Only call when producer & consumer are quiescent (start/stop/route switch).
     void reset() noexcept {
         writeIndex_.store(0, std::memory_order_relaxed);
         readIndex_.store(0, std::memory_order_relaxed);
+        std::memset(buffer_.data(), 0, buffer_.size() * sizeof(T));
     }
 
     size_t availableRead() const noexcept {
@@ -53,6 +55,7 @@ public:
     }
 
     size_t write(const T* data, size_t count) noexcept {
+        if (!data || count == 0) return 0;
         const size_t w = writeIndex_.load(std::memory_order_relaxed);
         const size_t r = readIndex_.load(std::memory_order_acquire);
         const size_t freeSpace = (Capacity - 1) - (w - r);
@@ -70,7 +73,32 @@ public:
         return toWrite;
     }
 
+    // Zero-fills any remaining frames in `out` when available data < count (prevents stale replay).
+    size_t readOrZero(T* out, size_t count) noexcept {
+        if (!out || count == 0) return 0;
+        const size_t w = writeIndex_.load(std::memory_order_acquire);
+        const size_t r = readIndex_.load(std::memory_order_relaxed);
+        const size_t avail = w - r;
+        const size_t toRead = std::min(count, avail);
+
+        if (toRead > 0) {
+            constexpr size_t kMask = Capacity - 1;
+            const size_t firstPart = std::min(toRead, Capacity - (r & kMask));
+            std::memcpy(out, &buffer_[r & kMask], firstPart * sizeof(T));
+            const size_t secondPart = toRead - firstPart;
+            if (secondPart > 0) {
+                std::memcpy(out + firstPart, &buffer_[0], secondPart * sizeof(T));
+            }
+            readIndex_.store(r + toRead, std::memory_order_release);
+        }
+        if (toRead < count) {
+            std::memset(out + toRead, 0, (count - toRead) * sizeof(T));
+        }
+        return toRead;
+    }
+
     size_t read(T* out, size_t count) noexcept {
+        if (!out || count == 0) return 0;
         const size_t w = writeIndex_.load(std::memory_order_acquire);
         const size_t r = readIndex_.load(std::memory_order_relaxed);
         const size_t avail = w - r;
@@ -335,13 +363,6 @@ private:
 };
 
 // Strict Formant-Based Human Voice Activity Detector (VAD) + Anti-Scratch / Anti-Tap Rejector.
-// Evaluates pre-gain mic audio on every 128-sample hop using:
-//  1) Adaptive ADC/room noise floor tracking
-//  2) Vocal Formant Energy Ratio (85 Hz - 3,400 Hz) vs Sub-85Hz rumble/taps & >4,200Hz scratches/hiss
-//  3) Spectral Flatness Measure (rejects white noise & grille scratching)
-//  4) Zero-Crossing Rate (rejects static hiss & sub-bass bumps)
-//  5) Crest-factor impulse rejection + 3-hop (~8ms) confirmation to kill taps/clicks
-//  6) 300ms hangover hold so DJ Talkover never pumps between words
 class HumanVoiceActivityDetector {
 public:
     void prepare(double sampleRate) noexcept {
@@ -356,7 +377,7 @@ public:
 
     void reset() noexcept {
         fft_.reset();
-        noiseFloorRms_ = 0.0035f;
+        noiseFloorRms_ = 0.0040f;
         prevSample_ = 0.0f;
         hopSqSum_ = 0.0;
         hopPeak_ = 0.0f;
@@ -391,7 +412,6 @@ public:
         }
     }
 
-    // Returns smoothed gate gain; snaps to EXACT 0.0f when silent so floor has zero residual hiss.
     inline float nextGateGain(bool enabled) noexcept {
         if (!enabled) {
             speaking_ = false;
@@ -409,10 +429,6 @@ public:
 
     bool isHumanSpeaking() const noexcept { return speaking_; }
     float gateGain() const noexcept { return gateGain_; }
-    float noiseFloorRms() const noexcept { return noiseFloorRms_; }
-    float lastVocalRatio() const noexcept { return lastVocalRatio_; }
-    float lastFlatness() const noexcept { return lastFlatness_; }
-    float lastZcr() const noexcept { return lastZcr_; }
 
 private:
     void evaluateHop(bool enabled, float thresholdDb, bool strictMode) noexcept {
@@ -466,7 +482,6 @@ private:
         lastVocalRatio_ = vocalRatio;
         lastFlatness_ = flatness;
 
-        // Track quiet noise floor slowly upward during non-speech, faster downward on silence.
         if (!speaking_) {
             if (hopRms < noiseFloorRms_) {
                 noiseFloorRms_ = noiseFloorRms_ * 0.85f + hopRms * 0.15f;
@@ -476,9 +491,8 @@ private:
         }
 
         const float userThreshLin = dbToLinear(std::clamp(thresholdDb, -62.0f, -18.0f));
-        const float energyThresh = std::max(userThreshLin, noiseFloorRms_ * (strictMode ? 3.1f : 2.3f));
+        const float energyThresh = std::max(userThreshLin, noiseFloorRms_ * (strictMode ? 3.2f : 2.3f));
 
-        // Strict human-voice classification criteria:
         const bool loudEnough = hopRms >= energyThresh && hopRms >= 0.006f;
         const bool vocalBandDominant = vocalRatio >= (strictMode ? 0.56f : 0.44f);
         const bool notRumbleOrTap = subToVocal <= (strictMode ? 0.55f : 0.85f);
@@ -495,7 +509,7 @@ private:
             validZcr &&
             notSharpImpulse;
 
-        const int requiredOnsetHops = strictMode ? 3 : 2; // ~8ms kills single taps/scratches
+        const int requiredOnsetHops = strictMode ? 3 : 2;
         if (isVoiceFrame) {
             consecutiveVoiceHops_ = std::min(consecutiveVoiceHops_ + 1, 16);
             if (consecutiveVoiceHops_ >= requiredOnsetHops) {
@@ -521,7 +535,7 @@ private:
     float releaseCoeff_{0.999f};
     int holdHopsMax_{112};
     SpectrumAnalyzer fft_{};
-    float noiseFloorRms_{0.0035f};
+    float noiseFloorRms_{0.0040f};
     float prevSample_{0.0f};
     double hopSqSum_{0.0};
     float hopPeak_{0.0f};
@@ -536,7 +550,51 @@ private:
     float lastZcr_{0.0f};
 };
 
-// Split-band De-Plosive & Wind Pop Filter (targets sudden 20Hz-145Hz breath pressure spikes).
+// Fast broadband transient / cable-rub / handling-noise spike tamer.
+class TransientSpikeLimiter {
+public:
+    void prepare(double sampleRate) noexcept {
+        sampleRate_ = std::max(8000.0, sampleRate);
+        attackCoeff_ = std::exp(-1.0f / static_cast<float>(sampleRate_ * 0.0004));
+        releaseCoeff_ = std::exp(-1.0f / static_cast<float>(sampleRate_ * 0.022));
+        slowCoeff_ = std::exp(-1.0f / static_cast<float>(sampleRate_ * 0.060));
+        reset();
+    }
+
+    void reset() noexcept {
+        prev_ = 0.0f;
+        fastEnv_ = 0.0f;
+        slowEnv_ = 0.002f;
+        duckGain_ = 1.0f;
+    }
+
+    inline float process(float x) noexcept {
+        const float slew = std::abs(x - prev_);
+        prev_ = x;
+        fastEnv_ = (slew > fastEnv_)
+            ? (attackCoeff_ * fastEnv_ + (1.0f - attackCoeff_) * slew)
+            : (releaseCoeff_ * fastEnv_ + (1.0f - releaseCoeff_) * slew);
+        slowEnv_ = slowCoeff_ * slowEnv_ + (1.0f - slowCoeff_) * std::min(slew, 0.25f);
+        const float target = (fastEnv_ > 0.28f && fastEnv_ > slowEnv_ * 4.5f)
+            ? std::clamp(0.28f / fastEnv_, 0.18f, 1.0f)
+            : 1.0f;
+        const float c = (target < duckGain_) ? attackCoeff_ : releaseCoeff_;
+        duckGain_ = c * duckGain_ + (1.0f - c) * target;
+        return x * duckGain_;
+    }
+
+private:
+    double sampleRate_{48000.0};
+    float attackCoeff_{0.95f};
+    float releaseCoeff_{0.999f};
+    float slowCoeff_{0.999f};
+    float prev_{0.0f};
+    float fastEnv_{0.0f};
+    float slowEnv_{0.002f};
+    float duckGain_{1.0f};
+};
+
+// Split-band De-Plosive & Wind Pop Filter.
 class DePlosiveFilter {
 public:
     void prepare(double sampleRate) noexcept {
@@ -663,7 +721,7 @@ public:
         }
 
         if (panicDuckingEnabled) {
-            const float target = (panicHoldSamples_ > 0) ? 0.14f : 1.0f;
+            const float target = (panicHoldSamples_ > 0) ? 0.12f : 1.0f;
             if (panicHoldSamples_ > 0) --panicHoldSamples_;
             else howlingActive_ = false;
             const float coeff = (target < autoDuckGain_) ? 0.96f : 0.9992f;
@@ -696,15 +754,15 @@ public:
         const float avg = sum / static_cast<float>(maxBin - minBin + 1);
         const float crest = peakMag / (avg + 1e-4f);
 
-        if (peakMag > 0.14f && crest > 7.8f) {
+        if (peakMag > 0.12f && crest > 7.2f) {
             ringAccumulator_ = std::min(ringAccumulator_ + 2, 16);
-            if (ringAccumulator_ >= 5) {
+            if (ringAccumulator_ >= 4) {
                 const float freq = static_cast<float>(peakBin) * binHz;
                 deployNotch(freq);
                 lastDetectedFreqHz_ = freq;
-                if (ringAccumulator_ >= 9 && peakMag > 0.28f) {
+                if (ringAccumulator_ >= 8 && peakMag > 0.24f) {
                     howlingActive_ = true;
-                    panicHoldSamples_ = static_cast<int>(sampleRate_ * 0.45);
+                    panicHoldSamples_ = static_cast<int>(sampleRate_ * 0.55);
                 }
             }
         } else {
@@ -759,7 +817,7 @@ private:
     int panicHoldSamples_{0};
 };
 
-// Real-time Whisper-Boost Pre-Amp + AGC + Soft-Knee Compressor + Limiter.
+// Real-time Pre-Amp + AGC + Soft-Knee Compressor + Limiter (100% dry, zero reverb/delay).
 class VocalDynamicsProcessor {
 public:
     void prepare(double sampleRate) noexcept {
@@ -854,25 +912,26 @@ private:
 };
 
 // Atomic parameter container updated from UI/JNI thread, read lock-free on audio thread.
+// Defaults are strictly DRY (no reverb/delay) and conservative gain to eliminate instant howling.
 struct AtomicLiveMicParams {
     std::atomic<bool> muted{false};
-    std::atomic<float> preampGainDb{10.0f};
-    std::atomic<float> bassBoostDb{6.0f};
+    std::atomic<float> preampGainDb{2.0f};
+    std::atomic<float> bassBoostDb{0.0f};
     std::atomic<float> bassFreqHz{85.0f};
-    std::atomic<float> vocalPresenceDb{4.5f};
-    std::atomic<float> vocalPresenceFreqHz{3800.0f};
-    std::atomic<float> rumbleHpfHz{80.0f};
+    std::atomic<float> vocalPresenceDb{1.5f};
+    std::atomic<float> vocalPresenceFreqHz{3600.0f};
+    std::atomic<float> rumbleHpfHz{85.0f};
     std::atomic<bool> noiseGateEnabled{true};
     std::atomic<float> noiseGateThresholdDb{-40.0f};
     std::atomic<bool> strictVoiceVadEnabled{true};
     std::atomic<bool> dePlosiveEnabled{true};
     std::atomic<float> dePlosiveStrength{0.80f};
-    std::atomic<bool> agcEnabled{true};
-    std::atomic<float> agcTargetDb{-10.0f};
-    std::atomic<float> agcMaxBoostDb{18.0f};
-    std::atomic<float> compThresholdDb{-18.0f};
-    std::atomic<float> compRatio{3.5f};
-    std::atomic<float> limiterCeilingDb{-0.8f};
+    std::atomic<bool> agcEnabled{false};
+    std::atomic<float> agcTargetDb{-12.0f};
+    std::atomic<float> agcMaxBoostDb{10.0f};
+    std::atomic<float> compThresholdDb{-16.0f};
+    std::atomic<float> compRatio{3.0f};
+    std::atomic<float> limiterCeilingDb{-1.0f};
     std::atomic<bool> freqShiftEnabled{true};
     std::atomic<float> freqShiftHz{6.5f};
     std::atomic<bool> phaseInvertEnabled{false};
@@ -902,23 +961,30 @@ struct AtomicLiveMicTelemetry {
     std::atomic<bool> exclusiveMode{false};
     std::atomic<bool> usingAaudio{false};
     std::atomic<int32_t> xRunCount{0};
+    std::atomic<int32_t> actualInputDeviceId{0};
+    std::atomic<int32_t> actualOutputDeviceId{0};
     std::array<std::atomic<float>, kSpectrumBands> spectrum{};
 };
 
-// Full real-time mono voice DSP pipeline with Formant Human VAD & Zero-Floor Hard Gate.
+// Full real-time mono dry voice DSP pipeline with Formant Human VAD, 20ms smooth gain ramps & zero-floor gate.
 class LiveMicDspPipeline {
 public:
     void prepare(double sampleRate) noexcept {
         sampleRate_ = std::max(8000.0, sampleRate);
+        muteRampStep_ = std::clamp(static_cast<float>(1.0 / (sampleRate_ * 0.020)), 0.0002f, 0.02f);
+        safetyRampCoeff_ = std::exp(-1.0f / static_cast<float>(sampleRate_ * 0.020));
         rumbleHpfFilter_.setHighPass(sampleRate_, params_.rumbleHpfHz.load(std::memory_order_relaxed), 0.707);
         bassShelf_.setLowShelf(sampleRate_, params_.bassFreqHz.load(std::memory_order_relaxed), params_.bassBoostDb.load(std::memory_order_relaxed), 0.85);
         vocalPeak_.setPeaking(sampleRate_, params_.vocalPresenceFreqHz.load(std::memory_order_relaxed), params_.vocalPresenceDb.load(std::memory_order_relaxed), 1.35);
+        spikeLimiter_.prepare(sampleRate_);
         dePlosive_.prepare(sampleRate_);
         vad_.prepare(sampleRate_);
         feedbackSuppressor_.prepare(sampleRate_);
         dynamics_.prepare(sampleRate_);
         outputSpectrum_.reset();
         appliedRevision_ = params_.filterRevision.load(std::memory_order_relaxed);
+        muteSmooth_ = 0.0f;
+        safetySmooth_ = params_.safetyAttenuationActive.load(std::memory_order_relaxed) ? 0.06f : 1.0f;
         lastPublishedSpeaking_ = false;
     }
 
@@ -926,15 +992,24 @@ public:
         rumbleHpfFilter_.reset();
         bassShelf_.reset();
         vocalPeak_.reset();
+        spikeLimiter_.reset();
         dePlosive_.reset();
         vad_.reset();
         feedbackSuppressor_.reset();
         dynamics_.reset();
         outputSpectrum_.reset();
+        muteSmooth_ = 0.0f;
+        safetySmooth_ = params_.safetyAttenuationActive.load(std::memory_order_relaxed) ? 0.06f : 1.0f;
         lastPublishedSpeaking_ = false;
         telemetry_.isHumanSpeaking.store(false, std::memory_order_release);
+        telemetry_.inputRms.store(0.0f, std::memory_order_relaxed);
         telemetry_.outputRms.store(0.0f, std::memory_order_relaxed);
         telemetry_.outputPeak.store(0.0f, std::memory_order_relaxed);
+        telemetry_.gainReductionDb.store(0.0f, std::memory_order_relaxed);
+        telemetry_.agcBoostDb.store(0.0f, std::memory_order_relaxed);
+        telemetry_.activeNotches.store(0, std::memory_order_relaxed);
+        telemetry_.howlingDetected.store(false, std::memory_order_relaxed);
+        telemetry_.gateOpen.store(false, std::memory_order_relaxed);
         for (int b = 0; b < kSpectrumBands; ++b) {
             telemetry_.spectrum[b].store(0.0f, std::memory_order_relaxed);
         }
@@ -974,10 +1049,12 @@ public:
         const bool autoNotchOn = params_.autoNotchEnabled.load(std::memory_order_relaxed);
         const bool panicDuckOn = params_.panicDuckingEnabled.load(std::memory_order_relaxed);
         const bool safetyAtten = params_.safetyAttenuationActive.load(std::memory_order_relaxed);
-        const float safetyGain = safetyAtten ? 0.10f : 1.0f;
+        // Phone-to-Phone Feedback Guard strictly caps output to ~ -24.4 dB (0.06 linear).
+        const float targetSafetyGain = safetyAtten ? 0.06f : 1.0f;
+        const float targetMute = muted ? 0.0f : 1.0f;
 
-        if (muted) {
-            std::fill(outMono, outMono + numFrames, 0.0f);
+        if (muted && muteSmooth_ <= 0.0005f) {
+            std::memset(outMono, 0, static_cast<size_t>(numFrames) * sizeof(float));
             muteSmooth_ = 0.0f;
             publishSpeaking(false);
             telemetry_.inputRms.store(0.0f, std::memory_order_relaxed);
@@ -998,36 +1075,43 @@ public:
         const float ceilLin = dbToLinear(std::clamp(limCeilDb, -12.0f, -0.1f));
 
         for (int i = 0; i < numFrames; ++i) {
+            // Smooth 20ms per-sample gain ramps on start/stop/mute/route-change (zero pops/screeches).
+            if (muteSmooth_ < targetMute) {
+                muteSmooth_ = std::min(targetMute, muteSmooth_ + muteRampStep_);
+            } else if (muteSmooth_ > targetMute) {
+                muteSmooth_ = std::max(targetMute, muteSmooth_ - muteRampStep_);
+            }
+            safetySmooth_ = safetyRampCoeff_ * safetySmooth_ + (1.0f - safetyRampCoeff_) * targetSafetyGain;
+
             const float rawIn = (inMono != nullptr) ? sanitizeSample(inMono[i]) : 0.0f;
             inSqSum += static_cast<double>(rawIn) * static_cast<double>(rawIn);
 
-            // Stage 1: Sub-80Hz high-pass rumble cut (kills table bumps/breath thumps before VAD)
+            // Stage 1: Sub-85Hz high-pass rumble cut
             const float hpfSig = rumbleHpfFilter_.process(rawIn);
-            // Stage 2: Split-band De-Plosive & Wind Pop Filter
-            const float cleanSig = dePlosive_.process(hpfSig, dePlosiveOn, dePlosiveStr);
+            // Stage 2: Fast transient / cable-rub / handling spike limiter
+            const float spikeClean = spikeLimiter_.process(hpfSig);
+            // Stage 3: Split-band De-Plosive & Wind Pop Filter
+            const float cleanSig = dePlosive_.process(spikeClean, dePlosiveOn, dePlosiveStr);
 
-            // Stage 3: Strict Formant-Based Human Voice Activity Detector (VAD)
+            // Stage 4: Strict Formant-Based Human Voice Activity Detector (VAD)
             vad_.pushInputSample(cleanSig, gateOn, gateThreshDb, strictVad);
             const float vadGain = vad_.nextGateGain(gateOn);
 
-            if (vadGain <= 0.0f) {
-                // Dead-silent zero floor: EXACT 0.0f output, zero AGC pumping, zero visualizer spikes.
+            if (vadGain <= 0.0f || muteSmooth_ <= 0.0005f) {
                 outMono[i] = 0.0f;
-                muteSmooth_ = muteSmooth_ * 0.96f + 0.04f;
                 continue;
             }
             anyGateOpen = true;
 
-            // Stage 4: Pre-Amp + Whisper-Boost AGC + Soft-Knee Compressor + Limiter (only while voice is active)
+            // Stage 5: Dry Pre-Amp + Optional AGC + Soft-Knee Compressor + Limiter
             float s = dynamics_.process(cleanSig * vadGain, preampDb, agcOn, agcTargetDb, agcMaxBoostDb, compThreshDb, compRatio, limCeilDb);
-            // Stage 5: Bass Boost Shelf + Vocal Presence Boost
+            // Stage 6: Bass Boost Shelf + Vocal Presence Boost
             s = bassShelf_.process(s);
             s = vocalPeak_.process(s);
-            // Stage 6: Feedback Suppressor (Hilbert Freq Shift + Auto-Notch + Phase Invert + Panic Duck)
+            // Stage 7: Feedback Suppressor (Hilbert Freq Shift + Auto-Notch + Phase Invert + Panic Duck)
             s = feedbackSuppressor_.process(s, freqShiftOn, freqShiftHz, phaseInvert, autoNotchOn, panicDuckOn);
-            // Stage 7: Safety Attenuation & Smooth Unmute Ramp
-            muteSmooth_ = muteSmooth_ * 0.985f + 0.015f;
-            s = sanitizeSample(s * safetyGain * muteSmooth_ * vadGain);
+            // Stage 8: Smoothed safety attenuation & mute ramp (exact 0.0 floor when muted)
+            s = sanitizeSample(s * safetySmooth_ * muteSmooth_ * vadGain);
 
             if (std::abs(s) > ceilLin) {
                 s = std::tanh(s / ceilLin) * ceilLin;
@@ -1050,26 +1134,25 @@ public:
             }
         }
 
-        const bool speakingNow = vad_.isHumanSpeaking();
+        const bool speakingNow = !muted && vad_.isHumanSpeaking();
         publishSpeaking(speakingNow);
 
         const float invN = 1.0f / static_cast<float>(numFrames);
         const float inRms = static_cast<float>(std::sqrt(inSqSum * invN));
-        const float outRms = anyGateOpen ? static_cast<float>(std::sqrt(outSqSum * invN)) : 0.0f;
-        const float finalPeak = anyGateOpen ? outPeak : 0.0f;
+        const float outRms = (anyGateOpen && !muted) ? static_cast<float>(std::sqrt(outSqSum * invN)) : 0.0f;
+        const float finalPeak = (anyGateOpen && !muted) ? outPeak : 0.0f;
 
         telemetry_.inputRms.store(inRms, std::memory_order_relaxed);
         telemetry_.outputRms.store(outRms, std::memory_order_relaxed);
         telemetry_.outputPeak.store(finalPeak, std::memory_order_relaxed);
-        telemetry_.gainReductionDb.store(anyGateOpen ? dynamics_.lastGainReductionDb() : 0.0f, std::memory_order_relaxed);
-        telemetry_.agcBoostDb.store(anyGateOpen ? dynamics_.currentAgcBoostDb() : 0.0f, std::memory_order_relaxed);
+        telemetry_.gainReductionDb.store((anyGateOpen && !muted) ? dynamics_.lastGainReductionDb() : 0.0f, std::memory_order_relaxed);
+        telemetry_.agcBoostDb.store((anyGateOpen && !muted) ? dynamics_.currentAgcBoostDb() : 0.0f, std::memory_order_relaxed);
         telemetry_.feedbackFreqHz.store(feedbackSuppressor_.lastDetectedFreqHz(), std::memory_order_relaxed);
         telemetry_.activeNotches.store(feedbackSuppressor_.activeNotchCount(), std::memory_order_relaxed);
         telemetry_.howlingDetected.store(feedbackSuppressor_.isHowlingActive(), std::memory_order_relaxed);
-        telemetry_.gateOpen.store(anyGateOpen, std::memory_order_relaxed);
+        telemetry_.gateOpen.store(anyGateOpen && !muted, std::memory_order_relaxed);
 
-        if (!anyGateOpen) {
-            // Hard zero all spectrum bins when gate is closed — UI stays 100% flat zero.
+        if (!anyGateOpen || muted) {
             outputSpectrum_.reset();
             for (int b = 0; b < kSpectrumBands; ++b) {
                 telemetry_.spectrum[b].store(0.0f, std::memory_order_relaxed);
@@ -1093,11 +1176,15 @@ private:
 
     double sampleRate_{48000.0};
     uint32_t appliedRevision_{0};
-    float muteSmooth_{1.0f};
+    float muteRampStep_{0.00104f};
+    float safetyRampCoeff_{0.999f};
+    float muteSmooth_{0.0f};
+    float safetySmooth_{1.0f};
     bool lastPublishedSpeaking_{false};
     BiquadFilter rumbleHpfFilter_{};
     BiquadFilter bassShelf_{};
     BiquadFilter vocalPeak_{};
+    TransientSpikeLimiter spikeLimiter_{};
     DePlosiveFilter dePlosive_{};
     HumanVoiceActivityDetector vad_{};
     FeedbackSuppressor feedbackSuppressor_{};

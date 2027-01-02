@@ -37,13 +37,11 @@ import kotlinx.coroutines.launch
  * Dedicated Foreground Service (`microphone|mediaPlayback`) keeping Equalizer Pro's Live Mic /
  * Megaphone DSP engine alive across screen lock and app switches.
  *
- * Hardware Volume Button Control (Play-Store Safe — NO AccessibilityService required):
- * Hosts an active [MediaSessionCompat] with lock-screen-safe volume binding:
- *   - Default mode (ON AIR): attaches `VOLUME_CONTROL_ABSOLUTE` synced with `STREAM_MUSIC` and
- *     `AudioManager.FLAG_SHOW_UI` so hardware Volume Up/Down on the Lock Screen or with screen off
- *     smoothly adjusts real output volume and triggers Android's native volume slider HUD.
- *   - Trigger mode (*"Enable Volume Button Mic Trigger"* ON): attaches `VOLUME_CONTROL_RELATIVE`
- *     where Volume Up turns Live Mic ON (+ HUD) and Volume Down immediately mutes Live Mic.
+ * - Hosts an active [MediaSessionCompat] (`STATE_PLAYING` while ON AIR) bound to `STREAM_MUSIC` /
+ *   `VolumeProviderCompat` so hardware Volume Up/Down buttons always work on the lock screen and
+ *   drive smooth system HUD + in-app animations.
+ * - `ACTION_STOP_SERVICE` and `stopService()` perform an immediate, atomic teardown without ever
+ *   re-promoting the notification or leaving a zombie MediaSession/WakeLock.
  */
 class LiveMicForegroundService : Service() {
 
@@ -91,22 +89,31 @@ class LiveMicForegroundService : Service() {
                         presetName = st.activePreset.displayName,
                         routeSummary = routeSummary
                     )
-                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                    nm.notify(
-                        NOTIFICATION_ID,
-                        buildNotification(
-                            isLive = st.isLive,
-                            isMuted = st.isMuted,
-                            presetLabel = st.activePreset.displayName,
-                            routeSummary = routeSummary
+                    if (st.isLive || (st.volumeTriggerEnabled && allowArm)) {
+                        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                        nm.notify(
+                            NOTIFICATION_ID,
+                            buildNotification(
+                                isLive = st.isLive,
+                                isMuted = st.isMuted,
+                                presetLabel = st.activePreset.displayName,
+                                routeSummary = routeSummary
+                            )
                         )
-                    )
+                    }
                 }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: ACTION_START_ARMED
+
+        // Handle STOP FIRST before promoteToForeground() so we never flash/leak a ghost notification.
+        if (action == ACTION_STOP_SERVICE) {
+            performFullStopAndTearDown()
+            return START_NOT_STICKY
+        }
+
         val st = liveMic.state.value
         val routeSummary = formatRouteSummary(
             inName = st.routeInfo.actualInputDeviceName.ifBlank { st.routeInfo.inputDeviceName },
@@ -125,13 +132,14 @@ class LiveMicForegroundService : Service() {
                 val ok = liveMic.startLive(triggerHaptic = true)
                 if (ok && liveMic.state.value.lockScreenHudEnabled) {
                     launchLockScreenHud()
+                } else if (!ok) {
+                    performFullStopAndTearDown()
+                    return START_NOT_STICKY
                 }
             }
             ACTION_START_ARMED -> {
                 if (!st.isInLiveMicSection && !st.keepBroadcastInBackground) {
-                    liveMic.stopLive(triggerHaptic = false)
-                    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                    performFullStopAndTearDown()
                     return START_NOT_STICKY
                 }
                 syncVolumeProvider(
@@ -153,21 +161,33 @@ class LiveMicForegroundService : Service() {
             ACTION_PANIC_MUTE -> {
                 liveMic.triggerPanicMute()
             }
-            ACTION_STOP_SERVICE -> {
-                liveMic.stopLive(triggerHaptic = false)
-                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return START_NOT_STICKY
-            }
         }
         return START_STICKY
     }
 
     override fun onDestroy() {
+        liveMic.stopLive(triggerHaptic = false)
         releaseMediaSession()
         releaseWakeLock()
+        cancelNotification()
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    private fun performFullStopAndTearDown() {
+        liveMic.stopLive(triggerHaptic = false)
+        releaseMediaSession()
+        releaseWakeLock()
+        cancelNotification()
+        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+        stopSelf()
+    }
+
+    private fun cancelNotification() {
+        runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(NOTIFICATION_ID)
+        }
     }
 
     private fun promoteToForeground(
@@ -217,7 +237,7 @@ class LiveMicForegroundService : Service() {
                 }
 
                 override fun onStop() {
-                    liveMic.stopLive(triggerHaptic = true)
+                    performFullStopAndTearDown()
                 }
             })
             isActive = true
@@ -264,6 +284,7 @@ class LiveMicForegroundService : Service() {
                     override fun onAdjustVolume(direction: Int) {
                         if (direction == 0) return
                         val updated = liveMic.volumeObserver.adjustVolume(direction, showSystemUi = true)
+                        liveMic.notifyVolumeKeyPulse(direction)
                         if (currentVolume != updated.currentVolume) {
                             currentVolume = updated.currentVolume
                         }
@@ -298,6 +319,7 @@ class LiveMicForegroundService : Service() {
                         if (!liveMic.shouldInterceptVolumeKeys) return
                         when {
                             direction > 0 -> {
+                                liveMic.notifyVolumeKeyPulse(1)
                                 val wasAlreadyOn = liveMic.state.value.isLive && !liveMic.state.value.isMuted
                                 if (!wasAlreadyOn) {
                                     liveMic.startLive(triggerHaptic = true)
@@ -307,7 +329,8 @@ class LiveMicForegroundService : Service() {
                                 }
                             }
                             direction < 0 -> {
-                                if (liveMic.state.value.isLive && !liveMic.state.value.isMuted) {
+                                liveMic.notifyVolumeKeyPulse(-1)
+                                if (liveMic.state.value.isLive) {
                                     liveMic.setMuted(true, triggerHaptic = true)
                                 }
                             }
@@ -354,6 +377,7 @@ class LiveMicForegroundService : Service() {
                 .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, "$routeSummary • $presetName")
                 .build()
         )
+        session.isActive = true
     }
 
     private fun formatRouteSummary(inName: String, outName: String): String {
@@ -364,6 +388,11 @@ class LiveMicForegroundService : Service() {
 
     private fun releaseMediaSession() {
         runCatching {
+            mediaSession?.setPlaybackState(
+                PlaybackStateCompat.Builder()
+                    .setState(PlaybackStateCompat.STATE_STOPPED, 0L, 0f)
+                    .build()
+            )
             mediaSession?.isActive = false
             mediaSession?.release()
         }
@@ -387,7 +416,7 @@ class LiveMicForegroundService : Service() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "EquiliserPro:LiveMicWakeLock").apply {
             setReferenceCounted(false)
-            acquire(6L * 60L * 60L * 1000L) // Safety cap 6h
+            acquire(6L * 60L * 60L * 1000L)
         }
     }
 
@@ -520,11 +549,22 @@ class LiveMicForegroundService : Service() {
             ContextCompat.startForegroundService(context.applicationContext, intent)
         }
 
+        /**
+         * Authoritative Stop entry point:
+         * 1) Immediately stops the audio engine directly on [LiveMicController] (zero IPC delay).
+         * 2) Cancels the foreground notification and stops the service cleanly via `stopService()`.
+         */
         fun stopService(context: Context) {
-            val intent = Intent(context.applicationContext, LiveMicForegroundService::class.java).apply {
-                action = ACTION_STOP_SERVICE
+            val appCtx = context.applicationContext
+            if (appCtx is EquiliserApp) {
+                appCtx.liveMicController.stopLive(triggerHaptic = false)
             }
-            runCatching { context.applicationContext.startService(intent) }
+            runCatching {
+                val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.cancel(NOTIFICATION_ID)
+            }
+            val intent = Intent(appCtx, LiveMicForegroundService::class.java)
+            runCatching { appCtx.stopService(intent) }
         }
     }
 }

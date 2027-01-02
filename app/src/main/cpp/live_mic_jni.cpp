@@ -25,6 +25,7 @@ Java_com_equiliser_dsp_audio_mic_LiveMicNativeBridge_nativeCreate(JNIEnv*, jobje
 JNIEXPORT void JNICALL
 Java_com_equiliser_dsp_audio_mic_LiveMicNativeBridge_nativeDestroy(JNIEnv* env, jobject, jlong handle) {
     if (auto* engine = asEngine(handle)) {
+        engine->stop();
         engine->clearSpeakingCallback(env);
         delete engine;
     }
@@ -63,6 +64,7 @@ Java_com_equiliser_dsp_audio_mic_LiveMicNativeBridge_nativeStart(
     jlong handle,
     jint inputDeviceId,
     jint outputDeviceId,
+    jboolean isBluetoothInput,
     jboolean isBluetoothOutput
 ) {
     auto* engine = asEngine(handle);
@@ -70,6 +72,7 @@ Java_com_equiliser_dsp_audio_mic_LiveMicNativeBridge_nativeStart(
     return engine->start(
         static_cast<int32_t>(inputDeviceId),
         static_cast<int32_t>(outputDeviceId),
+        isBluetoothInput == JNI_TRUE,
         isBluetoothOutput == JNI_TRUE
     ) ? JNI_TRUE : JNI_FALSE;
 }
@@ -206,6 +209,24 @@ Java_com_equiliser_dsp_audio_mic_LiveMicNativeBridge_nativeReadTelemetry(
     float tmp[27] = {};
     engine->readTelemetry(tmp);
     env->SetFloatArrayRegion(outValues27, 0, 27, tmp);
+    return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_equiliser_dsp_audio_mic_LiveMicNativeBridge_nativeGetActualDeviceIds(
+    JNIEnv* env,
+    jobject,
+    jlong handle,
+    jintArray outIds2
+) {
+    auto* engine = asEngine(handle);
+    if (!engine || !outIds2 || env->GetArrayLength(outIds2) < 2) {
+        return JNI_FALSE;
+    }
+    int32_t tmp[2] = {0, 0};
+    engine->getActualDeviceIds(tmp);
+    jint jtmp[2] = {static_cast<jint>(tmp[0]), static_cast<jint>(tmp[1])};
+    env->SetIntArrayRegion(outIds2, 0, 2, jtmp);
     return JNI_TRUE;
 }
 

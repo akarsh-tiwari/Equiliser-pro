@@ -38,11 +38,11 @@ class SystemVolumeObserver(context: Context) {
     private val audioManager = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private val _state = MutableStateFlow(readSnapshot(prevSeq = 0L, prevVol = -1))
+    private val _state = MutableStateFlow(readSnapshot(prevSeq = 0L, prevVol = -1, forceDirection = null))
     val state: StateFlow<SystemVolumeState> = _state.asStateFlow()
 
     private var registered = false
-    private var lastObservedVol = -1
+    private var lastObservedVol = _state.value.currentVolume
 
     private val contentObserver = object : ContentObserver(mainHandler) {
         override fun onChange(selfChange: Boolean) {
@@ -74,7 +74,8 @@ class SystemVolumeObserver(context: Context) {
         runCatching {
             val filter = IntentFilter(ACTION_VOLUME_CHANGED)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                appCtx.registerReceiver(volumeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                // System protected broadcast requires RECEIVER_EXPORTED on API 33+ for reliable delivery.
+                appCtx.registerReceiver(volumeReceiver, filter, Context.RECEIVER_EXPORTED)
             } else {
                 appCtx.registerReceiver(volumeReceiver, filter)
             }
@@ -90,7 +91,7 @@ class SystemVolumeObserver(context: Context) {
 
     fun refreshFromSystem(emitIfUnchanged: Boolean = false) {
         val current = _state.value
-        val next = readSnapshot(prevSeq = current.lastChangeSeq, prevVol = lastObservedVol)
+        val next = readSnapshot(prevSeq = current.lastChangeSeq, prevVol = lastObservedVol, forceDirection = null)
         val changed = next.currentVolume != current.currentVolume ||
             next.maxVolume != current.maxVolume ||
             next.isMuted != current.isMuted
@@ -98,6 +99,28 @@ class SystemVolumeObserver(context: Context) {
             lastObservedVol = next.currentVolume
             _state.value = next
         }
+    }
+
+    /**
+     * Triggers an immediate spring animation pulse in HUD/UI even when volume hits 0 or max bounds.
+     */
+    fun notifyHardwareKeyPulse(direction: Int) {
+        val current = _state.value
+        val dir = when {
+            direction > 0 -> 1
+            direction < 0 -> -1
+            else -> current.lastDirection
+        }
+        val next = readSnapshot(
+            prevSeq = current.lastChangeSeq,
+            prevVol = lastObservedVol,
+            forceDirection = dir
+        )
+        lastObservedVol = next.currentVolume
+        _state.value = next.copy(
+            lastChangeSeq = current.lastChangeSeq + 1L,
+            lastDirection = dir
+        )
     }
 
     fun adjustVolume(direction: Int, showSystemUi: Boolean = true): SystemVolumeState {
@@ -110,7 +133,18 @@ class SystemVolumeObserver(context: Context) {
             }
             audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, adj, flags)
         }
-        refreshFromSystem(emitIfUnchanged = true)
+        val current = _state.value
+        val dir = when {
+            direction > 0 -> 1
+            direction < 0 -> -1
+            else -> 0
+        }
+        val next = readSnapshot(prevSeq = current.lastChangeSeq, prevVol = lastObservedVol, forceDirection = dir)
+        lastObservedVol = next.currentVolume
+        _state.value = next.copy(
+            lastChangeSeq = if (dir != 0) current.lastChangeSeq + 1L else next.lastChangeSeq,
+            lastDirection = if (dir != 0) dir else next.lastDirection
+        )
         return _state.value
     }
 
@@ -135,7 +169,7 @@ class SystemVolumeObserver(context: Context) {
         return setVolumeIndex(targetIndex, showSystemUi = showSystemUi)
     }
 
-    private fun readSnapshot(prevSeq: Long, prevVol: Int): SystemVolumeState {
+    private fun readSnapshot(prevSeq: Long, prevVol: Int, forceDirection: Int?): SystemVolumeState {
         val maxVol = runCatching { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }
             .getOrDefault(15)
             .coerceAtLeast(1)
@@ -145,7 +179,7 @@ class SystemVolumeObserver(context: Context) {
         val muted = curVol == 0 || runCatching {
             audioManager.isStreamMute(AudioManager.STREAM_MUSIC)
         }.getOrDefault(false)
-        val dir = when {
+        val dir = forceDirection ?: when {
             prevVol < 0 -> 0
             curVol > prevVol -> 1
             curVol < prevVol -> -1

@@ -249,6 +249,14 @@ class LiveMicAudioRouter(
         return AudioRouteFilter.filterAndMapOutputs(descriptors)
     }
 
+    fun findDeviceById(deviceId: Int, isInput: Boolean): AudioDeviceInfo? {
+        if (deviceId <= 0) return null
+        val flag = if (isInput) AudioManager.GET_DEVICES_INPUTS else AudioManager.GET_DEVICES_OUTPUTS
+        return runCatching { audioManager.getDevices(flag) }
+            .getOrDefault(emptyArray())
+            .firstOrNull { it.id == deviceId }
+    }
+
     fun findInputDeviceInfo(
         source: LiveMicInputSource = selectedInputSource,
         deviceKey: String = selectedInputKey
@@ -465,10 +473,18 @@ class LiveMicAudioRouter(
 
         if (!isBtMic) {
             // Case A: Non-Bluetooth-SCO Mic -> ANY Output (BT A2DP HQ, Wired, USB, or Phone Speaker)
+            // Explicitly turn off SCO, clear API 31+ communication device, and force MODE_NORMAL.
             releaseBluetoothMicRouting(restorePreviousMode = false)
             runCatching { audioManager.mode = AudioManager.MODE_NORMAL }
             @Suppress("DEPRECATION")
-            runCatching { audioManager.isSpeakerphoneOn = isBuiltinSpeakerOut }
+            runCatching {
+                audioManager.isBluetoothScoOn = false
+                audioManager.stopBluetoothSco()
+                audioManager.isSpeakerphoneOn = isBuiltinSpeakerOut
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching { audioManager.clearCommunicationDevice() }
+            }
             onScoStateWaiting?.invoke(false)
             return true
         }
@@ -582,10 +598,9 @@ class LiveMicAudioRouter(
         @Suppress("DEPRECATION")
         runCatching { audioManager.isSpeakerphoneOn = false }
         if (restorePreviousMode) {
-            val prev = previousAudioMode
             previousAudioMode = null
             runCatching {
-                audioManager.mode = prev ?: AudioManager.MODE_NORMAL
+                audioManager.mode = AudioManager.MODE_NORMAL
             }
         }
     }

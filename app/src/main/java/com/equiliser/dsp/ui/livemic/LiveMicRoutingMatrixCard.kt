@@ -367,7 +367,7 @@ fun LiveMicRoutingMatrixCard(
                                 )
                                 Text(
                                     text = if (safetyAttenuationApplied) {
-                                        "-20 dB cap + notch guard active. Connect earphone/BT for full gain."
+                                        "-24 dB cap + gate + notch guard active. Connect earphone/BT for full gain."
                                     } else {
                                         "Test override enabled — lower volume if howling starts."
                                     },

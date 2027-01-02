@@ -177,9 +177,9 @@ class LiveMicDspProcessor(
         spikeRel = exp(-1.0 / (sampleRate * 0.022)).toFloat()
         spikeSlowCoeff = exp(-1.0 / (sampleRate * 0.060)).toFloat()
 
-        muteRampStep = (1.0 / (sampleRate * 0.018)).toFloat().coerceIn(0.0002f, 0.02f)
+        muteRampStep = (1.0 / (sampleRate * 0.020)).toFloat().coerceIn(0.0002f, 0.02f)
         safetyRampCoeff = exp(-1.0 / (sampleRate * 0.020)).toFloat()
-        volumeRampCoeff = exp(-1.0 / (sampleRate * 0.018)).toFloat()
+        volumeRampCoeff = exp(-1.0 / (sampleRate * 0.020)).toFloat()
 
         vadAtk = exp(-1.0 / (sampleRate * 0.0025)).toFloat()
         vadRel = exp(-1.0 / (sampleRate * 0.028)).toFloat()
@@ -301,7 +301,7 @@ class LiveMicDspProcessor(
             return
         }
 
-        val targetSafetyGain = if (safetyAttenuation) 0.10f else 1.0f
+        val targetSafetyGain = if (safetyAttenuation) 0.06f else 1.0f
         val preampLin = dbToLin(p.preampGainDb.coerceIn(-12f, 30f))
         val ceilLin = dbToLin(p.limiterCeilingDb.coerceIn(-12f, -0.1f))
         val twoPiOverSr = (2.0 * PI) / sampleRate

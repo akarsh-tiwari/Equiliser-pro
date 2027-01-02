@@ -64,7 +64,8 @@ import java.util.Locale
 /**
  * Full-screen Lock-Screen Overlay HUD triggered when the user presses Volume Up/Down while locked
  * (or taps HUD from the persistent Live Mic notification).
- * Configured with `setShowWhenLocked(true)` and `setTurnScreenOn(true)` so no unlock is needed.
+ * Uses `dispatchKeyEvent` so hardware Volume Up/Down ALWAYS responds and triggers smooth spring
+ * HUD animations whether controlling STREAM_MUSIC volume or Mic Trigger mode.
  */
 class LiveMicLockScreenActivity : AppCompatActivity() {
 
@@ -145,6 +146,7 @@ class LiveMicLockScreenActivity : AppCompatActivity() {
                     onSelectPreset = { liveMic.selectPreset(it) },
                     onPanicMute = { liveMic.triggerPanicMute() },
                     onStopAndDismiss = {
+                        liveMic.stopLive(triggerHaptic = true)
                         LiveMicForegroundService.stopService(this@LiveMicLockScreenActivity)
                         finish()
                     },
@@ -154,20 +156,31 @@ class LiveMicLockScreenActivity : AppCompatActivity() {
         }
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (liveMic.shouldInterceptVolumeKeys) {
-            when (keyCode) {
-                KeyEvent.KEYCODE_VOLUME_UP -> {
-                    liveMic.startLive(triggerHaptic = true)
-                    return true
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val keyCode = event.keyCode
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            val direction = if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) 1 else -1
+            if (liveMic.shouldInterceptVolumeKeys) {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    liveMic.notifyVolumeKeyPulse(direction)
+                    if (direction > 0) {
+                        liveMic.startLive(triggerHaptic = true)
+                    } else {
+                        liveMic.stopLive(triggerHaptic = true)
+                        LiveMicForegroundService.stopService(this)
+                    }
                 }
-                KeyEvent.KEYCODE_VOLUME_DOWN -> {
-                    liveMic.setMuted(true, triggerHaptic = true)
-                    return true
+                return true
+            } else {
+                // Default mode: adjust STREAM_MUSIC smoothly + show system HUD + trigger spring pulse animation.
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    liveMic.adjustSystemVolume(direction, showSystemUi = true)
+                    liveMic.notifyVolumeKeyPulse(direction)
                 }
+                return true
             }
         }
-        return super.onKeyDown(keyCode, event)
+        return super.dispatchKeyEvent(event)
     }
 }
 
@@ -228,7 +241,6 @@ private fun LockScreenHudContent(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top bar: status badge + close
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -315,7 +327,7 @@ private fun LockScreenHudContent(
                         border = BorderStroke(1.dp, AccentCoralRed.copy(alpha = 0.55f))
                     ) {
                         Text(
-                            text = "No external speaker — -20 dB feedback guard active",
+                            text = "Phone-Speaker Feedback Guard — -24 dB cap + notches active",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color(0xFFFFB4AB),
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -324,7 +336,6 @@ private fun LockScreenHudContent(
                 }
             }
 
-            // Center 60fps Circular Neon Pulse Visualizer
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -341,7 +352,6 @@ private fun LockScreenHudContent(
                     onClick = onToggleMic
                 )
 
-                // Live compact telemetry strip
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -382,7 +392,6 @@ private fun LockScreenHudContent(
                 )
             }
 
-            // Bottom quick presets + panic mute + stop controls
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -473,7 +482,7 @@ private fun LockScreenHudContent(
 
                 Text(
                     text = if (volumeTriggerEnabled) {
-                        "Hardware Trigger Active • Vol UP = ON  |  Vol DOWN = MUTE"
+                        "Hardware Trigger Active • Vol UP = ON  |  Vol DOWN = STOP"
                     } else {
                         "Hardware Vol Up/Down controls STREAM_MUSIC smoothly"
                     },

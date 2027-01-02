@@ -3,6 +3,7 @@
 #include <android/log.h>
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 
 namespace equiliser::livemic {
 
@@ -34,24 +35,48 @@ void LiveMicOboeEngine::clearSpeakingCallback(JNIEnv* env) noexcept {
 bool LiveMicOboeEngine::start(
     int32_t inputDeviceId,
     int32_t outputDeviceId,
+    bool isBluetoothInput,
     bool isBluetoothOutput
 ) noexcept {
+    // Immediately silence any active callback before acquiring the lifecycle mutex.
+    running_.store(false, std::memory_order_release);
+    stopping_.store(true, std::memory_order_release);
+    activeInputStream_.store(nullptr, std::memory_order_release);
+
     std::lock_guard<std::mutex> lock(lifecycleMutex_);
+    stopCallbackThreadLocked();
     closeStreamsLocked();
+
     lastInputDeviceId_.store(inputDeviceId, std::memory_order_relaxed);
     lastOutputDeviceId_.store(outputDeviceId, std::memory_order_relaxed);
+    lastBtInput_.store(isBluetoothInput, std::memory_order_relaxed);
     lastBtOutput_.store(isBluetoothOutput, std::memory_order_relaxed);
-    const bool ok = openStreamsLocked(inputDeviceId, outputDeviceId, isBluetoothOutput);
+
+    stopping_.store(false, std::memory_order_release);
+    const bool ok = openStreamsLocked(inputDeviceId, outputDeviceId, isBluetoothInput, isBluetoothOutput);
     if (ok) {
         startCallbackThreadLocked();
+    } else {
+        running_.store(false, std::memory_order_release);
+        activeInputStream_.store(nullptr, std::memory_order_release);
     }
     return ok;
 }
 
 void LiveMicOboeEngine::stop() noexcept {
+    // CRITICAL ATOMIC TEARDOWN:
+    // Flip flags BEFORE acquiring lifecycleMutex_ so onAudioReady immediately outputs
+    // exact 0.0f silence and returns DataCallbackResult::Stop without deadlocking.
+    running_.store(false, std::memory_order_release);
+    stopping_.store(true, std::memory_order_release);
+    activeInputStream_.store(nullptr, std::memory_order_release);
+    pipeline_.params().muted.store(true, std::memory_order_release);
+    pipeline_.params().recordingEnabled.store(false, std::memory_order_release);
+
     std::lock_guard<std::mutex> lock(lifecycleMutex_);
     stopCallbackThreadLocked();
     closeStreamsLocked();
+    stopping_.store(false, std::memory_order_release);
 }
 
 void LiveMicOboeEngine::startCallbackThreadLocked() noexcept {
@@ -103,16 +128,22 @@ void LiveMicOboeEngine::stopCallbackThreadLocked() noexcept {
 bool LiveMicOboeEngine::openStreamsLocked(
     int32_t inputDeviceId,
     int32_t outputDeviceId,
+    bool isBluetoothInput,
     bool isBluetoothOutput
 ) noexcept {
+    inputScratch_.fill(0.0f);
+    processedScratch_.fill(0.0f);
     recordRing_.reset();
-    lastCallbackCounter_ = 0;
+    lastCallbackCounter_.store(0, std::memory_order_relaxed);
 
+    // 1. Open Output Stream FIRST so we match its hardware sample rate.
     oboe::AudioStreamBuilder outBuilder;
     outBuilder.setDirection(oboe::Direction::Output)
         ->setFormat(oboe::AudioFormat::Float)
         ->setChannelCount(oboe::ChannelCount::Stereo)
-        // Android HAL rejects LowLatency tracks on BT A2DP and silently routes audio back to speaker.
+        // CRITICAL OBOE BLUETOOTH A2DP FIX:
+        // Android HAL rejects PerformanceMode::LowLatency / Exclusive / VoiceCommunication on
+        // Bluetooth A2DP/LE and silently dumps audio onto the phone's built-in speaker!
         ->setPerformanceMode(isBluetoothOutput ? oboe::PerformanceMode::None : oboe::PerformanceMode::LowLatency)
         ->setSharingMode(isBluetoothOutput ? oboe::SharingMode::Shared : oboe::SharingMode::Exclusive)
         ->setUsage(oboe::Usage::Media)
@@ -127,28 +158,37 @@ bool LiveMicOboeEngine::openStreamsLocked(
 
     oboe::Result res = outBuilder.openStream(outputStream_);
     if (res != oboe::Result::OK || !outputStream_) {
-        outBuilder.setSharingMode(oboe::SharingMode::Shared);
+        outBuilder.setSharingMode(oboe::SharingMode::Shared)
+            ->setPerformanceMode(isBluetoothOutput ? oboe::PerformanceMode::None : oboe::PerformanceMode::LowLatency);
         res = outBuilder.openStream(outputStream_);
         if (res != oboe::Result::OK || !outputStream_) {
-            __android_log_print(ANDROID_LOG_ERROR, kTag, "Failed to open output stream: %s", oboe::convertToText(res));
-            return false;
+            // Final ultra-safe media stream fallback keeping explicit deviceId.
+            outBuilder.setPerformanceMode(oboe::PerformanceMode::None)
+                ->setSharingMode(oboe::SharingMode::Shared);
+            res = outBuilder.openStream(outputStream_);
+            if (res != oboe::Result::OK || !outputStream_) {
+                __android_log_print(ANDROID_LOG_ERROR, kTag, "Failed to open output stream: %s", oboe::convertToText(res));
+                return false;
+            }
         }
     }
 
-    const int32_t sampleRate = outputStream_->getSampleRate();
+    const int32_t sampleRate = std::max<int32_t>(16000, outputStream_->getSampleRate());
     const int32_t framesPerBurst = std::max<int32_t>(32, outputStream_->getFramesPerBurst());
     const int32_t targetBursts = isBluetoothOutput ? 6 : 2;
     outputStream_->setBufferSizeInFrames(framesPerBurst * targetBursts);
 
+    // 2. Open Input Stream with explicit deviceId.
+    // CRITICAL: NEVER set InputPreset::VoiceCommunication when only Output is Bluetooth A2DP!
+    // Only use VoiceCommunication when capturing from a Bluetooth SCO/BLE headset microphone.
     oboe::AudioStreamBuilder inBuilder;
     inBuilder.setDirection(oboe::Direction::Input)
         ->setFormat(oboe::AudioFormat::Float)
         ->setChannelCount(oboe::ChannelCount::Mono)
         ->setSampleRate(sampleRate)
-        ->setPerformanceMode(isBluetoothOutput ? oboe::PerformanceMode::None : oboe::PerformanceMode::LowLatency)
-        ->setSharingMode(isBluetoothOutput ? oboe::SharingMode::Shared : oboe::SharingMode::Exclusive)
-        // Avoid VoiceCommunication preset for non-BT outputs so OEM HALs stay in MODE_NORMAL media routing.
-        ->setInputPreset(isBluetoothOutput ? oboe::InputPreset::VoiceCommunication : oboe::InputPreset::Generic)
+        ->setPerformanceMode((isBluetoothOutput || isBluetoothInput) ? oboe::PerformanceMode::None : oboe::PerformanceMode::LowLatency)
+        ->setSharingMode(oboe::SharingMode::Shared)
+        ->setInputPreset(isBluetoothInput ? oboe::InputPreset::VoiceCommunication : oboe::InputPreset::VoiceRecognition)
         ->setSessionId(oboe::SessionId::Allocate);
 
     if (inputDeviceId > 0) {
@@ -157,17 +197,23 @@ bool LiveMicOboeEngine::openStreamsLocked(
 
     res = inBuilder.openStream(inputStream_);
     if (res != oboe::Result::OK || !inputStream_) {
-        inBuilder.setSharingMode(oboe::SharingMode::Shared)
-            ->setInputPreset(oboe::InputPreset::VoiceRecognition);
+        inBuilder.setInputPreset(oboe::InputPreset::Unprocessed)
+            ->setPerformanceMode(oboe::PerformanceMode::None)
+            ->setSharingMode(oboe::SharingMode::Shared);
         res = inBuilder.openStream(inputStream_);
         if (res != oboe::Result::OK || !inputStream_) {
-            __android_log_print(ANDROID_LOG_ERROR, kTag, "Failed to open input stream: %s", oboe::convertToText(res));
-            outputStream_->close();
-            outputStream_.reset();
-            return false;
+            inBuilder.setInputPreset(oboe::InputPreset::Generic);
+            res = inBuilder.openStream(inputStream_);
+            if (res != oboe::Result::OK || !inputStream_) {
+                __android_log_print(ANDROID_LOG_ERROR, kTag, "Failed to open input stream: %s", oboe::convertToText(res));
+                outputStream_->close();
+                outputStream_.reset();
+                return false;
+            }
         }
     }
 
+    // Match pipeline to actual output sample rate and clear all filter/gate/ramp states.
     pipeline_.prepare(static_cast<double>(sampleRate));
     pipeline_.reset();
 
@@ -177,29 +223,55 @@ bool LiveMicOboeEngine::openStreamsLocked(
     tel.exclusiveMode.store(outputStream_->getSharingMode() == oboe::SharingMode::Exclusive, std::memory_order_relaxed);
     tel.usingAaudio.store(outputStream_->getAudioApi() == oboe::AudioApi::AAudio, std::memory_order_relaxed);
     tel.xRunCount.store(0, std::memory_order_relaxed);
+    tel.actualInputDeviceId.store(inputStream_->getDeviceId(), std::memory_order_relaxed);
+    tel.actualOutputDeviceId.store(outputStream_->getDeviceId(), std::memory_order_relaxed);
     const float initialLatencyMs = (static_cast<float>(framesPerBurst * targetBursts) / static_cast<float>(sampleRate)) * 2000.0f;
     tel.latencyMs.store(initialLatencyMs, std::memory_order_relaxed);
 
+    // 3. Start Input stream and discard any stale initial buffered frames BEFORE opening output callback.
     res = inputStream_->requestStart();
     if (res != oboe::Result::OK) {
         __android_log_print(ANDROID_LOG_ERROR, kTag, "Input start failed: %s", oboe::convertToText(res));
         closeStreamsLocked();
         return false;
     }
+    drainInputStreamLocked();
+
+    // Publish raw pointer atomically and flip running_=true before starting output callback.
+    activeInputStream_.store(inputStream_.get(), std::memory_order_release);
+    running_.store(true, std::memory_order_release);
 
     res = outputStream_->requestStart();
     if (res != oboe::Result::OK) {
         __android_log_print(ANDROID_LOG_ERROR, kTag, "Output start failed: %s", oboe::convertToText(res));
+        running_.store(false, std::memory_order_release);
+        activeInputStream_.store(nullptr, std::memory_order_release);
         closeStreamsLocked();
         return false;
     }
 
-    running_.store(true, std::memory_order_release);
+    // Refresh actual hardware routed device IDs after stream start.
+    tel.actualInputDeviceId.store(inputStream_->getDeviceId(), std::memory_order_relaxed);
+    tel.actualOutputDeviceId.store(outputStream_->getDeviceId(), std::memory_order_relaxed);
     return true;
+}
+
+void LiveMicOboeEngine::drainInputStreamLocked() noexcept {
+    if (!inputStream_) return;
+    // Non-blocking drain (max 4 iterations) removes stale boot/route frames so Live Mic starts clean.
+    for (int i = 0; i < 4; ++i) {
+        const auto res = inputStream_->read(inputScratch_.data(), kMaxScratchFrames, 0);
+        if (!res || res.value() <= 0) {
+            break;
+        }
+    }
+    inputScratch_.fill(0.0f);
 }
 
 void LiveMicOboeEngine::closeStreamsLocked() noexcept {
     running_.store(false, std::memory_order_release);
+    activeInputStream_.store(nullptr, std::memory_order_release);
+
     if (outputStream_) {
         outputStream_->requestStop();
         outputStream_->close();
@@ -210,7 +282,14 @@ void LiveMicOboeEngine::closeStreamsLocked() noexcept {
         inputStream_->close();
         inputStream_.reset();
     }
+
+    inputScratch_.fill(0.0f);
+    processedScratch_.fill(0.0f);
+    recordRing_.reset();
     pipeline_.reset();
+    auto& tel = pipeline_.mutableTelemetry();
+    tel.actualInputDeviceId.store(0, std::memory_order_relaxed);
+    tel.actualOutputDeviceId.store(0, std::memory_order_relaxed);
 }
 
 void LiveMicOboeEngine::setMuted(bool muted) noexcept {
@@ -302,6 +381,13 @@ void LiveMicOboeEngine::readTelemetry(float* outValues27) const noexcept {
     outValues27[26] = t.isHumanSpeaking.load(std::memory_order_acquire) ? 1.0f : 0.0f;
 }
 
+void LiveMicOboeEngine::getActualDeviceIds(int32_t outIds2[2]) const noexcept {
+    if (!outIds2) return;
+    const auto& t = pipeline_.telemetry();
+    outIds2[0] = t.actualInputDeviceId.load(std::memory_order_relaxed);
+    outIds2[1] = t.actualOutputDeviceId.load(std::memory_order_relaxed);
+}
+
 oboe::DataCallbackResult LiveMicOboeEngine::onAudioReady(
     oboe::AudioStream* audioStream,
     void* audioData,
@@ -309,24 +395,39 @@ oboe::DataCallbackResult LiveMicOboeEngine::onAudioReady(
 ) {
     auto* outStereo = static_cast<float*>(audioData);
     if (!outStereo || numFrames <= 0) {
-        return oboe::DataCallbackResult::Continue;
+        return running_.load(std::memory_order_acquire)
+            ? oboe::DataCallbackResult::Continue
+            : oboe::DataCallbackResult::Stop;
     }
 
+    // ATOMIC INSTANT STOP GUARD: zero output and return Stop immediately without locking.
+    if (!running_.load(std::memory_order_acquire) || stopping_.load(std::memory_order_acquire)) {
+        std::memset(outStereo, 0, static_cast<size_t>(numFrames) * 2u * sizeof(float));
+        return oboe::DataCallbackResult::Stop;
+    }
+
+    oboe::AudioStream* inStream = activeInputStream_.load(std::memory_order_acquire);
     int32_t remaining = numFrames;
     int32_t offset = 0;
-    oboe::AudioStream* inStream = inputStream_.get();
 
     while (remaining > 0) {
         const int32_t chunk = std::min(remaining, kMaxScratchFrames);
         int32_t framesRead = 0;
         if (inStream != nullptr) {
             const auto readResult = inStream->read(inputScratch_.data(), chunk, 0);
-            if (readResult) {
-                framesRead = readResult.value();
+            if (readResult && readResult.value() > 0) {
+                framesRead = std::min(readResult.value(), chunk);
             }
         }
+        // CRITICAL UNDERRUN / ANTI-ECHO FIX:
+        // Whenever available input frames < requested output frames, immediately zero-fill the
+        // remaining frames so stale buffered voice samples are NEVER replayed in a loop.
         if (framesRead < chunk) {
-            std::fill(inputScratch_.begin() + framesRead, inputScratch_.begin() + chunk, 0.0f);
+            std::memset(
+                inputScratch_.data() + framesRead,
+                0,
+                static_cast<size_t>(chunk - framesRead) * sizeof(float)
+            );
         }
 
         pipeline_.processBlock(inputScratch_.data(), processedScratch_.data(), chunk);
@@ -346,8 +447,8 @@ oboe::DataCallbackResult LiveMicOboeEngine::onAudioReady(
         remaining -= chunk;
     }
 
-    if (++lastCallbackCounter_ >= 40) {
-        lastCallbackCounter_ = 0;
+    if (lastCallbackCounter_.fetch_add(1, std::memory_order_relaxed) >= 40) {
+        lastCallbackCounter_.store(0, std::memory_order_relaxed);
         const auto latencyResult = audioStream->calculateLatencyMillis();
         if (latencyResult && latencyResult.value() > 0.0) {
             pipeline_.mutableTelemetry().latencyMs.store(
@@ -359,23 +460,30 @@ oboe::DataCallbackResult LiveMicOboeEngine::onAudioReady(
         if (xruns) {
             pipeline_.mutableTelemetry().xRunCount.store(xruns.value(), std::memory_order_relaxed);
         }
+        pipeline_.mutableTelemetry().actualOutputDeviceId.store(audioStream->getDeviceId(), std::memory_order_relaxed);
+        if (inStream != nullptr) {
+            pipeline_.mutableTelemetry().actualInputDeviceId.store(inStream->getDeviceId(), std::memory_order_relaxed);
+        }
     }
 
-    return oboe::DataCallbackResult::Continue;
+    return running_.load(std::memory_order_acquire)
+        ? oboe::DataCallbackResult::Continue
+        : oboe::DataCallbackResult::Stop;
 }
 
 void LiveMicOboeEngine::onErrorBeforeClose(oboe::AudioStream* /*audioStream*/, oboe::Result error) {
     __android_log_print(ANDROID_LOG_WARN, kTag, "Stream error before close: %s", oboe::convertToText(error));
+    // Immediately prevent callbacks from reading freed input pointers during stream close/disconnect.
+    running_.store(false, std::memory_order_release);
+    activeInputStream_.store(nullptr, std::memory_order_release);
 }
 
 void LiveMicOboeEngine::onErrorAfterClose(oboe::AudioStream* /*audioStream*/, oboe::Result error) {
-    if (error == oboe::Result::ErrorDisconnected && running_.load(std::memory_order_acquire)) {
-        start(
-            lastInputDeviceId_.load(std::memory_order_relaxed),
-            lastOutputDeviceId_.load(std::memory_order_relaxed),
-            lastBtOutput_.load(std::memory_order_relaxed)
-        );
-    }
+    __android_log_print(ANDROID_LOG_WARN, kTag, "Stream closed with error: %s", oboe::convertToText(error));
+    // Do NOT restart synchronously inside Oboe's error callback (prevents deadlocks & ghost restarts after Stop).
+    // Kotlin LiveMicAudioRouter's AudioDeviceCallback handles safe route rebinding when devices hot-plug.
+    running_.store(false, std::memory_order_release);
+    activeInputStream_.store(nullptr, std::memory_order_release);
 }
 
 } // namespace equiliser::livemic
